@@ -1,0 +1,30 @@
+{
+  "builtin": [
+    {
+      "id": "t4vn.vibecode-ai",
+      "vsixPath": "../../packages/vscode-extension/build/vibecode-ai-1.0.0.vsix"
+    }
+  ],
+  "packs": {
+    "debug-git": [
+      "eamodio.gitlens",
+      "usernamehw.errorlens",
+      "dbaeumer.vscode-eslint",
+      "esbenp.prettier-vscode"
+    ],
+    "deploy-cloud": [
+      "ritwickdey.LiveServer",
+      "humao.rest-client",
+      "redhat.vscode-yaml"
+    ],
+    "teach-lang": [
+      "ms-python.python",
+      "detachhead.basedpyright",
+      "charliermarsh.ruff",
+      "rust-lang.rust-analyzer",
+      "vadimcn.vscode-lldb",
+      "llvm-vs-code-extensions.vscode-clangd",
+      "muhammad-sammy.csharp"
+    ]
+  }
+}

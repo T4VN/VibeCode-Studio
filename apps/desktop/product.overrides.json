@@ -1,0 +1,25 @@
+{
+  "nameShort": "Vibecode",
+  "nameLong": "Vibecode Studio",
+  "applicationName": "vibecode",
+  "dataFolderName": ".vibecode",
+  "win32MutexName": "vibecodestudio",
+  "win32DirName": "Vibecode Studio",
+  "win32NameVersion": "Vibecode Studio",
+  "win32RegValueName": "VibecodeStudio",
+  "win32AppUserModelId": "T4VN.VibecodeStudio",
+  "darwinBundleIdentifier": "com.t4vn.vibecode",
+  "linuxIconName": "vibecode",
+  "urlProtocol": "vibecode",
+  "extensionsGallery": {
+    "serviceUrl": "https://open-vsx.org/vscode/gallery",
+    "itemUrl": "https://open-vsx.org/vscode/item",
+    "resourceUrlTemplate": "https://open-vsx.org/vscode/unpkg/{publisher}/{name}/{version}/{path}"
+  },
+  "enableTelemetry": false,
+  "telemetryOptInUrl": null,
+  "aiConfig": null,
+  "sendASmile": null,
+  "reportIssueUrl": null,
+  "msftInternalDomains": []
+}

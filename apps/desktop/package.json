@@ -1,0 +1,15 @@
+{
+  "name": "@vibecode/desktop",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "node --check ./scripts/assemble-distro.mjs && node --check ./scripts/fetch-openvsx.mjs && node --check ./scripts/launch-desktop.mjs",
+    "build": "node ./scripts/assemble-distro.mjs --verify",
+    "build:desktop": "node ./scripts/assemble-distro.mjs --platform auto",
+    "start:desktop": "node ./scripts/launch-desktop.mjs",
+    "package:desktop": "node ./scripts/assemble-distro.mjs --platform auto --package-zip",
+    "distro:assemble": "node ./scripts/assemble-distro.mjs",
+    "distro:fetch-extensions": "node ./scripts/fetch-openvsx.mjs"
+  }
+}

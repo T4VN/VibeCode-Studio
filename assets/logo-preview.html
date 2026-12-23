@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vibecode Studio — Interactive Logo Test Bench</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-alt: #162033;
+      --border: #263248;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --warn: #f59e0b;
+      --font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 1.5rem;
+      font-family: var(--font);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .page { max-width: 1280px; margin: 0 auto; }
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      margin-bottom: 1.25rem;
+    }
+    h1 { margin: 0; font-size: 1.35rem; }
+    .sub { margin: .2rem 0 0; color: var(--muted); font-size: .875rem; }
+    .reminder {
+      padding: .55rem .9rem;
+      border-radius: .5rem;
+      border: 1px solid rgba(56, 189, 248, .35);
+      background: rgba(56, 189, 248, .1);
+      font-size: .8125rem;
+      color: #bae6fd;
+    }
+    .reminder code {
+      background: rgba(15, 23, 42, .8);
+      padding: .1rem .35rem;
+      border-radius: .25rem;
+      color: #fff;
+    }
+    .dropzone {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: .75rem;
+      padding: 1rem 1.25rem;
+      border: 1.5px dashed var(--accent);
+      border-radius: .75rem;
+      background: var(--surface);
+      margin-bottom: 1.25rem;
+      transition: background .15s ease;
+    }
+    .dropzone.dragover { background: rgba(56, 189, 248, .12); }
+    .btn {
+      font-family: var(--font);
+      font-size: .8125rem;
+      font-weight: 600;
+      padding: .45rem .85rem;
+      border-radius: .45rem;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      cursor: pointer;
+    }
+    .btn-primary { background: #0284c7; border-color: #0284c7; color: #fff; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 1rem;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: .75rem;
+      padding: 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: .75rem;
+    }
+    .card-title {
+      font-size: .82rem;
+      font-weight: 700;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: .04em;
+    }
+    .tab-strip {
+      display: flex;
+      align-items: center;
+      gap: .5rem;
+      padding: .5rem .75rem;
+      border-radius: .5rem;
+      font-size: .78rem;
+    }
+    .tab-dark { background: #1e293b; color: #f8fafc; }
+    .tab-light { background: #f8fafc; color: #0f172a; border: 1px solid #cbd5e1; }
+    .topbar-mock {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: .55rem .75rem;
+      border-radius: .5rem;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      font-size: .82rem;
+      font-weight: 700;
+    }
+    .modal-mock {
+      padding: .85rem;
+      border-radius: .6rem;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: .85rem;
+    }
+    .taskbar-mock {
+      display: flex;
+      align-items: center;
+      gap: .75rem;
+      padding: .55rem .85rem;
+      border-radius: .5rem;
+      background: #090d16;
+      border: 1px solid #1e293b;
+    }
+    .dock-mock {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+      border-radius: 1.25rem;
+      background: linear-gradient(135deg, rgba(56, 189, 248, .18), rgba(21, 90, 151, .28));
+      border: 1px solid rgba(255, 255, 255, .14);
+    }
+    .showcase-grid {
+      grid-column: 1 / -1;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: .75rem;
+    }
+    .swatch {
+      border-radius: .65rem;
+      padding: 1rem;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: .5rem;
+      border: 1px solid var(--border);
+      font-size: .75rem;
+      color: var(--muted);
+    }
+    .swatch-dark { background: #090d16; }
+    .swatch-slate { background: #1e293b; }
+    .swatch-light { background: #f8fafc; color: #334155; }
+    .swatch-check {
+      background-color: #1e293b;
+      background-image:
+        linear-gradient(45deg, #334155 25%, transparent 25%),
+        linear-gradient(-45deg, #334155 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #334155 75%),
+        linear-gradient(-45deg, transparent 75%, #334155 75%);
+      background-size: 16px 16px;
+      background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+    }
+    .logo-slot { display: inline-flex; align-items: center; justify-content: center; line-height: 0; }
+    .logo-slot img, .logo-slot svg { display: block; object-fit: contain; }
+    @media (max-width: 960px) {
+      .grid { grid-template-columns: 1fr; }
+      .showcase-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="header">
+      <div>
+        <h1>Vibecode Studio — Interactive Logo Test Bench</h1>
+        <p class="sub">Kiểm tra hiển thị logo trực tiếp trên 6 ngữ cảnh UI (không cần chạy server).</p>
+      </div>
+      <div class="reminder">
+        Quy trình cập nhật: Thay file <code>assets/logo.svg</code> &rarr; chạy <code>npm run logo:sync</code>
+      </div>
+    </div>
+
+    <div class="dropzone" id="dropzone">
+      <div>
+        <strong>Ướm thử Logo trực tiếp:</strong>
+        <span style="color:var(--muted);font-size:.85rem;"> Kéo thả hoặc chọn file <code>.svg</code> / <code>.png</code> bất kỳ để ướm thử ngay trên cả 6 khung giao diện</span>
+        <span id="active-file-label" style="margin-left:.5rem;color:var(--accent);font-size:.8rem;">(Đang dùng: assets/logo.svg)</span>
+      </div>
+      <div style="display:flex;gap:.5rem;">
+        <input type="file" id="file-input" accept=".svg,.png,image/svg+xml,image/png" hidden />
+        <button type="button" class="btn btn-primary" id="pick-btn">Chọn file .svg / .png</button>
+        <button type="button" class="btn" id="reset-btn">Đặt lại mặc định</button>
+      </div>
+    </div>
+
+    <div class="grid">
+      <section class="card">
+        <div class="card-title">1. Browser Tab Favicon (16x16)</div>
+        <div class="tab-strip tab-dark">
+          <span class="logo-slot" data-logo-size="16"></span>
+          <span>Vibecode Studio — Dark Tab</span>
+        </div>
+        <div class="tab-strip tab-light">
+          <span class="logo-slot" data-logo-size="16"></span>
+          <span>Vibecode Studio — Light Tab</span>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">2. Vibecode Studio Topbar (24x24)</div>
+        <div class="topbar-mock">
+          <div style="display:flex;align-items:center;gap:.5rem;">
+            <span class="logo-slot" data-logo-size="24"></span>
+            <span>Vibecode Studio</span>
+          </div>
+          <span style="font-size:.72rem;color:#38bdf8;">Chuẩn Web: 100/100</span>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">3. Sign-In Modal (36x36 &amp; 48x48)</div>
+        <div class="modal-mock">
+          <span class="logo-slot" data-logo-size="36"></span>
+          <span class="logo-slot" data-logo-size="48"></span>
+          <div>
+            <div style="font-weight:700;font-size:.88rem;">Đăng nhập Vibecode</div>
+            <div style="font-size:.75rem;color:var(--muted);">T4VN Account SSO</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">4. Windows Taskbar (24x24 &amp; 32x32)</div>
+        <div class="taskbar-mock">
+          <span class="logo-slot" data-logo-size="24"></span>
+          <span class="logo-slot" data-logo-size="32"></span>
+          <span style="font-size:.78rem;color:var(--muted);">Pinned App Icon</span>
+        </div>
+      </section>
+
+      <section class="card" style="grid-column: span 2;">
+        <div class="card-title">5. macOS / Linux Dock Squircle (128x128)</div>
+        <div class="dock-mock">
+          <span class="logo-slot" data-logo-size="128"></span>
+        </div>
+      </section>
+
+      <section class="card showcase-grid">
+        <div class="card-title" style="grid-column: 1 / -1;">6. Brand Showcase (256x256 trên 4 nền)</div>
+        <div class="swatch swatch-dark">
+          <span class="logo-slot" data-logo-size="200"></span>
+          <span>Dark (#090d16)</span>
+        </div>
+        <div class="swatch swatch-slate">
+          <span class="logo-slot" data-logo-size="200"></span>
+          <span>Slate (#1e293b)</span>
+        </div>
+        <div class="swatch swatch-light">
+          <span class="logo-slot" data-logo-size="200"></span>
+          <span>Light (#f8fafc)</span>
+        </div>
+        <div class="swatch swatch-check">
+          <span class="logo-slot" data-logo-size="200"></span>
+          <span>Checkerboard</span>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- STUDIO_LOGO_SVG_START -->
+  <script id="studio-logo-data" type="image/svg+xml"><svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="vsLogoBg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#155A97"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#vsLogoBg)"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="14.25" stroke="#38BDF8" stroke-opacity="0.45" stroke-width="1.5"/>
+  <path d="M16 25L10 32L16 39" stroke="#38BDF8" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M48 25L54 32L48 39" stroke="#38BDF8" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M21 20L32 45L43 20" stroke="#F8FAFC" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M32 10L34.2 14.8L39 17L34.2 19.2L32 24L29.8 19.2L25 17L29.8 14.8L32 10Z" fill="#F59E0B"/>
+</svg></script>
+  <!-- STUDIO_LOGO_SVG_END -->
+
+  <script>
+    (() => {
+      const defaultSvg = document.getElementById("studio-logo-data").textContent.trim();
+      const defaultUrl = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(defaultSvg);
+      const labelEl = document.getElementById("active-file-label");
+      const fileInput = document.getElementById("file-input");
+      const dropzone = document.getElementById("dropzone");
+
+      function renderSrc(src, label) {
+        labelEl.textContent = "(" + label + ")";
+        document.querySelectorAll("[data-logo-size]").forEach((slot) => {
+          const size = Number(slot.getAttribute("data-logo-size") || "32");
+          const img = document.createElement("img");
+          img.src = src;
+          img.width = size;
+          img.height = size;
+          img.alt = "Vibecode Studio Logo";
+          slot.replaceChildren(img);
+        });
+      }
+
+      function handleFile(file) {
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === "string") {
+            renderSrc(reader.result, "Đang ướm thử: " + file.name);
+          }
+        };
+        reader.readAsDataURL(file);
+      }
+
+      document.getElementById("pick-btn").addEventListener("click", () => fileInput.click());
+      fileInput.addEventListener("change", () => handleFile(fileInput.files[0]));
+      document.getElementById("reset-btn").addEventListener("click", () => {
+        fileInput.value = "";
+        renderSrc(defaultUrl, "Đang dùng: assets/logo.svg");
+      });
+
+      dropzone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dropzone.classList.add("dragover");
+      });
+      dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+      dropzone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dropzone.classList.remove("dragover");
+        handleFile(e.dataTransfer?.files?.[0]);
+      });
+
+      renderSrc(defaultUrl, "Đang dùng: assets/logo.svg");
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+{
+  "name": "@vibecode/web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cf dev",
+    "build": "cf build",
+    "build:studio": "cf build --mode studio",
+    "build:sdk": "cf build --mode sdk-host",
+    "deploy": "cf deploy",
+    "deploy:studio": "cf deploy --mode studio",
+    "deploy:sdk": "cf deploy --mode sdk-host",
+    "typecheck": "tsc --noEmit",
+    "db:migrate:local": "cf d1 migrations apply vibecode-studio-db --local --dir ./src/migrations",
+    "db:migrate:remote": "cf d1 migrations apply vibecode-studio-db --dir ./src/migrations"
+  },
+  "dependencies": {
+    "@vibecode/studio-ui": "*",
+    "@vibecode/deployers": "*",
+    "monaco-editor": "^0.58.0"
+  }
+}

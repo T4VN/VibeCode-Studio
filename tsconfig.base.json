@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "isolatedModules": true,
+    "allowImportingTsExtensions": true,
+    "allowSyntheticDefaultImports": true,
+    "paths": {
+      "@vibecode/studio-ui": ["./packages/studio-ui/src/index.ts"],
+      "@vibecode/deployers": ["./packages/deployers/src/index.ts"]
+    }
+  }
+}

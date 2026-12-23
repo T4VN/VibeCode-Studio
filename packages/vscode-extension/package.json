@@ -1,0 +1,254 @@
+{
+  "name": "vibecode-ai",
+  "publisher": "t4vn",
+  "displayName": "Vibecode AI — Coding, Teach, Debug & Deploy (T4VN)",
+  "description": "Zero-Backend BYOK AI Coding, Teaching, Debugging & Cloudflare Deployments inside VS Code.",
+  "version": "1.0.0",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "icon": "media/icon.png",
+  "categories": [
+    "AI",
+    "Debuggers",
+    "Education",
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onUri"
+  ],
+  "main": "./dist/extension.cjs",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node ./scripts/build-ext.mjs",
+    "pack:vsix": "node ./scripts/pack-vsix.mjs"
+  },
+  "dependencies": {
+    "@vibecode/studio-ui": "*",
+    "@vibecode/deployers": "*"
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "vibecode-activity",
+          "title": "Vibecode AI",
+          "icon": "media/activity-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "vibecode-activity": [
+        {
+          "type": "webview",
+          "id": "vibecode.sidebarView",
+          "name": "Vibecode Assistant"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "vibecode.login",
+        "title": "Vibecode: Sign In with T4VN Account"
+      },
+      {
+        "command": "vibecode.logout",
+        "title": "Vibecode: Sign Out"
+      },
+      {
+        "command": "vibecode.configureApiKey",
+        "title": "Vibecode: Configure AI API Key (BYOK)"
+      },
+      {
+        "command": "vibecode.wipeApiKeys",
+        "title": "Vibecode: Wipe All Stored API Keys"
+      },
+      {
+        "command": "vibecode.toggleTeachMode",
+        "title": "Vibecode: Toggle Dev / Teach Persona"
+      },
+      {
+        "command": "vibecode.explainSelection",
+        "title": "Vibecode: Explain Selected Code"
+      },
+      {
+        "command": "vibecode.fixDiagnostics",
+        "title": "Vibecode: Fix Diagnostics with AI"
+      },
+      {
+        "command": "vibecode.generateTests",
+        "title": "Vibecode: Generate Unit Tests"
+      },
+      {
+        "command": "vibecode.autoConfigureDebug",
+        "title": "Vibecode: Auto-Configure F5 Debug & Tasks"
+      },
+      {
+        "command": "vibecode.startDebugging",
+        "title": "Vibecode: Start Debugging (F5)"
+      },
+      {
+        "command": "vibecode.livePreview",
+        "title": "Vibecode: Live Preview"
+      },
+      {
+        "command": "vibecode.cfDev",
+        "title": "Vibecode: Run Cloudflare Dev (cf dev)"
+      },
+      {
+        "command": "vibecode.cfDeploy",
+        "title": "Vibecode: Deploy to Cloudflare (cf deploy)"
+      },
+      {
+        "command": "vibecode.scaffoldCfVicode",
+        "title": "Vibecode: Scaffold CF-ViCode Starter"
+      },
+      {
+        "command": "vibecode.newKiroSpec",
+        "title": "Vibecode: New Kiro Spec (.vibecode/specs)"
+      },
+      {
+        "command": "vibecode.installExtensionPack",
+        "title": "Vibecode: Install Recommended Extension Pack"
+      },
+      {
+        "command": "vibecode.testConnection",
+        "title": "Vibecode: Test AI Provider Connection"
+      },
+      {
+        "command": "vibecode.generateCommitMessage",
+        "title": "Vibecode: Generate AI Git Commit Message"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "vibecode.explainSelection",
+          "when": "editorHasSelection",
+          "group": "vibecode@1"
+        },
+        {
+          "command": "vibecode.fixDiagnostics",
+          "group": "vibecode@2"
+        },
+        {
+          "command": "vibecode.generateTests",
+          "group": "vibecode@3"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "vibecode.toggleTeachMode",
+          "when": "view == vibecode.sidebarView",
+          "group": "navigation@1"
+        },
+        {
+          "command": "vibecode.configureApiKey",
+          "when": "view == vibecode.sidebarView",
+          "group": "navigation@2"
+        }
+      ],
+      "scm/title": [
+        {
+          "command": "vibecode.generateCommitMessage",
+          "group": "navigation"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "vibecode.sidebarView.focus",
+        "key": "ctrl+alt+i",
+        "mac": "cmd+alt+i"
+      },
+      {
+        "command": "vibecode.autoConfigureDebug",
+        "key": "ctrl+alt+d",
+        "mac": "cmd+alt+d"
+      }
+    ],
+    "configuration": {
+      "title": "Vibecode AI",
+      "properties": {
+        "vibecode.provider": {
+          "type": "string",
+          "enum": [
+            "gemini",
+            "openai",
+            "claude",
+            "custom"
+          ],
+          "default": "gemini",
+          "description": "Zero-Backend BYOK AI provider."
+        },
+        "vibecode.model": {
+          "type": "string",
+          "default": "gemini-2.5-flash",
+          "description": "Model ID for the selected AI provider."
+        },
+        "vibecode.customBaseUrl": {
+          "type": "string",
+          "default": "http://localhost:11434/v1/chat/completions",
+          "description": "OpenAI-compatible endpoint URL (e.g., Ollama / LM Studio) when provider is custom."
+        },
+        "vibecode.persona": {
+          "type": "string",
+          "enum": [
+            "dev",
+            "teach"
+          ],
+          "default": "dev",
+          "description": "AI assistant persona: dev (concise production diffs) or teach (step-by-step pedagogy)."
+        },
+        "vibecode.accountOrigin": {
+          "type": "string",
+          "default": "https://account.t4vn.com",
+          "description": "T4VN OIDC Identity Provider origin."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "workbench.colorTheme": "Default Dark Modern",
+      "telemetry.telemetryLevel": "off",
+      "editor.formatOnSave": true,
+      "editor.bracketPairColorization.enabled": true,
+      "editor.guides.bracketPairs": "active",
+      "debug.inlineValues": "on"
+    },
+    "walkthroughs": [
+      {
+        "id": "vibecode.welcome",
+        "title": "Vibecode Studio — AI Coding & Cloud IDE",
+        "description": "Get started with Zero-Backend BYOK AI, Kiro Specs, F5 Auto-Debug, and 1-Click Cloudflare Deploy.",
+        "steps": [
+          {
+            "id": "vibecode.step.byok",
+            "title": "Sign In & Configure BYOK AI Key",
+            "description": "Authenticate via T4VN SSO and store your Gemini, OpenAI, Claude, or Ollama config in the OS Keychain.",
+            "media": {
+              "markdown": "media/walkthrough/01-byok-ai.md"
+            }
+          },
+          {
+            "id": "vibecode.step.specs",
+            "title": "Plan with Kiro Specs & Press F5 to Debug",
+            "description": "Generate structured specs and auto-configure .vscode/launch.json and tasks.json for any stack.",
+            "media": {
+              "markdown": "media/walkthrough/02-kiro-specs-debug.md"
+            }
+          },
+          {
+            "id": "vibecode.step.deploy",
+            "title": "Live Preview & Deploy to Cloudflare",
+            "description": "Preview locally and deploy full-stack Workers + D1 + R2 apps with cf deploy.",
+            "media": {
+              "markdown": "media/walkthrough/03-cloudflare-deploy.md"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}
