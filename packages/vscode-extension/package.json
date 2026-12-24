@@ -59,7 +59,8 @@
       },
       {
         "command": "vibecode.configureApiKey",
-        "title": "Vibecode: Configure AI API Key (BYOK)"
+        "title": "Vibecode: Configure AI API Key (BYOK)",
+        "icon": "$(key)"
       },
       {
         "command": "vibecode.wipeApiKeys",
@@ -67,7 +68,8 @@
       },
       {
         "command": "vibecode.toggleTeachMode",
-        "title": "Vibecode: Toggle Dev / Teach Persona"
+        "title": "Vibecode: Toggle Dev / Teach Persona",
+        "icon": "$(mortar-board)"
       },
       {
         "command": "vibecode.openMemory",
@@ -131,7 +133,8 @@
       },
       {
         "command": "vibecode.generateCommitMessage",
-        "title": "Vibecode: Generate AI Git Commit Message"
+        "title": "Vibecode: Generate AI Git Commit Message",
+        "icon": "$(sparkle)"
       }
     ],
     "menus": {
