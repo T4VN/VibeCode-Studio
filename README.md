@@ -13,6 +13,7 @@
 - **Dev và Teach:** trả lời gọn cho người đã quen, hoặc giải thích từng bước cho người học.
 - **Debug, Git, Cloudflare:** tự tạo cấu hình F5, viết nội dung commit, chạy `cf dev` và `cf deploy` bằng tài khoản của bạn.
 - **Quét bảo mật trên máy:** tìm lỗi phổ biến mà không gọi AI, và cảnh báo khi thay đổi chứa khóa bí mật.
+- **Quy tắc website Việt Nam (tùy chọn):** nhắc AI theo luật Việt Nam và SEO khi làm website, kèm nút kiểm tra không gọi AI. Đây không phải tư vấn pháp lý.
 - **Đăng nhập T4VN (tùy chọn):** OIDC PKCE qua `account.t4vn.com`, dùng để gửi góp ý. Xem [SECURITY.md](SECURITY.md).
 
 ## Cấu trúc Monorepo

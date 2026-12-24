@@ -54,3 +54,11 @@ vibecode-studio/
    - API keys are sent only to their own provider, never to a T4VN server. They are stored with VS Code `SecretStorage`.
    - **Desktop subscription CLIs (`packages/vscode-extension/src/agents/`):** Claude Code, Codex and Antigravity run as the user's own installed CLI. The CLI signs in by itself: never read, store or log its tokens. Never pass flags that skip permissions or sandboxes (`--dangerously-skip-permissions`, `bypassPermissions`, `danger-full-access`, `--yolo`). Team mode edits only a temporary copy, and the real project changes only when the user clicks Apply. API keys and Ollama can fill Team roles through `api-backend.ts`: never send secret files, and never write a cut-off answer. Autopilot and schedules approve their own plans, so they must keep to the temporary copy, never show a question, never accept changed `package.json` scripts, and never commit, push or deploy. Only agents in the user's own `vibecode.agents.fallback` list may take over without asking. See `docs/design/agent-cli-multi-agent.md`.
    - `scanFilesForLeakedSecrets()` must run before agent changes are applied.
+
+---
+
+## 4. Website Rules (Vietnam Law & SEO)
+
+- Opt-in per project through `vibecode.siteRules` (`packages/studio-ui/src/rules/vietnam-site-rules.ts`). Off by default: a project that has not turned them on must get no extra prompt text.
+- `buildSiteRulesPrompt()` must reach every agent (Chat, Team, Autopilot). `checkSite()` runs locally and never calls AI.
+- When a law changes, check the official text, then update the rule, `SITE_RULES_REVIEWED` and the user guide together. Never present a result as legal advice or as proof of compliance, and never let an agent invent the owner's details.

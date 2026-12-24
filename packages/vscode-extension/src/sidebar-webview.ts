@@ -1,7 +1,9 @@
 import {
   DEFAULT_AI_MODELS,
+  SITE_CATEGORIES,
   type AiProviderId,
   type IdePersona,
+  type SiteCategory,
   type VirtualFile,
 } from "@vibecode/studio-ui";
 import type { AgentSettings } from "./agents/agent-controller.ts";
@@ -61,6 +63,8 @@ export interface SidebarWebviewState {
   readonly progress: readonly string[];
   readonly awaitingPlan: boolean;
   readonly undoableMessages: readonly number[];
+  /** Kind of website the Vietnam law and SEO rules are on for, or null. */
+  readonly siteRules: SiteCategory | null;
 }
 
 function renderAgentSettings(state: SidebarWebviewState): string {
@@ -146,7 +150,10 @@ const REPEAT_LABELS: Readonly<Record<Schedule["repeat"], string>> = {
   weekly: "Every week",
 };
 
-function renderProjectCard(schedules: readonly Schedule[]): string {
+function renderProjectCard(schedules: readonly Schedule[], siteRules: SiteCategory | null): string {
+  const siteOptions = Object.entries(SITE_CATEGORIES)
+    .map(([id, label]) => `<option value="${id}" ${id === siteRules ? "selected" : ""}>${escapeHtml(label)}</option>`)
+    .join("");
   const rows = schedules
     .map(
       (s) => `<div class="vb-eco-row">
@@ -162,6 +169,12 @@ function renderProjectCard(schedules: readonly Schedule[]): string {
       <div class="vb-card-title">This Project</div>
       <div class="vb-hero-sub">Every agent gets the notes in <code>.vibecode/memory.md</code>. Add one with <code>/remember …</code> in the chat.</div>
       <button type="button" class="vb-btn" data-action="openMemory">Open Project Memory</button>
+      <div>
+        <label for="site-rules">Website rules: Vietnam law and SEO</label>
+        <select id="site-rules"><option value="">Off</option>${siteOptions}</select>
+      </div>
+      <div class="vb-hero-sub">When on, every agent follows them for web pages. Saved in <code>.vscode/settings.json</code>. The check uses no AI and is not legal advice.</div>
+      <button type="button" class="vb-btn" data-action="checkWebsite">Check Website</button>
       <div class="vb-hero-sub">Scheduled Autopilot runs only start while Vibecode is open with this project. You apply the result yourself.</div>
       ${rows}
       <button type="button" class="vb-btn" data-action="addSchedule">Schedule a Run</button>
@@ -796,7 +809,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               <button type="button" class="vb-btn" data-action="giveFeedback">Give Feedback</button>
             </div>
             ${renderAgentSettings(state)}
-            ${renderProjectCard(state.schedules)}
+            ${renderProjectCard(state.schedules, state.siteRules)}
             <div class="vb-card">
               <div class="vb-card-title">Zero-Backend BYOK AI</div>
               <div>
@@ -941,6 +954,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           });
         });
       });
+      document.getElementById("site-rules")?.addEventListener("change", (e) => post({ type: "saveSiteRules", value: e.target.value }));
       document.querySelectorAll("[data-quick-prompt]").forEach((el) => {
         el.addEventListener("click", () => {
           const prompt = el.dataset.quickPrompt;

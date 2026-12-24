@@ -3,9 +3,11 @@ import {
   DEFAULT_AI_MODELS,
   DEFAULT_CUSTOM_AI_URL,
   buildIdeSystemPrompt,
+  buildSiteFixPrompt,
   buildStrixCliCommand,
   buildStrixSecurityPromptAddon,
   buildWorkspaceSecurityContext,
+  formatSiteReport,
   formatStrixSastMarkdownReport,
   isSecurityScanIntent,
   parseVibeFilesFromResponse,
@@ -40,6 +42,13 @@ import { isTeamTemplateId } from "./agents/team-templates.ts";
 import { isAgentId, isCliAgentId, type AgentId } from "./agents/types.ts";
 import type { FileChange } from "./agents/workspace-copy.ts";
 import { registerAccountProvider } from "./account-provider.ts";
+import {
+  askSiteCategory,
+  checkOpenSite,
+  readSiteRules,
+  readSiteRulesPrompt,
+  saveSiteRules,
+} from "./site-rules.ts";
 import { T4vnVscodeAuth } from "./auth.ts";
 import {
   autoConfigureVscodeDebug,
@@ -167,6 +176,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       schedules: this.#schedules,
       progress: this.#progress,
       awaitingPlan: this.#resolvePlan !== null,
+      siteRules: readSiteRules(),
       undoableMessages: this.#messages.flatMap((m, i) => (this.#undoByMessage.has(m) ? [i] : [])),
     });
   }
@@ -347,6 +357,33 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     );
   }
 
+  /** Shows what the check found. The user decides whether an agent may fix it. */
+  async checkWebsite(): Promise<void> {
+    if (!vscode.workspace.workspaceFolders?.length) throw new Error("Open a folder first.");
+    const category = readSiteRules() ?? (await askSiteCategory());
+    if (!category) return;
+    const report = await checkOpenSite(category);
+    // A running answer replaces the last message when it ends, so the report must not come in between.
+    if (this.#refuseWhileBusy()) return;
+    this.#activeTab = "vibe";
+    this.#messages.push({ role: "assistant", text: formatSiteReport(report) });
+    await this.refresh();
+    if (report.findings.length === 0) return;
+    const answer = await vscode.window.showInformationMessage(
+      `The website check found ${report.findings.length} thing(s) to improve.`,
+      "Fix with AI",
+    );
+    if (answer !== "Fix with AI" || this.#refuseWhileBusy()) return;
+    this.#activeTab = "vibe";
+    const prompt = buildSiteFixPrompt(report);
+    const { engine } = readAgentSettings();
+    // Plain API chat only sees the open file. As an agent, the same model can read the pages it has to fix.
+    const agent = engine === "api" ? apiAgentOf(getConfig().provider) : engine;
+    await this.#run(prompt, (signal) =>
+      this.#runMode === "chat" ? this.#runAgentPrompt(agent, prompt, "", signal) : this.#answer(prompt, signal),
+    );
+  }
+
   async #remember(note: string): Promise<void> {
     const root = this.#agentRoot();
     const change = addToMemory(root, [note]);
@@ -454,11 +491,15 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     await this.refresh();
   }
 
-  async runPrompt(prompt: string, tabOverride?: SidebarTabId): Promise<void> {
+  #refuseWhileBusy(): boolean {
     if (this.#isBusy) {
       void vscode.window.showWarningMessage("Vibecode is still working. Stop the current run first.");
-      return;
     }
+    return this.#isBusy;
+  }
+
+  async runPrompt(prompt: string, tabOverride?: SidebarTabId): Promise<void> {
+    if (this.#refuseWhileBusy()) return;
     if (tabOverride) {
       this.#activeTab = tabOverride;
     }
@@ -587,6 +628,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     const systemPrompt = [
       baseSystemPrompt,
+      readSiteRulesPrompt(),
       root ? readMemoryPrompt(root) : "",
       runStrixForTurn ? `${buildStrixSecurityPromptAddon(localSast)}${secSnapshot}` : "",
     ]
@@ -737,6 +779,11 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         await this.refresh();
         break;
       }
+      case "saveSiteRules": {
+        await saveSiteRules(msg.value).finally(() => this.refresh());
+        break;
+      }
+      case "checkWebsite":
       case "openMemory":
       case "addSchedule":
       case "giveFeedback": {
@@ -1011,6 +1058,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const showError = (err: unknown) =>
     void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
   reg("vibecode.openMemory", () => sidebarProvider.openMemory().catch(showError));
+  reg("vibecode.checkWebsite", () => sidebarProvider.checkWebsite().catch(showError));
   reg("vibecode.addSchedule", () => sidebarProvider.addSchedule().catch(showError));
   const feedback = new FeedbackForm(auth, String(context.extension?.packageJSON?.version ?? ""));
   context.subscriptions.push(feedback);

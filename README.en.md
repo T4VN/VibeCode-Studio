@@ -13,6 +13,7 @@
 - **Dev and Teach:** short answers for professionals, or step-by-step explanations for learners.
 - **Debug, Git, Cloudflare:** creates the F5 setup, writes commit messages, and runs `cf dev` and `cf deploy` with your account.
 - **Local security scan:** finds common weaknesses without calling AI, and warns when changes contain secret keys.
+- **Vietnam website rules (optional):** reminds the AI of Vietnamese law and SEO when it builds a website, with a check that calls no AI. This is not legal advice.
 - **T4VN sign-in (optional):** OIDC PKCE through `account.t4vn.com`, used to send feedback. See [SECURITY.md](SECURITY.md).
 
 ## Monorepo Layout

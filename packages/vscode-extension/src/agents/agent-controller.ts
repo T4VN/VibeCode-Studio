@@ -22,6 +22,7 @@ import {
   type TeamRequest,
   type TeamRole,
 } from "./orchestrator.ts";
+import { readSiteRulesPrompt } from "../site-rules.ts";
 import { addToMemory, readMemoryPrompt } from "./project-memory.ts";
 import { isTeamTemplateId, TEAM_TEMPLATES, type TeamTemplateId } from "./team-templates.ts";
 import {
@@ -356,7 +357,7 @@ export class AgentController {
         {
           cwd: copy?.dir ?? req.root,
           access: "read",
-          instructions: [buildChatInstructions(req.persona, req.specMode), readMemoryPrompt(req.root)]
+          instructions: [buildChatInstructions(req.persona, req.specMode), readSiteRulesPrompt(), readMemoryPrompt(req.root)]
             .filter(Boolean)
             .join("\n\n"),
           prompt: [
@@ -414,7 +415,7 @@ export class AgentController {
       },
       parallel: parallelCoders,
       focus: TEAM_TEMPLATES[template].focus,
-      projectNotes: readMemoryPrompt(root),
+      projectNotes: [readSiteRulesPrompt(), readMemoryPrompt(root)].filter(Boolean).join("\n\n"),
     };
   }
 

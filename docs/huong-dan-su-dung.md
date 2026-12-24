@@ -15,13 +15,14 @@ Tài liệu này dành cho người dùng bản Desktop. Giao diện app đang l
 7. [Autopilot: tự chạy dài](#7-autopilot-tự-chạy-dài)
 8. [Đặt lịch chạy](#8-đặt-lịch-chạy)
 9. [Bộ nhớ dự án](#9-bộ-nhớ-dự-án)
-10. [Tab Specs: viết đặc tả trước](#10-tab-specs-viết-đặc-tả-trước)
-11. [Tab Deploy: debug, xem trước, đưa lên mạng](#11-tab-deploy-debug-xem-trước-đưa-lên-mạng)
-12. [Git và menu chuột phải](#12-git-và-menu-chuột-phải)
-13. [Tài khoản T4VN và góp ý](#13-tài-khoản-t4vn-và-góp-ý)
-14. [Dữ liệu của bạn đi đâu](#14-dữ-liệu-của-bạn-đi-đâu)
-15. [Phím tắt](#15-phím-tắt)
-16. [Gặp lỗi thì làm gì](#16-gặp-lỗi-thì-làm-gì)
+10. [Quy tắc website: luật Việt Nam và SEO](#10-quy-tắc-website-luật-việt-nam-và-seo)
+11. [Tab Specs: viết đặc tả trước](#11-tab-specs-viết-đặc-tả-trước)
+12. [Tab Deploy: debug, xem trước, đưa lên mạng](#12-tab-deploy-debug-xem-trước-đưa-lên-mạng)
+13. [Git và menu chuột phải](#13-git-và-menu-chuột-phải)
+14. [Tài khoản T4VN và góp ý](#14-tài-khoản-t4vn-và-góp-ý)
+15. [Dữ liệu của bạn đi đâu](#15-dữ-liệu-của-bạn-đi-đâu)
+16. [Phím tắt](#16-phím-tắt)
+17. [Gặp lỗi thì làm gì](#17-gặp-lỗi-thì-làm-gì)
 
 ## 1. Bắt đầu nhanh
 
@@ -264,7 +265,40 @@ Bộ nhớ là file `.vibecode/memory.md`, ghi các quy ước mà mọi agent c
 
 **Không ghi mật khẩu hoặc khóa vào đây**, vì nội dung được gửi tới AI và có thể được commit cùng dự án.
 
-## 10. Tab Specs: viết đặc tả trước
+## 10. Quy tắc website: luật Việt Nam và SEO
+
+Dành cho dự án website phục vụ khách ở Việt Nam. Mặc định tính năng này **tắt** và không tốn thêm token.
+
+### Bật quy tắc cho AI
+
+Vào **Settings > This Project > Website rules** và chọn loại website. Lựa chọn được lưu ngay vào `.vscode/settings.json` của dự án, nên ai mở dự án cũng dùng chung.
+
+![Chọn loại website trong phần This Project](images/huong-dan/quy-tac-website.png)
+
+| Lựa chọn | AI được nhắc thêm |
+|---|---|
+| **Company site, portfolio or blog** | SEO, tốc độ tải trang, trang bảo mật và điều khoản, ô đồng ý thu thập dữ liệu (Luật 91/2025/QH15) |
+| **Online shop** | Như trên, thêm chính sách giá, thanh toán, giao hàng, đổi trả, khiếu nại (Luật 122/2025/QH15) |
+| **AI tool** | Như trên, thêm nhãn cho biết đang dùng AI (Luật 134/2025/QH15) |
+| **Online game** | Như trên, thêm nhãn độ tuổi và cảnh báo chơi quá 180 phút (Nghị định 147/2024/NĐ-CP) |
+
+Quy tắc áp dụng cho cả Chat, Team và Autopilot. Chọn **Off** để tắt.
+
+### Kiểm tra website
+
+Bấm **Check Website**, hoặc chạy lệnh **Vibecode: Check Website**. Việc kiểm tra chạy trên máy bạn và không gọi AI. Nếu quy tắc đang tắt, app sẽ hỏi loại website trước.
+
+![Kết quả kiểm tra website](images/huong-dan/kiem-tra-website.png)
+
+- **Problems:** thiếu sót nên sửa.
+- **Suggestions:** gợi ý thêm.
+- **Confirm yourself:** việc app không thể tự kiểm tra, ví dụ thủ tục thông báo website bán hàng.
+
+Bấm **Fix with AI** trong thông báo để giao danh sách này cho AI. Bạn vẫn xem và duyệt thay đổi như bình thường. AI được dặn không tự bịa tên, địa chỉ hay mã số thuế, nên hãy tự điền các chỗ trống đó.
+
+**Giới hạn:** app đọc file HTML và tìm trang chính sách theo tên file. Trang do framework dựng (React, Vue...) chỉ được kiểm tra theo tên, và app không đánh giá nội dung chính sách. Kết quả này **không phải tư vấn pháp lý**. Luật có thể thay đổi, nên hãy hỏi người có chuyên môn trước khi mở bán.
+
+## 11. Tab Specs: viết đặc tả trước
 
 Hợp với tính năng lớn, khi bạn muốn thống nhất yêu cầu trước khi viết code.
 
@@ -280,7 +314,7 @@ Bấm **Create Kiro Spec** để tạo ba file trong `.vibecode/specs`:
 
 Bạn cũng có thể mô tả tính năng ở ô nhập trong tab này để AI viết đặc tả.
 
-## 11. Tab Deploy: debug, xem trước, đưa lên mạng
+## 12. Tab Deploy: debug, xem trước, đưa lên mạng
 
 ![Tab Deploy](images/huong-dan/tab-deploy.png)
 
@@ -299,7 +333,7 @@ Bạn cũng có thể mô tả tính năng ở ô nhập trong tab này để AI
 
 **cf deploy** chạy ngay khi bấm, không hỏi lại, và đưa dự án lên tài khoản Cloudflare của bạn. Người khác có thể xem được, nên hãy kiểm tra kỹ trước. Lệnh `cf` cần được cài và đăng nhập trước.
 
-## 12. Git và menu chuột phải
+## 13. Git và menu chuột phải
 
 ### Viết nội dung commit bằng AI
 
@@ -319,7 +353,7 @@ Tính năng này dùng nhà cung cấp trong phần **Zero-Backend BYOK AI** và
 - **Vibecode: Fix Diagnostics with AI:** sửa các lỗi mà trình soạn thảo báo.
 - **Vibecode: Generate Unit Tests:** viết test cho code.
 
-## 13. Tài khoản T4VN và góp ý
+## 14. Tài khoản T4VN và góp ý
 
 ### Đăng nhập
 
@@ -347,7 +381,7 @@ Phiên đăng nhập chỉ nằm trong bộ nhớ, nên bạn cần đăng nhậ
 
 Gửi ngay trong app cần đăng nhập để chống spam. Nếu không muốn đăng nhập, hoặc máy chủ chưa nhận góp ý từ app, bấm **Open Contact Page** khi được hỏi để gửi qua trang liên hệ. Code, đoạn chat và file của bạn không được gửi kèm.
 
-## 14. Dữ liệu của bạn đi đâu
+## 15. Dữ liệu của bạn đi đâu
 
 | Dữ liệu | Được gửi tới đâu |
 |---|---|
@@ -358,7 +392,7 @@ Gửi ngay trong app cần đăng nhập để chống spam. Nếu không muốn
 
 Nếu dùng Ollama trên máy, yêu cầu và code không rời khỏi máy bạn. Với dự án mật, hãy kiểm tra điều khoản của nhà cung cấp AI trước và để **Nobody, ask me** ở phần agent dự phòng.
 
-## 15. Phím tắt
+## 16. Phím tắt
 
 Trên macOS, `Ctrl+Alt+I` và `Ctrl+Alt+D` đổi thành `Cmd+Alt+I` và `Cmd+Alt+D`.
 
@@ -372,7 +406,7 @@ Trên macOS, `Ctrl+Alt+I` và `Ctrl+Alt+D` đổi thành `Cmd+Alt+I` và `Cmd+Al
 | `Enter` / `Shift+Enter` | Gửi / xuống dòng trong khung chat |
 | `Ctrl+Z` | Hoàn tác thay đổi từ Chat |
 
-## 16. Gặp lỗi thì làm gì
+## 17. Gặp lỗi thì làm gì
 
 | Hiện tượng | Cách xử lý |
 |---|---|
