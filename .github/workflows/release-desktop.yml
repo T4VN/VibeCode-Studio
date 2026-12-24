@@ -1,0 +1,200 @@
+name: Release Desktop IDE
+
+# Started by hand. Leave "publish" off to get test installers without releasing anything.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Create the GitHub release and offer it to installed apps as an update"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-desktop
+  cancel-in-progress: false
+
+env:
+  # Must keep increasing: it is what makes each build newer than the previous one for the updater.
+  VIBECODE_REVISION: ${{ github.run_number }}
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      upstream: ${{ steps.release.outputs.upstream }}
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - id: release
+        run: node apps/desktop/scripts/resolve-release.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  build:
+    needs: resolve
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win32-x64
+          - os: macos-latest
+            platform: darwin-arm64
+          - os: macos-latest
+            platform: darwin-x64
+    runs-on: ${{ matrix.os }}
+    env:
+      VSCODIUM_TAG: ${{ needs.resolve.outputs.upstream }}
+      HAS_APPLE_SIGNING: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 != '' && secrets.APPLE_API_KEY_P8_BASE64 != '' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Sync branding & icons
+        run: npm run logo:sync
+
+      - name: Typecheck, build & test
+        shell: bash # stops at the first failing command, unlike PowerShell
+        run: |
+          npm run typecheck
+          npm run build:ext
+          npm test
+
+      - name: Fetch Open VSX curated packs
+        run: npm run distro:fetch-extensions -- --pack all --platform ${{ matrix.platform }}
+
+      - name: Assemble Vibecode Studio IDE
+        run: npm run distro:assemble -- --platform ${{ matrix.platform }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+          }
+
+      - name: Package Windows installer
+        if: runner.os == 'Windows'
+        run: npm run package:windows --workspace=@vibecode/desktop
+
+      - name: Import Developer ID certificate
+        if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
+        env:
+          P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          P12="$RUNNER_TEMP/developer-id.p12"
+          printf '%s' "$P12_BASE64" | base64 --decode > "$P12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$P12" -k "$KEYCHAIN" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$P12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk '/Developer ID Application/ {print $2; exit}')"
+          if [ -z "$IDENTITY" ]; then
+            echo "::error::The .p12 does not contain a valid 'Developer ID Application' certificate and private key."
+            exit 1
+          fi
+          echo "APPLE_SIGNING_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+
+      - name: Sign, notarize & package macOS app
+        if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
+        run: npm run package:macos --workspace=@vibecode/desktop -- ${{ matrix.platform }}
+        env:
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+
+      - name: Remove signing keychain
+        if: always() && runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+
+      - name: Warn about missing Apple secrets
+        if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING != 'true'
+        run: echo "::warning::Apple signing secrets are not set, so ${{ matrix.platform }} is left out of this release."
+
+      - name: Upload packages
+        if: runner.os == 'Windows' || env.HAS_APPLE_SIGNING == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: apps/desktop/out-distro/release/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  publish:
+    if: inputs.publish
+    needs: [resolve, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.resolve.outputs.version }}
+      TAG: ${{ needs.resolve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      # "Re-run failed jobs" keeps the version and the installers, so it can finish a half-done release.
+      - name: Create GitHub release
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" --draft=false --latest
+          else
+            gh release create "$TAG" release-assets/* \
+              --target "$GITHUB_SHA" \
+              --title "Vibecode Studio $VERSION" \
+              --generate-notes \
+              --latest
+          fi
+
+      # Runs last, so installed apps only hear about the update once its downloads exist.
+      - name: Publish update feed
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch --depth=1 origin desktop-updates; then
+            git worktree add -B desktop-updates "$RUNNER_TEMP/feed" FETCH_HEAD
+          else
+            git worktree add --orphan -b desktop-updates "$RUNNER_TEMP/feed"
+          fi
+          node apps/desktop/scripts/release-feed.mjs release-assets "$RUNNER_TEMP/feed" "$VERSION"
+          cd "$RUNNER_TEMP/feed"
+          git add stable
+          git commit -m "Desktop update $VERSION"
+          git push origin desktop-updates

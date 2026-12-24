@@ -112,7 +112,7 @@ export async function triggerLivePreviewOrFallback(
   runInTerminal("Vibecode Preview (cf dev)", "cf dev");
   return {
     mode: "cf-dev",
-    message: "Live Server not installed — started `cf dev` in Integrated Terminal.",
+    message: "Live Server not installed - started `cf dev` in Integrated Terminal.",
   };
 }
 

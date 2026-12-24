@@ -1,5 +1,31 @@
 import type { AiKeyStorageMode, AiProviderId, DesktopBridge, VirtualFile } from "../types.ts";
 
+/** Default model per provider. Keep these on models the provider still serves. */
+export const DEFAULT_AI_MODELS: Readonly<Record<AiProviderId, string>> = {
+  gemini: "gemini-3.5-flash-lite",
+  openai: "gpt-6-luna",
+  claude: "claude-sonnet-5-6",
+  custom: "qwen2.5-coder:7b",
+};
+
+export const DEFAULT_CUSTOM_AI_URL = "http://localhost:11434/v1/chat/completions";
+
+/** Every Claude model still served accepts this much output. Only tokens really used are billed. */
+const CLAUDE_MAX_OUTPUT_TOKENS = 64_000;
+
+/** "length" = cut off at the output limit. "unknown" = the provider did not say. */
+export type AiFinishReason = "stop" | "length" | "refused" | "unknown";
+
+export class AiRequestError extends Error {
+  /** HTTP status, or null when the error arrived inside the stream. */
+  readonly status: number | null;
+  constructor(message: string, status: number | null) {
+    super(message);
+    this.name = "AiRequestError";
+    this.status = status;
+  }
+}
+
 export interface StreamAiRequest {
   readonly provider: AiProviderId;
   readonly apiKey?: string;
@@ -9,6 +35,8 @@ export interface StreamAiRequest {
   readonly systemPrompt: string;
   readonly userPrompt: string;
   readonly onToken?: (chunk: string) => void;
+  /** Called once, after the last token. */
+  readonly onFinish?: (reason: AiFinishReason) => void;
   readonly fetchImpl?: typeof fetch;
   readonly signal?: AbortSignal;
 }
@@ -98,35 +126,95 @@ export function parseVibeFilesFromResponse(rawText: string): VirtualFile[] {
 
 async function readSseLines(
   body: ReadableStream<Uint8Array>,
-  onEventData: (data: string) => void,
+  onEventData: (data: Record<string, unknown>) => void,
 ): Promise<void> {
+  const readLine = (raw: string): void => {
+    const line = raw.trim();
+    if (!line.startsWith("data:")) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line.slice(5));
+    } catch {
+      return; // "[DONE]" and other non-JSON frames.
+    }
+    if (typeof parsed !== "object" || parsed === null) return;
+    const data = parsed as Record<string, unknown>;
+    if (data.error) throw new AiRequestError(`AI stream error: ${errorDetail(data) || "unknown"}`, null);
+    onEventData(data);
+  };
+
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
 
-    let newlineIdx = buffer.indexOf("\n");
-    while (newlineIdx !== -1) {
-      const line = buffer.slice(0, newlineIdx).trim();
-      buffer = buffer.slice(newlineIdx + 1);
-      if (line.startsWith("data:")) {
-        const data = line.slice(5).trim();
-        if (data && data !== "[DONE]") {
-          onEventData(data);
-        }
+      let newlineIdx = buffer.indexOf("\n");
+      while (newlineIdx !== -1) {
+        readLine(buffer.slice(0, newlineIdx));
+        buffer = buffer.slice(newlineIdx + 1);
+        newlineIdx = buffer.indexOf("\n");
       }
-      newlineIdx = buffer.indexOf("\n");
     }
+  } catch (err) {
+    // The server may keep the response open after an error. Nobody reads it any more.
+    void reader.cancel().catch(() => {});
+    throw err;
   }
+  readLine(buffer + decoder.decode());
 }
+
+function errorDetail(body: unknown): string {
+  const error = (body as { error?: unknown } | null)?.error;
+  const message = typeof error === "string" ? error : (error as { message?: unknown } | null)?.message;
+  return typeof message === "string" ? message.slice(0, 300) : "";
+}
+
+async function openStream(res: Response, label: string): Promise<ReadableStream<Uint8Array>> {
+  if (res.ok && res.body) return res.body;
+  // Providers repeat part of a wrong key in 401 answers, so that text is not shown.
+  const detail =
+    res.status === 401
+      ? "The API key was not accepted."
+      : errorDetail(await res.json().catch(() => null));
+  throw new AiRequestError(`${label} API error (${res.status}).${detail ? ` ${detail}` : ""}`, res.status);
+}
+
+const FINISH_REASONS: Readonly<Record<string, AiFinishReason>> = {
+  // Gemini
+  STOP: "stop",
+  MAX_TOKENS: "length",
+  SAFETY: "refused",
+  PROHIBITED_CONTENT: "refused",
+  BLOCKLIST: "refused",
+  RECITATION: "refused",
+  // Claude
+  end_turn: "stop",
+  stop_sequence: "stop",
+  max_tokens: "length",
+  model_context_window_exceeded: "length",
+  refusal: "refused",
+  // OpenAI-compatible
+  stop: "stop",
+  length: "length",
+  content_filter: "refused",
+};
 
 export async function streamAiGeneration(req: StreamAiRequest): Promise<string> {
   const fetchFn = req.fetchImpl ?? ((input, init) => fetch(input, init));
   let fullText = "";
+  let finish: AiFinishReason = "unknown";
+  const setFinish = (reason: unknown) => {
+    if (typeof reason === "string") finish = FINISH_REASONS[reason] ?? "unknown";
+  };
+  const done = (): string => {
+    req.onFinish?.(finish);
+    return fullText;
+  };
 
   const emit = (chunk: string) => {
     if (!chunk) return;
@@ -135,7 +223,7 @@ export async function streamAiGeneration(req: StreamAiRequest): Promise<string> 
   };
 
   if (req.provider === "gemini") {
-    const model = req.model ?? "gemini-2.5-flash";
+    const model = req.model ?? DEFAULT_AI_MODELS.gemini;
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
     const res = await fetchFn(endpoint, {
       method: "POST",
@@ -149,25 +237,23 @@ export async function streamAiGeneration(req: StreamAiRequest): Promise<string> 
         contents: [{ role: "user", parts: [{ text: req.userPrompt }] }],
       }),
     });
-    if (!res.ok || !res.body) {
-      throw new Error(`Gemini API error (${res.status}).`);
-    }
-    await readSseLines(res.body, (data) => {
-      try {
-        const parsed = JSON.parse(data) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-        };
-        const text = parsed.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
-        emit(text);
-      } catch {
-        // Ignore partial non-JSON SSE frames.
-      }
+    await readSseLines(await openStream(res, "Gemini"), (data) => {
+      const { candidates, promptFeedback } = data as {
+        candidates?: Array<{
+          content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+          finishReason?: string;
+        }>;
+        promptFeedback?: { blockReason?: string };
+      };
+      const parts = candidates?.[0]?.content?.parts ?? [];
+      emit(parts.map((p) => (p.thought ? "" : (p.text ?? ""))).join(""));
+      setFinish(promptFeedback?.blockReason ? "SAFETY" : candidates?.[0]?.finishReason);
     });
-    return fullText;
+    return done();
   }
 
   if (req.provider === "claude") {
-    const model = req.model ?? "claude-sonnet-4-20250514";
+    const model = req.model ?? DEFAULT_AI_MODELS.claude;
     const res = await fetchFn("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: {
@@ -179,38 +265,29 @@ export async function streamAiGeneration(req: StreamAiRequest): Promise<string> 
       signal: req.signal,
       body: JSON.stringify({
         model,
-        max_tokens: 4096,
+        max_tokens: CLAUDE_MAX_OUTPUT_TOKENS,
         stream: true,
         system: req.systemPrompt,
         messages: [{ role: "user", content: req.userPrompt }],
       }),
     });
-    if (!res.ok || !res.body) {
-      throw new Error(`Anthropic API error (${res.status}).`);
-    }
-    await readSseLines(res.body, (data) => {
-      try {
-        const parsed = JSON.parse(data) as {
-          type?: string;
-          delta?: { type?: string; text?: string };
-        };
-        if (parsed.type === "content_block_delta" && parsed.delta?.text) {
-          emit(parsed.delta.text);
-        }
-      } catch {
-        // Ignore non-JSON frames.
-      }
+    await readSseLines(await openStream(res, "Anthropic"), (data) => {
+      const { type, delta } = data as {
+        type?: string;
+        delta?: { text?: string; stop_reason?: string };
+      };
+      if (type === "content_block_delta" && delta?.text) emit(delta.text);
+      if (type === "message_delta") setFinish(delta?.stop_reason);
     });
-    return fullText;
+    return done();
   }
 
   const customUrl = (req.customBaseUrl ?? req.customEndpoint)?.trim();
   const endpoint =
     req.provider === "custom"
-      ? customUrl || "http://localhost:11434/v1/chat/completions"
+      ? customUrl || DEFAULT_CUSTOM_AI_URL
       : "https://api.openai.com/v1/chat/completions";
-  const model =
-    req.model ?? (req.provider === "custom" ? "qwen2.5-coder:7b" : "gpt-4o-mini");
+  const model = req.model ?? DEFAULT_AI_MODELS[req.provider];
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
@@ -233,21 +310,14 @@ export async function streamAiGeneration(req: StreamAiRequest): Promise<string> 
       ],
     }),
   });
-  if (!res.ok || !res.body) {
-    throw new Error(`OpenAI-compatible API error (${res.status}).`);
-  }
-  await readSseLines(res.body, (data) => {
-    try {
-      const parsed = JSON.parse(data) as {
-        choices?: Array<{ delta?: { content?: string } }>;
-      };
-      const text = parsed.choices?.[0]?.delta?.content ?? "";
-      emit(text);
-    } catch {
-      // Ignore non-JSON frames.
-    }
+  await readSseLines(await openStream(res, "OpenAI-compatible"), (data) => {
+    const { choices } = data as {
+      choices?: Array<{ delta?: { content?: string }; finish_reason?: string | null }>;
+    };
+    emit(choices?.[0]?.delta?.content ?? "");
+    setFinish(choices?.[0]?.finish_reason);
   });
-  return fullText;
+  return done();
 }
 
 /**
@@ -261,15 +331,7 @@ export async function testAiProviderConnection(req: {
   customBaseUrl?: string;
   fetchImpl?: typeof fetch;
 }): Promise<{ ok: boolean; latencyMs: number; model: string; message: string }> {
-  const defaultModel =
-    req.provider === "gemini"
-      ? "gemini-2.5-flash"
-      : req.provider === "claude"
-        ? "claude-sonnet-4-20250514"
-        : req.provider === "custom"
-          ? "qwen2.5-coder:7b"
-          : "gpt-4o-mini";
-  const model = req.model?.trim() || defaultModel;
+  const model = req.model?.trim() || DEFAULT_AI_MODELS[req.provider];
   const startedAt = Date.now();
 
   try {

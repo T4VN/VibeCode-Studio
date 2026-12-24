@@ -1,7 +1,7 @@
 {
   "name": "vibecode-ai",
   "publisher": "t4vn",
-  "displayName": "Vibecode AI — Coding, Teach, Debug & Deploy (T4VN)",
+  "displayName": "Vibecode AI - Coding, Teach, Debug & Deploy (T4VN)",
   "description": "Zero-Backend BYOK AI Coding, Teaching, Debugging & Cloudflare Deployments inside VS Code.",
   "version": "1.0.0",
   "license": "MIT",
@@ -59,7 +59,8 @@
       },
       {
         "command": "vibecode.configureApiKey",
-        "title": "Vibecode: Configure AI API Key (BYOK)"
+        "title": "Vibecode: Configure AI API Key (BYOK)",
+        "icon": "$(key)"
       },
       {
         "command": "vibecode.wipeApiKeys",
@@ -67,7 +68,20 @@
       },
       {
         "command": "vibecode.toggleTeachMode",
-        "title": "Vibecode: Toggle Dev / Teach Persona"
+        "title": "Vibecode: Toggle Dev / Teach Persona",
+        "icon": "$(mortar-board)"
+      },
+      {
+        "command": "vibecode.openMemory",
+        "title": "Vibecode: Open Project Memory"
+      },
+      {
+        "command": "vibecode.addSchedule",
+        "title": "Vibecode: Schedule an Autopilot Run"
+      },
+      {
+        "command": "vibecode.giveFeedback",
+        "title": "Vibecode: Give Feedback"
       },
       {
         "command": "vibecode.explainSelection",
@@ -119,7 +133,8 @@
       },
       {
         "command": "vibecode.generateCommitMessage",
-        "title": "Vibecode: Generate AI Git Commit Message"
+        "title": "Vibecode: Generate AI Git Commit Message",
+        "icon": "$(sparkle)"
       }
     ],
     "menus": {
@@ -181,16 +196,18 @@
             "custom"
           ],
           "default": "gemini",
+          "scope": "application",
           "description": "Zero-Backend BYOK AI provider."
         },
         "vibecode.model": {
           "type": "string",
-          "default": "gemini-2.5-flash",
+          "default": "gemini-3.5-flash-lite",
           "description": "Model ID for the selected AI provider."
         },
         "vibecode.customBaseUrl": {
           "type": "string",
           "default": "http://localhost:11434/v1/chat/completions",
+          "scope": "application",
           "description": "OpenAI-compatible endpoint URL (e.g., Ollama / LM Studio) when provider is custom."
         },
         "vibecode.persona": {
@@ -202,13 +219,145 @@
           "default": "dev",
           "description": "AI assistant persona: dev (concise production diffs) or teach (step-by-step pedagogy)."
         },
+        "vibecode.engine": {
+          "type": "string",
+          "enum": [
+            "api",
+            "claude-code",
+            "codex",
+            "antigravity"
+          ],
+          "default": "api",
+          "scope": "application",
+          "description": "What runs your prompts: an API key (BYOK), or an official CLI signed in with your own subscription."
+        },
+        "vibecode.agents.planner": {
+          "type": "string",
+          "enum": [
+            "",
+            "claude-code",
+            "codex",
+            "antigravity",
+            "api-gemini",
+            "api-openai",
+            "api-claude",
+            "api-custom"
+          ],
+          "default": "",
+          "scope": "application",
+          "description": "Who plans in Team mode: a CLI, or an API key / Ollama (api-...). Empty uses vibecode.engine."
+        },
+        "vibecode.agents.coder": {
+          "type": "string",
+          "enum": [
+            "",
+            "claude-code",
+            "codex",
+            "antigravity",
+            "api-gemini",
+            "api-openai",
+            "api-claude",
+            "api-custom"
+          ],
+          "default": "",
+          "scope": "application",
+          "description": "Who writes code in Team mode: a CLI, or an API key / Ollama (api-...). Empty uses vibecode.engine."
+        },
+        "vibecode.agents.reviewer": {
+          "type": "string",
+          "enum": [
+            "",
+            "claude-code",
+            "codex",
+            "antigravity",
+            "api-gemini",
+            "api-openai",
+            "api-claude",
+            "api-custom"
+          ],
+          "default": "",
+          "scope": "application",
+          "description": "Who reviews in Team mode: a CLI, or an API key / Ollama (api-...). Empty uses vibecode.engine."
+        },
+        "vibecode.agents.models": {
+          "type": "object",
+          "default": {},
+          "additionalProperties": {
+            "type": "string"
+          },
+          "scope": "application",
+          "description": "Model per agent, for example { \"claude-code\": \"opus\", \"api-custom\": \"qwen2.5-coder:7b\" }. Without an entry the agent uses its default."
+        },
+        "vibecode.agents.parallelCoders": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Team mode: use two coders at the same time when the plan splits into parts that share no file."
+        },
+        "vibecode.agents.template": {
+          "type": "string",
+          "enum": [
+            "standard",
+            "bugfix",
+            "ui",
+            "security",
+            "tests"
+          ],
+          "default": "standard",
+          "scope": "application",
+          "description": "Team mode: what the planner, coder and reviewer pay special attention to."
+        },
+        "vibecode.agents.fallback": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "claude-code",
+              "codex",
+              "antigravity",
+              "api-gemini",
+              "api-openai",
+              "api-claude",
+              "api-custom"
+            ]
+          },
+          "uniqueItems": true,
+          "default": [],
+          "scope": "application",
+          "description": "Agents that take over, in this order and without asking, when another one reaches its limit or cannot start. They see your project too. Empty means you are asked."
+        },
+        "vibecode.agents.claudeCodePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Full path of the Claude Code program, if it is not found automatically."
+        },
+        "vibecode.agents.codexPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Full path of the Codex program, if it is not found automatically."
+        },
+        "vibecode.agents.antigravityPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Full path of the Antigravity CLI (agy), if it is not found automatically."
+        },
         "vibecode.accountOrigin": {
           "type": "string",
           "default": "https://account.t4vn.com",
+          "scope": "application",
           "description": "T4VN OIDC Identity Provider origin."
         }
       }
     },
+    "authentication": [
+      {
+        "id": "t4vn",
+        "label": "T4VN"
+      }
+    ],
     "configurationDefaults": {
       "workbench.colorTheme": "Default Dark Modern",
       "telemetry.telemetryLevel": "off",
@@ -220,7 +369,7 @@
     "walkthroughs": [
       {
         "id": "vibecode.welcome",
-        "title": "Vibecode Studio — AI Coding & Cloud IDE",
+        "title": "Vibecode Studio - AI Coding & Cloud IDE",
         "description": "Get started with Zero-Backend BYOK AI, Kiro Specs, F5 Auto-Debug, and 1-Click Cloudflare Deploy.",
         "steps": [
           {

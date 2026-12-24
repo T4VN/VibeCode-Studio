@@ -7,6 +7,7 @@ import {
 } from "@vibecode/deployers";
 import {
   ByokKeyStore,
+  DEFAULT_AI_MODELS,
   parseVibeFilesFromResponse,
   streamAiGeneration,
   testAiProviderConnection,
@@ -129,13 +130,6 @@ const PROVIDER_LABELS: Record<AiProviderId, string> = {
   custom: "Custom AI",
 };
 
-const DEFAULT_PROVIDER_MODELS: Record<AiProviderId, string> = {
-  gemini: "gemini-2.5-flash",
-  openai: "gpt-4.1-mini",
-  claude: "claude-sonnet-4-5",
-  custom: "qwen2.5-coder:7b",
-};
-
 const QUICK_PROMPTS = [
   "Tạo landing page giới thiệu sản phẩm chuẩn SEO 100 điểm",
   "Thêm form liên hệ có checkbox đồng ý Chính sách bảo mật theo Luật 91/2025",
@@ -197,7 +191,7 @@ export function createStudioApp(options: StudioMountOptions): { destroy(): void 
 
   // AI BYOK settings
   let selectedProvider: AiProviderId = "gemini";
-  let modelId = "gemini-2.5-flash";
+  let modelId = DEFAULT_AI_MODELS.gemini;
   let customBaseUrl = "http://localhost:11434/v1/chat/completions";
   let keyStorageMode: AiKeyStorageMode = "memory";
   let hasActiveKey = false;
@@ -684,7 +678,7 @@ export function createStudioApp(options: StudioMountOptions): { destroy(): void 
                 ? hits
                     .map(
                       (h) => `<div class="vsc-tree-node" data-reveal-file="${escapeHtml(h.path)}" data-reveal-line="${h.line}">
-                        <span class="vsc-tree-label">${escapeHtml(h.path)}:${h.line} — ${escapeHtml(h.text)}</span>
+                        <span class="vsc-tree-label">${escapeHtml(h.path)}:${h.line} - ${escapeHtml(h.text)}</span>
                       </div>`,
                     )
                     .join("")
@@ -803,7 +797,7 @@ export function createStudioApp(options: StudioMountOptions): { destroy(): void 
                   ${
                     publishedUrl
                       ? `<p style="margin:.5rem 0 0;font-size:.74rem;display:flex;flex-direction:column;gap:.25rem;">
-                          <a href="${escapeHtml(publishedUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--vsc-accent);">${escapeHtml(publishedUrl)}</a>
+                          <a href="${escapeHtml(publishedUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--vsc-accent-text);">${escapeHtml(publishedUrl)}</a>
                           ${
                             sso.isLocalDevAllowed() && publishedSites[0]?.subdomain
                               ? `<a href="/?__site=${encodeURIComponent(publishedSites[0].subdomain)}" target="_blank" rel="noopener noreferrer" style="color:var(--vsc-ok);">Xem bản Local (/?__site=${escapeHtml(publishedSites[0].subdomain)})</a>`
@@ -822,7 +816,7 @@ export function createStudioApp(options: StudioMountOptions): { destroy(): void 
             <button type="button" class="vsc-btn" id="vs-deploy-vercel-btn">${renderIcon("externalLink", 14)}<span>Deploy Vercel</span></button>
             <button type="button" class="vsc-btn" id="vs-deploy-vps-btn">${renderIcon("terminal", 14)}<span>Export Docker + Caddy VPS</span></button>
           </div>
-          ${deployStatus ? `<div class="vsc-card" style="font-size:.75rem;color:var(--vsc-accent);">${escapeHtml(deployStatus)}</div>` : ""}
+          ${deployStatus ? `<div class="vsc-card" style="font-size:.75rem;color:var(--vsc-accent-text);">${escapeHtml(deployStatus)}</div>` : ""}
           ${
             publishedSites.length > 0
               ? `<div class="vsc-side-section-title">Published Sites</div>
@@ -831,7 +825,7 @@ export function createStudioApp(options: StudioMountOptions): { destroy(): void 
                      const badge = formatRemainingTtlBadge(s.expires_at);
                      return `<div class="vsc-site-row">
                        <div class="vsc-site-row-head">
-                         <a href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--vsc-accent);text-decoration:none;overflow:hidden;text-overflow:ellipsis;font-weight:600;">${escapeHtml(s.subdomain)}</a>
+                         <a href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--vsc-accent-text);text-decoration:none;overflow:hidden;text-overflow:ellipsis;font-weight:600;">${escapeHtml(s.subdomain)}</a>
                          ${badge ? `<span class="vb-file-badge" style="--vb-badge-color:#38bdf8;">${escapeHtml(badge)}</span>` : ""}
                        </div>
                        <div class="vsc-site-row-actions">
@@ -862,7 +856,7 @@ export function createStudioApp(options: StudioMountOptions): { destroy(): void 
 
   const renderSettingsView = (): string => {
     return `<div class="vsc-settings-view">
-      <h2 style="margin:0 0 1rem;font-size:1.1rem;color:var(--vsc-text-bright);">Settings — AI &amp; Workbench</h2>
+      <h2 style="margin:0 0 1rem;font-size:1.1rem;color:var(--vsc-text-bright);">Settings - AI &amp; Workbench</h2>
       <form id="vs-key-form">
         <div class="vsc-card">
           <div class="vsc-field">
@@ -899,7 +893,7 @@ export function createStudioApp(options: StudioMountOptions): { destroy(): void 
             <button type="button" class="vsc-btn" id="vsc-test-ai-btn">${renderIcon("play", 13)}<span>Test Kết nối AI</span></button>
             <button type="button" class="vsc-btn" id="vs-wipe-keys-btn">Wipe All Keys</button>
           </div>
-          ${testAiResult ? `<p id="vsc-test-ai-result" style="margin:.55rem 0 0;font-size:.75rem;color:var(--vsc-accent);">${escapeHtml(testAiResult)}</p>` : ""}
+          ${testAiResult ? `<p id="vsc-test-ai-result" style="margin:.55rem 0 0;font-size:.75rem;color:var(--vsc-accent-text);">${escapeHtml(testAiResult)}</p>` : ""}
         </div>
         <div class="vsc-card">
           <div class="vsc-field">
@@ -1123,7 +1117,7 @@ export function createStudioApp(options: StudioMountOptions): { destroy(): void 
                     : `${monacoDiagnostics
                         .map(
                           (d) => `<div class="vsc-tree-node" data-reveal-file="${escapeHtml(d.path)}" data-reveal-line="${d.line}">
-                            <span>[${escapeHtml(d.severity)}] ${escapeHtml(d.path)}:${d.line} — ${escapeHtml(d.message)}</span>
+                            <span>[${escapeHtml(d.severity)}] ${escapeHtml(d.path)}:${d.line} - ${escapeHtml(d.message)}</span>
                           </div>`,
                         )
                         .join("")}
@@ -1154,7 +1148,7 @@ export function createStudioApp(options: StudioMountOptions): { destroy(): void 
                       : checkpoints
                           .map(
                             (cp) => `<div class="vsc-tree-node">
-                              <span>${escapeHtml(cp.createdAt)} — ${escapeHtml(cp.label)} (${cp.files.length} files)</span>
+                              <span>${escapeHtml(cp.createdAt)} - ${escapeHtml(cp.label)} (${cp.files.length} files)</span>
                               <button type="button" class="vsc-btn vsc-btn-sm" data-restore-cp="${escapeHtml(cp.id)}">${renderIcon("history", 12)}<span>Khôi phục</span></button>
                             </div>`,
                           )
@@ -1180,7 +1174,7 @@ export function createStudioApp(options: StudioMountOptions): { destroy(): void 
         <aside class="vsc-ai-pane ${aiPaneOpen ? "" : "collapsed"}">
           <div class="vsc-ai-header">
             <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto;">
-              <span style="color:var(--vsc-accent);display:inline-flex;">${renderIcon("sparkle", 14)}</span>
+              <span style="color:var(--vsc-accent-text);display:inline-flex;">${renderIcon("sparkle", 14)}</span>
               <span class="vsc-ai-task-title">${escapeHtml(aiTaskTitle)}</span>
             </div>
             <div style="display:flex;align-items:center;gap:3px;">
@@ -1202,7 +1196,7 @@ export function createStudioApp(options: StudioMountOptions): { destroy(): void 
                     <div style="display:flex;align-items:center;gap:.45rem;font-weight:600;margin-bottom:.3rem;color:var(--vsc-text-bright);font-size:.82rem;">
                       <span>Bắt đầu nhanh với AI Agent</span>
                     </div>
-                    <p style="margin:0 0 .7rem;font-size:.75rem;color:var(--vsc-muted);line-height:1.48;">Zero-Backend BYOK — AI tự động ghi thay đổi vào dự án và tạo điểm lưu để bạn bấm <strong>Hoàn tác</strong> bất kỳ lúc nào.</p>
+                    <p style="margin:0 0 .7rem;font-size:.75rem;color:var(--vsc-muted);line-height:1.48;">Zero-Backend BYOK - AI tự động ghi thay đổi vào dự án và tạo điểm lưu để bạn bấm <strong>Hoàn tác</strong> bất kỳ lúc nào.</p>
                     <div style="display:flex;flex-direction:column;gap:.4rem;">
                       ${QUICK_PROMPTS.map(
                         (p) => `<button type="button" class="vsc-starter-btn" data-quick-prompt="${escapeHtml(p)}">${renderIcon("sparkle", 13)}<span>${escapeHtml(p)}</span></button>`,
@@ -2141,9 +2135,9 @@ export function createStudioApp(options: StudioMountOptions): { destroy(): void 
 
     const syncModelForProvider = (nextProvider: AiProviderId) => {
       const isDefaultModel =
-        !modelId.trim() || Object.values(DEFAULT_PROVIDER_MODELS).includes(modelId.trim());
+        !modelId.trim() || Object.values(DEFAULT_AI_MODELS).includes(modelId.trim());
       if (isDefaultModel) {
-        modelId = DEFAULT_PROVIDER_MODELS[nextProvider];
+        modelId = DEFAULT_AI_MODELS[nextProvider];
         const modalModelInput = root.querySelector("#vs-set-model") as HTMLInputElement | null;
         if (modalModelInput) modalModelInput.value = modelId;
       }
@@ -2350,7 +2344,11 @@ export function createStudioApp(options: StudioMountOptions): { destroy(): void 
           ? `${baseSystemPrompt}\n\n${buildStrixSecurityPromptAddon(strixSastReport)}${workspaceSecCtx}`
           : baseSystemPrompt;
 
+        let cutOff = false;
         const response = await streamAiGeneration({
+          onFinish: (reason) => {
+            cutOff = reason === "length";
+          },
           provider: selectedProvider,
           apiKey: key ?? undefined,
           model: modelId,
@@ -2378,6 +2376,9 @@ export function createStudioApp(options: StudioMountOptions): { destroy(): void 
         cancelStreamRaf();
         const parsed = parseVibeFilesFromResponse(response);
         const last = chatEntries[chatEntries.length - 1];
+        if (last && last.role === "ai" && cutOff) {
+          last.text += "\n\n[Câu trả lời bị cắt vì quá dài. Tệp chưa viết xong sẽ không được áp dụng.]";
+        }
         if (last && last.role === "ai" && parsed.length > 0) {
           createCheckpoint(`AI cập nhật (${parsed.length} tệp)`);
           const appliedStats: AppliedFileStat[] = [];

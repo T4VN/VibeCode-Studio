@@ -119,7 +119,7 @@ export async function scaffoldCfVicodeStarter(): Promise<number> {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${folder.name} — CF-ViCode Cloudflare Starter</title>
+  <title>${folder.name} - CF-ViCode Cloudflare Starter</title>
   <meta name="description" content="Website chuẩn SEO PageSpeed 95-100 điểm và tuân thủ pháp lý Việt Nam trên Cloudflare Free Tier." />
 </head>
 <body style="font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:52rem;margin:2rem auto;padding:0 1rem;">

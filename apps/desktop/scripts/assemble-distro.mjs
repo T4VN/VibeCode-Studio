@@ -1,9 +1,12 @@
 import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
+import { MAC_APP_NAME, rebrandMacApp } from "./lib/macos-bundle.mjs";
+import { computeReleaseVersion } from "./lib/release.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DESKTOP_DIR = path.resolve(__dirname, "..");
@@ -113,6 +116,7 @@ function readZipEntries(zipBuf) {
   const entryCount = zipBuf.readUInt16LE(eocdOffset + 10);
   const cdOffset = zipBuf.readUInt32LE(eocdOffset + 16);
   const entries = new Map();
+  const executables = new Set();
 
   let cursor = cdOffset;
   for (let idx = 0; idx < entryCount; idx++) {
@@ -124,6 +128,7 @@ function readZipEntries(zipBuf) {
     const nameLen = zipBuf.readUInt16LE(cursor + 28);
     const extraLen = zipBuf.readUInt16LE(cursor + 30);
     const commentLen = zipBuf.readUInt16LE(cursor + 32);
+    const externalAttrs = zipBuf.readUInt32LE(cursor + 38);
     const localHeaderOffset = zipBuf.readUInt32LE(cursor + 42);
     const name = zipBuf.subarray(cursor + 46, cursor + 46 + nameLen).toString("utf8");
     cursor += 46 + nameLen + extraLen + commentLen;
@@ -146,13 +151,15 @@ function readZipEntries(zipBuf) {
       throw new Error(`Unsupported ZIP compression method ${method} for ${name}`);
     }
     entries.set(name, data);
+    // Unix archives keep file permissions in the upper half of the external attributes.
+    if ((externalAttrs >>> 16) & 0o111) executables.add(name);
   }
-  return entries;
+  return { entries, executables };
 }
 
 function extractVsixExtensionFolder(vsixPath, destExtensionDir, isBuiltin = false) {
   const buf = fs.readFileSync(vsixPath);
-  const entries = readZipEntries(buf);
+  const { entries, executables } = readZipEntries(buf);
   const required = isBuiltin
     ? [
         "[Content_Types].xml",
@@ -176,12 +183,22 @@ function extractVsixExtensionFolder(vsixPath, destExtensionDir, isBuiltin = fals
     const outPath = path.join(destExtensionDir, rel);
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
     fs.writeFileSync(outPath, data);
+    if (executables.has(entryPath)) fs.chmodSync(outPath, 0o755);
   }
   return entries;
 }
 
-function mergeProductJson(upstreamProduct, overrides) {
+function mergeProductJson(upstreamProduct, overrides, revision) {
   const merged = { ...upstreamProduct, ...overrides };
+  merged.linkProtectionTrustedDomains = [
+    ...new Set([
+      ...(upstreamProduct.linkProtectionTrustedDomains ?? []),
+      ...overrides.linkProtectionTrustedDomains,
+    ]),
+  ];
+  if (merged.version) {
+    merged.version = computeReleaseVersion(merged.version, revision);
+  }
   for (const key of ["telemetryOptInUrl", "aiConfig", "sendASmile", "reportIssueUrl"]) {
     delete merged[key];
   }
@@ -196,6 +213,91 @@ function patchAppPackageJson(packageJsonPath) {
   pkg.productName = "Vibecode Studio";
   pkg.desktopName = "vibecode.desktop";
   fs.writeFileSync(packageJsonPath, JSON.stringify(pkg, null, 2));
+}
+
+/**
+ * The app never reads default-settings.json itself. The colours reach it as defaults of the built-in extension,
+ * set only here so that installing the extension in another editor does not recolour that editor.
+ * The short name is what the app shows, for example in "Sign in with T4VN to use Vibecode".
+ */
+function applyBuiltinDefaults(extensionDir, settings) {
+  const packageJsonPath = path.join(extensionDir, "package.json");
+  const pkg = JSON.parse(fs.readFileSync(packageJsonPath, "utf8"));
+  pkg.displayName = "Vibecode";
+  const key = "workbench.colorCustomizations";
+  pkg.contributes.configurationDefaults = { ...pkg.contributes.configurationDefaults, [key]: settings[key] };
+  fs.writeFileSync(packageJsonPath, JSON.stringify(pkg, null, 2));
+}
+
+/** Replaces the VSCodium icon and editor watermark, and turns the blue file icons violet. */
+function rebrandWorkbenchArt(appRoot) {
+  const mark = fs.readFileSync(path.join(BRANDING_DIR, "mark.svg"), "utf8");
+  const art = {
+    "code-icon.svg": "#8f7cff",
+    "letterpress-dark.svg": "#ffffff1f",
+    "letterpress-light.svg": "#0000001a",
+    "letterpress-hcDark.svg": "#ffffff4d",
+    "letterpress-hcLight.svg": "#0000004d",
+  };
+  let icons = 0;
+  for (const file of fs.readdirSync(path.join(appRoot, "out"), { recursive: true })) {
+    const color = art[path.basename(file)];
+    if (!color) continue;
+    // Overlapping branches would show through a see-through stroke, so the opacity goes on the whole drawing.
+    const opacity = color.length === 9 ? parseInt(color.slice(7), 16) / 255 : 1;
+    const svg = mark
+      .replaceAll("currentColor", color.slice(0, 7))
+      .replace("<g ", `<g opacity="${opacity.toFixed(2)}" `);
+    fs.writeFileSync(path.join(appRoot, "out", file), svg);
+    if (path.basename(file) === "code-icon.svg") icons++;
+  }
+  if (icons === 0) throw new Error("code-icon.svg was not found, so the app would keep the VSCodium icon.");
+
+  const setiPath = path.join(appRoot, "extensions", "theme-seti", "icons", "vs-seti-icon-theme.json");
+  const seti = fs.readFileSync(setiPath, "utf8");
+  fs.writeFileSync(setiPath, seti.replaceAll("#519aba", "#a394ff").replaceAll("#498ba7", "#5e47db"));
+}
+
+/** Changes a file on the app's integrity list, together with its checksum. */
+function patchCheckedFile(appRoot, name, change) {
+  const file = path.join(appRoot, "out", name);
+  const text = change(fs.readFileSync(file, "utf8"));
+  fs.writeFileSync(file, text);
+
+  const productPath = path.join(appRoot, "product.json");
+  const product = JSON.parse(fs.readFileSync(productPath, "utf8"));
+  if (!product.checksums?.[name]) throw new Error(`product.json has no checksum for ${name}.`);
+  product.checksums[name] = crypto.createHash("sha256").update(text).digest("base64").replace(/=+$/, "");
+  fs.writeFileSync(productPath, JSON.stringify(product, null, 2));
+}
+
+/**
+ * Nothing lives in the right side bar until the user moves something there, so it starts closed.
+ * A default from the built-in extension would come too late for the first launch.
+ */
+function closeSecondarySideBar(appRoot) {
+  patchCheckedFile(appRoot, "vs/workbench/workbench.desktop.main.js", (text) => {
+    const setting = /("workbench\.secondarySideBar\.defaultVisibility":\{type:"string",enum:\[[^\]]*\],default:)"visibleInWorkspace"/;
+    if (!setting.test(text)) throw new Error("The default of the secondary side bar was not found.");
+    return text.replace(setting, '$1"hidden"');
+  });
+}
+
+/** Signing in is optional, so the app offers it in the Accounts menu without the "1" that asks for attention. */
+function hideSignInCount(appRoot) {
+  patchCheckedFile(
+    appRoot,
+    "vs/workbench/workbench.desktop.main.css",
+    (css) => `${css}\n.monaco-workbench .codicon-accounts-view-bar-icon ~ .badge{display:none!important}\n`,
+  );
+
+  for (const name of ["nls.messages.js", "nls.messages.json"]) {
+    const file = path.join(appRoot, "out", name);
+    const text = fs.readFileSync(file, "utf8");
+    const label = "Sign in with {0} to use {1}";
+    if (!text.includes(`${label} (1)`)) throw new Error(`The sign-in label was not found in ${name}.`);
+    fs.writeFileSync(file, text.replaceAll(`${label} (1)`, label));
+  }
 }
 
 function assertDistroInvariants(mergedProduct) {
@@ -219,10 +321,13 @@ function assertDistroInvariants(mergedProduct) {
   if (mergedProduct.extensionsGallery?.serviceUrl !== "https://open-vsx.org/vscode/gallery") {
     throw new Error("extensionsGallery.serviceUrl must point to Open VSX.");
   }
+  if (!mergedProduct.updateUrl || /vscodium/i.test(mergedProduct.updateUrl)) {
+    throw new Error("updateUrl must point to the Vibecode feed, or the app would update itself to VSCodium.");
+  }
 }
 
 function assertBrandingAssets() {
-  for (const file of ["logo.svg", "icon.ico", "icon-128.png", "icon-256.png"]) {
+  for (const file of ["logo.svg", "mark.svg", "icon.ico", "icon.icns", "icon-128.png", "icon-256.png"]) {
     const full = path.join(BRANDING_DIR, file);
     if (!fs.existsSync(full) || fs.statSync(full).size === 0) {
       throw new Error(`Missing branding asset: ${full}. Run \`npm run logo:sync\` first.`);
@@ -288,11 +393,14 @@ function runVerifyMode() {
       aiConfig: { ariaKey: "x" },
       sendASmile: { reportIssueUrl: "x" },
       reportIssueUrl: "https://example.invalid/issues",
+      updateUrl: "https://raw.githubusercontent.com/VSCodium/versions/refs/heads/master",
+      version: "1.143.17232",
     };
-    const merged = mergeProductJson(mockUpstreamProduct, overrides);
+    const merged = mergeProductJson(mockUpstreamProduct, overrides, 1);
     assertDistroInvariants(merged);
 
     fs.writeFileSync(path.join(mockAppDir, "product.json"), JSON.stringify(merged, null, 2));
+    applyBuiltinDefaults(extDest, settings);
     if (!fs.existsSync(path.join(extDest, "dist", "extension.cjs"))) {
       throw new Error("Extracted extension missing dist/extension.cjs.");
     }
@@ -306,8 +414,13 @@ function runVerifyMode() {
 }
 
 async function resolveVscodiumAsset(platform) {
-  const relRes = await fetch("https://api.github.com/repos/VSCodium/vscodium/releases/latest", {
-    headers: { Accept: "application/vnd.github+json", "User-Agent": "vibecode-studio-builder" },
+  // Release builds pin the tag so that every platform is assembled from the same VSCodium version.
+  const tag = process.env.VSCODIUM_TAG;
+  const relPath = tag ? `tags/${encodeURIComponent(tag)}` : "latest";
+  const headers = { Accept: "application/vnd.github+json", "User-Agent": "vibecode-studio-builder" };
+  if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  const relRes = await fetch(`https://api.github.com/repos/VSCodium/vscodium/releases/${relPath}`, {
+    headers,
   });
   if (!relRes.ok) {
     throw new Error(`Failed to query VSCodium releases: HTTP ${relRes.status}`);
@@ -329,6 +442,14 @@ async function resolveVscodiumAsset(platform) {
     throw new Error(`No VSCodium release asset found for platform ${platform}.`);
   }
   return asset;
+}
+
+function assertArchiveDigest(archivePath, asset) {
+  if (!asset.digest?.startsWith("sha256:")) return;
+  const actual = crypto.createHash("sha256").update(fs.readFileSync(archivePath)).digest("hex");
+  if (actual !== asset.digest.slice("sha256:".length)) {
+    throw new Error(`${asset.name} does not match its published SHA-256. Delete ${archivePath} and retry.`);
+  }
 }
 
 async function rebrandWindowsDistro(outDir) {
@@ -401,32 +522,6 @@ async function rebrandWindowsDistro(outDir) {
   }
 }
 
-function rebrandMacDistro(outDir) {
-  const oldApp = path.join(outDir, "VSCodium.app");
-  const newApp = path.join(outDir, "Vibecode.app");
-  if (fs.existsSync(oldApp)) {
-    fs.renameSync(oldApp, newApp);
-  }
-  const infoPlist = path.join(newApp, "Contents", "Info.plist");
-  if (fs.existsSync(infoPlist)) {
-    const plist = fs
-      .readFileSync(infoPlist, "utf8")
-      .replaceAll("VSCodium", "Vibecode Studio")
-      .replaceAll("com.vscodium", "com.t4vn.vibecode");
-    fs.writeFileSync(infoPlist, plist, "utf8");
-  }
-  const binDir = path.join(outDir, "bin");
-  if (fs.existsSync(binDir)) {
-    fs.rmSync(path.join(binDir, "codium"), { force: true });
-    fs.writeFileSync(
-      path.join(binDir, "vibecode"),
-      `#!/usr/bin/env sh\nVSCODE_PATH="$(dirname "$(dirname "$(realpath "$0")")")"\nELECTRON_RUN_AS_NODE=1 "$VSCODE_PATH/Vibecode.app/Contents/MacOS/Electron" "$VSCODE_PATH/Vibecode.app/Contents/Resources/app/out/cli.js" "$@"\n`,
-      "utf8",
-    );
-    fs.chmodSync(path.join(binDir, "vibecode"), 0o755);
-  }
-}
-
 function rebrandLinuxDistro(outDir) {
   const oldBin = path.join(outDir, "codium");
   const newBin = path.join(outDir, "vibecode");
@@ -460,7 +555,10 @@ function verifyHostCliVersion(outDir, platform) {
         stdio: "inherit",
       });
     } else {
-      execFileSync(path.join(outDir, "bin", "vibecode"), cliArgs, { stdio: "inherit" });
+      const binDir = platform.startsWith("darwin-")
+        ? path.join(outDir, `${MAC_APP_NAME}.app`, "Contents", "Resources", "app", "bin")
+        : path.join(outDir, "bin");
+      execFileSync(path.join(binDir, "vibecode"), cliArgs, { stdio: "inherit" });
     }
   } finally {
     fs.rmSync(tempUserDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -489,6 +587,7 @@ async function assemblePlatformDistro(platform, packageZip) {
     if (!dl.ok) throw new Error(`Download failed: HTTP ${dl.status}`);
     fs.writeFileSync(archivePath, Buffer.from(await dl.arrayBuffer()));
   }
+  assertArchiveDigest(archivePath, asset);
 
   const outDir = path.join(OUT_DISTRO_DIR, platform);
   let inPlaceHotUpdate = false;
@@ -527,21 +626,32 @@ async function assemblePlatformDistro(platform, packageZip) {
   const upstreamProduct = fs.existsSync(productPath)
     ? JSON.parse(fs.readFileSync(productPath, "utf8"))
     : {};
-  const merged = mergeProductJson(upstreamProduct, overrides);
+  // An in-place update reads our own product.json, where the version already has the revision.
+  const revision = inPlaceHotUpdate ? undefined : process.env.VIBECODE_REVISION;
+  const merged = mergeProductJson(upstreamProduct, overrides, revision);
   assertDistroInvariants(merged);
   fs.writeFileSync(productPath, JSON.stringify(merged, null, 2));
   patchAppPackageJson(path.join(appRoot, "package.json"));
 
   const builtin = manifest.builtin[0];
   const vsixPath = path.resolve(DESKTOP_DIR, builtin.vsixPath);
-  extractVsixExtensionFolder(vsixPath, path.join(appRoot, "extensions", builtin.id), true);
+  const builtinDir = path.join(appRoot, "extensions", builtin.id);
+  extractVsixExtensionFolder(vsixPath, builtinDir, true);
+  applyBuiltinDefaults(builtinDir, settings);
+  rebrandWorkbenchArt(appRoot);
+  if (!inPlaceHotUpdate) {
+    hideSignInCount(appRoot);
+    closeSecondarySideBar(appRoot);
+  }
 
-  if (fs.existsSync(CACHE_OPENVSX_DIR)) {
-    for (const file of fs.readdirSync(CACHE_OPENVSX_DIR)) {
+  const platformVsixDir = path.join(CACHE_OPENVSX_DIR, platform);
+  const vsixDir = fs.existsSync(platformVsixDir) ? platformVsixDir : CACHE_OPENVSX_DIR;
+  if (fs.existsSync(vsixDir)) {
+    for (const file of fs.readdirSync(vsixDir)) {
       if (!file.endsWith(".vsix")) continue;
       const extDirName = file.replace(/-[^-]+\.vsix$/, "");
       extractVsixExtensionFolder(
-        path.join(CACHE_OPENVSX_DIR, file),
+        path.join(vsixDir, file),
         path.join(appRoot, "extensions", extDirName),
         false,
       );
@@ -558,7 +668,7 @@ async function assemblePlatformDistro(platform, packageZip) {
 
   if (inPlaceHotUpdate) {
     console.log(
-      "Updated built-in extensions in-place (Vibecode.exe is currently running — press Ctrl+Shift+P -> Developer: Reload Window inside Vibecode Studio to load new UI)",
+      "Updated built-in extensions in-place (Vibecode.exe is currently running - press Ctrl+Shift+P -> Developer: Reload Window inside Vibecode Studio to load new UI)",
     );
     try {
       verifyHostCliVersion(outDir, platform);
@@ -569,7 +679,15 @@ async function assemblePlatformDistro(platform, packageZip) {
     if (platform.startsWith("win32-")) {
       await rebrandWindowsDistro(outDir);
     } else if (platform.startsWith("darwin-")) {
-      rebrandMacDistro(outDir);
+      const appPath = rebrandMacApp(outDir, {
+        version: merged.version,
+        iconPath: path.join(BRANDING_DIR, "icon.icns"),
+      });
+      if (process.platform === "darwin") {
+        // Renaming breaks the upstream signature and Apple Silicon refuses to run unsigned code,
+        // so sign ad hoc for local runs. package-macos.mjs replaces this with Developer ID.
+        execFileSync("codesign", ["--force", "--deep", "--sign", "-", appPath], { stdio: "inherit" });
+      }
     } else {
       rebrandLinuxDistro(outDir);
     }

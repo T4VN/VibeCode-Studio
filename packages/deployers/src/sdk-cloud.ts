@@ -24,7 +24,7 @@ export async function deployToSdkCloud(
     return {
       ok: false,
       target: "sdk-cloud",
-      message: "Invalid subdomain: use 3–48 lowercase letters, digits, or hyphens.",
+      message: "Invalid subdomain: use 3-48 lowercase letters, digits, or hyphens.",
     };
   }
 

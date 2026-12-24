@@ -145,7 +145,7 @@ export function appendAttributionBannerHtml(
   }
   const safeStudioUrl = studioUrl.replace(/"/g, "&quot;");
   const safeSubdomain = subdomain.replace(/[<>"&]/g, "");
-  const banner = `<footer data-vibecode-attribution="true" style="margin-top:2rem;padding:.75rem 1rem;border-top:1px solid #e5e7eb;font-family:system-ui,sans-serif;font-size:.8125rem;color:#4b5563;text-align:center;background:#f9fafb;">Tạo bởi <a href="${safeStudioUrl}" rel="noopener noreferrer" style="color:#155a97;font-weight:600;">Vibecode Studio (${safeStudioUrl})</a> — <a href="${safeStudioUrl}/?report=${encodeURIComponent(safeSubdomain)}" rel="noopener noreferrer" style="color:#b91c1c;">Báo cáo vi phạm</a></footer>`;
+  const banner = `<footer data-vibecode-attribution="true" style="margin-top:2rem;padding:.75rem 1rem;border-top:1px solid #e5e7eb;font-family:system-ui,sans-serif;font-size:.8125rem;color:#4b5563;text-align:center;background:#f9fafb;">Tạo bởi <a href="${safeStudioUrl}" rel="noopener noreferrer" style="color:#155a97;font-weight:600;">Vibecode Studio (${safeStudioUrl})</a> - <a href="${safeStudioUrl}/?report=${encodeURIComponent(safeSubdomain)}" rel="noopener noreferrer" style="color:#b91c1c;">Báo cáo vi phạm</a></footer>`;
   const bodyCloseIdx = html.lastIndexOf("</body>");
   return bodyCloseIdx >= 0
     ? `${html.slice(0, bodyCloseIdx)}${banner}${html.slice(bodyCloseIdx)}`

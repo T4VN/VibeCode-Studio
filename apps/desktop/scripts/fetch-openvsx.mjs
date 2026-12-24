@@ -10,20 +10,24 @@ const CACHE_DIR = path.join(DESKTOP_DIR, ".cache", "openvsx");
 function parseArgs(argv) {
   let pack = "all";
   let ext = null;
+  let platform = null;
   let dryRun = false;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--pack" && argv[i + 1]) {
       pack = argv[++i];
     } else if (argv[i] === "--ext" && argv[i + 1]) {
       ext = argv[++i];
+    } else if (argv[i] === "--platform" && argv[i + 1]) {
+      const raw = argv[++i];
+      platform = raw === "auto" ? `${process.platform}-${process.arch}` : raw;
     } else if (argv[i] === "--dry-run") {
       dryRun = true;
     }
   }
-  return { pack, ext, dryRun };
+  return { pack, ext, platform, dryRun };
 }
 
-async function fetchExtension(extId, dryRun) {
+async function fetchExtension(extId, platform, dryRun) {
   const [publisher, name] = extId.split(".");
   if (!publisher || !name) {
     throw new Error(`Invalid extension ID: ${extId}`);
@@ -34,7 +38,12 @@ async function fetchExtension(extId, dryRun) {
     return;
   }
 
-  const metaRes = await fetch(metaUrl, { headers: { Accept: "application/json" } });
+  // Extensions with native binaries publish one VSIX per platform; the others only a universal one.
+  const headers = { Accept: "application/json" };
+  let metaRes = platform ? await fetch(`${metaUrl}/${platform}`, { headers }) : null;
+  if (!metaRes || metaRes.status === 404) {
+    metaRes = await fetch(platform ? `${metaUrl}/universal` : metaUrl, { headers });
+  }
   if (!metaRes.ok) {
     throw new Error(`Open VSX metadata lookup failed for ${extId}: HTTP ${metaRes.status}`);
   }
@@ -49,16 +58,17 @@ async function fetchExtension(extId, dryRun) {
     throw new Error(`Failed to download ${extId} VSIX: HTTP ${vsixRes.status}`);
   }
   const buf = Buffer.from(await vsixRes.arrayBuffer());
-  fs.mkdirSync(CACHE_DIR, { recursive: true });
-  const outPath = path.join(CACHE_DIR, `${extId}-${meta.version || "latest"}.vsix`);
+  const cacheDir = platform ? path.join(CACHE_DIR, platform) : CACHE_DIR;
+  fs.mkdirSync(cacheDir, { recursive: true });
+  const outPath = path.join(cacheDir, `${extId}-${meta.version || "latest"}.vsix`);
   fs.writeFileSync(outPath, buf);
   console.log(`Cached ${extId} (${buf.length} bytes) -> ${outPath}`);
 }
 
 async function main() {
-  const { pack, ext, dryRun } = parseArgs(process.argv.slice(2));
+  const { pack, ext, platform, dryRun } = parseArgs(process.argv.slice(2));
   if (ext) {
-    await fetchExtension(ext.trim(), dryRun);
+    await fetchExtension(ext.trim(), platform, dryRun);
     return;
   }
 
@@ -72,7 +82,7 @@ async function main() {
   const targets = pack === "all" ? Object.values(packs).flat() : packs[pack];
 
   for (const extId of targets) {
-    await fetchExtension(extId, dryRun);
+    await fetchExtension(extId, platform, dryRun);
   }
 }
 

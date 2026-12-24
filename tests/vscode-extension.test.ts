@@ -120,6 +120,19 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     ["ms-python.python", { id: "ms-python.python", isActive: false }],
   ]);
 
+  interface MockSession {
+    readonly account: { readonly label: string; readonly icon?: unknown };
+  }
+  interface MockAccountProvider {
+    onDidChangeSessions(cb: (e: { added: unknown[]; removed: unknown[] }) => void): unknown;
+    getSessions(): Promise<MockSession[]>;
+    createSession(): Promise<MockSession>;
+    removeSession(): Promise<void>;
+  }
+  const openedUrls: string[] = [];
+  const accountProviders: Array<{ id: string; label: string; provider: MockAccountProvider }> = [];
+  const accountRequests: Array<{ id: string; options: unknown }> = [];
+
   const vscodeMock = {
     EventEmitter: MockEventEmitter,
     Uri: MockUri,
@@ -175,7 +188,20 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     },
     env: {
       uriScheme: "vibecode",
-      openExternal: async () => true,
+      openExternal: async (uri: unknown) => {
+        openedUrls.push(String(uri));
+        return true;
+      },
+    },
+    authentication: {
+      registerAuthenticationProvider: (id: string, label: string, provider: MockAccountProvider) => {
+        accountProviders.push({ id, label, provider });
+        return { dispose() {} };
+      },
+      getSession: async (id: string, _scopes: readonly string[], options: unknown) => {
+        accountRequests.push({ id, options });
+        return undefined;
+      },
     },
     commands: {
       registerCommand: (cmd: string, handler: (...args: unknown[]) => unknown) => {
@@ -296,6 +322,45 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     assert.ok(registeredCommands.has("vibecode.toggleTeachMode"));
     assert.ok(registeredCommands.has("vibecode.testConnection"));
     assert.ok(registeredCommands.has("vibecode.generateCommitMessage"));
+
+    // The Accounts menu of the editor offers T4VN while nobody is signed in
+    assert.deepEqual(accountProviders.map((p) => [p.id, p.label]), [["t4vn", "T4VN"]]);
+    assert.deepEqual(accountRequests, [{ id: "t4vn", options: { createIfNone: false } }]);
+    const accounts = accountProviders[0].provider;
+    assert.deepEqual(await accounts.getSessions(), []);
+
+    const changes: Array<{ added: unknown[]; removed: unknown[] }> = [];
+    accounts.onDidChangeSessions((e) => changes.push(e));
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init) =>
+      String(url).endsWith("/oauth/token")
+        ? Response.json({ access_token: "secret-token", user: { sub: "u1", email: "demo@example.com" } })
+        : realFetch(url, init);
+    try {
+      const signingIn = accounts.createSession();
+      for (let i = 0; i < 100 && openedUrls.length === 0; i++) await new Promise((r) => setTimeout(r, 20));
+      const authorize = new URL(openedUrls[0]);
+      const callback = new URL(authorize.searchParams.get("redirect_uri") ?? "");
+      callback.searchParams.set("code", "c1");
+      callback.searchParams.set("state", authorize.searchParams.get("state") ?? "");
+      if (callback.protocol === "http:") {
+        await realFetch(callback);
+      } else {
+        // Port 49155 is in use here, so the sign-in comes back through a link to the app.
+        await (registeredUriHandler as { handleUri(uri: MockUri): Promise<void> }).handleUri(MockUri.parse(callback.href));
+      }
+      const signedIn = await signingIn;
+      assert.equal(signedIn.account.label, "demo@example.com");
+      assert.match(String(signedIn.account.icon), /^data:.*image\/svg/, "the icon with the tick");
+      assert.doesNotMatch(JSON.stringify(signedIn), /secret-token/, "other extensions can read this session");
+      assert.equal((await accounts.getSessions()).length, 1);
+      await accounts.removeSession();
+      assert.deepEqual(await accounts.getSessions(), []);
+      assert.deepEqual(changes.map((c) => [c.added.length, c.removed.length]), [[1, 0], [0, 1]]);
+      assert.equal(accountRequests.length, 2, "signing out offers the sign-in again");
+    } finally {
+      globalThis.fetch = realFetch;
+    }
 
     // 2. Verify CodeActionProvider QuickFix lightbulb
     const actions = registeredCodeActionProvider.provideCodeActions(

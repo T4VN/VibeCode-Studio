@@ -15,7 +15,7 @@ function getExecutablePath(distroDir, platform) {
     return path.join(distroDir, "Vibecode.exe");
   }
   if (platform.startsWith("darwin-")) {
-    return path.join(distroDir, "Vibecode.app", "Contents", "MacOS", "Electron");
+    return path.join(distroDir, "Vibecode.app", "Contents", "MacOS", "Vibecode");
   }
   return path.join(distroDir, "vibecode");
 }

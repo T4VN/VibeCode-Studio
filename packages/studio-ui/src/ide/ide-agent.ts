@@ -562,7 +562,7 @@ export function buildIdeSystemPrompt(opts: IdeSystemPromptOptions): string {
     opts.diagnostics && opts.diagnostics.length > 0
       ? `\nWorkspace Diagnostics (@problems):\n${opts.diagnostics
           .slice(0, 40)
-          .map((d) => `- [${d.severity}] ${d.file}:${d.line} — ${d.message}`)
+          .map((d) => `- [${d.severity}] ${d.file}:${d.line} - ${d.message}`)
           .join("\n")}`
       : "";
 
@@ -596,8 +596,8 @@ export const DEFAULT_IDE_SAMPLE_PROJECT: readonly VirtualFile[] = [
 A clean Node.js + TypeScript starter workspace for **Vibecode Studio**.
 
 ## Scripts
-- \`npm test\` — Run unit tests with \`node --experimental-strip-types --test\`
-- \`npm run typecheck\` — Verify TypeScript types
+- \`npm test\` - Run unit tests with \`node --experimental-strip-types --test\`
+- \`npm run typecheck\` - Verify TypeScript types
 `,
   },
   {
