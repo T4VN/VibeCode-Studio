@@ -9,31 +9,22 @@
     "apps/*"
   ],
   "scripts": {
-    "dev": "npm run dev --workspace=@vibecode/web",
     "build:ext": "npm run pack:vsix --workspace=vibecode-ai",
-    "build": "npm run build --workspace=@vibecode/web && npm run build:ext && npm run build --workspace=@vibecode/desktop",
+    "build": "npm run build:ext && npm run build --workspace=@vibecode/desktop",
     "build:desktop": "npm run pack:vsix --workspace=vibecode-ai && npm run build:desktop --workspace=@vibecode/desktop",
     "start:desktop": "npm run start:desktop --workspace=@vibecode/desktop",
     "package:desktop": "npm run package:desktop --workspace=@vibecode/desktop",
-    "build:studio": "npm run build:studio --workspace=@vibecode/web",
-    "build:sdk": "npm run build:sdk --workspace=@vibecode/web",
-    "deploy:studio": "npm run deploy:studio --workspace=@vibecode/web",
-    "deploy:sdk": "npm run deploy:sdk --workspace=@vibecode/web",
     "distro:assemble": "npm run distro:assemble --workspace=@vibecode/desktop",
     "distro:fetch-extensions": "npm run distro:fetch-extensions --workspace=@vibecode/desktop",
-    "typecheck": "npm run typecheck --workspace=@vibecode/deployers && npm run typecheck --workspace=@vibecode/studio-ui && npm run typecheck --workspace=vibecode-ai && npm run typecheck --workspace=@vibecode/web && npm run typecheck --workspace=@vibecode/desktop",
+    "typecheck": "npm run typecheck --workspace=@vibecode/deployers && npm run typecheck --workspace=@vibecode/studio-ui && npm run typecheck --workspace=vibecode-ai && npm run typecheck --workspace=@vibecode/desktop",
     "test": "node --experimental-strip-types --test tests/*.test.ts",
     "logo:sync": "node ./scripts/sync-logo.mjs"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^2.2.0",
-    "@cloudflare/workers-types": "^5.20261217.1",
     "@types/node": "^24.0.0",
     "@types/vscode": "^1.95.0",
-    "cf": "^1.2.0",
     "esbuild": "^0.28.0",
     "rcedit": "^5.0.2",
-    "typescript": "^7.1.2",
-    "vite": "^8.4.4"
+    "typescript": "^7.1.2"
   }
 }
