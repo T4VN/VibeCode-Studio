@@ -1,4 +1,4 @@
-import type { AiKeyStorageMode, AiProviderId, DesktopBridge, VirtualFile } from "../types.ts";
+import type { AiProviderId, VirtualFile } from "../types.ts";
 
 /** Default model per provider. Keep these on models the provider still serves. */
 export const DEFAULT_AI_MODELS: Readonly<Record<AiProviderId, string>> = {
@@ -39,72 +39,6 @@ export interface StreamAiRequest {
   readonly onFinish?: (reason: AiFinishReason) => void;
   readonly fetchImpl?: typeof fetch;
   readonly signal?: AbortSignal;
-}
-
-const LOCAL_KEY_PREFIX = "vibecode_byok_";
-
-export class ByokKeyStore {
-  readonly #memoryKeys = new Map<AiProviderId, string>();
-  readonly #desktopBridge?: DesktopBridge;
-
-  constructor(desktopBridge?: DesktopBridge) {
-    this.#desktopBridge = desktopBridge;
-  }
-
-  async getKey(provider: AiProviderId): Promise<{ key: string | null; mode: AiKeyStorageMode }> {
-    const mem = this.#memoryKeys.get(provider);
-    if (mem) return { key: mem, mode: "memory" };
-
-    if (this.#desktopBridge) {
-      const vaultKey = await this.#desktopBridge.vaultGet(provider);
-      if (vaultKey) return { key: vaultKey, mode: "vault" };
-    }
-
-    if (typeof localStorage !== "undefined") {
-      const local = localStorage.getItem(`${LOCAL_KEY_PREFIX}${provider}`);
-      if (local) return { key: local, mode: "local" };
-    }
-
-    return { key: null, mode: "memory" };
-  }
-
-  async setKey(provider: AiProviderId, apiKey: string, mode: AiKeyStorageMode): Promise<void> {
-    const trimmed = apiKey.trim();
-    if (!trimmed) {
-      await this.deleteKey(provider);
-      return;
-    }
-
-    this.#memoryKeys.set(provider, trimmed);
-    if (mode === "vault" && this.#desktopBridge) {
-      await this.#desktopBridge.vaultSet(provider, trimmed);
-    } else if (mode === "local" && typeof localStorage !== "undefined") {
-      localStorage.setItem(`${LOCAL_KEY_PREFIX}${provider}`, trimmed);
-    }
-  }
-
-  async deleteKey(provider: AiProviderId): Promise<void> {
-    this.#memoryKeys.delete(provider);
-    if (typeof localStorage !== "undefined") {
-      localStorage.removeItem(`${LOCAL_KEY_PREFIX}${provider}`);
-    }
-    if (this.#desktopBridge) {
-      await this.#desktopBridge.vaultDelete(provider);
-    }
-  }
-
-  async wipeAllKeys(): Promise<void> {
-    this.#memoryKeys.clear();
-    const providers: AiProviderId[] = ["openai", "gemini", "claude", "custom"];
-    for (const p of providers) {
-      if (typeof localStorage !== "undefined") {
-        localStorage.removeItem(`${LOCAL_KEY_PREFIX}${p}`);
-      }
-      if (this.#desktopBridge) {
-        await this.#desktopBridge.vaultDelete(p);
-      }
-    }
-  }
 }
 
 export function parseVibeFilesFromResponse(rawText: string): VirtualFile[] {

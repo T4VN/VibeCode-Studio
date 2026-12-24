@@ -7,13 +7,6 @@ export interface ProjectTask {
   readonly source: string;
 }
 
-export interface TreeNode {
-  readonly name: string;
-  readonly path: string;
-  readonly kind: "folder" | "file";
-  readonly children: TreeNode[];
-}
-
 export type IdePersona = "dev" | "teach";
 
 export interface IdeDiagnosticItem {
@@ -130,7 +123,7 @@ export const CURATED_VSCODE_EXTENSIONS: readonly CuratedExtensionItem[] = [
   },
 ];
 
-export function detectLanguageFromPath(filePath: string): string {
+function detectLanguageFromPath(filePath: string): string {
   const normalized = filePath.trim().toLowerCase();
   const baseName = normalized.split("/").pop() ?? normalized;
   if (baseName === "dockerfile") return "dockerfile";
@@ -191,63 +184,6 @@ export function detectLanguageFromPath(filePath: string): string {
     default:
       return "plaintext";
   }
-}
-
-interface MutableTreeNode {
-  name: string;
-  path: string;
-  kind: "folder" | "file";
-  childrenMap: Map<string, MutableTreeNode>;
-}
-
-function finalizeTree(node: MutableTreeNode): TreeNode[] {
-  const entries = Array.from(node.childrenMap.values()).sort((a, b) => {
-    if (a.kind !== b.kind) return a.kind === "folder" ? -1 : 1;
-    return a.name.localeCompare(b.name);
-  });
-
-  return entries.map((entry) => ({
-    name: entry.name,
-    path: entry.path,
-    kind: entry.kind,
-    children: entry.kind === "folder" ? finalizeTree(entry) : [],
-  }));
-}
-
-export function buildNestedFileTree(files: readonly VirtualFile[]): TreeNode[] {
-  const root: MutableTreeNode = {
-    name: "",
-    path: "",
-    kind: "folder",
-    childrenMap: new Map(),
-  };
-
-  for (const file of files) {
-    const clean = file.path.trim().replaceAll("\\", "/").replace(/^\/+/, "");
-    if (!clean) continue;
-    const parts = clean.split("/");
-    let current = root;
-    let runningPath = "";
-
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i];
-      runningPath = runningPath ? `${runningPath}/${part}` : part;
-      const isFile = i === parts.length - 1;
-      let child = current.childrenMap.get(part);
-      if (!child) {
-        child = {
-          name: part,
-          path: runningPath,
-          kind: isFile ? "file" : "folder",
-          childrenMap: new Map(),
-        };
-        current.childrenMap.set(part, child);
-      }
-      current = child;
-    }
-  }
-
-  return finalizeTree(root);
 }
 
 export function detectProjectTasks(files: readonly VirtualFile[]): ProjectTask[] {
@@ -587,70 +523,3 @@ Whenever you create or update files, wrap each complete file in:
 </vibe-file>
 Never emit path traversal ('..') or hardcode secrets/API keys.`;
 }
-
-export const DEFAULT_IDE_SAMPLE_PROJECT: readonly VirtualFile[] = [
-  {
-    path: "README.md",
-    content: `# Vibecode Sample TypeScript Project
-
-A clean Node.js + TypeScript starter workspace for **Vibecode Studio**.
-
-## Scripts
-- \`npm test\` - Run unit tests with \`node --experimental-strip-types --test\`
-- \`npm run typecheck\` - Verify TypeScript types
-`,
-  },
-  {
-    path: "package.json",
-    content: `{
-  "name": "vibecode-sample-app",
-  "version": "1.0.0",
-  "type": "module",
-  "scripts": {
-    "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/*.test.ts",
-    "start": "node --experimental-strip-types src/index.ts"
-  }
-}
-`,
-  },
-  {
-    path: "src/index.ts",
-    content: `import { formatGreeting } from "./assistant.ts";
-
-export function runApp(name = "Developer"): string {
-  return formatGreeting(name);
-}
-
-console.log(runApp());
-`,
-  },
-  {
-    path: "src/assistant.ts",
-    content: `export function formatGreeting(name: string): string {
-  const clean = name.trim() || "Developer";
-  return \`Hello, \${clean}! Ready to build with Vibecode Studio.\`;
-}
-`,
-  },
-  {
-    path: "tests/app.test.ts",
-    content: `import test from "node:test";
-import assert from "node:assert/strict";
-import { formatGreeting } from "../src/assistant.ts";
-
-test("formatGreeting formats developer name", () => {
-  assert.equal(formatGreeting("T4VN"), "Hello, T4VN! Ready to build with Vibecode Studio.");
-});
-`,
-  },
-  {
-    path: ".vibecode/specs/tasks.md",
-    content: `# Kiro Implementation Tasks
-
-- [x] Initialize TypeScript project structure
-- [x] Add greeting helper in \`src/assistant.ts\`
-- [ ] Add CLI argument parsing in \`src/index.ts\`
-`,
-  },
-];
