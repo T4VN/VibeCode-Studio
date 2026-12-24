@@ -93,6 +93,7 @@ const contentTypesXml = `<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension=".json" ContentType="application/json"/>
   <Default Extension=".md" ContentType="text/markdown"/>
+  <Default Extension=".txt" ContentType="text/plain"/>
   <Default Extension=".cjs" ContentType="application/javascript"/>
   <Default Extension=".svg" ContentType="image/svg+xml"/>
   <Default Extension=".png" ContentType="image/png"/>
@@ -110,6 +111,7 @@ const vsixManifestXml = `<?xml version="1.0" encoding="utf-8"?>
     <Properties>
       <Property Id="Microsoft.VisualStudio.Code.Engine" Value="${pkg.engines?.vscode || "^1.90.0"}"/>
     </Properties>
+    <License>extension/LICENSE.txt</License>
     <Icon>extension/media/icon.png</Icon>
   </Metadata>
   <Installation>
@@ -119,6 +121,7 @@ const vsixManifestXml = `<?xml version="1.0" encoding="utf-8"?>
   <Assets>
     <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/>
     <Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true"/>
+    <Asset Type="Microsoft.VisualStudio.Services.Content.License" Path="extension/LICENSE.txt" Addressable="true"/>
     <Asset Type="Microsoft.VisualStudio.Services.Icons.Default" Path="extension/media/icon.png" Addressable="true"/>
   </Assets>
 </PackageManifest>
@@ -129,6 +132,7 @@ const entries = [
   { name: "extension.vsixmanifest", data: vsixManifestXml },
   { name: "extension/package.json", data: readFileSync(path.join(extRoot, "package.json")) },
   { name: "extension/README.md", data: readFileSync(path.join(extRoot, "README.md")) },
+  { name: "extension/LICENSE.txt", data: readFileSync(path.join(extRoot, "..", "..", "LICENSE")) },
   { name: "extension/dist/extension.cjs", data: readFileSync(path.join(extRoot, "dist", "extension.cjs")) },
 ];
 

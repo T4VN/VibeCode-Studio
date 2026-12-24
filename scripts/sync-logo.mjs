@@ -232,6 +232,19 @@ function buildIcoFromPngs(entries) {
   return Buffer.concat([header, dir, ...entries.map((e) => e.png)]);
 }
 
+/** Apple icon container; ic07-ic10 hold PNG data at 128, 256, 512 and 1024 px. */
+function buildIcnsFromPngs(pngBySize) {
+  const types = { 128: "ic07", 256: "ic08", 512: "ic09", 1024: "ic10" };
+  const chunk = (type, data) => {
+    const head = Buffer.alloc(8);
+    head.write(type, 0, "ascii");
+    head.writeUInt32BE(data.length + 8, 4);
+    return Buffer.concat([head, data]);
+  };
+  const body = Object.entries(types).map(([size, type]) => chunk(type, pngBySize[size]));
+  return chunk("icns", Buffer.concat(body));
+}
+
 async function main() {
   if (!fs.existsSync(LOGO_SVG_PATH)) {
     throw new Error(`Missing source logo: ${LOGO_SVG_PATH}`);
@@ -279,12 +292,14 @@ export function renderStudioLogo(sizePx: number): string {
   const browser = findBrowserBinary();
   let pngMap;
   if (browser) {
-    pngMap = await rasterizeViaBrowser(browser, svgContent, [32, 128, 256]);
+    pngMap = await rasterizeViaBrowser(browser, svgContent, [32, 128, 256, 512, 1024]);
   } else {
     pngMap = {
       32: renderFallbackPng(32),
       128: renderFallbackPng(128),
       256: renderFallbackPng(256),
+      512: renderFallbackPng(512),
+      1024: renderFallbackPng(1024),
     };
   }
 
@@ -299,8 +314,10 @@ export function renderStudioLogo(sizePx: number): string {
     ]),
   );
 
+  fs.writeFileSync(path.join(DESKTOP_BRANDING_DIR, "icon.icns"), buildIcnsFromPngs(pngMap));
+
   console.log(
-    `Logo synced (${browser ? "browser-rasterized" : "fallback-png"}): web/ext/desktop SVG + brand.ts + logo-preview.html + extension icon.png + desktop branding PNG/ICO.`,
+    `Logo synced (${browser ? "browser-rasterized" : "fallback-png"}): web/ext/desktop SVG + brand.ts + logo-preview.html + extension icon.png + desktop branding PNG/ICO/ICNS.`,
   );
 }
 
