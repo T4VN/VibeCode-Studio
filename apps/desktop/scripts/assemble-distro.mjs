@@ -715,10 +715,12 @@ async function assemblePlatformDistro(platform, packageZip) {
 
 async function main() {
   const { verify, platform, packageZip } = parseArgs(process.argv.slice(2));
-  if (verify || !platform) {
+  if (verify) {
     runVerifyMode();
     return;
   }
+  // Checking only would look like a finished build.
+  if (!platform) throw new Error("Choose what to build with --platform <name|auto>, or use --verify to only check.");
   await assemblePlatformDistro(platform, packageZip);
 }
 

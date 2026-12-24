@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -44,6 +45,21 @@ test("Release versions increase with every revision and every VSCodium release",
   assert.throws(() => release.computeReleaseVersion("1.143.17232", 10_000));
   assert.throws(() => release.computeReleaseVersion("1.143.17232-insider", 1));
   assert.equal(release.toWindowsFileVersion("1.143.172320042"), "1.143.17232.42");
+});
+
+test("Build commands pass their arguments on, and a missing platform is an error", () => {
+  const run = (command: string) => {
+    const { status, stdout, stderr } = spawnSync(command, { cwd: path.resolve(desktopDir, "..", ".."), shell: true, encoding: "utf8" });
+    return { status, output: stdout + stderr };
+  };
+  const wrong = run("npm run distro:assemble -- --platform no-such-os");
+  assert.notEqual(wrong.status, 0);
+  assert.match(wrong.output, /Unsupported platform "no-such-os"/);
+  const missing = run("npm run distro:assemble");
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.output, /--platform/);
+  const fetchOne = run("npm run distro:fetch-extensions -- --pack no-such-pack");
+  assert.match(fetchOne.output, /Unknown pack "no-such-pack"/);
 });
 
 test("Desktop app updates from the Vibecode feed under its own Windows app ID", () => {
