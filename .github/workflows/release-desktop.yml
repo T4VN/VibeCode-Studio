@@ -168,13 +168,19 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      # "Re-run failed jobs" keeps the version and the installers, so it can finish a half-done release.
       - name: Create GitHub release
         run: |
-          gh release create "$TAG" release-assets/* \
-            --target "$GITHUB_SHA" \
-            --title "Vibecode Studio $VERSION" \
-            --generate-notes \
-            --latest
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" --draft=false --latest
+          else
+            gh release create "$TAG" release-assets/* \
+              --target "$GITHUB_SHA" \
+              --title "Vibecode Studio $VERSION" \
+              --generate-notes \
+              --latest
+          fi
 
       # Runs last, so installed apps only hear about the update once its downloads exist.
       - name: Publish update feed

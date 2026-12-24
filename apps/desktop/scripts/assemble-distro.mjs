@@ -191,8 +191,10 @@ function extractVsixExtensionFolder(vsixPath, destExtensionDir, isBuiltin = fals
 function mergeProductJson(upstreamProduct, overrides, revision) {
   const merged = { ...upstreamProduct, ...overrides };
   merged.linkProtectionTrustedDomains = [
-    ...(upstreamProduct.linkProtectionTrustedDomains ?? []),
-    ...overrides.linkProtectionTrustedDomains,
+    ...new Set([
+      ...(upstreamProduct.linkProtectionTrustedDomains ?? []),
+      ...overrides.linkProtectionTrustedDomains,
+    ]),
   ];
   if (merged.version) {
     merged.version = computeReleaseVersion(merged.version, revision);
@@ -256,21 +258,38 @@ function rebrandWorkbenchArt(appRoot) {
   fs.writeFileSync(setiPath, seti.replaceAll("#519aba", "#a394ff").replaceAll("#498ba7", "#5e47db"));
 }
 
-/**
- * Signing in is optional, so the app offers it in the Accounts menu without the "1" that asks for attention.
- * The stylesheet is on the app's integrity list, so its checksum changes with it.
- */
-function hideSignInCount(appRoot) {
-  const cssName = "vs/workbench/workbench.desktop.main.css";
-  const cssPath = path.join(appRoot, "out", cssName);
-  const css = `${fs.readFileSync(cssPath, "utf8")}\n.monaco-workbench .codicon-accounts-view-bar-icon ~ .badge{display:none!important}\n`;
-  fs.writeFileSync(cssPath, css);
+/** Changes a file on the app's integrity list, together with its checksum. */
+function patchCheckedFile(appRoot, name, change) {
+  const file = path.join(appRoot, "out", name);
+  const text = change(fs.readFileSync(file, "utf8"));
+  fs.writeFileSync(file, text);
 
   const productPath = path.join(appRoot, "product.json");
   const product = JSON.parse(fs.readFileSync(productPath, "utf8"));
-  if (!product.checksums?.[cssName]) throw new Error(`product.json has no checksum for ${cssName}.`);
-  product.checksums[cssName] = crypto.createHash("sha256").update(css).digest("base64").replace(/=+$/, "");
+  if (!product.checksums?.[name]) throw new Error(`product.json has no checksum for ${name}.`);
+  product.checksums[name] = crypto.createHash("sha256").update(text).digest("base64").replace(/=+$/, "");
   fs.writeFileSync(productPath, JSON.stringify(product, null, 2));
+}
+
+/**
+ * Nothing lives in the right side bar until the user moves something there, so it starts closed.
+ * A default from the built-in extension would come too late for the first launch.
+ */
+function closeSecondarySideBar(appRoot) {
+  patchCheckedFile(appRoot, "vs/workbench/workbench.desktop.main.js", (text) => {
+    const setting = /("workbench\.secondarySideBar\.defaultVisibility":\{type:"string",enum:\[[^\]]*\],default:)"visibleInWorkspace"/;
+    if (!setting.test(text)) throw new Error("The default of the secondary side bar was not found.");
+    return text.replace(setting, '$1"hidden"');
+  });
+}
+
+/** Signing in is optional, so the app offers it in the Accounts menu without the "1" that asks for attention. */
+function hideSignInCount(appRoot) {
+  patchCheckedFile(
+    appRoot,
+    "vs/workbench/workbench.desktop.main.css",
+    (css) => `${css}\n.monaco-workbench .codicon-accounts-view-bar-icon ~ .badge{display:none!important}\n`,
+  );
 
   for (const name of ["nls.messages.js", "nls.messages.json"]) {
     const file = path.join(appRoot, "out", name);
@@ -607,7 +626,9 @@ async function assemblePlatformDistro(platform, packageZip) {
   const upstreamProduct = fs.existsSync(productPath)
     ? JSON.parse(fs.readFileSync(productPath, "utf8"))
     : {};
-  const merged = mergeProductJson(upstreamProduct, overrides, process.env.VIBECODE_REVISION);
+  // An in-place update reads our own product.json, where the version already has the revision.
+  const revision = inPlaceHotUpdate ? undefined : process.env.VIBECODE_REVISION;
+  const merged = mergeProductJson(upstreamProduct, overrides, revision);
   assertDistroInvariants(merged);
   fs.writeFileSync(productPath, JSON.stringify(merged, null, 2));
   patchAppPackageJson(path.join(appRoot, "package.json"));
@@ -618,7 +639,10 @@ async function assemblePlatformDistro(platform, packageZip) {
   extractVsixExtensionFolder(vsixPath, builtinDir, true);
   applyBuiltinDefaults(builtinDir, settings);
   rebrandWorkbenchArt(appRoot);
-  if (!inPlaceHotUpdate) hideSignInCount(appRoot);
+  if (!inPlaceHotUpdate) {
+    hideSignInCount(appRoot);
+    closeSecondarySideBar(appRoot);
+  }
 
   const platformVsixDir = path.join(CACHE_OPENVSX_DIR, platform);
   const vsixDir = fs.existsSync(platformVsixDir) ? platformVsixDir : CACHE_OPENVSX_DIR;
