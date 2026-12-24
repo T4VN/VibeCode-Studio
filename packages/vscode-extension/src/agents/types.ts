@@ -24,6 +24,8 @@ export function isApiAgentId(value: unknown): value is ApiAgentId {
 
 export type AgentId = CliAgentId | ApiAgentId;
 
+export const isAgentId = (value: unknown): value is AgentId => isCliAgentId(value) || isApiAgentId(value);
+
 /** There is deliberately no "full access" level. */
 export type AgentAccess = "read" | "edit";
 

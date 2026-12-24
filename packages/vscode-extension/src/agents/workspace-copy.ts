@@ -290,7 +290,8 @@ export class WorkspaceCopy {
     try {
       await fs.promises.cp(this.dir, path.join(container, "project"), {
         recursive: true,
-        filter: () => !signal?.aborted,
+        // Installed packages can be there after a check has run. They are large and not needed to edit.
+        filter: (source) => !signal?.aborted && !ALWAYS_SKIPPED_DIRS.has(path.basename(source)),
       });
       signal?.throwIfAborted();
       return new WorkspaceCopy(this.root, container, this.#baseline);

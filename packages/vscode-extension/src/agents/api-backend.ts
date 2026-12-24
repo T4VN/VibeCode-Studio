@@ -230,7 +230,8 @@ async function assertOllamaContext(
   }
 }
 
-function describeFailure(err: unknown, label: string, provider: AiProviderId, url: string): ApiAgentError {
+/** What went wrong with a request to an AI provider. */
+export function describeFailure(err: unknown, label: string, provider: AiProviderId, url: string): ApiAgentError {
   if (err instanceof ApiAgentError) return err;
   const message = err instanceof Error ? err.message : String(err);
   if (err instanceof AiRequestError) {

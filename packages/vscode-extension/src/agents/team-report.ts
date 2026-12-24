@@ -1,3 +1,4 @@
+import type { AutopilotOutcome, AutopilotStop } from "./autopilot.ts";
 import type { TeamOutcome, TeamPlan } from "./orchestrator.ts";
 
 export function formatTeamPlan(plan: TeamPlan): string {
@@ -47,4 +48,32 @@ export function formatTeamOutcome(outcome: TeamOutcome): string {
   }
   parts.push(`Agent calls used: ${outcome.agentCalls}`);
   return parts.join("\n\n");
+}
+
+const STOP_REASONS: Readonly<Record<AutopilotStop, string>> = {
+  finished: "The planner says the goal is reached",
+  time: "The time you gave it is over",
+  rounds: "It reached the limit of rounds for one run",
+  "no-progress": "The last round changed nothing more",
+  agent: "An agent could not go on and no backup was left",
+  failed: "A step failed",
+  user: "You stopped it",
+};
+
+export function formatAutopilotOutcome(outcome: AutopilotOutcome): string {
+  const head = `**Autopilot stopped:** ${STOP_REASONS[outcome.stop]}.${outcome.error ? ` ${outcome.error}` : ""}`;
+  const rounds = outcome.rounds.length
+    ? `**Done in ${outcome.rounds.length} round(s):**\n\n${outcome.rounds.map((r) => `- ${r}`).join("\n")}`
+    : "";
+  const total = `Agent calls used: ${outcome.agentCalls}`;
+  if (!outcome.result) return [head, "Nothing was changed.", total].join("\n\n");
+  const interrupted = outcome.rounds.length > 0 && !["finished", "rounds", "no-progress"].includes(outcome.stop);
+  return [
+    head,
+    rounds,
+    interrupted ? "The round that was still running is not included." : "",
+    formatTeamOutcome({ ...outcome.result, agentCalls: outcome.agentCalls }),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }

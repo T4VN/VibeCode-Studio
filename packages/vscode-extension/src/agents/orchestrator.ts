@@ -68,6 +68,14 @@ export interface TeamRequest {
   readonly limits?: Partial<TeamLimits>;
   /** Lets two coders work at the same time when the plan allows it. */
   readonly parallel?: boolean;
+  /** Extra guidance per role, from a team template. */
+  readonly focus?: Readonly<Partial<Record<TeamRole, string>>>;
+  /** Background about the project for every role. */
+  readonly projectNotes?: string;
+  /** Said to the planner only. With it, the planner may return no steps to say there is nothing left. */
+  readonly plannerNote?: string;
+  /** The package.json scripts the user saw, when the copy may already hold changes by an agent. */
+  readonly approvedScripts?: string;
 }
 
 export interface TeamOutcome {
@@ -77,6 +85,8 @@ export interface TeamOutcome {
   readonly checks: readonly CheckResult[];
   readonly issues: readonly ReviewIssue[];
   readonly reviewSummary: string;
+  /** Lasting facts about the project that the reviewer suggests to remember. */
+  readonly learned: readonly string[];
   readonly agentCalls: number;
   /** Set when a later step failed but there are already changes worth keeping. */
   readonly error?: string;
@@ -122,8 +132,9 @@ const REVIEW_SCHEMA = {
         additionalProperties: false,
       },
     },
+    learned: { type: "array", items: { type: "string" } },
   },
-  required: ["summary", "issues"],
+  required: ["summary", "issues", "learned"],
   additionalProperties: false,
 };
 
@@ -145,7 +156,9 @@ const INSTRUCTIONS: Readonly<Record<TeamRole, string>> = {
   reviewer:
     `${SHARED_RULES}\nYour role: REVIEWER. Someone else wrote the changes below. Do not edit files. ` +
     'Report only real problems as JSON. Use severity "high" for bugs, security problems or missing ' +
-    'requirements, and "low" for everything else. Return an empty list when there are none.',
+    'requirements, and "low" for everything else. Return an empty list when there are none. ' +
+    "learned: at most 3 short facts or decisions that later work on this project needs and that the code " +
+    "does not show by itself. Never include secrets. Usually this list is empty.",
 };
 
 const asRecord = (value: unknown): Record<string, unknown> =>
@@ -168,13 +181,14 @@ function readLanes(groups: unknown, steps: TeamPlan["steps"]): TeamPlan["lanes"]
   return first.some((a) => second.some((b) => pathsOverlap(a, b))) ? null : [lanes[0], lanes[1]];
 }
 
-function readPlan(value: unknown, parallel: boolean): TeamPlan {
+function readPlan(value: unknown, parallel: boolean, mayBeEmpty: boolean): TeamPlan {
   const plan = asRecord(value);
   const steps = asList(plan.steps)
     .map(asRecord)
     .filter((s) => typeof s.title === "string")
     .map((s) => ({ title: String(s.title), files: asStrings(s.files) }));
-  if (typeof plan.summary !== "string" || steps.length === 0) {
+  const nothingLeft = mayBeEmpty && Array.isArray(plan.steps) && plan.steps.length === 0;
+  if (typeof plan.summary !== "string" || (steps.length === 0 && !nothingLeft)) {
     throw new Error("The planner did not return a usable plan.");
   }
   return {
@@ -185,7 +199,7 @@ function readPlan(value: unknown, parallel: boolean): TeamPlan {
   };
 }
 
-function readReview(value: unknown): { summary: string; issues: ReviewIssue[] } {
+function readReview(value: unknown): { summary: string; issues: ReviewIssue[]; learned: string[] } {
   const review = asRecord(value);
   if (typeof review.summary !== "string" || !Array.isArray(review.issues)) {
     throw new Error("The reviewer did not return a usable review.");
@@ -197,6 +211,7 @@ function readReview(value: unknown): { summary: string; issues: ReviewIssue[] } 
       file: String(issue.file ?? ""),
       message: String(issue.message ?? ""),
     })),
+    learned: asStrings(review.learned),
   };
 }
 
@@ -211,7 +226,8 @@ function formatPlan(plan: TeamPlan): string {
 const fingerprint = (changes: readonly FileChange[]): string =>
   JSON.stringify(changes.map((c) => [c.path, c.kind, c.content]));
 
-function scriptsOf(packageJson: string | null): string {
+/** The commands that package.json defines, in a form that can be compared. */
+export function scriptsOf(packageJson: string | null): string {
   try {
     return JSON.stringify(asRecord(JSON.parse(packageJson ?? "{}")).scripts ?? {});
   } catch {
@@ -231,6 +247,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
   let checks: CheckResult[] = [];
   let issues: ReviewIssue[] = [];
   let reviewSummary = "";
+  let learned: string[] = [];
   let replacing: Promise<unknown> = Promise.resolve();
   let declined = false;
 
@@ -284,7 +301,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
         {
           cwd: extra.cwd ?? copy.dir,
           access: role === "coder" ? "edit" : "read",
-          instructions: INSTRUCTIONS[role],
+          instructions: [INSTRUCTIONS[role], req.focus?.[role], req.projectNotes].filter(Boolean).join("\n\n"),
           prompt,
           model,
           resumeSessionId: resume,
@@ -392,28 +409,30 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
   };
 
   const outcome = (status: TeamOutcome["status"]): TeamOutcome => ({
-    status, plan, changes, checks, issues, reviewSummary, agentCalls,
+    status, plan, changes, checks, issues, reviewSummary, learned, agentCalls,
   });
 
   try {
     // 1. Plan, until the user approves it.
     let approvedChecks: readonly string[] = [];
-    let planPrompt = `User request:\n${req.prompt}`;
+    const request = `User request:\n${req.prompt}${req.plannerNote ? `\n\n${req.plannerNote}` : ""}`;
+    let planPrompt = request;
     for (;;) {
       const result = await callRole("planner", planPrompt, { schema: PLAN_SCHEMA });
-      const current = readPlan(result.structured, req.parallel ?? false);
+      const current = readPlan(result.structured, req.parallel ?? false, req.plannerNote !== undefined);
       plan = current;
+      if (current.steps.length === 0) return outcome("done");
       const decision = await hooks.approvePlan(current);
       if (signal.aborted || decision.action === "cancel") throw new RunCancelled();
       if (decision.action === "approve") {
         approvedChecks = decision.checks;
         break;
       }
-      planPrompt = `User request:\n${req.prompt}\n\nPrevious plan:\n${formatPlan(current)}\n\nThe user wants this changed:\n${decision.feedback}`;
+      planPrompt = `${request}\n\nPrevious plan:\n${formatPlan(current)}\n\nThe user wants this changed:\n${decision.feedback}`;
     }
 
     const task = `User request:\n${req.prompt}\n\nApproved plan:\n${formatPlan(plan)}`;
-    let approvedScripts = scriptsOf(copy.readCopied("package.json"));
+    let approvedScripts = req.approvedScripts ?? scriptsOf(copy.readCopied("package.json"));
     let coderSession: string | undefined;
     let coderBackend: string | undefined;
     let feedback = "";
@@ -475,7 +494,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
           )
         ).structured,
       );
-      ({ issues, summary: reviewSummary } = review);
+      ({ issues, summary: reviewSummary, learned } = review);
       const serious = issues.filter((i) => i.severity === "high");
       if (serious.length === 0 || !canFix) return outcome("done");
       feedback = serious.map((i) => `- ${i.file}: ${i.message}`).join("\n");

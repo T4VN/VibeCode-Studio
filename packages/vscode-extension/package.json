@@ -1,7 +1,7 @@
 {
   "name": "vibecode-ai",
   "publisher": "t4vn",
-  "displayName": "Vibecode AI — Coding, Teach, Debug & Deploy (T4VN)",
+  "displayName": "Vibecode AI - Coding, Teach, Debug & Deploy (T4VN)",
   "description": "Zero-Backend BYOK AI Coding, Teaching, Debugging & Cloudflare Deployments inside VS Code.",
   "version": "1.0.0",
   "license": "MIT",
@@ -68,6 +68,18 @@
       {
         "command": "vibecode.toggleTeachMode",
         "title": "Vibecode: Toggle Dev / Teach Persona"
+      },
+      {
+        "command": "vibecode.openMemory",
+        "title": "Vibecode: Open Project Memory"
+      },
+      {
+        "command": "vibecode.addSchedule",
+        "title": "Vibecode: Schedule an Autopilot Run"
+      },
+      {
+        "command": "vibecode.giveFeedback",
+        "title": "Vibecode: Give Feedback"
       },
       {
         "command": "vibecode.explainSelection",
@@ -278,6 +290,38 @@
           "scope": "application",
           "description": "Team mode: use two coders at the same time when the plan splits into parts that share no file."
         },
+        "vibecode.agents.template": {
+          "type": "string",
+          "enum": [
+            "standard",
+            "bugfix",
+            "ui",
+            "security",
+            "tests"
+          ],
+          "default": "standard",
+          "scope": "application",
+          "description": "Team mode: what the planner, coder and reviewer pay special attention to."
+        },
+        "vibecode.agents.fallback": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "claude-code",
+              "codex",
+              "antigravity",
+              "api-gemini",
+              "api-openai",
+              "api-claude",
+              "api-custom"
+            ]
+          },
+          "uniqueItems": true,
+          "default": [],
+          "scope": "application",
+          "description": "Agents that take over, in this order and without asking, when another one reaches its limit or cannot start. They see your project too. Empty means you are asked."
+        },
         "vibecode.agents.claudeCodePath": {
           "type": "string",
           "default": "",
@@ -299,10 +343,17 @@
         "vibecode.accountOrigin": {
           "type": "string",
           "default": "https://account.t4vn.com",
+          "scope": "application",
           "description": "T4VN OIDC Identity Provider origin."
         }
       }
     },
+    "authentication": [
+      {
+        "id": "t4vn",
+        "label": "T4VN"
+      }
+    ],
     "configurationDefaults": {
       "workbench.colorTheme": "Default Dark Modern",
       "telemetry.telemetryLevel": "off",
@@ -314,7 +365,7 @@
     "walkthroughs": [
       {
         "id": "vibecode.welcome",
-        "title": "Vibecode Studio — AI Coding & Cloud IDE",
+        "title": "Vibecode Studio - AI Coding & Cloud IDE",
         "description": "Get started with Zero-Backend BYOK AI, Kiro Specs, F5 Auto-Debug, and 1-Click Cloudflare Deploy.",
         "steps": [
           {

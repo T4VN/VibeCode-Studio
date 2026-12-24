@@ -1,0 +1,88 @@
+import type { TeamOutcome } from "./orchestrator.ts";
+
+/**
+ * Works on a long goal without the user: the team runs again and again in one temporary copy, and
+ * each round plans the next part. The project itself is only changed later, by the user.
+ */
+
+export type AutopilotStop = "finished" | "time" | "rounds" | "no-progress" | "agent" | "failed" | "user";
+
+export interface AutopilotRequest {
+  readonly goal: string;
+  readonly budgetMs: number;
+  readonly maxRounds?: number;
+  readonly signal: AbortSignal;
+  readonly onProgress: (line: string) => void;
+  /** Runs the team once. The note is for the planner, who may return a plan without steps to finish. */
+  readonly runRound: (plannerNote: string, signal: AbortSignal) => Promise<TeamOutcome>;
+}
+
+export interface AutopilotOutcome {
+  readonly stop: AutopilotStop;
+  readonly rounds: readonly string[];
+  /** The last complete round. Only when there is none, what an interrupted round left behind. */
+  readonly result: TeamOutcome | null;
+  readonly learned: readonly string[];
+  readonly agentCalls: number;
+  readonly error?: string;
+}
+
+export const MAX_AUTOPILOT_ROUNDS = 12;
+
+function openProblems(outcome: TeamOutcome): string {
+  return [
+    ...outcome.checks.filter((c) => !c.passed).map((c) => `- \`${c.command}\` fails: ${c.output.slice(-1_000)}`),
+    ...outcome.issues.filter((i) => i.severity === "high").map((i) => `- ${i.file}: ${i.message}`),
+  ].join("\n");
+}
+
+const fingerprint = (outcome: TeamOutcome | null): string =>
+  JSON.stringify((outcome?.changes ?? []).map((c) => [c.path, c.kind, c.content]));
+
+export async function runAutopilot(req: AutopilotRequest): Promise<AutopilotOutcome> {
+  const maxRounds = req.maxRounds ?? MAX_AUTOPILOT_ROUNDS;
+  const deadline = AbortSignal.timeout(req.budgetMs);
+  const signal = AbortSignal.any([req.signal, deadline]);
+  const rounds: string[] = [];
+  const learned: string[] = [];
+  let last: TeamOutcome | null = null;
+  let agentCalls = 0;
+  const end = (stop: AutopilotStop, partial: TeamOutcome | null = null, error?: string): AutopilotOutcome => ({
+    stop, rounds, result: last ?? partial, learned, agentCalls, error,
+  });
+  const interrupted = (): AutopilotStop => (req.signal.aborted ? "user" : deadline.aborted ? "time" : "agent");
+
+  for (let round = 1; round <= maxRounds; round++) {
+    if (signal.aborted) return end(interrupted());
+    req.onProgress(`autopilot · round ${round} of at most ${maxRounds}`);
+    const problems = last ? openProblems(last) : "";
+    const note = [
+      "Nobody is watching this run, so do not ask questions. Plan only the next part of the goal that fits in one round.",
+      rounds.length > 0
+        ? `Already done in this folder:\n${rounds.map((r, i) => `${i + 1}. ${r}`).join("\n")}`
+        : "Nothing is done yet.",
+      problems ? `Still broken, fix this first:\n${problems}` : "",
+      "When the whole goal is reached, return an empty list of steps. Do not add work the goal does not ask for.",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    let outcome: TeamOutcome;
+    try {
+      outcome = await req.runRound(note, signal);
+    } catch (err) {
+      if (signal.aborted) return end(interrupted());
+      return end("failed", null, err instanceof Error ? err.message : String(err));
+    }
+    agentCalls += outcome.agentCalls;
+    if (outcome.status === "cancelled") return end(interrupted(), outcome);
+    if (outcome.error) return end(signal.aborted ? interrupted() : "failed", outcome, outcome.error);
+    if (!outcome.plan || outcome.plan.steps.length === 0) return end("finished");
+    learned.push(...outcome.learned);
+    const stuck = fingerprint(outcome) === fingerprint(last);
+    last = outcome;
+    if (stuck) return end("no-progress");
+    rounds.push(outcome.plan.summary);
+  }
+  return end("rounds");
+}

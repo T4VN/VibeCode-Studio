@@ -6,6 +6,8 @@ import {
 } from "@vibecode/studio-ui";
 import type { AgentSettings } from "./agents/agent-controller.ts";
 import { CLI_INFO, type CliStatus } from "./agents/cli-locator.ts";
+import type { Schedule } from "./agents/schedule.ts";
+import { TEAM_TEMPLATES } from "./agents/team-templates.ts";
 import { API_AGENT_IDS, API_AGENT_LABELS, CLI_AGENT_IDS } from "./agents/types.ts";
 import type { FileChange } from "./agents/workspace-copy.ts";
 import {
@@ -14,6 +16,11 @@ import {
   renderRichChatMarkdown,
   svgIcon,
 } from "./webview-ui-kit.ts";
+
+/** One agent answers, a team works on one request, or the team works on alone for a while. */
+export type RunMode = "chat" | "team" | "autopilot";
+
+const RUN_MODE_LABELS: Readonly<Record<RunMode, string>> = { chat: "Chat", team: "Team", autopilot: "Autopilot" };
 
 export type SidebarTabId = "vibe" | "spec" | "deploy" | "settings";
 
@@ -49,14 +56,15 @@ export interface SidebarWebviewState {
   readonly strixOptIn?: boolean;
   readonly agentSettings: AgentSettings;
   readonly cliStatuses: readonly CliStatus[];
-  readonly teamMode: boolean;
+  readonly runMode: RunMode;
+  readonly schedules: readonly Schedule[];
   readonly progress: readonly string[];
   readonly awaitingPlan: boolean;
   readonly undoableMessages: readonly number[];
 }
 
 function renderAgentSettings(state: SidebarWebviewState): string {
-  const { engine, roles, parallelCoders } = state.agentSettings;
+  const { engine, roles, parallelCoders, template, fallback } = state.agentSettings;
   const clis = CLI_AGENT_IDS.map((id) => [id, CLI_INFO[id].label] as const);
   const apis = API_AGENT_IDS.map((id) => [id, API_AGENT_LABELS[id]] as const);
   const options = (selected: string, choices: readonly (readonly [string, string])[]) =>
@@ -113,8 +121,50 @@ function renderAgentSettings(state: SidebarWebviewState): string {
         <label for="vb-parallel">Team: Two coders at once</label>
         <select id="vb-parallel">${options(parallelCoders ? "on" : "off", [["on", "When the plan allows it"], ["off", "Never"]])}</select>
       </div>
+      <div>
+        <label for="vb-template">Team: Template</label>
+        <select id="vb-template">${options(template, Object.entries(TEAM_TEMPLATES).map(([id, t]) => [id, t.label]))}</select>
+      </div>
+      ${[0, 1]
+        .map(
+          (i) => `<div>
+        <label for="vb-fallback-${i}">${i === 0 ? "When an agent reaches its limit, use" : "Then"}</label>
+        <select id="vb-fallback-${i}">${options(fallback[i] ?? "", [["", i === 0 ? "Nobody, ask me" : "Nobody"], ...clis, ...apis])}</select>
+      </div>`,
+        )
+        .join("")}
+      <div class="vb-hero-sub">A backup agent sees your project too, and starts without asking.</div>
       <div class="vb-hero-sub">Roles with an API key are billed to that key, with up to 5 requests per agent call.</div>
       <button type="button" class="vb-btn vb-btn-primary" data-action="saveAgents">Save Agents</button>
+    </div>`;
+}
+
+const REPEAT_LABELS: Readonly<Record<Schedule["repeat"], string>> = {
+  once: "Once",
+  daily: "Every day",
+  weekdays: "Monday to Friday",
+  weekly: "Every week",
+};
+
+function renderProjectCard(schedules: readonly Schedule[]): string {
+  const rows = schedules
+    .map(
+      (s) => `<div class="vb-eco-row">
+        <div style="min-width:0;">
+          <div class="vb-eco-name">${escapeHtml(s.goal)}</div>
+          <div class="vb-eco-id">${REPEAT_LABELS[s.repeat]} · next ${escapeHtml(new Date(s.nextRun).toLocaleString())} · up to ${s.budgetMinutes} min</div>
+        </div>
+        <button type="button" class="vb-btn-sm" data-action="removeSchedule" data-schedule="${escapeHtml(s.id)}">Delete</button>
+      </div>`,
+    )
+    .join("");
+  return `<div class="vb-card">
+      <div class="vb-card-title">This Project</div>
+      <div class="vb-hero-sub">Every agent gets the notes in <code>.vibecode/memory.md</code>. Add one with <code>/remember …</code> in the chat.</div>
+      <button type="button" class="vb-btn" data-action="openMemory">Open Project Memory</button>
+      <div class="vb-hero-sub">Scheduled Autopilot runs only start while Vibecode is open with this project. You apply the result yourself.</div>
+      ${rows}
+      <button type="button" class="vb-btn" data-action="addSchedule">Schedule a Run</button>
     </div>`;
 }
 
@@ -160,7 +210,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
                 ${
                   fileCount > 1
                     ? `<button type="button" class="vb-btn-sm vb-btn-primary" data-action="applyAll" data-msg="${msgIdx}">Apply All (${fileCount})</button>`
-                    : `<span class="vb-blue-tag">Ready</span>`
+                    : `<span class="vb-accent-tag">Ready</span>`
                 }
               </div>
               <div class="vb-edit-body">
@@ -270,9 +320,10 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       --vb-surface-soft: #212126;
       --vb-border: rgba(255, 255, 255, 0.085);
       --vb-border-strong: rgba(255, 255, 255, 0.14);
-      --vb-accent: #2f81f7;
-      --vb-accent-hover: #4493f8;
-      --vb-accent-border: rgba(47, 129, 247, 0.42);
+      --vb-accent: #6d55e8;
+      --vb-accent-hover: #5e47db;
+      --vb-accent-text: #a394ff;
+      --vb-accent-border: rgba(163, 148, 255, 0.42);
       --vb-text: var(--vscode-foreground, #d4d4d8);
       --vb-bright: #f4f4f5;
       --vb-muted: var(--vscode-descriptionForeground, #8e8e93);
@@ -353,7 +404,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     .vb-tab:hover { color: var(--vb-bright); }
     .vb-tab.active {
       color: var(--vb-bright);
-      border-bottom-color: var(--vb-accent);
+      border-bottom-color: var(--vb-accent-text);
     }
     .vb-content {
       flex: 1;
@@ -432,16 +483,16 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       justify-content: space-between;
       gap: 6px;
       font-size: 11.5px;
-      background: rgba(47, 129, 247, 0.08);
+      background: rgba(163, 148, 255, 0.08);
       border-bottom: 1px solid var(--vb-border);
     }
-    .vb-blue-tag {
+    .vb-accent-tag {
       font-size: 10px;
       font-weight: 600;
       padding: 1px 7px;
       border-radius: 999px;
-      background: rgba(47, 129, 247, 0.16);
-      color: #60a5fa;
+      background: rgba(163, 148, 255, 0.16);
+      color: #a394ff;
     }
     .vb-edit-body {
       padding: 7px 9px;
@@ -458,7 +509,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       padding: 1px 5px;
       border-radius: 4px;
       background: var(--vb-surface);
-      color: #60a5fa;
+      color: #a394ff;
       font-family: var(--vscode-editor-font-family, monospace);
       font-size: 11px;
     }
@@ -482,7 +533,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     .vb-md-copy, .vb-copy-btn {
       background: transparent;
       border: 0;
-      color: var(--vb-accent);
+      color: var(--vb-accent-text);
       cursor: pointer;
       font-size: 10px;
       font-weight: 600;
@@ -579,7 +630,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       flex-shrink: 0;
     }
     .vb-pill-ok { background: rgba(63,185,80,0.16); color: #3fb950; }
-    .vb-pill-warn { background: rgba(47,129,247,0.16); color: #60a5fa; }
+    .vb-pill-warn { background: rgba(163, 148, 255, 0.16); color: #a394ff; }
     .vb-pill-action { border: 0; cursor: pointer; }
     .vb-composer-wrap { padding: 4px 10px 10px; }
     .vb-composer {
@@ -677,7 +728,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
 <body>
   <div class="vb-header">
     <div class="vb-brand">
-      <span style="color:var(--vb-accent);display:inline-flex;">${svgIcon("sparkle", 13)}</span>
+      <span style="color:var(--vb-accent-text);display:inline-flex;">${svgIcon("sparkle", 13)}</span>
       <span class="vb-brand-title">${escapeHtml(taskTitle)}</span>
     </div>
     <div style="display:flex;align-items:center;gap:4px;">
@@ -742,8 +793,10 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
                 <span style="font-size:12px;">${escapeHtml(state.userLabel ?? "Not signed in")}</span>
                 <button type="button" class="vb-btn-sm vb-btn-primary" data-action="${state.userLabel ? "logout" : "login"}">${state.userLabel ? "Sign Out" : "Sign In (T4VN)"}</button>
               </div>
+              <button type="button" class="vb-btn" data-action="giveFeedback">Give Feedback</button>
             </div>
             ${renderAgentSettings(state)}
+            ${renderProjectCard(state.schedules)}
             <div class="vb-card">
               <div class="vb-card-title">Zero-Backend BYOK AI</div>
               <div>
@@ -793,7 +846,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               <span class="vb-ctx-pill">${svgIcon("code", 11)} ${escapeHtml(state.activeFilePath ?? "no file")}</span>
               <span class="vb-ctx-pill">${svgIcon("git", 11)} ${escapeHtml(state.gitSummary)}</span>
               <span class="vb-ctx-pill">${svgIcon("alert", 11)} ${state.diagnosticCount} diagnostic(s)</span>
-              <button type="button" class="vb-ctx-pill" data-action="toggleStrixOptIn" title="Enable Strix White-Box Security mode only when checked (0 extra tokens when unchecked)" style="cursor:pointer;${state.strixOptIn ? "border-color:var(--vb-accent-border);color:var(--vb-bright);background:rgba(47,129,247,0.16);" : ""}">${state.strixOptIn ? "☑" : "☐"} Strix Scan</button>
+              <button type="button" class="vb-ctx-pill" data-action="toggleStrixOptIn" title="Enable Strix White-Box Security mode only when checked (0 extra tokens when unchecked)" style="cursor:pointer;${state.strixOptIn ? "border-color:var(--vb-accent-border);color:var(--vb-bright);background:rgba(163, 148, 255, 0.16);" : ""}">${state.strixOptIn ? "☑" : "☐"} Strix Scan</button>
             </div>
             <textarea id="vb-prompt" rows="2" placeholder="${state.activeTab === "spec" ? "Describe feature spec (requirements -> design -> tasks)..." : "Ask anything, @ to mention, / for actions..."}"></textarea>
             <div class="vb-composer-foot">
@@ -805,7 +858,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               <div style="display:flex;align-items:center;gap:4px;">
                 ${
                   state.activeTab === "vibe"
-                    ? `<button type="button" class="vb-mode-btn" data-action="toggleTeamMode" title="Chat: one agent answers. Team: planner, coder and reviewer work together and use more of your plan's limit or API credit.">${svgIcon("layers", 12)}<span>${state.teamMode ? "Team ▾" : "Chat ▾"}</span></button>`
+                    ? `<button type="button" class="vb-mode-btn" data-action="switchRunMode" title="Chat: one agent answers. Team: planner, coder and reviewer work together and use more of your plan's limit or API credit. Autopilot: the team works on a long goal without asking, until the time you choose is over.">${svgIcon("layers", 12)}<span>${RUN_MODE_LABELS[state.runMode]} ▾</span></button>`
                     : ""
                 }
                 <button type="button" class="vb-mode-btn" data-action="togglePersona" title="Switch Vibe (Dev) / Teach Mode">
@@ -853,6 +906,8 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               coder: value("vb-role-coder"),
               reviewer: value("vb-role-reviewer"),
               parallel: value("vb-parallel") === "on",
+              template: value("vb-template"),
+              fallback: [value("vb-fallback-0"), value("vb-fallback-1")].filter(Boolean),
             });
             return;
           }
@@ -860,6 +915,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
             type: action,
             cli: el.dataset.cli,
             extId: el.dataset.extId,
+            schedule: el.dataset.schedule,
             msgIndex: el.dataset.msg !== undefined ? Number(el.dataset.msg) : undefined,
             fileIndex: el.dataset.file !== undefined ? Number(el.dataset.file) : undefined,
           });

@@ -181,7 +181,7 @@ stateDiagram-v2
 | Kết hợp | Claude Code | Codex | Antigravity |
 | Tùy chỉnh | Người dùng chọn | Người dùng chọn | Người dùng chọn |
 
-App chỉ gợi ý bộ có đủ CLI đã sẵn sàng. Khi một CLI hết hạn mức, app dừng và hỏi người dùng chọn CLI thay thế, **không tự chuyển sang API trả phí**.
+App chỉ gợi ý bộ có đủ CLI đã sẵn sàng. Khi một agent hết hạn mức, app dùng agent kế tiếp trong danh sách dự phòng do người dùng đặt (`vibecode.agents.fallback`). Danh sách trống (mặc định) thì app hỏi, **không tự chuyển sang API trả phí**.
 
 ### API key và Ollama trong Team
 
@@ -277,6 +277,17 @@ Mỗi giai đoạn là một PR riêng và dùng được độc lập.
 - `--restricted` có dùng được cùng `acceptEdits` đúng như thiết kế không.
 - Sandbox của Codex trên Windows có cần quyền admin không.
 - Mỗi CLI báo hết hạn mức bằng sự kiện nào.
+
+## 11b. Phần thêm sau giai đoạn 4
+
+| Phần | Cách làm | Giới hạn |
+|---|---|---|
+| Bộ nhớ dự án | File `.vibecode/memory.md`, gửi cho mọi agent. Thêm bằng `/remember …`, hoặc Reviewer đề xuất và người dùng Apply | Gửi tối đa 8.000 ký tự, ưu tiên ghi chú mới |
+| Agent dự phòng | `vibecode.agents.fallback`, dùng cho Chat, Team và Autopilot | Không xoay vòng nhiều tài khoản của cùng một hãng |
+| Mẫu đội | `vibecode.agents.template`: chuẩn, sửa lỗi, giao diện, bảo mật, test | Chưa cho người dùng tự tạo mẫu |
+| Autopilot | Team chạy nhiều vòng trong **một bản sao tạm**, tự duyệt kế hoạch, tối đa 12 vòng hoặc hết thời gian đã chọn | Script trong `package.json` bị sửa thì lệnh kiểm tra không chạy. Kết quả luôn chờ Apply |
+| Đặt lịch | Lưu trong `workspaceState`, không lưu trong dự án, để dự án tải về không cài sẵn được lịch | Chỉ chạy khi app đang mở dự án đó. Trễ quá 1 giờ thì bỏ qua. Đóng cửa sổ trước khi Apply là mất kết quả |
+| Góp ý | Form trong app gọi `POST /api/contact` bằng phiên T4VN | Máy chủ phải chấp nhận phiên của app Vibecode. Khi chưa có, app chép nội dung và mở trang liên hệ |
 
 ## 12. Quyết định
 
