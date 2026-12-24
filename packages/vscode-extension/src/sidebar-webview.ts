@@ -1,4 +1,13 @@
-import type { AiProviderId, IdePersona, VirtualFile } from "@vibecode/studio-ui";
+import {
+  DEFAULT_AI_MODELS,
+  type AiProviderId,
+  type IdePersona,
+  type VirtualFile,
+} from "@vibecode/studio-ui";
+import type { AgentSettings } from "./agents/agent-controller.ts";
+import { CLI_INFO, type CliStatus } from "./agents/cli-locator.ts";
+import { API_AGENT_IDS, API_AGENT_LABELS, CLI_AGENT_IDS } from "./agents/types.ts";
+import type { FileChange } from "./agents/workspace-copy.ts";
 import {
   escapeHtml,
   renderFileTypeBadge,
@@ -12,6 +21,8 @@ export interface SidebarChatMessage {
   readonly role: "user" | "assistant" | "system";
   readonly text: string;
   readonly files?: readonly VirtualFile[];
+  /** Result of a Team run. These are applied with conflict checks and can be undone. */
+  readonly changes?: readonly FileChange[];
 }
 
 export interface SidebarEcosystemRow {
@@ -36,6 +47,75 @@ export interface SidebarWebviewState {
   readonly ecosystem: readonly SidebarEcosystemRow[];
   readonly isBusy: boolean;
   readonly strixOptIn?: boolean;
+  readonly agentSettings: AgentSettings;
+  readonly cliStatuses: readonly CliStatus[];
+  readonly teamMode: boolean;
+  readonly progress: readonly string[];
+  readonly awaitingPlan: boolean;
+  readonly undoableMessages: readonly number[];
+}
+
+function renderAgentSettings(state: SidebarWebviewState): string {
+  const { engine, roles, parallelCoders } = state.agentSettings;
+  const clis = CLI_AGENT_IDS.map((id) => [id, CLI_INFO[id].label] as const);
+  const apis = API_AGENT_IDS.map((id) => [id, API_AGENT_LABELS[id]] as const);
+  const options = (selected: string, choices: readonly (readonly [string, string])[]) =>
+    choices
+      .map(
+        ([value, label]) =>
+          `<option value="${value}" ${value === selected ? "selected" : ""}>${escapeHtml(label)}</option>`,
+      )
+      .join("");
+  const rows = CLI_AGENT_IDS.map((id) => {
+    const status = state.cliStatuses.find((s) => s.id === id);
+    const button = (action: string, label: string, primary = false) =>
+      `<button type="button" class="vb-btn-sm ${primary ? "vb-btn-primary" : ""}" data-action="${action}" data-cli="${id}">${label}</button>`;
+    const detail = !status
+      ? "Checking…"
+      : !status.path
+        ? "Not installed"
+        : `${status.version ?? "Unknown version"} · ${
+            status.auth === "signed-in"
+              ? "Signed in"
+              : status.auth === "signed-out"
+                ? "Not signed in"
+                : "Sign-in unknown"
+          }`;
+    const actions = !status
+      ? ""
+      : !status.path
+        ? button("cliInstall", "Install", true) + button("cliCheck", "Check")
+        : (status.auth === "signed-in" ? "" : button("cliLogin", "Sign In", true)) +
+          button("cliInstall", "Update") +
+          button("cliCheck", "Check");
+    return `<div class="vb-eco-row">
+        <div style="min-width:0;">
+          <div class="vb-eco-name">${escapeHtml(CLI_INFO[id].label)}</div>
+          <div class="vb-eco-id">${escapeHtml(detail)}</div>
+        </div>
+        <div class="vb-file-actions">${actions}</div>
+      </div>`;
+  }).join("");
+  const roleSelect = (role: "planner" | "coder" | "reviewer", label: string) =>
+    `<div><label for="vb-role-${role}">${label}</label><select id="vb-role-${role}">${options(roles[role], [["", "Same as above"], ...clis, ...apis])}</select></div>`;
+  return `<div class="vb-card">
+      <div class="vb-card-title">Your Subscriptions (Official CLIs)</div>
+      <div class="vb-hero-sub">Use your own Claude, ChatGPT or Google plan. Each CLI signs in by itself, and Vibecode never sees your token.</div>
+      ${rows}
+      <div>
+        <label for="vb-engine">Run prompts with</label>
+        <select id="vb-engine">${options(engine, [["api", "API key (BYOK, below)"], ...clis])}</select>
+      </div>
+      ${roleSelect("planner", "Team: Planner")}
+      ${roleSelect("coder", "Team: Coder")}
+      ${roleSelect("reviewer", "Team: Reviewer")}
+      <div>
+        <label for="vb-parallel">Team: Two coders at once</label>
+        <select id="vb-parallel">${options(parallelCoders ? "on" : "off", [["on", "When the plan allows it"], ["off", "Never"]])}</select>
+      </div>
+      <div class="vb-hero-sub">Roles with an API key are billed to that key, with up to 5 requests per agent call.</div>
+      <button type="button" class="vb-btn vb-btn-primary" data-action="saveAgents">Save Agents</button>
+    </div>`;
 }
 
 export function buildSidebarHtml(state: SidebarWebviewState): string {
@@ -65,7 +145,10 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         return `<div class="vb-msg vb-msg-user"><div class="vb-plain-body">${escapeHtml(msg.text)}</div></div>`;
       }
 
-      const fileCount = msg.files?.length ?? 0;
+      const cards = msg.changes
+        ? msg.changes.map((c) => ({ path: c.path, tag: c.binary ? "binary" : c.kind, canApply: !c.binary }))
+        : (msg.files ?? []).map((f) => ({ path: f.path, tag: "", canApply: true }));
+      const fileCount = cards.length;
       const editCardHtml =
         fileCount > 0
           ? `<div class="vb-edit-card">
@@ -81,20 +164,26 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
                 }
               </div>
               <div class="vb-edit-body">
-                ${(msg.files ?? [])
+                ${cards
                   .map(
                     (f, fileIdx) => `<div class="vb-file-card">
                       <div class="vb-file-info">
                         ${renderFileTypeBadge(f.path)}
                         <span class="vb-file-path">${escapeHtml(f.path)}</span>
+                        ${f.tag ? `<span class="vb-eco-id">${f.tag}</span>` : ""}
                       </div>
                       <div class="vb-file-actions">
                         <button type="button" class="vb-btn-sm" data-action="diffFile" data-msg="${msgIdx}" data-file="${fileIdx}">Raw Diff</button>
-                        <button type="button" class="vb-btn-sm vb-btn-primary" data-action="applyFile" data-msg="${msgIdx}" data-file="${fileIdx}">✓ Apply</button>
+                        ${f.canApply ? `<button type="button" class="vb-btn-sm vb-btn-primary" data-action="applyFile" data-msg="${msgIdx}" data-file="${fileIdx}">✓ Apply</button>` : ""}
                       </div>
                     </div>`,
                   )
                   .join("")}
+                ${
+                  state.undoableMessages.includes(msgIdx)
+                    ? `<button type="button" class="vb-btn-sm" data-action="undoChanges" data-msg="${msgIdx}">Undo This Apply</button>`
+                    : ""
+                }
               </div>
             </div>`
           : "";
@@ -107,6 +196,15 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       return `<div class="vb-msg vb-msg-${msg.role}">
         ${editCardHtml}
         <div class="vb-msg-body">${bodyHtml}</div>
+        ${
+          state.awaitingPlan && msgIdx === state.messages.length - 1
+            ? `<div class="vb-file-actions">
+                <button type="button" class="vb-btn-sm vb-btn-primary" data-action="planApprove">Approve Plan</button>
+                <button type="button" class="vb-btn-sm" data-action="planRevise">Request Changes</button>
+                <button type="button" class="vb-btn-sm" data-action="planCancel">Cancel</button>
+              </div>`
+            : ""
+        }
       </div>`;
     })
     .join("");
@@ -534,6 +632,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       padding: 2px 6px;
       border-radius: 5px;
     }
+    .vb-model-badge, .vb-mode-btn { white-space: nowrap; }
     .vb-mode-btn {
       border: 0;
       border-radius: 6px;
@@ -571,6 +670,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       font-family: inherit;
       font-size: 12px;
     }
+    [hidden] { display: none !important; }
     label { font-size: 11px; color: var(--vb-muted); display: block; margin-bottom: 3px; }
   </style>
 </head>
@@ -604,7 +704,8 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               ? `<button type="button" class="vb-btn" data-action="newKiroSpec">${svgIcon("plus", 14)}<span>Create Kiro Spec (.vibecode/specs)</span></button>`
               : ""
           }
-          ${hasConversation ? chatHtml : `${heroWelcome}${chatHtml}`}`
+          ${hasConversation ? chatHtml : `${heroWelcome}${chatHtml}`}
+          <div class="vb-steps-card" id="vb-progress" ${state.progress.length > 0 && !state.awaitingPlan ? "" : "hidden"}>${state.progress.map((line) => `<div class="vb-step">${escapeHtml(line)}</div>`).join("")}</div>`
         : state.activeTab === "deploy"
           ? `<div class="vb-card">
               <div class="vb-card-title">Debugging &amp; Git</div>
@@ -642,6 +743,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
                 <button type="button" class="vb-btn-sm vb-btn-primary" data-action="${state.userLabel ? "logout" : "login"}">${state.userLabel ? "Sign Out" : "Sign In (T4VN)"}</button>
               </div>
             </div>
+            ${renderAgentSettings(state)}
             <div class="vb-card">
               <div class="vb-card-title">Zero-Backend BYOK AI</div>
               <div>
@@ -695,8 +797,17 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
             </div>
             <textarea id="vb-prompt" rows="2" placeholder="${state.activeTab === "spec" ? "Describe feature spec (requirements -> design -> tasks)..." : "Ask anything, @ to mention, / for actions..."}"></textarea>
             <div class="vb-composer-foot">
-              <span class="vb-model-badge">${escapeHtml(state.provider)} · ${escapeHtml(state.model)} ▾</span>
+              <span class="vb-model-badge">${
+                state.agentSettings.engine === "api"
+                  ? `${escapeHtml(state.provider)} · ${escapeHtml(state.model)}`
+                  : escapeHtml(CLI_INFO[state.agentSettings.engine].label)
+              }</span>
               <div style="display:flex;align-items:center;gap:4px;">
+                ${
+                  state.activeTab === "vibe"
+                    ? `<button type="button" class="vb-mode-btn" data-action="toggleTeamMode" title="Chat: one agent answers. Team: planner, coder and reviewer work together and use more of your plan's limit or API credit.">${svgIcon("layers", 12)}<span>${state.teamMode ? "Team ▾" : "Chat ▾"}</span></button>`
+                    : ""
+                }
                 <button type="button" class="vb-mode-btn" data-action="togglePersona" title="Switch Vibe (Dev) / Teach Mode">
                   ${svgIcon(state.persona === "teach" ? "graduation" : "sparkle", 12)}
                   <span>${state.persona === "teach" ? "Teach ▾" : "Vibe ▾"}</span>
@@ -733,8 +844,21 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
             });
             return;
           }
+          if (action === "saveAgents") {
+            const value = (id) => document.getElementById(id)?.value;
+            post({
+              type: "saveAgents",
+              engine: value("vb-engine"),
+              planner: value("vb-role-planner"),
+              coder: value("vb-role-coder"),
+              reviewer: value("vb-role-reviewer"),
+              parallel: value("vb-parallel") === "on",
+            });
+            return;
+          }
           post({
             type: action,
+            cli: el.dataset.cli,
             extId: el.dataset.extId,
             msgIndex: el.dataset.msg !== undefined ? Number(el.dataset.msg) : undefined,
             fileIndex: el.dataset.file !== undefined ? Number(el.dataset.file) : undefined,
@@ -755,13 +879,9 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         });
       });
 
-      const providerDefaults = {
-        gemini: "gemini-2.5-flash",
-        openai: "gpt-4.1-mini",
-        claude: "claude-sonnet-4-5",
-        custom: "qwen2.5-coder:7b",
-      };
-      const defaultModelSet = new Set(Object.values(providerDefaults));
+      const providerDefaults = ${JSON.stringify(DEFAULT_AI_MODELS)};
+      const oldDefaults = ["gemini-2.5-flash", "gpt-4.1-mini", "claude-sonnet-4-5"];
+      const defaultModelSet = new Set([...Object.values(providerDefaults), ...oldDefaults]);
       const providerEl = document.getElementById("vb-provider");
       const modelEl = document.getElementById("vb-model");
       if (providerEl && modelEl) {
@@ -776,6 +896,20 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
 
       window.addEventListener("message", (event) => {
         const msg = event.data;
+        if (msg && msg.type === "agentProgress") {
+          const box = document.getElementById("vb-progress");
+          if (!box) return;
+          box.hidden = false;
+          box.replaceChildren(
+            ...msg.lines.map((line) => {
+              const row = document.createElement("div");
+              row.className = "vb-step";
+              row.textContent = line;
+              return row;
+            }),
+          );
+          return;
+        }
         if (!msg || msg.type !== "streamChunk") return;
         const stream = document.querySelector(".vb-chat-stream");
         if (!stream) return;
@@ -798,6 +932,9 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       const form = document.getElementById("vb-chat-form");
       const input = document.getElementById("vb-prompt");
       if (form && input) {
+        // The page is rebuilt on every state change, so an unsent message has to be kept.
+        input.value = vscode?.getState()?.draft || "";
+        input.addEventListener("input", () => vscode?.setState({ draft: input.value }));
         input.addEventListener("keydown", (e) => {
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
@@ -809,6 +946,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           const prompt = input.value?.trim() || "";
           if (!prompt) return;
           input.value = "";
+          vscode?.setState({ draft: "" });
           post({ type: "sendPrompt", prompt });
         });
       }

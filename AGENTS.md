@@ -42,7 +42,7 @@ vibecode-studio/
         ├── product.overrides.json     # MIT VSCodium branding, Open VSX gallery, telemetry stripped
         ├── extensions-manifest.json   # Built-in t4vn.vibecode-ai + Open VSX packs
         ├── default-settings.json      # Dev & Teach defaults
-        └── scripts/                   # assemble-distro.mjs & fetch-openvsx.mjs
+        └── scripts/                   # assemble-distro, fetch-openvsx, package-windows, package-macos & release-feed
 ```
 
 ---
@@ -58,10 +58,11 @@ vibecode-studio/
 - **Web Studio (`edition: "web"`):**
   - Hosts static HTML/CSS/JS bundles on `<subdomain>.sdk.io.vn` via Account 2 (`api.sdk.io.vn`), supports `.zip` export & `.zip`/file import, BYO cloud deployers (Cloudflare, Vercel, VPS bundle), and full `*.sdk.io.vn` site management (`Copy`, `Gia hạn` TTL reset, `Xóa`).
   - **Beginner-to-Pro UX:** `Dễ dùng (Simple)` ↔ `IDE Pro` toggle, `Visual Edit` (click-to-edit text + brand accent picker), 5 SEO-100 starter templates (`showcase-vi`, `portfolio-vi`, `ecommerce-vi`, `ai-tool-vi`, `game-vi`), Version Checkpoints + `Hoàn tác` + `localStorage` auto-save draft, `CONSOLE` iframe log capture + 1-click `Nhờ AI sửa lỗi`, `Test Kết nối AI`, `+ New Chat`, and `■ Dừng` (`AbortController`).
-  - **Configurable Multisite Retention (`SITE_TTL_HOURS`, default `48`):** Free `*.sdk.io.vn` previews expire after `48` hours by default (`SITE_TTL_HOURS=48` in `cloudflare.config.ts` / `.dev.vars`), return `HTTP 410 Gone` when expired, allow subdomain reclamation by another user after expiry, and are cleaned up hourly via `scheduled` Cron (`0 * * * *`) purging KV, R2 blobs, and old D1 revisions. Set `SITE_TTL_HOURS="0"` to disable expiration.
+  - **Configurable Multisite Retention (`SITE_TTL_HOURS`, default `48`):** Free `*.sdk.io.vn` previews expire after `48` hours by default (`SITE_TTL_HOURS=48` in `cloudflare.config.ts` / `.dev.vars`), return `HTTP 410 Gone` when expired, allow subdomain reclamation by another user after expiry, and are cleaned up every 6 hours via `scheduled` Cron (`0 */6 * * *`) purging KV, R2 blobs, and old D1 revisions. Set `SITE_TTL_HOURS="0"` to disable expiration.
 - **Desktop IDE (`t4vn.vibecode-ai` + Code-OSS / VSCodium Distro, Windows / macOS / Linux):**
   - Built on **Option B**: `packages/vscode-extension` (`t4vn.vibecode-ai`) is a pure, standards-compliant VS Code extension living inside the **VS Code Extension Host** (symbiotic with Open VSX extensions like `eamodio.gitlens`, `usernamehw.errorlens`, `ritwickdey.LiveServer`, `ms-python.python`, `rust-lang.rust-analyzer`, `vadimcn.vscode-lldb`, `muhammad-sammy.csharp`, etc.).
   - `apps/desktop` assembles a **100% standalone Kiro-style `Vibecode Studio`** (`Vibecode.exe` / `Vibecode.app` / `vibecode`) from clean MIT **VSCodium / Code-OSS** via `npm run build:desktop` and `npm run start:desktop`, strips telemetry & upstream Authenticode signatures, isolates user data under `.vibecode` (`%APPDATA%\Vibecode`), points `extensionsGallery` to **Open VSX**, bundles `t4vn.vibecode-ai`, and supports **Beginner (`Teach`)** vs **Pro (`Dev`)** personas, `+ New Chat`, `■ Stop` (`AbortController`), `Test Connection`, `AI Git Commit` (`scm/title`), native VS Code Diff (`WorkspaceEdit` + `Ctrl+Z`), `@problems` CodeActions, `F5` `.vscode/launch.json` + `.vscode/tasks.json` generation, and local `cf dev`/`cf deploy` via VS Code Integrated Terminal.
+  - **Distribution:** GitHub Releases only (no Microsoft Store / Mac App Store) via `.github/workflows/release-desktop.yml`: Windows Inno Setup `.exe`, macOS `.dmg` signed with Developer ID + notarized. Apps self-update from the `desktop-updates` branch feed (`updateUrl` in `product.overrides.json`); never let it fall back to VSCodium's feed or reuse VSCodium's Windows AppIds. See `docs/desktop-release.md`.
   - **Does NOT publish to `*.sdk.io.vn`** (`deployToSdkCloud` rejects non-`"web"` editions).
 
 ---
@@ -78,6 +79,7 @@ vibecode-studio/
    - OpenAI, Google Gemini, Anthropic Claude (`anthropic-dangerous-direct-browser-access: "true"`), and Custom OpenAI-compatible endpoints are called directly from the client.
    - API keys are never sent to `apps/web` or stored in D1.
    - Web provides a one-click **"Xóa API Key"** wipe; Desktop stores keys in an OS-restricted local vault (`0600` file permissions on Unix).
+   - **Desktop subscription CLIs (`packages/vscode-extension/src/agents/`):** Claude Code, Codex and Antigravity run as the user's own installed CLI. Desktop only, never on Web. The CLI signs in by itself: never read, store or log its tokens. Never pass flags that skip permissions or sandboxes (`--dangerously-skip-permissions`, `bypassPermissions`, `danger-full-access`, `--yolo`). Team mode edits only a temporary copy, and the real project changes only when the user clicks Apply. API keys and Ollama can fill Team roles through `api-backend.ts`: never send secret files, and never write a cut-off answer. See `docs/design/agent-cli-multi-agent.md`.
    - Strict CSP `connect-src` allows only `'self'`, `https://account.t4vn.com`, and official AI/deploy endpoints.
 - **Origin, Sandbox & Phishing Guardrails:**
    - Live Preview uses `<iframe sandbox="allow-scripts">` **without** `allow-same-origin`.

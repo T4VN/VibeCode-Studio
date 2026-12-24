@@ -1,0 +1,438 @@
+import { createHash, randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { findOnPath } from "./cli-locator.ts";
+import { runProcess } from "./cli-process.ts";
+
+/**
+ * Agents never edit the real project. They work in a plain copy of it, which behaves the same
+ * with and without git. Git is only used, when available, to list files exactly as it sees them.
+ */
+
+const ALWAYS_SKIPPED_DIRS = new Set([
+  ".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__", ".next", ".nuxt",
+  ".turbo", ".cache", ".gradle", ".terraform", ".wrangler", ".cloudflare",
+]);
+/** Only skipped in projects that do not say themselves (.gitignore) what is generated. */
+const LIKELY_OUTPUT_DIRS = new Set(["dist", "build", "out", "target", "coverage", "bin", "obj"]);
+const COPY_MARKER = "vibecode-copy.json";
+const DEFAULT_MAX_BYTES = 500 * 1024 * 1024;
+const DEFAULT_MAX_FILES = 20_000;
+
+export function isSecretFile(relPath: string): boolean {
+  const name = path.posix.basename(relPath).toLowerCase();
+  if (/^\.env\.(example|sample|template)$/.test(name)) return false;
+  return (
+    /^\.env(\..*)?$/.test(name) ||
+    /^\.dev\.vars/.test(name) ||
+    /\.(pem|key|p12|pfx|jks|keystore)$/.test(name) ||
+    /^id_(rsa|dsa|ecdsa|ed25519)$/.test(name) ||
+    name === ".npmrc" ||
+    name === ".netrc"
+  );
+}
+
+interface IgnoreRule {
+  readonly base: string;
+  readonly regex: RegExp;
+  readonly negated: boolean;
+  readonly dirOnly: boolean;
+}
+
+function parseIgnoreFile(content: string, base: string): IgnoreRule[] {
+  const rules: IgnoreRule[] = [];
+  for (const raw of content.split(/\r?\n/)) {
+    let line = raw.replace(/(?<!\\)\s+$/, "");
+    if (!line || line.startsWith("#")) continue;
+    const negated = line.startsWith("!");
+    if (negated) line = line.slice(1);
+    line = line.replace(/^\\([#!])/, "$1");
+    const dirOnly = line.endsWith("/");
+    line = line.replace(/\/+$/, "");
+    const anchored = line.includes("/");
+    line = line.replace(/^\//, "");
+    if (!line) continue;
+    const pattern = line.replace(
+      /\*\*\/|\/\*\*$|\*+|\?|\[!?[^\]]+\]|\\?[\s\S]/g,
+      (token) => {
+        if (token === "**/") return "(?:.*/)?";
+        if (token === "/**") return "/.*";
+        if (/^\*+$/.test(token)) return "[^/]*";
+        if (token === "?") return "[^/]";
+        if (token.length > 2 && token.startsWith("[")) {
+          return token.replace(/^\[!/, "[^").replaceAll("\\", "\\\\");
+        }
+        return token.slice(-1).replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+      },
+    );
+    try {
+      rules.push({
+        base,
+        regex: new RegExp(`^${anchored ? "" : "(?:.*/)?"}${pattern}$`),
+        negated,
+        dirOnly,
+      });
+    } catch {
+      // Not a pattern we understand. Copying one file too many is harmless.
+    }
+  }
+  return rules;
+}
+
+function isIgnored(relPath: string, isDir: boolean, rules: readonly IgnoreRule[]): boolean {
+  let ignored = false;
+  for (const rule of rules) {
+    if (rule.dirOnly && !isDir) continue;
+    if (rule.base && !relPath.startsWith(`${rule.base}/`)) continue;
+    const local = rule.base ? relPath.slice(rule.base.length + 1) : relPath;
+    if (rule.regex.test(local)) ignored = !rule.negated;
+  }
+  return ignored;
+}
+
+/** Lists project files as forward-slash relative paths. Links are never followed. */
+async function walkProject(root: string, keepDirs: ReadonlySet<string>): Promise<string[]> {
+  const files: string[] = [];
+  const hasIgnoreFile = fs.existsSync(path.join(root, ".gitignore"));
+  const visit = async (rel: string, inherited: readonly IgnoreRule[]): Promise<void> => {
+    const entries = await fs.promises.readdir(path.join(root, rel), { withFileTypes: true });
+    let rules = inherited;
+    if (entries.some((e) => e.name === ".gitignore" && e.isFile())) {
+      const text = await fs.promises.readFile(path.join(root, rel, ".gitignore"), "utf8");
+      rules = [...inherited, ...parseIgnoreFile(text, rel)];
+    }
+    for (const entry of entries) {
+      const child = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (ALWAYS_SKIPPED_DIRS.has(entry.name)) continue;
+        if (!keepDirs.has(child)) {
+          if (!hasIgnoreFile && LIKELY_OUTPUT_DIRS.has(entry.name)) continue;
+          if (isIgnored(child, true, rules)) continue;
+        }
+        await visit(child, rules);
+      } else if (entry.isFile() && !isIgnored(child, false, rules)) {
+        files.push(child);
+      }
+    }
+  };
+  await visit("", []);
+  return files;
+}
+
+/** Lists the files of a copy the way `changes()` sees them. */
+export const listProjectFiles = (root: string): Promise<string[]> => walkProject(root, new Set());
+
+async function listWithGit(root: string): Promise<string[] | null> {
+  const git = findOnPath("git");
+  if (!git) return null;
+  let stdout = "";
+  const result = await runProcess({
+    command: git,
+    args: ["-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+    cwd: root,
+    timeoutMs: 30_000,
+    onStdout: (chunk) => {
+      stdout += chunk;
+    },
+  });
+  if (result.ending !== "exit" || result.exitCode !== 0) return null;
+  return [...new Set(stdout.split("\0").filter(Boolean))].filter(
+    (file) => !file.split("/").some((segment) => ALWAYS_SKIPPED_DIRS.has(segment)),
+  );
+}
+
+export class ProjectTooLargeError extends Error {
+  readonly files: number;
+  readonly bytes: number;
+  constructor(files: number, bytes: number) {
+    super(`The project has ${files} files (${Math.round(bytes / 1024 / 1024)} MB).`);
+    this.files = files;
+    this.bytes = bytes;
+  }
+}
+
+export interface FileChange {
+  readonly path: string;
+  readonly kind: "added" | "modified" | "deleted";
+  /** Null for deleted files and for files that are not UTF-8 text. */
+  readonly content: string | null;
+  /** Hash of the original file, or null for added files. */
+  readonly baseHash: string | null;
+  readonly binary: boolean;
+}
+
+export const hashContent = (data: Uint8Array): string =>
+  createHash("sha256").update(data).digest("hex");
+
+/** Returns null when the file does not exist. */
+export function hashFile(file: string): string | null {
+  try {
+    return hashContent(fs.readFileSync(file));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  }
+}
+
+export function decodeText(data: Uint8Array): string | null {
+  if (data.includes(0)) return null;
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(data);
+  } catch {
+    return null;
+  }
+}
+
+async function forEachLimit<T>(items: readonly T[], fn: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) await fn(items[next++]);
+  };
+  await Promise.all(Array.from({ length: 16 }, worker));
+}
+
+export interface CreateCopyOptions {
+  readonly root: string;
+  /** Folder owned by the extension that holds all copies. */
+  readonly baseDir: string;
+  readonly signal?: AbortSignal;
+  /** Set after the user agreed to copy a large project. */
+  readonly allowLarge?: boolean;
+  readonly maxBytes?: number;
+  readonly maxFiles?: number;
+}
+
+/** True for the same path, ignoring case, and when one is a folder that contains the other. */
+export function pathsOverlap(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((p) => `${p.toLowerCase().replace(/\/+$/, "")}/`);
+  return x.startsWith(y) || y.startsWith(x);
+}
+
+const isSameChange = (a: FileChange, b: FileChange): boolean =>
+  a.kind === b.kind && !a.binary && !b.binary && a.content === b.content;
+
+async function createContainer(baseDir: string): Promise<string> {
+  const container = path.join(baseDir, randomUUID());
+  await fs.promises.mkdir(path.join(container, "project"), { recursive: true });
+  await fs.promises.writeFile(path.join(container, COPY_MARKER), JSON.stringify({ pid: process.pid }));
+  return container;
+}
+
+export class WorkspaceCopy {
+  readonly root: string;
+  readonly dir: string;
+  readonly #container: string;
+  readonly #baseline: ReadonlyMap<string, string>;
+  readonly #keepDirs: ReadonlySet<string>;
+
+  private constructor(root: string, container: string, baseline: ReadonlyMap<string, string>) {
+    this.root = root;
+    this.dir = path.join(container, "project");
+    this.#container = container;
+    this.#baseline = baseline;
+    const keepDirs = new Set<string>();
+    for (const file of baseline.keys()) {
+      for (let dir = path.posix.dirname(file); dir !== "."; dir = path.posix.dirname(dir)) {
+        keepDirs.add(dir);
+      }
+    }
+    this.#keepDirs = keepDirs;
+  }
+
+  static async create(opts: CreateCopyOptions): Promise<WorkspaceCopy> {
+    const { root, baseDir, signal } = opts;
+    const listed = ((await listWithGit(root)) ?? (await walkProject(root, new Set()))).filter(
+      (file) => !isSecretFile(file),
+    );
+
+    const files: string[] = [];
+    let bytes = 0;
+    await forEachLimit(listed, async (file) => {
+      try {
+        const stat = await fs.promises.lstat(path.join(root, file));
+        if (!stat.isFile()) return;
+        files.push(file);
+        bytes += stat.size;
+      } catch {
+        // Listed by git but deleted on disk.
+      }
+    });
+    if (
+      !opts.allowLarge &&
+      (files.length > (opts.maxFiles ?? DEFAULT_MAX_FILES) || bytes > (opts.maxBytes ?? DEFAULT_MAX_BYTES))
+    ) {
+      throw new ProjectTooLargeError(files.length, bytes);
+    }
+
+    const container = await createContainer(baseDir);
+    const dir = path.join(container, "project");
+    try {
+      const baseline = new Map<string, string>();
+      await forEachLimit(files, async (file) => {
+        signal?.throwIfAborted();
+        const data = await fs.promises.readFile(path.join(root, file));
+        const target = path.join(dir, file);
+        await fs.promises.mkdir(path.dirname(target), { recursive: true });
+        const { mode } = await fs.promises.stat(path.join(root, file));
+        await fs.promises.writeFile(target, data, { mode: mode | 0o200 });
+        baseline.set(file, hashContent(data));
+      });
+      return new WorkspaceCopy(root, container, baseline);
+    } catch (err) {
+      await fs.promises.rm(container, { recursive: true, force: true });
+      throw err;
+    }
+  }
+
+  /** A second copy in the same state, for an agent that works at the same time. */
+  async fork(signal?: AbortSignal): Promise<WorkspaceCopy> {
+    const container = await createContainer(path.dirname(this.#container));
+    try {
+      await fs.promises.cp(this.dir, path.join(container, "project"), {
+        recursive: true,
+        filter: () => !signal?.aborted,
+      });
+      signal?.throwIfAborted();
+      return new WorkspaceCopy(this.root, container, this.#baseline);
+    } catch (err) {
+      await fs.promises.rm(container, { recursive: true, force: true });
+      throw err;
+    }
+  }
+
+  /**
+   * Brings the changes of a fork into this copy. When both changed the same place, nothing is
+   * merged and the clashing paths are returned.
+   */
+  async merge(fork: WorkspaceCopy): Promise<string[]> {
+    const [ours, theirs] = await Promise.all([this.changes(), fork.changes()]);
+    const clashes = theirs.filter((t) =>
+      ours.some((o) => pathsOverlap(o.path, t.path) && !(o.path === t.path && isSameChange(o, t))),
+    );
+    if (clashes.length > 0) return clashes.map((c) => c.path);
+    for (const change of theirs) {
+      const target = path.join(this.dir, change.path);
+      if (change.kind === "deleted") {
+        await fs.promises.rm(target, { force: true });
+      } else {
+        await fs.promises.mkdir(path.dirname(target), { recursive: true });
+        await fs.promises.copyFile(path.join(fork.dir, change.path), target);
+      }
+    }
+    return [];
+  }
+
+  /** Compares the copy with the original by content, whatever the agent says it did. */
+  async changes(): Promise<FileChange[]> {
+    const changes: FileChange[] = [];
+    const read = async (file: string): Promise<Buffer | null> => {
+      try {
+        const full = path.join(this.dir, file);
+        return (await fs.promises.lstat(full)).isFile() ? await fs.promises.readFile(full) : null;
+      } catch {
+        return null;
+      }
+    };
+    await forEachLimit([...this.#baseline], async ([file, baseHash]) => {
+      const data = await read(file);
+      if (!data) {
+        changes.push({ path: file, kind: "deleted", content: null, baseHash, binary: false });
+      } else if (hashContent(data) !== baseHash) {
+        const content = decodeText(data);
+        changes.push({ path: file, kind: "modified", content, baseHash, binary: content === null });
+      }
+    });
+    const added = (await walkProject(this.dir, this.#keepDirs)).filter((f) => !this.#baseline.has(f));
+    await forEachLimit(added, async (file) => {
+      const data = await read(file);
+      if (!data) return;
+      const content = decodeText(data);
+      changes.push({ path: file, kind: "added", content, baseHash: null, binary: content === null });
+    });
+    return changes.sort((a, b) => (a.path < b.path ? -1 : 1));
+  }
+
+  /** The original text of a file, or null when the user has changed it since the copy was made. */
+  originalText(change: FileChange): string | null {
+    if (change.baseHash === null) return "";
+    try {
+      const data = fs.readFileSync(path.join(this.root, change.path));
+      return hashContent(data) === change.baseHash ? decodeText(data) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  readCopied(relPath: string): string | null {
+    try {
+      return fs.readFileSync(path.join(this.dir, relPath), "utf8");
+    } catch {
+      return null;
+    }
+  }
+
+  async dispose(): Promise<void> {
+    await fs.promises.rm(this.#container, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 200,
+    });
+  }
+}
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Removes copies left behind by a crash. Copies of other open windows are kept. */
+export async function removeStaleCopies(baseDir: string): Promise<number> {
+  let removed = 0;
+  const entries = await fs.promises.readdir(baseDir, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const container = path.join(baseDir, entry.name);
+    try {
+      const marker = JSON.parse(
+        await fs.promises.readFile(path.join(container, COPY_MARKER), "utf8"),
+      ) as { pid?: number };
+      if (typeof marker.pid !== "number" || isProcessAlive(marker.pid)) continue;
+      await fs.promises.rm(container, { recursive: true, force: true });
+      removed++;
+    } catch {
+      // No marker: not ours to delete.
+    }
+  }
+  return removed;
+}
+
+/** One hunk that spans everything between the first and the last changed line. */
+export function describeChange(change: FileChange, original: string | null): string {
+  const title = `### ${change.path} (${change.kind})`;
+  if (change.kind === "deleted") return title;
+  if (change.content === null) return `${title}\nNot a text file.`;
+  if (original === null) return `${title}\nThe original is not available. Read the file.`;
+  const before = original === "" ? [] : original.split(/\r?\n/);
+  const after = change.content.split(/\r?\n/);
+  let start = 0;
+  while (start < before.length && start < after.length && before[start] === after[start]) start++;
+  let end = 0;
+  while (
+    end < before.length - start &&
+    end < after.length - start &&
+    before[before.length - 1 - end] === after[after.length - 1 - end]
+  ) {
+    end++;
+  }
+  return [
+    title,
+    `@@ line ${start + 1} @@`,
+    ...before.slice(start, before.length - end).map((line) => `-${line}`),
+    ...after.slice(start, after.length - end).map((line) => `+${line}`),
+  ].join("\n");
+}

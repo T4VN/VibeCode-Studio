@@ -7,6 +7,7 @@ import {
 } from "@vibecode/deployers";
 import {
   ByokKeyStore,
+  DEFAULT_AI_MODELS,
   parseVibeFilesFromResponse,
   streamAiGeneration,
   testAiProviderConnection,
@@ -129,13 +130,6 @@ const PROVIDER_LABELS: Record<AiProviderId, string> = {
   custom: "Custom AI",
 };
 
-const DEFAULT_PROVIDER_MODELS: Record<AiProviderId, string> = {
-  gemini: "gemini-2.5-flash",
-  openai: "gpt-4.1-mini",
-  claude: "claude-sonnet-4-5",
-  custom: "qwen2.5-coder:7b",
-};
-
 const QUICK_PROMPTS = [
   "Tạo landing page giới thiệu sản phẩm chuẩn SEO 100 điểm",
   "Thêm form liên hệ có checkbox đồng ý Chính sách bảo mật theo Luật 91/2025",
@@ -197,7 +191,7 @@ export function createStudioApp(options: StudioMountOptions): { destroy(): void 
 
   // AI BYOK settings
   let selectedProvider: AiProviderId = "gemini";
-  let modelId = "gemini-2.5-flash";
+  let modelId = DEFAULT_AI_MODELS.gemini;
   let customBaseUrl = "http://localhost:11434/v1/chat/completions";
   let keyStorageMode: AiKeyStorageMode = "memory";
   let hasActiveKey = false;
@@ -2141,9 +2135,9 @@ export function createStudioApp(options: StudioMountOptions): { destroy(): void 
 
     const syncModelForProvider = (nextProvider: AiProviderId) => {
       const isDefaultModel =
-        !modelId.trim() || Object.values(DEFAULT_PROVIDER_MODELS).includes(modelId.trim());
+        !modelId.trim() || Object.values(DEFAULT_AI_MODELS).includes(modelId.trim());
       if (isDefaultModel) {
-        modelId = DEFAULT_PROVIDER_MODELS[nextProvider];
+        modelId = DEFAULT_AI_MODELS[nextProvider];
         const modalModelInput = root.querySelector("#vs-set-model") as HTMLInputElement | null;
         if (modalModelInput) modalModelInput.value = modelId;
       }
@@ -2350,7 +2344,11 @@ export function createStudioApp(options: StudioMountOptions): { destroy(): void 
           ? `${baseSystemPrompt}\n\n${buildStrixSecurityPromptAddon(strixSastReport)}${workspaceSecCtx}`
           : baseSystemPrompt;
 
+        let cutOff = false;
         const response = await streamAiGeneration({
+          onFinish: (reason) => {
+            cutOff = reason === "length";
+          },
           provider: selectedProvider,
           apiKey: key ?? undefined,
           model: modelId,
@@ -2378,6 +2376,9 @@ export function createStudioApp(options: StudioMountOptions): { destroy(): void 
         cancelStreamRaf();
         const parsed = parseVibeFilesFromResponse(response);
         const last = chatEntries[chatEntries.length - 1];
+        if (last && last.role === "ai" && cutOff) {
+          last.text += "\n\n[Câu trả lời bị cắt vì quá dài. Tệp chưa viết xong sẽ không được áp dụng.]";
+        }
         if (last && last.role === "ai" && parsed.length > 0) {
           createCheckpoint(`AI cập nhật (${parsed.length} tệp)`);
           const appliedStats: AppliedFileStat[] = [];

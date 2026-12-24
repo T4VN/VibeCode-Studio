@@ -61,8 +61,10 @@ import {
   detectProjectTasks,
   generateVscodeDebugAndTasks,
 } from "../packages/studio-ui/src/ide/ide-agent.ts";
-// @ts-expect-error untyped JS module in sibling repo
-import { createTestEnv as createAccountTestEnv } from "../../T4VN.Website.HomePage/worker/account/test/helpers.js";
+
+// The account service is a separate private repo. Its test only runs when it is checked out next to this one.
+const accountRepo = new URL("../../T4VN.Website.HomePage/worker/account/", import.meta.url);
+const skipAccountTest = existsSync(accountRepo) ? false : "the account.t4vn.com repo is not checked out";
 
 function base64UrlEncode(bytes: Uint8Array): string {
   let binary = "";
@@ -503,11 +505,10 @@ test("Edition Hosting Guard & Multisite Publish, Ownership Isolation, and Edge S
   assert.equal(leakedRes.status, 400);
 });
 
-test("Cross-Repo account.t4vn.com <-> VibeCode-Studio OIDC PKCE & Cookie SSO E2E", async () => {
-  await import("../../T4VN.Website.HomePage/worker/account/test/html-loader.mjs");
-  const { default: accountWorker } = await import(
-    "../../T4VN.Website.HomePage/worker/account/src/index.js"
-  );
+test("Cross-Repo account.t4vn.com <-> VibeCode-Studio OIDC PKCE & Cookie SSO E2E", { skip: skipAccountTest }, async () => {
+  await import(new URL("test/html-loader.mjs", accountRepo).href);
+  const { default: accountWorker } = await import(new URL("src/index.js", accountRepo).href);
+  const { createTestEnv: createAccountTestEnv } = await import(new URL("test/helpers.js", accountRepo).href);
   clearJwksCache();
   clearInMemoryHostingStore();
   const accountEnv = await createAccountTestEnv({
@@ -719,6 +720,41 @@ test("Zero-Backend BYOK SSE streaming (OpenAI, Gemini, Claude) & Key Wipe", asyn
       );
     },
   });
+  // The end of an answer, cut-offs and errors are reported for every provider.
+  const finishOf = async (provider: "openai" | "gemini" | "claude", frame: object) => {
+    let reason = "";
+    const text = await streamAiGeneration({
+      provider,
+      apiKey: "k",
+      systemPrompt: "s",
+      userPrompt: "u",
+      onFinish: (r) => { reason = r; },
+      // No line break at the end: the last frame must still be read.
+      fetchImpl: async () => new Response(sseStream([`data: ${JSON.stringify(frame)}`]), { status: 200 }),
+    });
+    return [text, reason];
+  };
+  assert.deepEqual(
+    await finishOf("openai", { choices: [{ delta: { content: "x" }, finish_reason: "length" }] }),
+    ["x", "length"],
+  );
+  assert.deepEqual(
+    await finishOf("gemini", { candidates: [{ content: { parts: [{ text: "x" }] }, finishReason: "MAX_TOKENS" }] }),
+    ["x", "length"],
+  );
+  assert.deepEqual(
+    await finishOf("claude", { type: "message_delta", delta: { stop_reason: "max_tokens" } }),
+    ["", "length"],
+  );
+  await assert.rejects(finishOf("claude", { type: "error", error: { message: "Overloaded" } }), /Overloaded/);
+  await assert.rejects(
+    streamAiGeneration({
+      provider: "claude", apiKey: "k", systemPrompt: "s", userPrompt: "u",
+      fetchImpl: async () => Response.json({ error: { message: "model: gone" } }, { status: 404 }),
+    }),
+    /404.*model: gone/,
+  );
+
   assert.equal(claudeHeaderSeen, "true");
   assert.equal(claudeText, "Claude OK");
 
@@ -1750,13 +1786,15 @@ test("Strix Security integration: 0-token local SAST, opt-in prompt gating, CLI 
     "strix -n -t ./ --scope-mode diff --diff-base origin/main --max-budget 5",
   );
 
-  // 5. cf-vicode multi-agent Strix skill directories exist (.agents, .claude, .gemini, .github)
+  // 5. cf-vicode multi-agent Strix skill directories exist, when that repo is checked out next to this one
+  const hasCfVicode = existsSync(new URL("../../cf-vicode/", import.meta.url));
   for (const rel of [
     "../../cf-vicode/.agents/skills/penetration-testing-with-strix/SKILL.md",
     "../../cf-vicode/.claude/skills/find-security-vulnerabilities-in-code/SKILL.md",
     "../../cf-vicode/.gemini/skills/fix-security-vulnerabilities-with-strix/SKILL.md",
     "../../cf-vicode/.github/copilot-instructions.md",
   ]) {
+    if (!hasCfVicode) break;
     assert.equal(existsSync(new URL(rel, import.meta.url)), true, `Missing ${rel}`);
   }
 

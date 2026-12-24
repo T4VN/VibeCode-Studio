@@ -1,5 +1,7 @@
 import * as vscode from "vscode";
 import {
+  DEFAULT_AI_MODELS,
+  DEFAULT_CUSTOM_AI_URL,
   buildIdeSystemPrompt,
   buildStrixCliCommand,
   buildStrixSecurityPromptAddon,
@@ -14,6 +16,12 @@ import {
   type IdePersona,
   type VirtualFile,
 } from "@vibecode/studio-ui";
+import { AgentController, readAgentSettings, type AgentEngine } from "./agents/agent-controller.ts";
+import { applyChanges, undoChanges, type AppliedChanges } from "./agents/change-apply.ts";
+import { CLI_INFO } from "./agents/cli-locator.ts";
+import { isApiAgentId, isCliAgentId, type CliAgentId } from "./agents/types.ts";
+import type { FileChange } from "./agents/workspace-copy.ts";
+import { formatTeamOutcome, formatTeamPlan } from "./agents/team-report.ts";
 import { T4vnVscodeAuth } from "./auth.ts";
 import {
   autoConfigureVscodeDebug,
@@ -48,9 +56,8 @@ function getConfig() {
   const cfg = vscode.workspace.getConfiguration("vibecode");
   return {
     provider: (cfg.get<AiProviderId>("provider") || "gemini") as AiProviderId,
-    model: cfg.get<string>("model") || "gemini-2.5-flash",
-    customBaseUrl:
-      cfg.get<string>("customBaseUrl") || "http://localhost:11434/v1/chat/completions",
+    model: cfg.get<string>("model") || DEFAULT_AI_MODELS.gemini,
+    customBaseUrl: cfg.get<string>("customBaseUrl") || DEFAULT_CUSTOM_AI_URL,
     persona: (cfg.get<IdePersona>("persona") || "dev") as IdePersona,
   };
 }
@@ -62,26 +69,39 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   #isBusy = false;
   #strixOptIn = false;
   #abortController: AbortController | null = null;
+  #teamMode = false;
+  #progress: string[] = [];
+  #resolvePlan: ((answer: "approve" | "revise" | "cancel") => void) | null = null;
+  readonly #undoByMessage = new Map<SidebarChatMessage, AppliedChanges["undo"]>();
 
   readonly #auth: T4vnVscodeAuth;
   readonly #secrets: VscodeSecretKeyStore;
   readonly #proposedProvider: VibecodeProposedContentProvider;
+  readonly #agents: AgentController;
 
   constructor(
     auth: T4vnVscodeAuth,
     secrets: VscodeSecretKeyStore,
     proposedProvider: VibecodeProposedContentProvider,
+    storageDir: string | null,
   ) {
     this.#auth = auth;
     this.#secrets = secrets;
     this.#proposedProvider = proposedProvider;
+    this.#agents = new AgentController(
+      storageDir,
+      (provider) => secrets.getKey(provider),
+      () => void this.refresh(),
+    );
   }
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
     this.#view = webviewView;
     webviewView.webview.options = { enableScripts: true };
     webviewView.webview.onDidReceiveMessage((msg) => {
-      void this.handleMessage(msg as Record<string, unknown>);
+      this.handleMessage(msg as Record<string, unknown>).catch((err: unknown) => {
+        void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
+      });
     });
     void this.refresh();
   }
@@ -114,20 +134,152 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       ecosystem,
       isBusy: this.#isBusy,
       strixOptIn: this.#strixOptIn,
+      agentSettings: readAgentSettings(),
+      cliStatuses: this.#agents.statuses,
+      teamMode: this.#teamMode,
+      progress: this.#progress,
+      awaitingPlan: this.#resolvePlan !== null,
+      undoableMessages: this.#messages.flatMap((m, i) => (this.#undoByMessage.has(m) ? [i] : [])),
     });
   }
 
+  #showProgress(line: string): void {
+    this.#progress = [...this.#progress, line].slice(-6);
+    void this.#view?.webview.postMessage({ type: "agentProgress", lines: this.#progress });
+  }
+
+  #askPlan(text: string, signal: AbortSignal): Promise<"approve" | "revise" | "cancel"> {
+    if (signal.aborted) return Promise.resolve("cancel");
+    if (this.#messages.at(-1)?.text !== text) this.#messages.push({ role: "assistant", text });
+    return new Promise((resolve) => {
+      const settle = (answer: "approve" | "revise" | "cancel") => {
+        signal.removeEventListener("abort", onAbort);
+        this.#resolvePlan = null;
+        void this.refresh();
+        resolve(answer);
+      };
+      const onAbort = () => settle("cancel");
+      signal.addEventListener("abort", onAbort, { once: true });
+      this.#resolvePlan = settle;
+      void this.refresh();
+    });
+  }
+
+  #agentRoot(): string {
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    if (!root) throw new Error("Open a folder first.");
+    if (vscode.workspace.isTrusted === false) {
+      throw new Error("Trust this folder before running agents in it.");
+    }
+    return root;
+  }
+
+  async #runTeamPrompt(engine: AgentEngine, prompt: string, extraContext: string): Promise<void> {
+    const root = this.#agentRoot();
+    const { signal } = (this.#abortController = new AbortController());
+    const outcome = await this.#agents.team({
+      engine,
+      root,
+      prompt: extraContext ? `${prompt}\n\n${extraContext}` : prompt,
+      signal,
+      onProgress: (line) => this.#showProgress(line),
+      askPlan: (plan) => this.#askPlan(formatTeamPlan(plan), signal),
+    });
+    this.#messages.push(
+      outcome
+        ? { role: "assistant", text: formatTeamOutcome(outcome), changes: outcome.changes }
+        : { role: "system", text: "Run cancelled." },
+    );
+  }
+
+  /** Runs one message through a CLI that uses the user's own subscription. */
+  async #runCliPrompt(engine: CliAgentId, prompt: string, extraContext: string): Promise<void> {
+    const root = this.#agentRoot();
+    const { signal } = (this.#abortController = new AbortController());
+    const editor = vscode.window.activeTextEditor;
+    const problems = collectWorkspaceDiagnostics(20)
+      .map((d) => `- [${d.severity}] ${d.file}:${d.line} — ${d.message}`)
+      .join("\n");
+    const context = [
+      editor ? `Open file: ${vscode.workspace.asRelativePath(editor.document.uri, false)}` : "",
+      problems ? `Current problems:\n${problems}` : "",
+      extraContext,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    let text = "";
+    let lastPostAt = 0;
+    const result = await this.#agents.chat({
+      engine,
+      root,
+      persona: getConfig().persona,
+      specMode: this.#activeTab === "spec",
+      context,
+      prompt,
+      signal,
+      onProgress: (line) => this.#showProgress(line),
+      onText: (delta) => {
+        text += delta;
+        if (Date.now() - lastPostAt < 60) return;
+        lastPostAt = Date.now();
+        void this.#view?.webview.postMessage({ type: "streamChunk", text });
+      },
+    });
+    if (!result || result.status === "cancelled") {
+      this.#messages.push({ role: "system", text: "Generation stopped." });
+      return;
+    }
+    if (result.status !== "ok") {
+      const hint =
+        result.errorKind === "not-signed-in" || result.errorKind === "not-installed"
+          ? " Open Settings to install it or sign in."
+          : result.errorKind === "unsupported-version"
+            ? " Update it in Settings."
+            : "";
+      throw new Error(`${CLI_INFO[engine].label}: ${result.errorMessage ?? "failed"}${hint}`);
+    }
+    this.#messages.push({
+      role: "assistant",
+      text: result.text,
+      files: parseVibeFilesFromResponse(result.text),
+    });
+  }
+
+  async #applyTeamChanges(msg: SidebarChatMessage, selected: readonly FileChange[]): Promise<void> {
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    if (!root) throw new Error("Open a folder first.");
+    const result = await applyChanges(root, selected);
+    if (result.undo.length > 0) {
+      this.#undoByMessage.set(msg, [...(this.#undoByMessage.get(msg) ?? []), ...result.undo]);
+    }
+    if (result.conflicts.length > 0) {
+      void vscode.window.showWarningMessage(
+        `Not applied, because you changed them in the meantime or they already exist: ${result.conflicts.join(", ")}. Use Raw Diff to merge by hand.`,
+      );
+    }
+    if (result.applied.length > 0) {
+      void vscode.window.showInformationMessage(`Applied ${result.applied.length} file(s).`);
+    }
+    await this.refresh();
+  }
+
   async runPrompt(prompt: string, tabOverride?: SidebarTabId): Promise<void> {
+    if (this.#isBusy) {
+      void vscode.window.showWarningMessage("Vibecode is still working. Stop the current run first.");
+      return;
+    }
     if (tabOverride) {
       this.#activeTab = tabOverride;
     }
     this.#messages.push({ role: "user", text: prompt });
     this.#isBusy = true;
+    this.#progress = [];
     await this.refresh();
 
     try {
       const cfg = getConfig();
       const runStrixForTurn = this.#strixOptIn || isSecurityScanIntent(prompt);
+      const { engine } = readAgentSettings();
       const apiKey = (await this.#secrets.getKey(cfg.provider)) ?? "";
       const folderName = vscode.workspace.workspaceFolders?.[0]?.name || "workspace";
 
@@ -153,6 +305,16 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         }
         return loaded;
       };
+
+      const useTeam = this.#teamMode && this.#activeTab === "vibe";
+      if (useTeam || engine !== "api") {
+        const securityContext = runStrixForTurn
+          ? buildStrixSecurityPromptAddon(runLocalStrixSastScan(await loadWorkspaceSourceFiles()))
+          : "";
+        if (useTeam) await this.#runTeamPrompt(engine, prompt, securityContext);
+        else if (engine !== "api") await this.#runCliPrompt(engine, prompt, securityContext);
+        return;
+      }
 
       if (!apiKey && cfg.provider !== "custom") {
         if (runStrixForTurn) {
@@ -207,6 +369,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       this.#messages.push(assistantMsg);
 
       let accumulated = "";
+      let cutOff = false;
       let lastPostAt = 0;
       this.#abortController = new AbortController();
       const fullText = await streamAiGeneration({
@@ -217,6 +380,9 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         systemPrompt,
         userPrompt: prompt,
         signal: this.#abortController.signal,
+        onFinish: (reason) => {
+          cutOff = reason === "length";
+        },
         onToken: (chunk) => {
           accumulated += chunk;
           const now = Date.now();
@@ -236,6 +402,12 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         text: fullText,
         files: parsedFiles,
       };
+      if (cutOff) {
+        this.#messages.push({
+          role: "system",
+          text: "The answer was cut off at the model's output limit. A file that was not finished is not offered for applying.",
+        });
+      }
     } catch (err) {
       if (this.#abortController?.signal.aborted) {
         this.#messages.push({
@@ -250,6 +422,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       }
     } finally {
       this.#abortController = null;
+      this.#progress = [];
       this.#isBusy = false;
       await this.refresh();
     }
@@ -261,6 +434,8 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
 
   async clearChat(): Promise<void> {
     this.#abortController?.abort();
+    this.#agents.resetChat();
+    this.#undoByMessage.clear();
     this.#messages = [];
     await this.refresh();
   }
@@ -270,6 +445,56 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     switch (type) {
       case "switchTab": {
         this.#activeTab = (msg.tab as SidebarTabId) || "vibe";
+        await this.refresh();
+        if (this.#activeTab === "settings") void this.#agents.refreshStatuses();
+        break;
+      }
+      case "toggleTeamMode": {
+        this.#teamMode = !this.#teamMode;
+        await this.refresh();
+        break;
+      }
+      case "planApprove":
+      case "planRevise":
+      case "planCancel": {
+        this.#resolvePlan?.(
+          type === "planApprove" ? "approve" : type === "planRevise" ? "revise" : "cancel",
+        );
+        break;
+      }
+      case "undoChanges": {
+        const target = this.#messages[Number(msg.msgIndex)];
+        const entries = target && this.#undoByMessage.get(target);
+        const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        if (entries && root && (await undoChanges(root, entries))) {
+          this.#undoByMessage.delete(target);
+          void vscode.window.showInformationMessage(`Restored ${entries.length} file(s).`);
+          await this.refresh();
+        }
+        break;
+      }
+      case "cliInstall":
+      case "cliLogin":
+      case "cliCheck": {
+        if (!isCliAgentId(msg.cli)) break;
+        if (type === "cliInstall") await this.#agents.install(msg.cli);
+        else if (type === "cliLogin") await this.#agents.login(msg.cli);
+        else await this.#agents.refreshStatuses([msg.cli]);
+        break;
+      }
+      case "saveAgents": {
+        const cfg = vscode.workspace.getConfiguration("vibecode");
+        const role = (value: unknown) => (isCliAgentId(value) || isApiAgentId(value) ? value : "");
+        for (const [key, value] of [
+          ["engine", isCliAgentId(msg.engine) ? msg.engine : "api"],
+          ["agents.planner", role(msg.planner)],
+          ["agents.coder", role(msg.coder)],
+          ["agents.reviewer", role(msg.reviewer)],
+          ["agents.parallelCoders", msg.parallel !== false],
+        ] as const) {
+          await cfg.update(key, value, vscode.ConfigurationTarget.Global);
+        }
+        void vscode.window.showInformationMessage("Agent settings saved.");
         await this.refresh();
         break;
       }
@@ -345,7 +570,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       case "diffFile": {
         const mIdx = Number(msg.msgIndex);
         const fIdx = Number(msg.fileIndex);
-        const file = this.#messages[mIdx]?.files?.[fIdx];
+        const change = this.#messages[mIdx]?.changes?.[fIdx];
+        const file = change
+          ? { path: change.path, content: change.content ?? "" }
+          : this.#messages[mIdx]?.files?.[fIdx];
         if (file) {
           await previewFileDiffInVscode(this.#proposedProvider, file.path, file.content);
         }
@@ -354,7 +582,13 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       case "applyFile": {
         const mIdx = Number(msg.msgIndex);
         const fIdx = Number(msg.fileIndex);
-        const file = this.#messages[mIdx]?.files?.[fIdx];
+        const target = this.#messages[mIdx];
+        const change = target?.changes?.[fIdx];
+        if (change) {
+          await this.#applyTeamChanges(target, [change]);
+          break;
+        }
+        const file = target?.files?.[fIdx];
         if (file) {
           await applyGeneratedFilesToWorkspace([file]);
           void vscode.window.showInformationMessage(`Applied ${file.path} (Ctrl+Z to undo).`);
@@ -363,7 +597,12 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       }
       case "applyAll": {
         const mIdx = Number(msg.msgIndex);
-        const files = this.#messages[mIdx]?.files;
+        const target = this.#messages[mIdx];
+        if (target?.changes?.length) {
+          await this.#applyTeamChanges(target, target.changes);
+          break;
+        }
+        const files = target?.files;
         if (files && files.length > 0) {
           const count = await applyGeneratedFilesToWorkspace(files);
           void vscode.window.showInformationMessage(
@@ -454,7 +693,12 @@ export function activate(context: vscode.ExtensionContext): void {
   const auth = new T4vnVscodeAuth();
   const secrets = new VscodeSecretKeyStore(context.secrets);
   const proposedProvider = new VibecodeProposedContentProvider();
-  const sidebarProvider = new VibecodeSidebarProvider(auth, secrets, proposedProvider);
+  const sidebarProvider = new VibecodeSidebarProvider(
+    auth,
+    secrets,
+    proposedProvider,
+    context.globalStorageUri?.fsPath ?? null,
+  );
 
   const personaBar = vscode.window.createStatusBarItem(
     vscode.StatusBarAlignment.Right,

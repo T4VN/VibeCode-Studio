@@ -1,0 +1,397 @@
+import fs from "node:fs";
+import path from "node:path";
+import {
+  AiRequestError,
+  DEFAULT_CUSTOM_AI_URL,
+  streamAiGeneration,
+  type AiFinishReason,
+  type AiProviderId,
+} from "@vibecode/studio-ui";
+import { classifyAgentError, parseStructured } from "./backends.ts";
+import { API_AGENT_LABELS, type AgentBackend, type AgentErrorKind, type AgentResult } from "./types.ts";
+import { decodeText, isSecretFile, listProjectFiles } from "./workspace-copy.ts";
+
+/**
+ * Lets a plain chat API fill a Team role. The model has no tools, so it is sent the file list and
+ * the files that matter, may ask for more, and answers with whole files that are written here.
+ */
+
+export interface ApiBackendOptions {
+  readonly provider: AiProviderId;
+  readonly getKey: () => Promise<string | undefined>;
+  readonly customUrl?: string;
+  readonly fetchImpl?: typeof fetch;
+}
+
+/** Requests to the provider within one agent call, including those that only ask for files. */
+const MAX_REQUESTS = 5;
+/** Characters sent per request. Local models usually have far less room. */
+const CLOUD_PROMPT_CHARS = 240_000;
+const CUSTOM_PROMPT_CHARS = 48_000;
+
+const READ_RULES =
+  "You cannot open files yourself. The file list and some files are included below. To see more files, " +
+  "answer with only lines like this one, and they will be sent to you:\n" +
+  '<vibe-read path="relative/path.ext"/>';
+const EDIT_RULES =
+  "You cannot edit files directly. Output the COMPLETE new content of every file you add or change:\n" +
+  '<vibe-file path="relative/path.ext">\n...full file content...\n</vibe-file>\n' +
+  'To delete a file, output <vibe-delete path="relative/path.ext"/> on its own line. ' +
+  "Never shorten a file or leave parts out. Do not output files that stay the same.";
+
+const READ_TAG = /^[ \t]*<vibe-read\s+path=["']([^"']+)["']\s*\/?>[ \t]*$/gm;
+const DELETE_TAG = /^[ \t]*<vibe-delete\s+path=["']([^"']+)["']\s*\/?>[ \t]*$/gm;
+const FILE_TAG = /<vibe-file\s+path=["']([^"']+)["']\s*>([\s\S]*?)<\/vibe-file>/g;
+
+class ApiAgentError extends Error {
+  readonly kind: AgentErrorKind;
+  constructor(message: string, kind: AgentErrorKind = "other") {
+    super(message);
+    this.kind = kind;
+  }
+}
+
+const cleanPath = (raw: string): string => raw.trim().replaceAll("\\", "/").replace(/^\.\//, "");
+
+/** Throws unless the path is a plain file location inside the project that may be written. */
+function assertWritable(rel: string): void {
+  const segments = rel.split("/");
+  const unsafe =
+    path.isAbsolute(rel) ||
+    /[<>:"|?*\u0000-\u001f]/.test(rel) ||
+    segments.some((s) => !s || /^\.+$/.test(s) || /[. ]$/.test(s) || /^(\.git|node_modules)$/i.test(s)) ||
+    isSecretFile(rel);
+  if (unsafe) throw new ApiAgentError(`The model tried to write to a location that is not allowed: ${rel}`);
+}
+
+/** Small models often wrap the content in a Markdown fence. */
+function stripFence(rel: string, content: string): string {
+  if (/\.(md|mdx|markdown)$/i.test(rel)) return content;
+  return /^\s*```[^\n]*\n([\s\S]*?)\n?```\s*$/.exec(content)?.[1] ?? content;
+}
+
+interface FileEdits {
+  readonly writes: ReadonlyMap<string, string>;
+  readonly deletes: readonly string[];
+  /** The answer without file contents. */
+  readonly prose: string;
+}
+
+function parseEdits(text: string): FileEdits {
+  const writes = new Map<string, string>();
+  const rest = text.replaceAll("\r\n", "\n").replace(FILE_TAG, (_all, rawPath: string, body: string) => {
+    const rel = cleanPath(rawPath);
+    writes.set(rel, stripFence(rel, body.replace(/^\n/, "").replace(/\n$/, "")));
+    return "";
+  });
+  // A leftover tag means an unfinished block, or content that itself contains the tag.
+  if (/<\/?vibe-file\b/.test(rest)) {
+    throw new ApiAgentError("The model's answer has an incomplete file, so nothing was written.");
+  }
+  const deletes = [...rest.matchAll(DELETE_TAG)].map((m) => cleanPath(m[1]));
+  return { writes, deletes, prose: rest.replace(DELETE_TAG, "").trim() };
+}
+
+function readTextFile(cwd: string, rel: string): string | null {
+  try {
+    return decodeText(fs.readFileSync(path.join(cwd, rel)));
+  } catch {
+    return null;
+  }
+}
+
+function applyEdits(cwd: string, edits: FileEdits): string[] {
+  const all = [...edits.writes.keys(), ...edits.deletes];
+  all.forEach(assertWritable);
+  const root = fs.realpathSync(cwd);
+  for (const rel of all) {
+    // No folder or file on the way may be a link that leads out of the project copy.
+    let current = root;
+    for (const segment of rel.split("/")) {
+      current = path.join(current, segment);
+      if (fs.lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) {
+        throw new ApiAgentError(`The model tried to write through a link: ${rel}`);
+      }
+    }
+  }
+  for (const [rel, content] of edits.writes) {
+    const before = readTextFile(cwd, rel);
+    // Answers always use \n and have no reliable last line break. Keep the file's own style.
+    let next = before !== null && !/\n$/.test(before) && before !== "" ? content : `${content}\n`;
+    if (before?.includes("\r\n")) next = next.replaceAll("\n", "\r\n");
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), next);
+  }
+  for (const rel of edits.deletes) fs.rmSync(path.join(root, rel), { force: true });
+  return all;
+}
+
+/** Files to send without being asked: project rules and every file the prompt mentions. */
+function pickInitialFiles(files: readonly string[], prompt: string): string[] {
+  const rules = files.filter((f) => /^(AGENTS|CLAUDE)\.md$/i.test(f));
+  const mentioned = files
+    .map((file) => ({ file, at: prompt.indexOf(file) }))
+    .filter(({ at }) => at !== -1)
+    .sort((a, b) => a.at - b.at)
+    .map(({ file }) => file);
+  return [...new Set([...rules, ...mentioned])];
+}
+
+/** The part of the project a request shows to the model. */
+class ProjectView {
+  readonly #cwd: string;
+  readonly #files: ReadonlySet<string>;
+  readonly #budget: number;
+  readonly #shown = new Map<string, string>();
+  readonly #notes: string[] = [];
+  readonly #list: string;
+  #used: number;
+
+  constructor(cwd: string, files: readonly string[], budget: number) {
+    this.#cwd = cwd;
+    this.#files = new Set(files);
+    this.#budget = budget;
+    let list = "";
+    let listed = 0;
+    for (const file of files) {
+      if (list.length + file.length > budget / 5) break;
+      list += `${file}\n`;
+      listed++;
+    }
+    this.#list = listed < files.length ? `${list}(${files.length - listed} more files not listed)\n` : list;
+    this.#used = this.#list.length;
+  }
+
+  has(rel: string): boolean {
+    return this.#files.has(rel);
+  }
+
+  shows(rel: string): boolean {
+    return this.#shown.has(rel);
+  }
+
+  /** Only files from the project list can be added, so a path can never lead anywhere else. */
+  add(rel: string): boolean {
+    if (this.#shown.has(rel)) return false;
+    const content = this.#files.has(rel) ? readTextFile(this.#cwd, rel) : null;
+    const problem =
+      content === null
+        ? "is not a readable text file of this project"
+        : this.#used + content.length > this.#budget
+          ? "does not fit in what this model can be sent"
+          : null;
+    if (content === null || problem) {
+      const note = `${rel} ${problem}.`;
+      if (!this.#notes.includes(note)) this.#notes.push(note);
+      return false;
+    }
+    this.#shown.set(rel, content);
+    this.#used += content.length;
+    return true;
+  }
+
+  render(): string {
+    return [
+      `Project files:\n${this.#list}`,
+      ...[...this.#shown].map(([rel, content]) => `Content of ${rel}:\n<content>\n${content}\n</content>`),
+      ...(this.#notes.length ? [`Not available:\n${this.#notes.join("\n")}`] : []),
+    ].join("\n\n");
+  }
+}
+
+/**
+ * Ollama silently drops the start of a prompt that is longer than its context, which would make
+ * the model answer without having seen its task. Other servers do not have this address.
+ */
+async function assertOllamaContext(
+  url: string,
+  model: string | undefined,
+  chars: number,
+  fetchImpl: typeof fetch,
+): Promise<void> {
+  let context: number | undefined;
+  try {
+    const res = await fetchImpl(new URL("/api/ps", url), { signal: AbortSignal.timeout(2_000) });
+    const { models } = (await res.json()) as {
+      models?: { name?: string; model?: string; context_length?: number }[];
+    };
+    context = models?.find((m) => [m.name, m.model].some((n) => n === model || n === `${model}:latest`))
+      ?.context_length;
+  } catch {
+    return;
+  }
+  // About 4 characters per token for code and English, fewer for other languages.
+  const needed = Math.ceil(chars / 4);
+  if (typeof context === "number" && context > 0 && needed > context) {
+    throw new ApiAgentError(
+      `Ollama is set to ${context} tokens of context for ${model}, but this step needs about ${needed}. ` +
+        "Raise the context length in Ollama's settings (or OLLAMA_CONTEXT_LENGTH) and restart it.",
+    );
+  }
+}
+
+function describeFailure(err: unknown, label: string, provider: AiProviderId, url: string): ApiAgentError {
+  if (err instanceof ApiAgentError) return err;
+  const message = err instanceof Error ? err.message : String(err);
+  if (err instanceof AiRequestError) {
+    const { status } = err;
+    if (status === 401 || status === 403 || /api key not valid/i.test(message)) {
+      return new ApiAgentError(message, "not-signed-in");
+    }
+    if (status === 429 || status === 402 || /credit balance/i.test(message)) {
+      return new ApiAgentError(message, "quota");
+    }
+    if (status !== null && status >= 500) return new ApiAgentError(message, "unavailable");
+    return new ApiAgentError(message, status === null ? classifyAgentError(message) : "other");
+  }
+  return new ApiAgentError(
+    provider === "custom"
+      ? `Cannot reach ${url}. Check that Ollama or your server is running.`
+      : `Cannot reach ${label}: ${message}`,
+    "unavailable",
+  );
+}
+
+export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
+  const id = `api-${opts.provider}` as const;
+  const label = API_AGENT_LABELS[id];
+  const budget = opts.provider === "custom" ? CUSTOM_PROMPT_CHARS : CLOUD_PROMPT_CHARS;
+  const url = opts.customUrl?.trim() || DEFAULT_CUSTOM_AI_URL;
+  const fetchImpl: typeof fetch = opts.fetchImpl ?? ((input, init) => fetch(input, init));
+
+  return {
+    id,
+    label,
+    isolateReads: false,
+    maxPromptChars: budget,
+    async run(req, onEvent): Promise<AgentResult> {
+      const timeout = AbortSignal.timeout(req.timeoutMs);
+      const signal = AbortSignal.any([req.signal, timeout]);
+      const base = { deniedTools: [] as string[] };
+      try {
+        const apiKey = await opts.getKey();
+        if (!apiKey && opts.provider !== "custom") {
+          throw new ApiAgentError(`There is no API key for ${label}.`, "not-signed-in");
+        }
+        if (req.prompt.length > budget * 0.8) {
+          throw new ApiAgentError(`This step is too large for ${label}. Try a smaller request.`);
+        }
+
+        const files = (await listProjectFiles(req.cwd)).filter((f) => !isSecretFile(f)).sort();
+        const view = new ProjectView(req.cwd, files, budget - req.prompt.length);
+        for (const file of pickInitialFiles(files, req.prompt)) view.add(file);
+
+        const systemPrompt = [
+          req.instructions,
+          READ_RULES,
+          ...(req.access === "edit" ? [EDIT_RULES] : []),
+          ...(req.outputSchema
+            ? [`Answer with only one JSON object that matches this JSON schema:\n${JSON.stringify(req.outputSchema)}`]
+            : []),
+        ].join("\n\n");
+
+        const ask = async (note: string): Promise<string> => {
+          const userPrompt = [req.prompt, view.render(), ...(note ? [note] : [])].join("\n\n");
+          let finish: AiFinishReason = "unknown";
+          const text = await streamAiGeneration({
+            provider: opts.provider,
+            apiKey,
+            model: req.model,
+            customBaseUrl: url,
+            systemPrompt,
+            userPrompt,
+            fetchImpl,
+            signal,
+            onToken: (delta) => onEvent({ type: "text", delta }),
+            onFinish: (reason) => {
+              finish = reason;
+            },
+          });
+          // Assigned in a callback, which TypeScript does not follow.
+          const ended = finish as AiFinishReason;
+          if (ended === "length") {
+            throw new ApiAgentError(
+              `${label} ran out of room before finishing its answer, so nothing was written. Try a smaller request.`,
+            );
+          }
+          if (ended === "refused") throw new ApiAgentError(`${label} declined this request.`);
+          if (opts.provider === "custom") {
+            const chars = systemPrompt.length + userPrompt.length + text.length;
+            await assertOllamaContext(url, req.model, chars, fetchImpl);
+          }
+          return text;
+        };
+
+        let note = "";
+        let reminded = false;
+        for (let request = 1; ; request++) {
+          const last = request === MAX_REQUESTS;
+          if (last) note += "\nNo more files can be sent. Give your final answer now.";
+          const text = await ask(note.trim());
+          signal.throwIfAborted();
+          note = "";
+
+          const edits: FileEdits =
+            req.access === "edit" ? parseEdits(text) : { writes: new Map(), deletes: [], prose: text };
+          const wanted = [...edits.prose.matchAll(READ_TAG)].map((m) => cleanPath(m[1]));
+          // A file may only be replaced by a model that has seen all of it.
+          const unseen = [...edits.writes.keys()].filter((f) => view.has(f) && !view.shows(f));
+          if (!last && (wanted.length > 0 || unseen.length > 0)) {
+            for (const file of [...wanted, ...unseen]) {
+              if (view.add(file)) onEvent({ type: "tool", name: "Read", target: file });
+            }
+            if (unseen.length > 0) {
+              note = `You changed ${unseen.join(", ")} without having seen it. Nothing was written yet. Answer again.`;
+            }
+            continue;
+          }
+          if (unseen.length > 0) {
+            throw new ApiAgentError(
+              `${label} tried to replace ${unseen.join(", ")} without having read it, so nothing was written.`,
+            );
+          }
+
+          if (req.outputSchema) {
+            const structured = parseStructured(undefined, text);
+            if (structured !== undefined) return { ...base, status: "ok", text, structured };
+            if (last || reminded) {
+              throw new ApiAgentError(`${label} did not return the requested structured answer.`);
+            }
+            reminded = true;
+            note = "Your last answer was not valid JSON. Answer with only the JSON object.";
+            continue;
+          }
+
+          if (req.access === "edit") {
+            if (edits.writes.size + edits.deletes.length === 0 && !last && !reminded) {
+              reminded = true;
+              note = "Your last answer had no <vibe-file> block, so no file was changed. Output the changed files.";
+              continue;
+            }
+            for (const target of applyEdits(req.cwd, edits)) onEvent({ type: "tool", name: "Write", target });
+            return { ...base, status: "ok", text: edits.prose };
+          }
+          return { ...base, status: "ok", text };
+        }
+      } catch (err) {
+        if (req.signal.aborted) return { ...base, status: "cancelled", text: "" };
+        if (timeout.aborted) {
+          return {
+            ...base,
+            status: "timeout",
+            text: "",
+            errorMessage: `${label} did not finish within ${Math.round(req.timeoutMs / 60_000)} minutes.`,
+          };
+        }
+        const failure = describeFailure(err, label, opts.provider, url);
+        return {
+          ...base,
+          status: "failed",
+          text: "",
+          errorKind: failure.kind,
+          errorMessage: failure.message,
+        };
+      }
+    },
+  };
+}

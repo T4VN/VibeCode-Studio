@@ -38,12 +38,15 @@ export type {
 export * from "./rules/cf-vicode-rules.ts";
 export * from "./rules/strix-security.ts";
 export {
+  AiRequestError,
   ByokKeyStore,
+  DEFAULT_AI_MODELS,
+  DEFAULT_CUSTOM_AI_URL,
   parseVibeFilesFromResponse,
   streamAiGeneration,
   testAiProviderConnection,
 } from "./ai/relay.ts";
-export type { StreamAiRequest } from "./ai/relay.ts";
+export type { AiFinishReason, StreamAiRequest } from "./ai/relay.ts";
 export {
   WorkspaceFsAdapter,
   clearWorkspaceDraft,
