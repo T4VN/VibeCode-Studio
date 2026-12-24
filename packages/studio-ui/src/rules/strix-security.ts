@@ -167,11 +167,11 @@ export function buildStrixSecurityPromptAddon(sastReport?: StrixSastReport | nul
     sastReport && sastReport.findings.length > 0
       ? `\nPHÁT HIỆN QUÉT TĨNH CỤC BỘ CẦN ƯU TIÊN XÁC MINH & VÁ:\n${sastReport.findings
           .slice(0, 12)
-          .map((f) => `- [${f.severity.toUpperCase()} ${f.cwe}] ${f.file}:${f.line} — ${f.message}`)
+          .map((f) => `- [${f.severity.toUpperCase()} ${f.cwe}] ${f.file}:${f.line} - ${f.message}`)
           .join("\n")}`
       : "";
 
-  return `[STRIX WHITE-BOX SECURITY MODE — OPT-IN ACTIVE (usestrix/strix Apache-2.0)]:
+  return `[STRIX WHITE-BOX SECURITY MODE - OPT-IN ACTIVE (usestrix/strix Apache-2.0)]:
 1. Lập mô hình luồng dữ liệu từ đầu vào kẻ tấn công kiểm soát (URL params, form inputs, headers, postMessage, file uploads, LLM prompts) tới các sink nhạy cảm.
 2. Kiểm tra trọng tâm OWASP Top 10 & Cloudflare Edge:
    - Broken Access Control & IDOR/BOLA (truy vấn D1/KV/R2 theo object ID mà thiếu điều kiện owner_id/tenant).
@@ -219,7 +219,7 @@ export function formatStrixSastMarkdownReport(
   workspaceLabel = "Workspace",
 ): string {
   const lines: string[] = [
-    `### Strix Security Audit — ${workspaceLabel} (${report.score}/100)`,
+    `### Strix Security Audit - ${workspaceLabel} (${report.score}/100)`,
     `Đã quét độc lập **${fileCount} tệp** (chế độ Strix SAST cục bộ · **0 token**):`,
   ];
 
@@ -232,7 +232,7 @@ export function formatStrixSastMarkdownReport(
     lines.push("", `Phát hiện **${report.findings.length} điểm rủi ro** cần xử lý:`);
     for (const f of report.findings.slice(0, 25)) {
       lines.push(
-        `- **[${f.severity.toUpperCase()} · ${f.cwe}]** \`${f.file}:${f.line}\` — ${f.message} *(Khắc phục: ${f.remediation})*`,
+        `- **[${f.severity.toUpperCase()} · ${f.cwe}]** \`${f.file}:${f.line}\` - ${f.message} *(Khắc phục: ${f.remediation})*`,
       );
     }
   }

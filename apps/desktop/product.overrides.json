@@ -27,6 +27,10 @@
     "itemUrl": "https://open-vsx.org/vscode/item",
     "resourceUrlTemplate": "https://open-vsx.org/vscode/unpkg/{publisher}/{name}/{version}/{path}"
   },
+  "linkProtectionTrustedDomains": [
+    "https://account.t4vn.com",
+    "https://t4vn.com"
+  ],
   "enableTelemetry": false,
   "telemetryOptInUrl": null,
   "aiConfig": null,

@@ -51,16 +51,16 @@ Mô hình website: ${categoryNotes[options.siteCategory]}
 Mục tiêu xuất bản: ${targetNote}${personaNote}
 
 QUY TẮC BẮT BUỘC:
-1. SEO & Google PageSpeed 95–100:
+1. SEO & Google PageSpeed 95-100:
    - Dùng System Font Stack: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif.
    - Không dùng <script> chặn hiển thị (mọi script ngoài phải có defer hoặc async).
    - Mọi <img> và <svg> phải khai báo rõ width và height; ảnh hero gắn fetchpriority="high", ảnh dưới gắn loading="lazy".
-   - Mỗi trang HTML phải có <title> (50–60 ký tự), <meta name="description"> (140–160 ký tự), <link rel="canonical">, Open Graph, Twitter Card, JSON-LD (<script type="application/ld+json">), cấu trúc Semantic HTML5 (<header>, <nav>, <main>, <footer>) với duy nhất 1 thẻ <h1>.
+   - Mỗi trang HTML phải có <title> (50-60 ký tự), <meta name="description"> (140-160 ký tự), <link rel="canonical">, Open Graph, Twitter Card, JSON-LD (<script type="application/ld+json">), cấu trúc Semantic HTML5 (<header>, <nav>, <main>, <footer>) với duy nhất 1 thẻ <h1>.
    - Luôn tạo /robots.txt (chặn /api/ và /admin/) và /sitemap.xml.
 2. Bảo mật Edge (CF-ViCode):
    - Không bao giờ hardcode API Key hoặc mật khẩu trong mã nguồn.
    - Mọi form thu thập dữ liệu phải có ô tick đồng ý Chính sách bảo mật độc lập (không đánh dấu sẵn).
-3. Tuân thủ Pháp lý Việt Nam (2025–2026):
+3. Tuân thủ Pháp lý Việt Nam (2025-2026):
    - Luôn tạo trang /privacy (privacy.html) và /terms (terms.html) theo Luật 91/2025/QH15 & NĐ 356/2025/NĐ-CP kèm thông tin liên hệ chủ sở hữu ở <footer>.
 
 ĐỊNH DẠNG ĐẦU RA:
@@ -108,9 +108,9 @@ export function auditWorkspaceCompliance(
     } else {
       const len = titleMatch[1].trim().length;
       if (len >= 50 && len <= 60) {
-        passed.push(`<title> đạt chuẩn 50–60 ký tự (${len} ký tự).`);
+        passed.push(`<title> đạt chuẩn 50-60 ký tự (${len} ký tự).`);
       } else {
-        warnings.push(`<title> hiện có ${len} ký tự (khuyến nghị 50–60 ký tự).`);
+        warnings.push(`<title> hiện có ${len} ký tự (khuyến nghị 50-60 ký tự).`);
       }
     }
 
@@ -120,9 +120,9 @@ export function auditWorkspaceCompliance(
     } else {
       const len = descMatch[1].trim().length;
       if (len >= 140 && len <= 160) {
-        passed.push(`Meta description đạt chuẩn 140–160 ký tự (${len} ký tự).`);
+        passed.push(`Meta description đạt chuẩn 140-160 ký tự (${len} ký tự).`);
       } else {
-        warnings.push(`Meta description hiện có ${len} ký tự (khuyến nghị 140–160 ký tự).`);
+        warnings.push(`Meta description hiện có ${len} ký tự (khuyến nghị 140-160 ký tự).`);
       }
     }
 
@@ -225,7 +225,7 @@ const COMMON_PRIVACY_HTML = `<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Chính sách bảo mật dữ liệu cá nhân — CF-ViCode</title>
+  <title>Chính sách bảo mật dữ liệu cá nhân - CF-ViCode</title>
   <meta name="description" content="Chính sách bảo vệ dữ liệu cá nhân tuân thủ Luật 91/2025/QH15 và Nghị định 356/2025/NĐ-CP, minh bạch quyền xem và xóa dữ liệu." />
   <link rel="canonical" href="/privacy.html" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -246,7 +246,7 @@ const COMMON_TERMS_HTML = `<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Điều khoản sử dụng dịch vụ trực tuyến — CF-ViCode</title>
+  <title>Điều khoản sử dụng dịch vụ trực tuyến - CF-ViCode</title>
   <meta name="description" content="Điều khoản sử dụng website và dịch vụ số tuân thủ pháp luật Việt Nam, bao gồm quy định minh bạch về AI và vật phẩm ảo." />
   <link rel="canonical" href="/terms.html" />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -421,9 +421,9 @@ export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
       <p class="lead">Đầy đủ chính sách thanh toán, giao nhận dịch vụ số, đổi trả hoàn tiền và khu vực gắn logo Thông báo Bộ Công Thương.</p>
     </section>
     <section class="bento">
-      <article class="card"><h2>Gói Starter</h2><p><strong>290.000 ₫</strong> (Đã gồm VAT) — Kích hoạt tự động qua email.</p></article>
-      <article class="card"><h2>Gói Dịch Vụ Số Pro</h2><p><strong>490.000 ₫</strong> (Đã gồm VAT) — Hỗ trợ kỹ thuật 24/7.</p></article>
-      <article class="card"><h2>Gói Doanh Nghiệp</h2><p><strong>1.490.000 ₫</strong> (Đã gồm VAT) — Xuất hóa đơn điện tử.</p></article>
+      <article class="card"><h2>Gói Starter</h2><p><strong>290.000 ₫</strong> (Đã gồm VAT) - Kích hoạt tự động qua email.</p></article>
+      <article class="card"><h2>Gói Dịch Vụ Số Pro</h2><p><strong>490.000 ₫</strong> (Đã gồm VAT) - Hỗ trợ kỹ thuật 24/7.</p></article>
+      <article class="card"><h2>Gói Doanh Nghiệp</h2><p><strong>1.490.000 ₫</strong> (Đã gồm VAT) - Xuất hóa đơn điện tử.</p></article>
     </section>
     <section class="card form-card">
       <h2>Đặt tư vấn đơn hàng</h2>

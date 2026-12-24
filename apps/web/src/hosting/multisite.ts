@@ -537,7 +537,7 @@ function buildExpiredSiteHtml(subdomain: string, ttlHours: number): string {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Site Expired (410 Gone) — ${safeSub}</title>
+  <title>Site Expired (410 Gone) - ${safeSub}</title>
   <style>
     body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:#0f172a; color:#e2e8f0; display:flex; align-items:center; justify-content:center; min-height:100vh; padding:24px; }
     .card { max-width:520px; background:#1e293b; border:1px solid #334155; border-radius:12px; padding:28px; box-shadow:0 20px 40px rgba(0,0,0,0.4); }
@@ -548,7 +548,7 @@ function buildExpiredSiteHtml(subdomain: string, ttlHours: number): string {
 </head>
 <body>
   <div class="card">
-    <h1>410 Gone — Website đã hết hạn (${ttlHours}h)</h1>
+    <h1>410 Gone - Website đã hết hạn (${ttlHours}h)</h1>
     <p>Trang <strong>${safeSub}</strong> đã tự động hết hạn sau ${ttlHours} giờ lưu trữ miễn phí để bảo vệ tài nguyên chung.</p>
     <p>This preview site has expired after ${ttlHours}h. Republish anytime from CF-ViCode / Vibecode Studio.</p>
     <a href="https://vibecode.t4vn.com">Mở Vibecode Studio (CF-ViCode)</a>

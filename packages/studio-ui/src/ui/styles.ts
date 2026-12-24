@@ -12,10 +12,11 @@ export const STUDIO_CSS = `
   --vsc-surface-soft: #212126;
   --vsc-border: rgba(255, 255, 255, 0.08);
   --vsc-border-strong: rgba(255, 255, 255, 0.13);
-  --vsc-accent: #2f81f7;
-  --vsc-accent-hover: #4493f8;
-  --vsc-accent-soft: rgba(47, 129, 247, 0.16);
-  --vsc-accent-border: rgba(47, 129, 247, 0.42);
+  --vsc-accent: #6d55e8;
+  --vsc-accent-hover: #5e47db;
+  --vsc-accent-text: #a394ff;
+  --vsc-accent-soft: rgba(163, 148, 255, 0.16);
+  --vsc-accent-border: rgba(163, 148, 255, 0.42);
   --vsc-text: #d4d4d8;
   --vsc-text-bright: #f4f4f5;
   --vsc-muted: #8e8e93;
@@ -52,10 +53,11 @@ export const STUDIO_CSS = `
   --vsc-surface-soft: #f3f3f6;
   --vsc-border: rgba(15, 23, 42, 0.09);
   --vsc-border-strong: rgba(15, 23, 42, 0.16);
-  --vsc-accent: #0969da;
-  --vsc-accent-hover: #0550ae;
-  --vsc-accent-soft: rgba(9, 105, 218, 0.12);
-  --vsc-accent-border: rgba(9, 105, 218, 0.36);
+  --vsc-accent: #5e47db;
+  --vsc-accent-hover: #4a35bd;
+  --vsc-accent-text: #5e47db;
+  --vsc-accent-soft: rgba(94, 71, 219, 0.12);
+  --vsc-accent-border: rgba(94, 71, 219, 0.36);
   --vsc-text: #27272a;
   --vsc-text-bright: #09090b;
   --vsc-muted: #71717a;
@@ -72,7 +74,7 @@ export const STUDIO_CSS = `
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow-x: hidden; }
 
-/* Unified Minimal Top Bar + Integrated Tab Strip (38px — Obsidian / Antidian style) */
+/* Unified Minimal Top Bar + Integrated Tab Strip (38px - Obsidian / Antidian style) */
 .vsc-titlebar {
   height: 38px;
   flex: 0 0 38px;
@@ -313,7 +315,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow-x: hidde
 /* 3-Column Workbench */
 .vsc-workbench { flex: 1 1 auto; display: flex; min-height: 0; min-width: 0; }
 
-/* Slim Monochrome Left Ribbon (38px — Obsidian style) */
+/* Slim Monochrome Left Ribbon (38px - Obsidian style) */
 .vsc-activity {
   width: 38px;
   flex: 0 0 38px;
@@ -672,10 +674,10 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow-x: hidde
   padding: .35rem .55rem;
   cursor: pointer;
 }
-.vsc-panel-tab.active { color: var(--vsc-text-bright); border-bottom-color: var(--vsc-accent); }
+.vsc-panel-tab.active { color: var(--vsc-text-bright); border-bottom-color: var(--vsc-accent-text); }
 .vsc-panel-body { flex: 1 1 auto; overflow-y: auto; padding: .5rem .75rem; font-size: .75rem; line-height: 1.48; }
 
-/* Right AI Agent Column (390px — Antidian / Cursor Agent style) */
+/* Right AI Agent Column (390px - Antidian / Cursor Agent style) */
 .vsc-ai-pane {
   width: 390px;
   flex: 0 0 390px;
@@ -777,7 +779,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow-x: hidde
   justify-content: space-between;
   gap: 6px;
   font-size: .74rem;
-  background: rgba(47, 129, 247, 0.08);
+  background: rgba(163, 148, 255, 0.08);
   border-bottom: 1px solid var(--vsc-border);
 }
 .vsc-agent-badge {
@@ -786,7 +788,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow-x: hidde
   padding: 1px 7px;
   border-radius: 999px;
   background: var(--vsc-accent-soft);
-  color: #60a5fa;
+  color: var(--vsc-accent-text);
 }
 .vsc-agent-edit-body {
   padding: 8px 10px;
@@ -840,9 +842,9 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow-x: hidde
   padding: .08rem .32rem;
   border-radius: 4px;
   background: var(--vsc-surface);
-  color: #60a5fa;
+  color: var(--vsc-accent-text);
   text-decoration: underline;
-  text-decoration-color: rgba(47, 129, 247, 0.45);
+  text-decoration-color: rgba(163, 148, 255, 0.45);
   text-underline-offset: 2px;
 }
 .vb-md-codeblock {
@@ -865,7 +867,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow-x: hidde
 .vb-md-copy {
   border: 0;
   background: transparent;
-  color: var(--vsc-accent);
+  color: var(--vsc-accent-text);
   font-size: .68rem;
   font-weight: 600;
   cursor: pointer;
@@ -879,7 +881,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow-x: hidde
   border-radius: 11px;
   border: 1px solid var(--vsc-accent-border);
   background: var(--vsc-surface-soft);
-  box-shadow: 0 0 0 1px rgba(47, 129, 247, 0.12), 0 8px 22px rgba(0, 0, 0, .28);
+  box-shadow: 0 0 0 1px rgba(163, 148, 255, 0.12), 0 8px 22px rgba(0, 0, 0, .28);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1136,7 +1138,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow-x: hidde
 }
 
 :is(button, input, select, textarea, a, [tabindex]):focus-visible {
-  outline: 1.5px solid var(--vsc-accent);
+  outline: 1.5px solid var(--vsc-accent-text);
   outline-offset: -1px;
 }
 

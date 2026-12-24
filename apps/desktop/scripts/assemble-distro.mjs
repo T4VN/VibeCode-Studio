@@ -190,6 +190,10 @@ function extractVsixExtensionFolder(vsixPath, destExtensionDir, isBuiltin = fals
 
 function mergeProductJson(upstreamProduct, overrides, revision) {
   const merged = { ...upstreamProduct, ...overrides };
+  merged.linkProtectionTrustedDomains = [
+    ...(upstreamProduct.linkProtectionTrustedDomains ?? []),
+    ...overrides.linkProtectionTrustedDomains,
+  ];
   if (merged.version) {
     merged.version = computeReleaseVersion(merged.version, revision);
   }
@@ -207,6 +211,74 @@ function patchAppPackageJson(packageJsonPath) {
   pkg.productName = "Vibecode Studio";
   pkg.desktopName = "vibecode.desktop";
   fs.writeFileSync(packageJsonPath, JSON.stringify(pkg, null, 2));
+}
+
+/**
+ * The app never reads default-settings.json itself. The colours reach it as defaults of the built-in extension,
+ * set only here so that installing the extension in another editor does not recolour that editor.
+ * The short name is what the app shows, for example in "Sign in with T4VN to use Vibecode".
+ */
+function applyBuiltinDefaults(extensionDir, settings) {
+  const packageJsonPath = path.join(extensionDir, "package.json");
+  const pkg = JSON.parse(fs.readFileSync(packageJsonPath, "utf8"));
+  pkg.displayName = "Vibecode";
+  const key = "workbench.colorCustomizations";
+  pkg.contributes.configurationDefaults = { ...pkg.contributes.configurationDefaults, [key]: settings[key] };
+  fs.writeFileSync(packageJsonPath, JSON.stringify(pkg, null, 2));
+}
+
+/** Replaces the VSCodium icon and editor watermark, and turns the blue file icons violet. */
+function rebrandWorkbenchArt(appRoot) {
+  const mark = fs.readFileSync(path.join(BRANDING_DIR, "mark.svg"), "utf8");
+  const art = {
+    "code-icon.svg": "#8f7cff",
+    "letterpress-dark.svg": "#ffffff1f",
+    "letterpress-light.svg": "#0000001a",
+    "letterpress-hcDark.svg": "#ffffff4d",
+    "letterpress-hcLight.svg": "#0000004d",
+  };
+  let icons = 0;
+  for (const file of fs.readdirSync(path.join(appRoot, "out"), { recursive: true })) {
+    const color = art[path.basename(file)];
+    if (!color) continue;
+    // Overlapping branches would show through a see-through stroke, so the opacity goes on the whole drawing.
+    const opacity = color.length === 9 ? parseInt(color.slice(7), 16) / 255 : 1;
+    const svg = mark
+      .replaceAll("currentColor", color.slice(0, 7))
+      .replace("<g ", `<g opacity="${opacity.toFixed(2)}" `);
+    fs.writeFileSync(path.join(appRoot, "out", file), svg);
+    if (path.basename(file) === "code-icon.svg") icons++;
+  }
+  if (icons === 0) throw new Error("code-icon.svg was not found, so the app would keep the VSCodium icon.");
+
+  const setiPath = path.join(appRoot, "extensions", "theme-seti", "icons", "vs-seti-icon-theme.json");
+  const seti = fs.readFileSync(setiPath, "utf8");
+  fs.writeFileSync(setiPath, seti.replaceAll("#519aba", "#a394ff").replaceAll("#498ba7", "#5e47db"));
+}
+
+/**
+ * Signing in is optional, so the app offers it in the Accounts menu without the "1" that asks for attention.
+ * The stylesheet is on the app's integrity list, so its checksum changes with it.
+ */
+function hideSignInCount(appRoot) {
+  const cssName = "vs/workbench/workbench.desktop.main.css";
+  const cssPath = path.join(appRoot, "out", cssName);
+  const css = `${fs.readFileSync(cssPath, "utf8")}\n.monaco-workbench .codicon-accounts-view-bar-icon ~ .badge{display:none!important}\n`;
+  fs.writeFileSync(cssPath, css);
+
+  const productPath = path.join(appRoot, "product.json");
+  const product = JSON.parse(fs.readFileSync(productPath, "utf8"));
+  if (!product.checksums?.[cssName]) throw new Error(`product.json has no checksum for ${cssName}.`);
+  product.checksums[cssName] = crypto.createHash("sha256").update(css).digest("base64").replace(/=+$/, "");
+  fs.writeFileSync(productPath, JSON.stringify(product, null, 2));
+
+  for (const name of ["nls.messages.js", "nls.messages.json"]) {
+    const file = path.join(appRoot, "out", name);
+    const text = fs.readFileSync(file, "utf8");
+    const label = "Sign in with {0} to use {1}";
+    if (!text.includes(`${label} (1)`)) throw new Error(`The sign-in label was not found in ${name}.`);
+    fs.writeFileSync(file, text.replaceAll(`${label} (1)`, label));
+  }
 }
 
 function assertDistroInvariants(mergedProduct) {
@@ -236,7 +308,7 @@ function assertDistroInvariants(mergedProduct) {
 }
 
 function assertBrandingAssets() {
-  for (const file of ["logo.svg", "icon.ico", "icon.icns", "icon-128.png", "icon-256.png"]) {
+  for (const file of ["logo.svg", "mark.svg", "icon.ico", "icon.icns", "icon-128.png", "icon-256.png"]) {
     const full = path.join(BRANDING_DIR, file);
     if (!fs.existsSync(full) || fs.statSync(full).size === 0) {
       throw new Error(`Missing branding asset: ${full}. Run \`npm run logo:sync\` first.`);
@@ -309,6 +381,7 @@ function runVerifyMode() {
     assertDistroInvariants(merged);
 
     fs.writeFileSync(path.join(mockAppDir, "product.json"), JSON.stringify(merged, null, 2));
+    applyBuiltinDefaults(extDest, settings);
     if (!fs.existsSync(path.join(extDest, "dist", "extension.cjs"))) {
       throw new Error("Extracted extension missing dist/extension.cjs.");
     }
@@ -541,7 +614,11 @@ async function assemblePlatformDistro(platform, packageZip) {
 
   const builtin = manifest.builtin[0];
   const vsixPath = path.resolve(DESKTOP_DIR, builtin.vsixPath);
-  extractVsixExtensionFolder(vsixPath, path.join(appRoot, "extensions", builtin.id), true);
+  const builtinDir = path.join(appRoot, "extensions", builtin.id);
+  extractVsixExtensionFolder(vsixPath, builtinDir, true);
+  applyBuiltinDefaults(builtinDir, settings);
+  rebrandWorkbenchArt(appRoot);
+  if (!inPlaceHotUpdate) hideSignInCount(appRoot);
 
   const platformVsixDir = path.join(CACHE_OPENVSX_DIR, platform);
   const vsixDir = fs.existsSync(platformVsixDir) ? platformVsixDir : CACHE_OPENVSX_DIR;
@@ -567,7 +644,7 @@ async function assemblePlatformDistro(platform, packageZip) {
 
   if (inPlaceHotUpdate) {
     console.log(
-      "Updated built-in extensions in-place (Vibecode.exe is currently running — press Ctrl+Shift+P -> Developer: Reload Window inside Vibecode Studio to load new UI)",
+      "Updated built-in extensions in-place (Vibecode.exe is currently running - press Ctrl+Shift+P -> Developer: Reload Window inside Vibecode Studio to load new UI)",
     );
     try {
       verifyHostCliVersion(outDir, platform);

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Vibecode Studio — Interactive Logo Test Bench</title>
+  <title>Vibecode Studio - Interactive Logo Test Bench</title>
   <style>
     :root {
       --bg: #0b1120;
@@ -12,7 +12,7 @@
       --border: #263248;
       --text: #f1f5f9;
       --muted: #94a3b8;
-      --accent: #38bdf8;
+      --accent: #a394ff;
       --warn: #f59e0b;
       --font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
@@ -39,8 +39,8 @@
     .reminder {
       padding: .55rem .9rem;
       border-radius: .5rem;
-      border: 1px solid rgba(56, 189, 248, .35);
-      background: rgba(56, 189, 248, .1);
+      border: 1px solid rgba(163, 148, 255, .35);
+      background: rgba(163, 148, 255, .1);
       font-size: .8125rem;
       color: #bae6fd;
     }
@@ -63,7 +63,7 @@
       margin-bottom: 1.25rem;
       transition: background .15s ease;
     }
-    .dropzone.dragover { background: rgba(56, 189, 248, .12); }
+    .dropzone.dragover { background: rgba(163, 148, 255, .12); }
     .btn {
       font-family: var(--font);
       font-size: .8125rem;
@@ -142,7 +142,7 @@
       justify-content: center;
       padding: 1rem;
       border-radius: 1.25rem;
-      background: linear-gradient(135deg, rgba(56, 189, 248, .18), rgba(21, 90, 151, .28));
+      background: linear-gradient(135deg, rgba(163, 148, 255, .18), rgba(94, 71, 219, .28));
       border: 1px solid rgba(255, 255, 255, .14);
     }
     .showcase-grid {
@@ -187,7 +187,7 @@
   <div class="page">
     <div class="header">
       <div>
-        <h1>Vibecode Studio — Interactive Logo Test Bench</h1>
+        <h1>Vibecode Studio - Interactive Logo Test Bench</h1>
         <p class="sub">Kiểm tra hiển thị logo trực tiếp trên 6 ngữ cảnh UI (không cần chạy server).</p>
       </div>
       <div class="reminder">
@@ -213,11 +213,11 @@
         <div class="card-title">1. Browser Tab Favicon (16x16)</div>
         <div class="tab-strip tab-dark">
           <span class="logo-slot" data-logo-size="16"></span>
-          <span>Vibecode Studio — Dark Tab</span>
+          <span>Vibecode Studio - Dark Tab</span>
         </div>
         <div class="tab-strip tab-light">
           <span class="logo-slot" data-logo-size="16"></span>
-          <span>Vibecode Studio — Light Tab</span>
+          <span>Vibecode Studio - Light Tab</span>
         </div>
       </section>
 
@@ -228,7 +228,7 @@
             <span class="logo-slot" data-logo-size="24"></span>
             <span>Vibecode Studio</span>
           </div>
-          <span style="font-size:.72rem;color:#38bdf8;">Chuẩn Web: 100/100</span>
+          <span style="font-size:.72rem;color:#a394ff;">Chuẩn Web: 100/100</span>
         </div>
       </section>
 
@@ -286,16 +286,23 @@
   <script id="studio-logo-data" type="image/svg+xml"><svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
   <defs>
     <linearGradient id="vsLogoBg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0F172A"/>
-      <stop offset="100%" stop-color="#155A97"/>
+      <stop offset="0%" stop-color="#150E2C"/>
+      <stop offset="100%" stop-color="#2E1F6B"/>
+    </linearGradient>
+    <linearGradient id="vsLogoBranch" x1="20" y1="10" x2="44" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C9BEFF"/>
+      <stop offset="100%" stop-color="#7C65F2"/>
     </linearGradient>
   </defs>
   <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#vsLogoBg)"/>
-  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="14.25" stroke="#38BDF8" stroke-opacity="0.45" stroke-width="1.5"/>
-  <path d="M16 25L10 32L16 39" stroke="#38BDF8" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M48 25L54 32L48 39" stroke="#38BDF8" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M21 20L32 45L43 20" stroke="#F8FAFC" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M32 10L34.2 14.8L39 17L34.2 19.2L32 24L29.8 19.2L25 17L29.8 14.8L32 10Z" fill="#F59E0B"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="14.25" stroke="#B9ABFF" stroke-opacity="0.35" stroke-width="1.5"/>
+  <g id="vsLogoMark" stroke="url(#vsLogoBranch)" stroke-width="5.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M31 53C31 45 33 40 33 33C33 26 30 21 32 12"/>
+    <path d="M31 46.5C29 39 16 40 14 27"/>
+    <path d="M20.5 37C23 32 22 27 21 21"/>
+    <path d="M33.4 37C36.5 32 49 34 50.5 22"/>
+    <path d="M42.5 32C41 27 42.5 22 41.5 16"/>
+  </g>
 </svg></script>
   <!-- STUDIO_LOGO_SVG_END -->
 

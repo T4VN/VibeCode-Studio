@@ -2,16 +2,23 @@
 export const STUDIO_LOGO_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
   <defs>
     <linearGradient id="vsLogoBg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0F172A"/>
-      <stop offset="100%" stop-color="#155A97"/>
+      <stop offset="0%" stop-color="#150E2C"/>
+      <stop offset="100%" stop-color="#2E1F6B"/>
+    </linearGradient>
+    <linearGradient id="vsLogoBranch" x1="20" y1="10" x2="44" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C9BEFF"/>
+      <stop offset="100%" stop-color="#7C65F2"/>
     </linearGradient>
   </defs>
   <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#vsLogoBg)"/>
-  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="14.25" stroke="#38BDF8" stroke-opacity="0.45" stroke-width="1.5"/>
-  <path d="M16 25L10 32L16 39" stroke="#38BDF8" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M48 25L54 32L48 39" stroke="#38BDF8" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M21 20L32 45L43 20" stroke="#F8FAFC" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M32 10L34.2 14.8L39 17L34.2 19.2L32 24L29.8 19.2L25 17L29.8 14.8L32 10Z" fill="#F59E0B"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="14.25" stroke="#B9ABFF" stroke-opacity="0.35" stroke-width="1.5"/>
+  <g id="vsLogoMark" stroke="url(#vsLogoBranch)" stroke-width="5.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M31 53C31 45 33 40 33 33C33 26 30 21 32 12"/>
+    <path d="M31 46.5C29 39 16 40 14 27"/>
+    <path d="M20.5 37C23 32 22 27 21 21"/>
+    <path d="M33.4 37C36.5 32 49 34 50.5 22"/>
+    <path d="M42.5 32C41 27 42.5 22 41.5 16"/>
+  </g>
 </svg>`;
 
 export function renderStudioLogo(sizePx: number): string {
