@@ -18,6 +18,7 @@ export type {
 } from "./ide/ide-agent.ts";
 
 export * from "./rules/strix-security.ts";
+export * from "./rules/vietnam-site-rules.ts";
 export {
   AiRequestError,
   DEFAULT_AI_MODELS,

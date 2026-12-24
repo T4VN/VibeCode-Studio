@@ -76,6 +76,10 @@
         "title": "Vibecode: Open Project Memory"
       },
       {
+        "command": "vibecode.checkWebsite",
+        "title": "Vibecode: Check Website (Vietnam Law & SEO)"
+      },
+      {
         "command": "vibecode.addSchedule",
         "title": "Vibecode: Schedule an Autopilot Run"
       },
@@ -343,6 +347,26 @@
           "default": "",
           "scope": "machine",
           "description": "Full path of the Antigravity CLI (agy), if it is not found automatically."
+        },
+        "vibecode.siteRules": {
+          "type": "string",
+          "enum": [
+            "",
+            "showcase",
+            "ecommerce",
+            "ai-tool",
+            "game"
+          ],
+          "enumDescriptions": [
+            "Off",
+            "Company site, portfolio or blog",
+            "Online shop",
+            "AI tool",
+            "Online game"
+          ],
+          "default": "",
+          "scope": "window",
+          "description": "Website rules for Vietnam law and SEO that every agent follows in this project. Empty turns them off. This is not legal advice."
         },
         "vibecode.accountOrigin": {
           "type": "string",
