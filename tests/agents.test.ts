@@ -25,6 +25,7 @@ import {
   describeChange,
   hashFile,
   isSecretFile,
+  listProjectFiles,
   ProjectTooLargeError,
   removeStaleCopies,
   WorkspaceCopy,
@@ -255,6 +256,57 @@ test("Temporary copy: large projects need consent, only our own leftovers are re
   );
 });
 
+test("Temporary copy: ignore patterns match like git, and hostile ones cannot hang", async (t) => {
+  const root = path.join(tempDir(t), "project");
+  const files = [
+    "logs/a/b.txt", "deep/x/skip.txt", "deep/skip.txt", "a/m/n/b.txt", "a/b.txt", "f1.tmp", "fa.tmp",
+    "anchored/only.txt", "sub/anchored/only.txt", "star.min.js", "we ird#.txt", "a".repeat(60),
+  ];
+  writeTree(root, Object.fromEntries(files.map((f) => [f, "x"])));
+  writeTree(root, {
+    ".gitignore": [
+      "logs/**", "**/skip.txt", "a/**/b.txt", "f[0-9].tmp", "/anchored/", "*.min.*", "we?ird\\#.txt",
+      `${"*a".repeat(30)}*b`, "[z-a]broken",
+    ].join("\n"),
+  });
+  const expected = [".gitignore", "a".repeat(60), "fa.tmp", "sub/anchored/only.txt"];
+  const started = Date.now();
+  assert.deepEqual((await listProjectFiles(root)).sort(), expected);
+  assert.ok(Date.now() - started < 2_000);
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  const args = ["-c", "core.quotepath=off", "ls-files", "--others", "--exclude-standard"];
+  assert.deepEqual(execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim().split("\n").sort(), expected);
+});
+
+test("Temporary copy: links never lead out of it, and deleted binary files stay marked", async (t) => {
+  const dir = tempDir(t);
+  const root = path.join(dir, "project");
+  const outside = path.join(dir, "outside");
+  writeTree(root, { "src/a.js": "a", "gone/secret.txt": "tracked", "logo.png": Buffer.from([0, 1]) });
+  writeTree(outside, { "a.js": "outside", "secret.txt": "outside" });
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  execFileSync("git", ["-c", "core.autocrlf=false", "add", "-A"], { cwd: root });
+  // Git still lists gone/secret.txt after the folder became a link.
+  fs.rmSync(path.join(root, "gone"), { recursive: true });
+  fs.symlinkSync(outside, path.join(root, "gone"), "junction");
+  const copy = await WorkspaceCopy.create({ root, baseDir: path.join(dir, "copies") });
+  assert.equal(copy.readCopied("gone/secret.txt"), null);
+
+  const fork = await copy.fork();
+  writeTree(fork.dir, { "new/a.js": "from the fork" });
+  fs.symlinkSync(outside, path.join(copy.dir, "new"), "junction");
+  await assert.rejects(copy.merge(fork), /leads through a link/);
+  assert.equal(fs.readFileSync(path.join(outside, "a.js"), "utf8"), "outside");
+
+  fs.rmSync(path.join(copy.dir, "src"), { recursive: true });
+  fs.symlinkSync(outside, path.join(copy.dir, "src"), "junction");
+  fs.rmSync(path.join(copy.dir, "logo.png"));
+  assert.deepEqual(
+    (await copy.changes()).map((c) => [c.path, c.kind, c.content, c.binary]),
+    [["logo.png", "deleted", null, true], ["src/a.js", "deleted", null, false]],
+  );
+});
+
 const PLAN = { summary: "Do it", steps: [{ title: "Edit a.js", files: ["a.js"] }], doneWhen: ["works"] };
 const PASS = { summary: "Good", issues: [] };
 const FAIL = { summary: "Bad", issues: [{ severity: "high", file: "a.js", message: "bug" }] };
@@ -406,6 +458,37 @@ test("Team: finished code survives a later failure, and another CLI can take ove
   assert.equal(substitute.seen[0].resumeSessionId, undefined);
 });
 
+test("Team: unfinished code is kept when the coder is stopped or fails", async (t) => {
+  const stopped = await team(t, {
+    planner: [answer(PLAN)],
+    coder: [(req) => { edit("half\n")(req); return { status: "cancelled" }; }],
+    reviewer: [],
+  });
+  const cancelled = await stopped.outcome;
+  assert.equal(cancelled.status, "cancelled");
+  assert.deepEqual(cancelled.changes.map((c) => c.content), ["half\n"]);
+
+  const failed = await team(t, {
+    planner: [answer(PLAN)],
+    coder: [edit("1\n"), (req) => { edit("2\n")(req); return { status: "failed", errorKind: "other", errorMessage: "crashed" }; }],
+    reviewer: [answer(FAIL)],
+  });
+  const kept = await failed.outcome;
+  assert.equal(kept.error, "crashed");
+  assert.deepEqual(kept.changes.map((c) => c.content), ["2\n"]);
+  assert.deepEqual(kept.issues, [], "the review was about older code");
+});
+
+test("Team: what a check command rewrites is reviewed and returned", async (t) => {
+  const { outcome, backends } = await team(
+    t,
+    { planner: [answer(PLAN)], coder: [edit("messy\n")], reviewer: [answer(PASS)] },
+    { checks: [`node -e "require('fs').writeFileSync('a.js','tidy')"`] },
+  );
+  assert.deepEqual((await outcome).changes.map((c) => c.content), ["tidy"]);
+  assert.match(backends.reviewer.seen[0].prompt, /\+tidy/);
+});
+
 test("Team: approved commands do not run after the coder rewrites package.json scripts", async (t) => {
   let asked = 0;
   const { outcome } = await team(
@@ -496,6 +579,7 @@ test("API agents: nothing is written when an answer is cut off, incomplete or un
   const bad: [ApiReply[], RegExp][] = [
     [[{ text: block("a.js", "x"), finish: "length" }], /ran out of room/],
     [[{ text: "", finish: "content_filter" }], /declined/],
+    [[{ text: block("a.js", "x"), finish: "" }], /without saying that it was complete/],
     [[`${block("a.js", "x")}<vibe-file path="c.js">half`], /incomplete file/],
     ...["../evil.js", "/evil.js", "C:/evil.js", ".git/hooks/pre-commit", ".env", "a.js:ads", "x/../../y"].map(
       (file): [ApiReply[], RegExp] => [[block("a.js", "x") + block(file, "x")], /not allowed/],
@@ -520,6 +604,23 @@ test("API agents: a file is only replaced after the model has seen all of it", a
   });
   assert.match(huge.result.errorMessage ?? "", /without having read it/);
   assert.equal(huge.read("big.js").length, 60_000);
+
+  const ignored = await runApi(t, [block("config/a.json", "guess")], {
+    files: { ".gitignore": "config/", "config/a.json": "real" },
+  });
+  assert.match(ignored.result.errorMessage ?? "", /config\/a\.json, which exists/);
+  assert.equal(ignored.read("config/a.json"), "real");
+});
+
+test("API agents: a request never exceeds what the model can be sent", async (t) => {
+  const wanted = Array.from({ length: 200 }, (_, i) => `<vibe-read path="missing/file-${i}.js"/>`).join("\n");
+  const { result, prompts } = await runApi(t, [wanted, block("a.js", "x")], {
+    files: { "AGENTS.md": "r".repeat(38_000), "c.js": "c".repeat(5_000) },
+    request: { instructions: "i".repeat(8_000), prompt: "Change a.js and c.js" },
+  });
+  assert.equal(result.status, "ok", result.errorMessage);
+  assert.ok(prompts.every((p) => p.length <= 48_000), String(prompts.map((p) => p.length)));
+  assert.match(prompts[0], /AGENTS\.md does not fit|c\.js does not fit/);
 });
 
 test("API agents: JSON answers are repaired once, and errors are told apart", async (t) => {

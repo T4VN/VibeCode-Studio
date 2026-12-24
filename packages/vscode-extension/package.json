@@ -193,6 +193,7 @@
             "custom"
           ],
           "default": "gemini",
+          "scope": "application",
           "description": "Zero-Backend BYOK AI provider."
         },
         "vibecode.model": {

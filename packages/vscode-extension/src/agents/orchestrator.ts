@@ -250,6 +250,8 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
   let learned: string[] = [];
   let replacing: Promise<unknown> = Promise.resolve();
   let declined = false;
+  /** While a coder works, `changes` does not have its latest edits yet. */
+  let coding = false;
 
   /** Two coders can hit the same limit together. The user is asked once and both use the answer. */
   const replaceMember = (
@@ -366,17 +368,13 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       });
       const [one, two] = await Promise.allSettled([first, second]);
       if (one.status === "rejected") throw one.reason;
-      if (two.status === "rejected") {
-        changes = await copy.changes();
-        throw two.reason;
-      }
+      if (two.status === "rejected") throw two.reason;
       const clashes = await copy.merge(fork);
       if (clashes.length === 0) return;
       hooks.onProgress(`Both coders changed ${clashes.slice(0, 3).join(", ")}. Redoing the second part`);
     } finally {
       await fork.dispose();
     }
-    changes = await copy.changes();
     await callRole("coder", lanePrompt(1, "These steps are already done in this folder. Build on them:"), {
       label: "coder 2",
     });
@@ -439,6 +437,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
 
     // 2. Code, check and review, with a shared number of fix rounds.
     for (let fixes = 0; ; fixes++) {
+      coding = true;
       if (fixes === 0 && plan.lanes) {
         await codeInParallel(task, plan, plan.lanes);
       } else {
@@ -453,6 +452,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
         coderBackend = members.coder.backend.id;
       }
       changes = await copy.changes();
+      coding = false;
       checks = [];
       issues = [];
       reviewSummary = "";
@@ -468,6 +468,9 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
         }
         if (allowed) {
           checks = await runChecks(approvedChecks);
+          // Commands such as a linter that fixes problems edit files too.
+          changes = await copy.changes();
+          if (changes.length === 0) return outcome("done");
         } else {
           checks = approvedChecks.map((command) => ({
             command,
@@ -500,6 +503,13 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       feedback = serious.map((i) => `- ${i.file}: ${i.message}`).join("\n");
     }
   } catch (err) {
+    if (coding) {
+      // Keep what the coder did so far. Earlier checks and reviews do not describe it.
+      changes = await copy.changes();
+      checks = [];
+      issues = [];
+      reviewSummary = "";
+    }
     if (err instanceof RunCancelled) return outcome("cancelled");
     if (changes.length === 0) throw err;
     return { ...outcome("done"), error: err instanceof Error ? err.message : String(err) };

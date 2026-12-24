@@ -747,6 +747,18 @@ test("Zero-Backend BYOK SSE streaming (OpenAI, Gemini, Claude) & Key Wipe", asyn
     ["", "length"],
   );
   await assert.rejects(finishOf("claude", { type: "error", error: { message: "Overloaded" } }), /Overloaded/);
+  let released = false;
+  const staysOpen = new ReadableStream<Uint8Array>({
+    start: (c) => c.enqueue(new TextEncoder().encode('data: {"error":{"message":"busy"}}\n\n')),
+    cancel: () => { released = true; },
+  });
+  await assert.rejects(
+    streamAiGeneration({
+      provider: "custom", systemPrompt: "s", userPrompt: "u", fetchImpl: async () => new Response(staysOpen),
+    }),
+    /busy/,
+  );
+  assert.ok(released, "a response that stays open after an error is closed");
   await assert.rejects(
     streamAiGeneration({
       provider: "claude", apiKey: "k", systemPrompt: "s", userPrompt: "u",

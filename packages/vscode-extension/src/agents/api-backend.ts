@@ -28,6 +28,8 @@ const MAX_REQUESTS = 5;
 /** Characters sent per request. Local models usually have far less room. */
 const CLOUD_PROMPT_CHARS = 240_000;
 const CUSTOM_PROMPT_CHARS = 48_000;
+/** Of those, kept free for the notes and reminders that later requests add. */
+const NOTE_CHARS = 2_000;
 
 const READ_RULES =
   "You cannot open files yourself. The file list and some files are included below. To see more files, " +
@@ -100,9 +102,9 @@ function readTextFile(cwd: string, rel: string): string | null {
   }
 }
 
+/** The paths have to be checked with `assertWritable` before. */
 function applyEdits(cwd: string, edits: FileEdits): string[] {
   const all = [...edits.writes.keys(), ...edits.deletes];
-  all.forEach(assertWritable);
   const root = fs.realpathSync(cwd);
   for (const rel of all) {
     // No folder or file on the way may be a link that leads out of the project copy.
@@ -137,6 +139,9 @@ function pickInitialFiles(files: readonly string[], prompt: string): string[] {
   return [...new Set([...rules, ...mentioned])];
 }
 
+const renderFile = (rel: string, content: string): string =>
+  `Content of ${rel}:\n<content>\n${content}\n</content>`;
+
 /** The part of the project a request shows to the model. */
 class ProjectView {
   readonly #cwd: string;
@@ -159,7 +164,7 @@ class ProjectView {
       listed++;
     }
     this.#list = listed < files.length ? `${list}(${files.length - listed} more files not listed)\n` : list;
-    this.#used = this.#list.length;
+    this.#used = this.#list.length + NOTE_CHARS;
   }
 
   has(rel: string): boolean {
@@ -174,26 +179,28 @@ class ProjectView {
   add(rel: string): boolean {
     if (this.#shown.has(rel)) return false;
     const content = this.#files.has(rel) ? readTextFile(this.#cwd, rel) : null;
+    const size = content === null ? 0 : renderFile(rel, content).length + 2;
     const problem =
       content === null
         ? "is not a readable text file of this project"
-        : this.#used + content.length > this.#budget
+        : this.#used + size > this.#budget
           ? "does not fit in what this model can be sent"
           : null;
     if (content === null || problem) {
       const note = `${rel} ${problem}.`;
-      if (!this.#notes.includes(note)) this.#notes.push(note);
+      const room = NOTE_CHARS / 2 - this.#notes.join("\n").length;
+      if (!this.#notes.includes(note) && note.length < room) this.#notes.push(note);
       return false;
     }
     this.#shown.set(rel, content);
-    this.#used += content.length;
+    this.#used += size;
     return true;
   }
 
   render(): string {
     return [
       `Project files:\n${this.#list}`,
-      ...[...this.#shown].map(([rel, content]) => `Content of ${rel}:\n<content>\n${content}\n</content>`),
+      ...[...this.#shown].map(([rel, content]) => renderFile(rel, content)),
       ...(this.#notes.length ? [`Not available:\n${this.#notes.join("\n")}`] : []),
     ].join("\n\n");
   }
@@ -274,14 +281,6 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
         if (!apiKey && opts.provider !== "custom") {
           throw new ApiAgentError(`There is no API key for ${label}.`, "not-signed-in");
         }
-        if (req.prompt.length > budget * 0.8) {
-          throw new ApiAgentError(`This step is too large for ${label}. Try a smaller request.`);
-        }
-
-        const files = (await listProjectFiles(req.cwd)).filter((f) => !isSecretFile(f)).sort();
-        const view = new ProjectView(req.cwd, files, budget - req.prompt.length);
-        for (const file of pickInitialFiles(files, req.prompt)) view.add(file);
-
         const systemPrompt = [
           req.instructions,
           READ_RULES,
@@ -290,9 +289,17 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
             ? [`Answer with only one JSON object that matches this JSON schema:\n${JSON.stringify(req.outputSchema)}`]
             : []),
         ].join("\n\n");
+        const tooLarge = () => new ApiAgentError(`This step is too large for ${label}. Try a smaller request.`);
+        const fixed = systemPrompt.length + req.prompt.length;
+        if (fixed > budget * 0.9) throw tooLarge();
 
-        const ask = async (note: string): Promise<string> => {
+        const files = (await listProjectFiles(req.cwd)).filter((f) => !isSecretFile(f)).sort();
+        const view = new ProjectView(req.cwd, files, budget - fixed);
+        for (const file of pickInitialFiles(files, req.prompt)) view.add(file);
+
+        const ask = async (note: string): Promise<{ text: string; ended: AiFinishReason }> => {
           const userPrompt = [req.prompt, view.render(), ...(note ? [note] : [])].join("\n\n");
+          if (systemPrompt.length + userPrompt.length > budget) throw tooLarge();
           let finish: AiFinishReason = "unknown";
           const text = await streamAiGeneration({
             provider: opts.provider,
@@ -320,7 +327,7 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
             const chars = systemPrompt.length + userPrompt.length + text.length;
             await assertOllamaContext(url, req.model, chars, fetchImpl);
           }
-          return text;
+          return { text, ended };
         };
 
         let note = "";
@@ -328,14 +335,27 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
         for (let request = 1; ; request++) {
           const last = request === MAX_REQUESTS;
           if (last) note += "\nNo more files can be sent. Give your final answer now.";
-          const text = await ask(note.trim());
+          const { text, ended } = await ask(note.trim());
           signal.throwIfAborted();
           note = "";
 
           const edits: FileEdits =
             req.access === "edit" ? parseEdits(text) : { writes: new Map(), deletes: [], prose: text };
           const wanted = [...edits.prose.matchAll(READ_TAG)].map((m) => cleanPath(m[1]));
+          if (edits.writes.size + edits.deletes.length > 0 && ended !== "stop") {
+            throw new ApiAgentError(
+              `The answer of ${label} ended without saying that it was complete, so nothing was written. Try again.`,
+            );
+          }
           // A file may only be replaced by a model that has seen all of it.
+          const touched = [...edits.writes.keys(), ...edits.deletes];
+          touched.forEach(assertWritable);
+          const hidden = touched.filter((f) => !view.has(f) && fs.existsSync(path.join(req.cwd, f)));
+          if (hidden.length > 0) {
+            throw new ApiAgentError(
+              `${label} tried to change ${hidden.join(", ")}, which exists but is not shown to it, so nothing was written.`,
+            );
+          }
           const unseen = [...edits.writes.keys()].filter((f) => view.has(f) && !view.shows(f));
           if (!last && (wanted.length > 0 || unseen.length > 0)) {
             for (const file of [...wanted, ...unseen]) {

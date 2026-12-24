@@ -202,9 +202,13 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     return root;
   }
 
-  async #runTeamPrompt(engine: AgentEngine, prompt: string, extraContext: string): Promise<void> {
+  async #runTeamPrompt(
+    engine: AgentEngine,
+    prompt: string,
+    extraContext: string,
+    signal: AbortSignal,
+  ): Promise<void> {
     const root = this.#agentRoot();
-    const { signal } = (this.#abortController = new AbortController());
     const outcome = await this.#agents.team({
       engine,
       root,
@@ -220,9 +224,13 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     );
   }
 
-  async #runAutopilotPrompt(engine: AgentEngine, prompt: string, options: AutopilotOptions): Promise<void> {
+  async #runAutopilotPrompt(
+    engine: AgentEngine,
+    prompt: string,
+    options: AutopilotOptions,
+    signal: AbortSignal,
+  ): Promise<void> {
     const root = this.#agentRoot();
-    const { signal } = (this.#abortController = new AbortController());
     const outcome = await this.#agents.autopilot({
       ...options,
       engine,
@@ -304,9 +312,9 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     for (const schedule of this.#schedules) {
       const state = scheduleState(schedule, now);
       if (state === "waiting" || (state === "due" && this.#isBusy)) continue;
-      // Stored before the run, so that a crash cannot start it twice.
-      await this.#saveSchedules(advanceSchedule(this.#schedules, schedule.id, now));
+      const advance = () => this.#saveSchedules(advanceSchedule(this.#schedules, schedule.id, now));
       if (state === "missed") {
+        await advance();
         const text = `A scheduled run was skipped, because Vibecode was closed or busy at ${new Date(schedule.nextRun).toLocaleString()}: ${schedule.goal}`;
         this.#messages.push({ role: "system", text });
         void vscode.window.showWarningMessage(text);
@@ -314,14 +322,18 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         continue;
       }
       void vscode.window.showInformationMessage(`Scheduled run started: ${schedule.goal}`);
-      await this.#run(schedule.goal, () =>
-        this.#runAutopilotPrompt(readAgentSettings().engine, schedule.goal, {
+      // Nothing may wait between the busy check above and #run, or two runs could start.
+      await this.#run(schedule.goal, async (signal) => {
+        // Stored before the work, so that a crash cannot start it twice.
+        await advance();
+        const options: AutopilotOptions = {
           budgetMinutes: schedule.budgetMinutes,
           checks: schedule.checks,
           approvedScripts: schedule.approvedScripts,
           unattended: true,
-        }),
-      );
+        };
+        await this.#runAutopilotPrompt(readAgentSettings().engine, schedule.goal, options, signal);
+      });
       return;
     }
   }
@@ -366,10 +378,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     engine: AgentId,
     prompt: string,
     extraContext: string,
+    signal: AbortSignal,
     failed: readonly AgentId[] = [],
   ): Promise<void> {
     const root = this.#agentRoot();
-    const { signal } = (this.#abortController = new AbortController());
     const editor = vscode.window.activeTextEditor;
     const problems = collectWorkspaceDiagnostics(20)
       .map((d) => `- [${d.severity}] ${d.file}:${d.line} - ${d.message}`)
@@ -431,6 +443,11 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         `Not applied, because you changed them in the meantime or they already exist: ${result.conflicts.join(", ")}. Use Raw Diff to merge by hand.`,
       );
     }
+    if (result.unsaved.length > 0) {
+      void vscode.window.showWarningMessage(
+        `Changed in the editor but not saved: ${result.unsaved.join(", ")}. Save them yourself.`,
+      );
+    }
     if (result.applied.length > 0) {
       void vscode.window.showInformationMessage(`Applied ${result.applied.length} file(s).`);
     }
@@ -445,19 +462,21 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     if (tabOverride) {
       this.#activeTab = tabOverride;
     }
-    await this.#run(prompt, () => this.#answer(prompt));
+    await this.#run(prompt, (signal) => this.#answer(prompt, signal));
   }
 
   /** Shows the message, does the work, and always leaves the sidebar ready for the next one. */
-  async #run(prompt: string, work: () => Promise<void>): Promise<void> {
+  async #run(prompt: string, work: (signal: AbortSignal) => Promise<void>): Promise<void> {
     this.#messages.push({ role: "user", text: prompt });
     this.#isBusy = true;
+    // Made here, so that Stop also works while a run is still asking for its options.
+    const { signal } = (this.#abortController = new AbortController());
     this.#progress = [];
     await this.refresh();
     try {
-      await work();
+      await work(signal);
     } catch (err) {
-      const text = this.#abortController?.signal.aborted
+      const text = signal.aborted
         ? "Generation stopped."
         : err instanceof Error
           ? err.message
@@ -471,7 +490,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  async #answer(prompt: string): Promise<void> {
+  async #answer(prompt: string, signal: AbortSignal): Promise<void> {
     const note = /^\/remember\s+([\s\S]+)/i.exec(prompt)?.[1];
     if (note) return this.#remember(note);
     const cfg = getConfig();
@@ -510,14 +529,14 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         : "";
     if (mode === "autopilot") {
       const options = await this.#agents.askAutopilotOptions(this.#agentRoot());
-      if (!options) {
+      if (!options || signal.aborted) {
         this.#messages.push({ role: "system", text: "Run cancelled." });
         return;
       }
-      return this.#runAutopilotPrompt(engine, prompt, options);
+      return this.#runAutopilotPrompt(engine, prompt, options, signal);
     }
-    if (mode === "team") return this.#runTeamPrompt(engine, prompt, await securityContext());
-    if (engine !== "api") return this.#runAgentPrompt(engine, prompt, await securityContext());
+    if (mode === "team") return this.#runTeamPrompt(engine, prompt, await securityContext(), signal);
+    if (engine !== "api") return this.#runAgentPrompt(engine, prompt, await securityContext(), signal);
 
     const apiAgent = apiAgentOf(cfg.provider);
 
@@ -532,7 +551,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         return;
       }
       const next = await this.#agents.nextFallback(new Set([apiAgent]));
-      if (next) return this.#runAgentPrompt(next, prompt, "", [apiAgent]);
+      if (next) return this.#runAgentPrompt(next, prompt, "", signal, [apiAgent]);
       throw new Error(
         `No API key configured for "${cfg.provider}". Run "Vibecode: Configure AI API Key (BYOK)" first.`,
       );
@@ -583,7 +602,6 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     let accumulated = "";
     let cutOff = false;
     let lastPostAt = 0;
-    const { signal } = (this.#abortController = new AbortController());
     const request = streamAiGeneration({
       provider: cfg.provider,
       model: cfg.model,
@@ -621,7 +639,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       this.#messages.pop();
       await this.refresh();
       this.#showProgress(`${labelOf(apiAgent)} cannot go on. ${labelOf(next)} takes over`);
-      return this.#runAgentPrompt(next, prompt, await securityContext(), [apiAgent]);
+      return this.#runAgentPrompt(next, prompt, await securityContext(), signal, [apiAgent]);
     }
 
     const parsedFiles = parseVibeFilesFromResponse(fullText);
@@ -676,11 +694,20 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         const target = this.#messages[Number(msg.msgIndex)];
         const entries = target && this.#undoByMessage.get(target);
         const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-        if (entries && root && (await undoChanges(root, entries))) {
+        const left = entries && root ? await undoChanges(root, entries) : null;
+        if (!entries || !left) break;
+        if (left.length > 0) {
+          this.#undoByMessage.set(target, left);
+          void vscode.window.showWarningMessage(
+            `Not restored, because these paths now lead out of the project: ${left.map((e) => e.path).join(", ")}. You can try again later.`,
+          );
+        } else {
           this.#undoByMessage.delete(target);
-          void vscode.window.showInformationMessage(`Restored ${entries.length} file(s).`);
-          await this.refresh();
         }
+        if (left.length < entries.length) {
+          void vscode.window.showInformationMessage(`Restored ${entries.length - left.length} file(s).`);
+        }
+        await this.refresh();
         break;
       }
       case "cliInstall":

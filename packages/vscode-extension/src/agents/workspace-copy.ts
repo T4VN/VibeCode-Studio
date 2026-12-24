@@ -32,9 +32,72 @@ export function isSecretFile(relPath: string): boolean {
   );
 }
 
+/** Tests one character, or stands for any number of them. */
+type PatternToken = RegExp | "*";
+/** The pattern of one path part, or any number of parts. */
+type PatternSegment = readonly PatternToken[] | "**";
+
+/**
+ * Matches with wildcards without regular expressions: a pattern with many stars would make those
+ * take exponential time, and patterns come from the project. Only the last star is ever retried.
+ */
+function matchWildcards<P, T>(
+  pattern: readonly P[],
+  items: ArrayLike<T>,
+  isStar: (part: P) => boolean,
+  fits: (part: P, item: T) => boolean,
+): boolean {
+  let p = 0;
+  let i = 0;
+  let star = -1;
+  let resumeAt = 0;
+  while (i < items.length) {
+    if (p < pattern.length && isStar(pattern[p])) {
+      star = p++;
+      resumeAt = i;
+    } else if (p < pattern.length && fits(pattern[p], items[i])) {
+      p++;
+      i++;
+    } else if (star !== -1) {
+      p = star + 1;
+      i = ++resumeAt;
+    } else {
+      return false;
+    }
+  }
+  while (p < pattern.length && isStar(pattern[p])) p++;
+  return p === pattern.length;
+}
+
+const matchesPath = (segments: readonly PatternSegment[], relPath: string): boolean =>
+  matchWildcards<PatternSegment, string>(
+    segments,
+    relPath.split("/"),
+    (segment) => segment === "**",
+    (segment, name) =>
+      segment !== "**" &&
+      matchWildcards<PatternToken, string>(
+        segment,
+        name,
+        (token) => token === "*",
+        (token, char) => token !== "*" && token.test(char),
+      ),
+  );
+
+function parseSegment(text: string): PatternToken[] {
+  return (text.match(/\*+|\?|\[!?[^\]]+\]|\\?[\s\S]/g) ?? []).map((token) => {
+    if (token.startsWith("*")) return "*";
+    if (token === "?") return /[\s\S]/;
+    if (token.length > 2 && token.startsWith("[")) {
+      return new RegExp(`^${token.replace(/^\[!/, "[^").replaceAll("\\", "\\\\")}$`);
+    }
+    return new RegExp(`^${token.slice(-1).replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}$`);
+  });
+}
+
 interface IgnoreRule {
   readonly base: string;
-  readonly regex: RegExp;
+  readonly segments: readonly PatternSegment[];
   readonly negated: boolean;
   readonly dirOnly: boolean;
 }
@@ -52,26 +115,14 @@ function parseIgnoreFile(content: string, base: string): IgnoreRule[] {
     const anchored = line.includes("/");
     line = line.replace(/^\//, "");
     if (!line) continue;
-    const pattern = line.replace(
-      /\*\*\/|\/\*\*$|\*+|\?|\[!?[^\]]+\]|\\?[\s\S]/g,
-      (token) => {
-        if (token === "**/") return "(?:.*/)?";
-        if (token === "/**") return "/.*";
-        if (/^\*+$/.test(token)) return "[^/]*";
-        if (token === "?") return "[^/]";
-        if (token.length > 2 && token.startsWith("[")) {
-          return token.replace(/^\[!/, "[^").replaceAll("\\", "\\\\");
-        }
-        return token.slice(-1).replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-      },
-    );
     try {
-      rules.push({
-        base,
-        regex: new RegExp(`^${anchored ? "" : "(?:.*/)?"}${pattern}$`),
-        negated,
-        dirOnly,
-      });
+      const segments = line
+        .split("/")
+        .map((part): PatternSegment => (part === "**" ? part : parseSegment(part)));
+      if (!anchored) segments.unshift("**");
+      // "logs/**" means what is inside logs, not logs itself.
+      if (segments.at(-1) === "**") segments.push(["*"]);
+      rules.push({ base, segments, negated, dirOnly });
     } catch {
       // Not a pattern we understand. Copying one file too many is harmless.
     }
@@ -85,9 +136,29 @@ function isIgnored(relPath: string, isDir: boolean, rules: readonly IgnoreRule[]
     if (rule.dirOnly && !isDir) continue;
     if (rule.base && !relPath.startsWith(`${rule.base}/`)) continue;
     const local = rule.base ? relPath.slice(rule.base.length + 1) : relPath;
-    if (rule.regex.test(local)) ignored = !rule.negated;
+    if (matchesPath(rule.segments, local)) ignored = !rule.negated;
   }
   return ignored;
+}
+
+/**
+ * Tells whether a path stays inside `root`, so that nothing on the way, or the file itself, is a
+ * link. Folders are only looked at once, so use a new one for each pass over the files.
+ */
+function linkGuard(root: string): (relPath: string) => Promise<boolean> {
+  const folders = new Map<string, Promise<boolean>>();
+  const isPlain = async (rel: string): Promise<boolean> => {
+    const parent = path.posix.dirname(rel);
+    if (parent !== "." && !(await isPlainFolder(parent))) return false;
+    const stat = await fs.promises.lstat(path.join(root, rel)).catch(() => null);
+    return !stat?.isSymbolicLink();
+  };
+  const isPlainFolder = (rel: string): Promise<boolean> => {
+    let known = folders.get(rel);
+    if (!known) folders.set(rel, (known = isPlain(rel)));
+    return known;
+  };
+  return isPlain;
 }
 
 /** Lists project files as forward-slash relative paths. Links are never followed. */
@@ -158,6 +229,7 @@ export interface FileChange {
   readonly content: string | null;
   /** Hash of the original file, or null for added files. */
   readonly baseHash: string | null;
+  /** Not UTF-8 text now or, for deleted files, before. */
   readonly binary: boolean;
 }
 
@@ -188,7 +260,15 @@ async function forEachLimit<T>(items: readonly T[], fn: (item: T) => Promise<voi
   const worker = async () => {
     while (next < items.length) await fn(items[next++]);
   };
-  await Promise.all(Array.from({ length: 16 }, worker));
+  const workers = Array.from({ length: 16 }, () =>
+    worker().catch((err: unknown) => {
+      next = items.length; // The others finish what they are doing and stop.
+      throw err;
+    }),
+  );
+  // Nothing may still be writing when the caller cleans up after a failure.
+  const failed = (await Promise.allSettled(workers)).find((r) => r.status === "rejected");
+  if (failed) throw failed.reason;
 }
 
 export interface CreateCopyOptions {
@@ -211,6 +291,11 @@ export function pathsOverlap(a: string, b: string): boolean {
 const isSameChange = (a: FileChange, b: FileChange): boolean =>
   a.kind === b.kind && !a.binary && !b.binary && a.content === b.content;
 
+interface BaseFile {
+  readonly hash: string;
+  readonly binary: boolean;
+}
+
 async function createContainer(baseDir: string): Promise<string> {
   const container = path.join(baseDir, randomUUID());
   await fs.promises.mkdir(path.join(container, "project"), { recursive: true });
@@ -222,10 +307,10 @@ export class WorkspaceCopy {
   readonly root: string;
   readonly dir: string;
   readonly #container: string;
-  readonly #baseline: ReadonlyMap<string, string>;
+  readonly #baseline: ReadonlyMap<string, BaseFile>;
   readonly #keepDirs: ReadonlySet<string>;
 
-  private constructor(root: string, container: string, baseline: ReadonlyMap<string, string>) {
+  private constructor(root: string, container: string, baseline: ReadonlyMap<string, BaseFile>) {
     this.root = root;
     this.dir = path.join(container, "project");
     this.#container = container;
@@ -247,8 +332,11 @@ export class WorkspaceCopy {
 
     const files: string[] = [];
     let bytes = 0;
+    const isPlain = linkGuard(root);
     await forEachLimit(listed, async (file) => {
       try {
+        // Git still lists files of a folder that was replaced by a link to somewhere else.
+        if (!(await isPlain(file))) return;
         const stat = await fs.promises.lstat(path.join(root, file));
         if (!stat.isFile()) return;
         files.push(file);
@@ -267,7 +355,7 @@ export class WorkspaceCopy {
     const container = await createContainer(baseDir);
     const dir = path.join(container, "project");
     try {
-      const baseline = new Map<string, string>();
+      const baseline = new Map<string, BaseFile>();
       await forEachLimit(files, async (file) => {
         signal?.throwIfAborted();
         const data = await fs.promises.readFile(path.join(root, file));
@@ -275,7 +363,7 @@ export class WorkspaceCopy {
         await fs.promises.mkdir(path.dirname(target), { recursive: true });
         const { mode } = await fs.promises.stat(path.join(root, file));
         await fs.promises.writeFile(target, data, { mode: mode | 0o200 });
-        baseline.set(file, hashContent(data));
+        baseline.set(file, { hash: hashContent(data), binary: decodeText(data) === null });
       });
       return new WorkspaceCopy(root, container, baseline);
     } catch (err) {
@@ -303,7 +391,8 @@ export class WorkspaceCopy {
 
   /**
    * Brings the changes of a fork into this copy. When both changed the same place, nothing is
-   * merged and the clashing paths are returned.
+   * merged and the clashing paths are returned. Throws rather than write through a link, which
+   * could lead into the real project.
    */
   async merge(fork: WorkspaceCopy): Promise<string[]> {
     const [ours, theirs] = await Promise.all([this.changes(), fork.changes()]);
@@ -311,6 +400,10 @@ export class WorkspaceCopy {
       ours.some((o) => pathsOverlap(o.path, t.path) && !(o.path === t.path && isSameChange(o, t))),
     );
     if (clashes.length > 0) return clashes.map((c) => c.path);
+    const isPlain = linkGuard(this.dir);
+    for (const { path: file } of theirs) {
+      if (!(await isPlain(file))) throw new Error(`${file} was not merged, because it leads through a link.`);
+    }
     for (const change of theirs) {
       const target = path.join(this.dir, change.path);
       if (change.kind === "deleted") {
@@ -326,18 +419,21 @@ export class WorkspaceCopy {
   /** Compares the copy with the original by content, whatever the agent says it did. */
   async changes(): Promise<FileChange[]> {
     const changes: FileChange[] = [];
+    const isPlain = linkGuard(this.dir);
     const read = async (file: string): Promise<Buffer | null> => {
       try {
+        if (!(await isPlain(file))) return null;
         const full = path.join(this.dir, file);
         return (await fs.promises.lstat(full)).isFile() ? await fs.promises.readFile(full) : null;
       } catch {
         return null;
       }
     };
-    await forEachLimit([...this.#baseline], async ([file, baseHash]) => {
+    await forEachLimit([...this.#baseline], async ([file, base]) => {
+      const baseHash = base.hash;
       const data = await read(file);
       if (!data) {
-        changes.push({ path: file, kind: "deleted", content: null, baseHash, binary: false });
+        changes.push({ path: file, kind: "deleted", content: null, baseHash, binary: base.binary });
       } else if (hashContent(data) !== baseHash) {
         const content = decodeText(data);
         changes.push({ path: file, kind: "modified", content, baseHash, binary: content === null });

@@ -4,6 +4,7 @@ import * as vscode from "vscode";
 import type { T4vnUserSession } from "@vibecode/studio-ui";
 
 interface PendingPkceAuth {
+  origin: string;
   state: string;
   verifier: string;
   redirectUri: string;
@@ -41,6 +42,8 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
   // Access token is kept strictly in RAM (never persisted to disk or SecretStorage).
   #accessToken: string | null = null;
   #session: T4vnUserSession | null = null;
+  /** The server that issued the token. No other one may get it. */
+  #sessionOrigin: string | null = null;
   #pending: PendingPkceAuth | null = null;
 
   readonly onDidChangeSession = this.#onDidChangeEmitter.event;
@@ -55,24 +58,32 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
     this.#statusBar.show();
   }
 
+  /** Throws unless the address is encrypted, or on this computer for development. */
   getAccountOrigin(): string {
     const cfg = vscode.workspace.getConfiguration("vibecode");
-    return (cfg.get<string>("accountOrigin") || "https://account.t4vn.com").replace(/\/+$/, "");
+    const origin = (cfg.get<string>("accountOrigin") || "https://account.t4vn.com").replace(/\/+$/, "");
+    const url = URL.canParse(origin) ? new URL(origin) : null;
+    const isLocal = url !== null && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if (url?.protocol !== "https:" && !(url?.protocol === "http:" && isLocal)) {
+      throw new Error("The setting vibecode.accountOrigin must start with https://.");
+    }
+    return origin;
   }
 
   getSession(): T4vnUserSession | null {
     return this.#session;
   }
 
+  /** Null when signed out, and when the account server was changed since the sign-in. */
   getAccessToken(): string | null {
-    return this.#accessToken;
+    return this.#accessToken && this.getAccountOrigin() === this.#sessionOrigin ? this.#accessToken : null;
   }
 
   private updateStatusBar(): void {
     if (this.#session) {
       const label = this.#session.email || this.#session.name || this.#session.sub;
       this.#statusBar.text = `$(account) ${label}`;
-      this.#statusBar.tooltip = `Signed in to T4VN (${this.getAccountOrigin()})`;
+      this.#statusBar.tooltip = `Signed in to T4VN (${this.#sessionOrigin})`;
       this.#statusBar.command = "vibecode.logout";
     } else {
       this.#statusBar.text = "$(sign-in) T4VN Sign In";
@@ -82,6 +93,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
   }
 
   async login(): Promise<T4vnUserSession> {
+    const origin = this.getAccountOrigin();
     this.cleanupPending();
 
     const verifier = base64Url(randomBytes(32));
@@ -91,6 +103,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
 
     return new Promise<T4vnUserSession>((resolve, reject) => {
       const pending: PendingPkceAuth = {
+        origin,
         state,
         verifier,
         redirectUri: loopbackRedirect,
@@ -144,7 +157,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
   }
 
   private async openAuthorizeUrl(pending: PendingPkceAuth): Promise<void> {
-    const authUrl = new URL(`${this.getAccountOrigin()}/oauth/authorize`);
+    const authUrl = new URL(`${pending.origin}/oauth/authorize`);
     authUrl.searchParams.set("client_id", this.#clientId);
     authUrl.searchParams.set("redirect_uri", pending.redirectUri);
     authUrl.searchParams.set("response_type", "code");
@@ -184,7 +197,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
       redirect_uri: redirectUri,
     });
 
-    const res = await fetch(`${this.getAccountOrigin()}/oauth/token`, {
+    const res = await fetch(`${pending.origin}/oauth/token`, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -226,6 +239,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
     }
 
     this.#accessToken = payload.access_token;
+    this.#sessionOrigin = pending.origin;
     this.#session = {
       sub,
       email: payload.user?.email ?? (typeof claims?.email === "string" ? claims.email : undefined),
@@ -247,6 +261,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
   logout(): void {
     this.#accessToken = null;
     this.#session = null;
+    this.#sessionOrigin = null;
     this.updateStatusBar();
     this.#onDidChangeEmitter.fire(null);
   }

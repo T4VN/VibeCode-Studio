@@ -881,9 +881,27 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     (() => {
       const vscode = typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : null;
       const post = (msg) => vscode && vscode.postMessage(msg);
+      const saved = () => vscode?.getState() || {};
+      const save = (patch) => vscode?.setState({ ...saved(), ...patch });
+
+      // The page is rebuilt when a background check ends, so settings that are not saved yet are kept.
+      const settings = document.querySelectorAll('[id^="vb-"]:is(select, input)');
+      settings.forEach((el) => {
+        const value = saved().settings?.[el.id];
+        if (value !== undefined) el.value = value;
+      });
+      const keepSettings = () =>
+        save({ settings: Object.fromEntries([...settings].map((el) => [el.id, el.value])) });
+      const forgetSettings = (ids) => {
+        const kept = Object.entries(saved().settings || {}).filter(([id]) => !ids.includes(id));
+        save({ settings: Object.fromEntries(kept) });
+      };
 
       document.querySelectorAll("[data-tab]").forEach((el) => {
-        el.addEventListener("click", () => post({ type: "switchTab", tab: el.dataset.tab }));
+        el.addEventListener("click", () => {
+          save({ settings: {} });
+          post({ type: "switchTab", tab: el.dataset.tab });
+        });
       });
       document.querySelectorAll("[data-action]").forEach((el) => {
         el.addEventListener("click", () => {
@@ -895,6 +913,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               model: document.getElementById("vb-model")?.value,
               customBaseUrl: document.getElementById("vb-baseurl")?.value,
             });
+            forgetSettings(["vb-provider", "vb-model", "vb-baseurl"]);
             return;
           }
           if (action === "saveAgents") {
@@ -909,6 +928,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               template: value("vb-template"),
               fallback: [value("vb-fallback-0"), value("vb-fallback-1")].filter(Boolean),
             });
+            forgetSettings([...settings].map((s) => s.id).filter((id) => !["vb-provider", "vb-model", "vb-baseurl"].includes(id)));
             return;
           }
           post({
@@ -949,6 +969,11 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           }
         });
       }
+      // After the listener above, which can change the model too.
+      settings.forEach((el) => {
+        el.addEventListener("change", keepSettings);
+        el.addEventListener("input", keepSettings);
+      });
 
       window.addEventListener("message", (event) => {
         const msg = event.data;
@@ -989,8 +1014,8 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       const input = document.getElementById("vb-prompt");
       if (form && input) {
         // The page is rebuilt on every state change, so an unsent message has to be kept.
-        input.value = vscode?.getState()?.draft || "";
-        input.addEventListener("input", () => vscode?.setState({ draft: input.value }));
+        input.value = saved().draft || "";
+        input.addEventListener("input", () => save({ draft: input.value }));
         input.addEventListener("keydown", (e) => {
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
@@ -1002,7 +1027,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           const prompt = input.value?.trim() || "";
           if (!prompt) return;
           input.value = "";
-          vscode?.setState({ draft: "" });
+          save({ draft: "" });
           post({ type: "sendPrompt", prompt });
         });
       }

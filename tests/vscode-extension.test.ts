@@ -343,7 +343,12 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       const callback = new URL(authorize.searchParams.get("redirect_uri") ?? "");
       callback.searchParams.set("code", "c1");
       callback.searchParams.set("state", authorize.searchParams.get("state") ?? "");
-      await realFetch(callback);
+      if (callback.protocol === "http:") {
+        await realFetch(callback);
+      } else {
+        // Port 49155 is in use here, so the sign-in comes back through a link to the app.
+        await (registeredUriHandler as { handleUri(uri: MockUri): Promise<void> }).handleUri(MockUri.parse(callback.href));
+      }
       const signedIn = await signingIn;
       assert.equal(signedIn.account.label, "demo@example.com");
       assert.match(String(signedIn.account.icon), /^data:.*image\/svg/, "the icon with the tick");

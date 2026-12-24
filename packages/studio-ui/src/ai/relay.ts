@@ -147,17 +147,23 @@ async function readSseLines(
   const decoder = new TextDecoder();
   let buffer = "";
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
 
-    let newlineIdx = buffer.indexOf("\n");
-    while (newlineIdx !== -1) {
-      readLine(buffer.slice(0, newlineIdx));
-      buffer = buffer.slice(newlineIdx + 1);
-      newlineIdx = buffer.indexOf("\n");
+      let newlineIdx = buffer.indexOf("\n");
+      while (newlineIdx !== -1) {
+        readLine(buffer.slice(0, newlineIdx));
+        buffer = buffer.slice(newlineIdx + 1);
+        newlineIdx = buffer.indexOf("\n");
+      }
     }
+  } catch (err) {
+    // The server may keep the response open after an error. Nobody reads it any more.
+    void reader.cancel().catch(() => {});
+    throw err;
   }
   readLine(buffer + decoder.decode());
 }

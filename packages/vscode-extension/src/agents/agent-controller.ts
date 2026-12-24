@@ -511,8 +511,10 @@ export class AgentController {
       },
     );
     if (!budget) return null;
+    // Read before the question: a script that changes while it is open was not approved.
+    const approvedScripts = readScripts(root);
     const checks = await pickChecks(root);
-    return checks && { budgetMinutes: budget.minutes, checks, approvedScripts: readScripts(root), unattended: false };
+    return checks && { budgetMinutes: budget.minutes, checks, approvedScripts, unattended: false };
   }
 
   async #approvePlan(
@@ -611,7 +613,7 @@ function suggestChecks(dir: string): { command: string; source: string }[] {
   const tasks = detectProjectTasks(
     names.map((name) => ({ path: name, content: name === "package.json" ? packageJson : "" })),
   )
-    .filter((t) => /(^|[\s:-])(test|tests|check|typecheck|lint|vet|pytest)$/i.test(t.command))
+    .filter((t) => /(^|[\s:-])(test|tests|check|typecheck|lint|vet|pytest)( \.\/\.\.\.)?$/i.test(t.command))
     .filter((t) => !/no test specified/.test(t.source))
     .map((t) => ({ command: t.command, source: t.source }));
   if (tasks.length === 0) return [];

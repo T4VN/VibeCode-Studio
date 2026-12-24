@@ -42,7 +42,7 @@ export class FeedbackForm implements vscode.Disposable {
     panel.webview.onDidReceiveMessage(async (msg: Record<string, unknown>) => {
       if (msg.type === "cancel") panel.dispose();
       else if (msg.type === "submit") {
-        const status = await this.#submit(msg);
+        const status = await this.#submit(msg, () => this.#panel === panel).catch((err: unknown) => (err instanceof Error ? err.message : String(err)));
         if (status === null) panel.dispose();
         else if (this.#panel === panel) void panel.webview.postMessage({ status });
       }
@@ -50,8 +50,8 @@ export class FeedbackForm implements vscode.Disposable {
     panel.webview.html = buildFeedbackHtml(this.#app);
   }
 
-  /** What to tell the user, or null when the form is done. */
-  async #submit(msg: Record<string, unknown>): Promise<string | null> {
+  /** What to tell the user, or null when the form is done. Closing the form cancels it. */
+  async #submit(msg: Record<string, unknown>, isOpen: () => boolean): Promise<string | null> {
     const feedback = readFeedback(msg);
     if (!feedback) return "Please answer the first three questions.";
     const message = formatFeedback(feedback, this.#app);
@@ -63,6 +63,7 @@ export class FeedbackForm implements vscode.Disposable {
         "Sign In",
         "Open Contact Page",
       );
+      if (!isOpen()) return null;
       if (answer === "Open Contact Page") return this.#openContactPage(message, lang);
       if (answer !== "Sign In") return "Not sent.";
       try {
@@ -70,6 +71,7 @@ export class FeedbackForm implements vscode.Disposable {
       } catch (err) {
         return err instanceof Error ? err.message : String(err);
       }
+      if (!isOpen()) return null;
     }
     const token = this.#auth.getAccessToken();
     if (!token) return "Not sent. Please sign in again.";
@@ -90,7 +92,7 @@ export class FeedbackForm implements vscode.Disposable {
       "T4VN did not accept feedback from the app. Send it on the contact page instead? Your text is copied to the clipboard.",
       "Open Contact Page",
     );
-    return answer ? this.#openContactPage(message, lang) : "Not sent.";
+    return answer && isOpen() ? this.#openContactPage(message, lang) : "Not sent.";
   }
 
   async #openContactPage(message: string, lang: "vi" | "en"): Promise<string> {
