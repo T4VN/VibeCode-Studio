@@ -4,6 +4,8 @@
 
 **Vibecode Studio** (`T4VN/vibecode-studio`, **MIT** License) is a **Local-First Hybrid** Vibe-Coding platform running as both a **Web Studio** (`https://vibecode.t4vn.com` / `https://t4vn.com`) and a **Code-OSS / VSCodium Desktop IDE + VS Code Extension (`t4vn.vibecode-ai`)** for **Windows, macOS, and Linux**.
 
+**User guide with screenshots (Vietnamese):** [docs/huong-dan-su-dung.md](docs/huong-dan-su-dung.md)
+
 ## Architecture & Highlights
 
 - **Central T4VN SSO (`https://account.t4vn.com`):**

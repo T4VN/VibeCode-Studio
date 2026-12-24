@@ -4,6 +4,8 @@
 
 **Vibecode Studio** (`T4VN/vibecode-studio`, giấy phép **MIT**) là nền tảng **Vibe-Coding Local-First Hybrid** hoạt động đồng thời trên **Web Studio** (`https://vibecode.t4vn.com` / `https://t4vn.com`) và **Desktop IDE dựa trên Code-OSS / VSCodium + VS Code Extension (`t4vn.vibecode-ai`)** cho **Windows, macOS, Linux**.
 
+**Hướng dẫn sử dụng app (có hình):** [docs/huong-dan-su-dung.md](docs/huong-dan-su-dung.md)
+
 ## Kiến trúc & Điểm nổi bật
 
 - **Đăng nhập tập trung qua T4VN Account (`https://account.t4vn.com`):**
