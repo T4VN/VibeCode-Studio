@@ -18,7 +18,7 @@
 - **Vietnam website rules (optional):** reminds the AI of Vietnamese law and SEO when it builds a website, with a check that calls no AI. This is not legal advice.
 - **T4VN sign-in (optional):** OIDC PKCE through `account.t4vn.com`, used to send feedback. See [SECURITY.md](SECURITY.md).
 
-**Supported computers:** Windows x64 and Macs with Apple silicon (M1 or later). There is no public release yet, so build it from source as shown below.
+**Supported computers:** Windows x64, Macs with Apple silicon (M1 or later), and Ubuntu or Debian x64. There is no public release yet, so build it from source as shown below.
 
 ## Monorepo Layout
 

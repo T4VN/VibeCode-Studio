@@ -18,7 +18,7 @@
 - **Quy tắc website Việt Nam (tùy chọn):** nhắc AI theo luật Việt Nam và SEO khi làm website, kèm nút kiểm tra không gọi AI. Đây không phải tư vấn pháp lý.
 - **Đăng nhập T4VN (tùy chọn):** OIDC PKCE qua `account.t4vn.com`, dùng để gửi góp ý. Xem [SECURITY.md](SECURITY.md).
 
-**Máy hỗ trợ:** Windows x64 và Mac chip Apple (M1 trở lên). Hiện chưa có bản phát hành công khai, hãy build từ mã nguồn theo phần bên dưới.
+**Máy hỗ trợ:** Windows x64, Mac chip Apple (M1 trở lên), Ubuntu và Debian x64. Hiện chưa có bản phát hành công khai, hãy build từ mã nguồn theo phần bên dưới.
 
 ## Cấu trúc Monorepo
 

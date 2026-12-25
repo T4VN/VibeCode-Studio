@@ -11,6 +11,7 @@ const desktopDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".
 const load = (rel: string) => import(new URL(`../apps/desktop/scripts/${rel}`, import.meta.url).href);
 const release = await load("lib/release.mjs");
 const macos = await load("lib/macos-bundle.mjs");
+const { debFiles } = await load("package-linux.mjs");
 const { writeUpdateFeed } = await load("release-feed.mjs");
 const { applyWorkbenchLook, rebrandDefaultThemes, rebrandInitialThemeSplash, renameInMessages } = await load("assemble-distro.mjs");
 
@@ -74,6 +75,25 @@ test("Desktop app updates from the Vibecode feed under its own Windows app ID", 
   for (const id of ["0FD05EB4", "2E1F05D1", "763CBF88", "88DA3577", "57FD70A5", "67DEE444"]) {
     assert.equal(JSON.stringify(product).includes(id), false);
   }
+});
+
+test("The app keeps its data apart from VSCodium", () => {
+  const product = JSON.parse(fs.readFileSync(path.join(desktopDir, "product.overrides.json"), "utf8"));
+  assert.equal(product.dataFolderName, ".vibecode");
+  assert.equal(product.sharedDataFolderName, ".vibecode-shared");
+});
+
+test("The Linux package has its own name, so it can live next to VSCodium", () => {
+  const product = JSON.parse(fs.readFileSync(path.join(desktopDir, "product.overrides.json"), "utf8"));
+  const files: Record<string, string> = debFiles({ ...product, version: "1.143.172320042" }, 900_000);
+  assert.match(files["DEBIAN/control"], /^Package: vibecode-studio\nVersion: 1\.143\.172320042$/m);
+  assert.ok(files["DEBIAN/control"].endsWith("\n"));
+  // The app looks for its menu entry under this name.
+  assert.match(files[`usr/share/applications/${product.linuxDesktopName}.desktop`], /^Exec=\/usr\/share\/vibecode\/vibecode %F$/m);
+  assert.ok(files[`usr/share/applications/${product.linuxDesktopName}.desktop`].includes(`StartupWMClass=${product.linuxDesktopName}\n`));
+  assert.match(files[`usr/share/applications/${product.linuxDesktopName}.UrlHandler.desktop`], /^MimeType=x-scheme-handler\/vibecode;$/m);
+  assert.doesNotMatch(JSON.stringify(files).replace("Code-OSS / VSCodium", ""), /codium|visualstudio/i);
+  assert.doesNotMatch(JSON.stringify(files), /undefined/);
 });
 
 test("Update feed lists only the platforms that were built and keeps the others", (t) => {

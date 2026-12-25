@@ -45,12 +45,20 @@ Bản cài đặt sẽ nằm ở [GitHub Releases](https://github.com/T4VN/VibeC
 | Máy của bạn | File cần tải | Tự cập nhật |
 |---|---|---|
 | Windows x64 | `Vibecode-Studio-Setup-x64-<version>.exe` | Có, cài khi bạn thoát app |
-| Windows x64, không cần cài | `Vibecode-Studio-win32-x64-<version>.zip` | Chỉ báo có bản mới |
 | macOS Apple Silicon | `Vibecode-Studio-macOS-arm64-<version>.dmg` | Có |
+| Ubuntu, Debian (x64) | `Vibecode-Studio-linux-x64-<version>.deb` | Chưa, hãy tải và cài bản mới |
 
 Bản macOS chỉ chạy trên máy có chip Apple (M1 trở lên), không chạy trên Mac chip Intel.
 
-Bản Windows chưa ký số, nên SmartScreen có thể cảnh báo. Chỉ mở file tải từ đúng trang Releases ở trên. Linux chưa có bản phát hành và chưa tự cập nhật.
+Bản Windows chưa ký số, nên SmartScreen có thể cảnh báo. Chỉ mở file tải từ đúng trang Releases ở trên.
+
+Trên Ubuntu và Debian, mở terminal ở thư mục chứa file vừa tải rồi chạy:
+
+```bash
+sudo apt install ./Vibecode-Studio-linux-x64-*.deb
+```
+
+Muốn gỡ thì chạy `sudo apt remove vibecode-studio`.
 
 ### Chạy từ mã nguồn
 

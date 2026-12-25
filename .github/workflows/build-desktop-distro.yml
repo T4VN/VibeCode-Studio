@@ -2,14 +2,9 @@ name: Build Desktop IDE Distro (Code-OSS)
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "packages/studio-ui/**"
-      - "packages/vscode-extension/**"
-      - "apps/desktop/**"
-      - "assets/logo.svg"
-      - ".github/workflows/build-desktop-distro.yml"
+
+permissions:
+  contents: read
 
 jobs:
   build-distro:
@@ -43,6 +38,7 @@ jobs:
         run: npm run logo:sync
 
       - name: Typecheck & build VS Code extension VSIX
+        shell: bash # stops at the first failing command, unlike PowerShell
         run: |
           npm run typecheck
           npm run build:ext
@@ -62,4 +58,4 @@ jobs:
           name: vibecode-studio-ide-${{ matrix.platform }}
           path: apps/desktop/out-distro/${{ matrix.platform }}
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3

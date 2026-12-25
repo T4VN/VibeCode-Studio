@@ -4,12 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "node --check ./scripts/assemble-distro.mjs && node --check ./scripts/fetch-openvsx.mjs && node --check ./scripts/launch-desktop.mjs && node --check ./scripts/package-macos.mjs && node --check ./scripts/package-windows.mjs && node --check ./scripts/release-feed.mjs && node --check ./scripts/resolve-release.mjs",
+    "typecheck": "node --check ./scripts/assemble-distro.mjs && node --check ./scripts/fetch-openvsx.mjs && node --check ./scripts/launch-desktop.mjs && node --check ./scripts/package-linux.mjs && node --check ./scripts/package-macos.mjs && node --check ./scripts/package-windows.mjs && node --check ./scripts/release-feed.mjs && node --check ./scripts/resolve-release.mjs",
     "build": "node ./scripts/assemble-distro.mjs --verify",
     "build:desktop": "node ./scripts/assemble-distro.mjs --platform auto",
     "start:desktop": "node ./scripts/launch-desktop.mjs",
     "package:desktop": "node ./scripts/assemble-distro.mjs --platform auto --package-zip",
     "package:windows": "node ./scripts/package-windows.mjs",
+    "package:linux": "node ./scripts/package-linux.mjs",
     "package:macos": "node ./scripts/package-macos.mjs",
     "distro:assemble": "node ./scripts/assemble-distro.mjs",
     "distro:fetch-extensions": "node ./scripts/fetch-openvsx.mjs"

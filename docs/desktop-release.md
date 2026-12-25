@@ -5,8 +5,8 @@ Bản Desktop phát hành qua **GitHub Releases**, không qua Microsoft Store ha
 | Nền tảng | Người dùng tải | Tự cập nhật |
 |---|---|---|
 | Windows x64 | `Vibecode-Studio-Setup-x64-<version>.exe` | Có |
-| Windows x64, bản portable | `Vibecode-Studio-win32-x64-<version>.zip` | Chỉ báo có bản mới và mở link tải |
 | macOS Apple Silicon | `Vibecode-Studio-macOS-arm64-<version>.dmg` | Có |
+| Ubuntu, Debian x64 | `Vibecode-Studio-linux-x64-<version>.deb` | Chưa |
 
 Không có bản cho Mac chip Intel. Muốn thêm lại, thêm `macos-latest` với `darwin-x64` vào `matrix` của hai workflow.
 
@@ -33,7 +33,7 @@ Lệnh PowerShell sau chép nội dung base64 của file vào clipboard:
 [Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\duong-dan\file.p12")) | Set-Clipboard
 ```
 
-Không commit các file này. Khi chưa có secret, workflow vẫn build Windows và bỏ qua macOS.
+Không commit các file này. Khi chưa có secret, workflow vẫn build Windows và Linux, và bỏ qua macOS.
 
 ## Phát hành
 
@@ -58,7 +58,7 @@ Feed là các file `latest.json` trong branch `desktop-updates`. Workflow tự t
 
 - **Windows chưa ký code.** SmartScreen có thể cảnh báo khi tải. Cần chứng chỉ ký code riêng cho Windows.
 - **Windows cập nhật khi thoát app.** App tải trước, sau đó cài khi người dùng thoát hoặc bấm khởi động lại.
-- **Linux chưa có tự cập nhật.**
+- **Linux chưa có tự cập nhật**, và chỉ có gói `.deb` cho máy x64. Người dùng tải và cài bản mới bằng tay.
 
 ## Build trên máy
 
@@ -70,4 +70,10 @@ npm run build:desktop
 npm run package:windows --workspace=@vibecode/desktop
 ```
 
-Cần [Inno Setup 6](https://jrsoftware.org/isdl.php). Kết quả nằm trong `apps/desktop/out-distro/release/`.
+Cần [Inno Setup 6](https://jrsoftware.org/isdl.php). Trên Ubuntu hoặc Debian, tạo gói `.deb` bằng:
+
+```bash
+npm run package:linux --workspace=@vibecode/desktop
+```
+
+Kết quả nằm trong `apps/desktop/out-distro/release/`.
