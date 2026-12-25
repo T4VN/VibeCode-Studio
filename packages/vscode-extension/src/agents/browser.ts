@@ -15,7 +15,13 @@ export interface BrowserInfo {
   readonly name: string;
 }
 
-const isFile = (file: string): boolean => fs.statSync(file, { throwIfNoEntry: false })?.isFile() ?? false;
+const isFile = (file: string): boolean => {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    return false; // Not there, or in a folder that may not be read.
+  }
+};
 
 function nameOf(file: string): string {
   const base = path.basename(file).toLowerCase();

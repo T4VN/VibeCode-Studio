@@ -14,9 +14,19 @@ import {
 import type { AgentSettings, CliDailyUsage } from "./agents/agent-controller.ts";
 import { CLI_INFO, type CliStatus } from "./agents/cli-locator.ts";
 import { CUSTOM_ROLE_STAGE_LABELS, PRESET_CUSTOM_ROLES } from "./agents/custom-roles.ts";
+import { autoModelLabel, type AgentModel } from "./agents/models.ts";
 import type { Schedule } from "./agents/schedule.ts";
 import { TEAM_TEMPLATES } from "./agents/team-templates.ts";
-import { API_AGENT_IDS, API_AGENT_LABELS, CLI_AGENT_IDS, type CliAgentId } from "./agents/types.ts";
+import {
+  API_AGENT_IDS,
+  API_AGENT_LABELS,
+  CLI_AGENT_IDS,
+  isAgentId,
+  isCliAgentId,
+  type AgentId,
+  type ApiAgentId,
+  type CliAgentId,
+} from "./agents/types.ts";
 import type { FileChange } from "./agents/workspace-copy.ts";
 import type { OnboardingViewState } from "./onboarding.ts";
 import {
@@ -30,7 +40,34 @@ import {
 /** One agent answers, a team works on one request, or the team works on alone for a while. */
 export type RunMode = "chat" | "team" | "autopilot";
 
-const RUN_MODE_LABELS: Readonly<Record<RunMode, string>> = { chat: "Chat", team: "Team", autopilot: "Autopilot" };
+interface MenuChoice {
+  readonly value: string;
+  readonly label: string;
+  readonly hint: string;
+}
+
+const RUN_MODE_CHOICES: readonly (MenuChoice & { readonly value: RunMode })[] = [
+  { value: "chat", label: "Chat", hint: "Một AI trả lời câu hỏi của bạn." },
+  { value: "team", label: "Team", hint: "Nhiều AI cùng lập kế hoạch, viết code và rà soát. Tốn nhiều hạn mức hoặc tiền API hơn." },
+  { value: "autopilot", label: "Autopilot", hint: "Cả đội tự làm một mục tiêu dài cho tới khi hết giờ bạn chọn." },
+];
+
+const PERSONA_CHOICES: readonly (MenuChoice & { readonly value: IdePersona })[] = [
+  { value: "dev", label: "Vibe", hint: "Trả lời gọn, đi thẳng vào việc." },
+  { value: "teach", label: "Teach", hint: "Giải thích từng bước, hợp với người mới học." },
+];
+
+/** A button that opens its choices above it. Choosing one posts `action` with the value. */
+function renderMenu(action: string, icon: string, name: string, choices: readonly MenuChoice[], current: string): string {
+  const id = `vb-menu-${action}`;
+  const items = choices
+    .map(
+      ({ value, label, hint }) =>
+        `<button type="button" class="vb-menu-item" role="menuitemradio" aria-checked="${value === current}" data-action="${action}" data-value="${value}"><span class="vb-menu-check">${value === current ? svgIcon("check", 13) : ""}</span><span><b>${label}</b><small>${hint}</small></span></button>`,
+    )
+    .join("");
+  return `<button type="button" class="vb-mode-btn" popovertarget="${id}" aria-haspopup="menu" title="${name}">${icon}<span>${choices.find((c) => c.value === current)?.label ?? ""} ▾</span></button><div id="${id}" class="vb-menu" role="menu" aria-label="${name}" popover>${items}</div>`;
+}
 
 export type SidebarTabId = "vibe" | "spec" | "deploy" | "settings";
 
@@ -66,6 +103,8 @@ export interface SidebarWebviewState {
   readonly isBusy: boolean;
   readonly strixOptIn?: boolean;
   readonly agentSettings: AgentSettings;
+  /** What the accounts and API keys offer. No entry: not known. */
+  readonly agentModels: Readonly<Partial<Record<AgentId, readonly AgentModel[]>>>;
   readonly cliStatuses: readonly CliStatus[];
   readonly cliUsage?: Readonly<Record<CliAgentId, CliDailyUsage>>;
   readonly runMode: RunMode;
@@ -181,6 +220,61 @@ export function formatTokens(tokens: number): string {
   return String(Math.trunc(tokens));
 }
 
+/** JSON that cannot end the script it is written into. */
+const scriptJson = (value: unknown): string => JSON.stringify(value).replaceAll("<", "\\u003c");
+
+function modelBadge({ agentSettings: { engine, models }, provider, model, agentModels }: SidebarWebviewState): string {
+  if (engine === "api") return `${provider} · ${model}`;
+  const id = models[engine];
+  const name = id && (agentModels[engine]?.find((m) => m.id === id)?.name ?? id);
+  return [CLI_INFO[engine].label, name].filter(Boolean).join(" · ");
+}
+
+type Choice = readonly [value: string, label: string];
+
+const apiProviderOf = (id: ApiAgentId): AiProviderId => id.slice("api-".length) as AiProviderId;
+const agentName = (id: AgentId): string => (isCliAgentId(id) ? CLI_INFO[id].label : API_AGENT_LABELS[id]);
+
+/** Signed in, or with an API key that is saved. A local server counts once it has answered with its models. */
+function isConnected(id: AgentId, state: SidebarWebviewState): boolean {
+  if (state.agentModels[id]?.length) return true;
+  return isCliAgentId(id)
+    ? state.cliStatuses.some((s) => s.id === id && Boolean(s.path) && s.auth === "signed-in")
+    : state.configuredProviders.includes(apiProviderOf(id));
+}
+
+/** What was chosen before stays visible, with the reason why it is not offered to others. */
+function missingNote(id: AgentId, state: SidebarWebviewState): string {
+  const checking = isCliAgentId(id) && !state.cliStatuses.some((s) => s.id === id);
+  if (checking) return "";
+  return isConnected(id, state) ? " (không có trong danh sách)" : " (chưa kết nối)";
+}
+
+const modelOfApi = (id: ApiAgentId, state: SidebarWebviewState): string =>
+  state.agentSettings.models[id] ||
+  (apiProviderOf(id) === state.provider ? state.model : DEFAULT_AI_MODELS[apiProviderOf(id)]);
+
+/** One list with every model of every connected AI. A value is "agent|model", without a model the AI decides. */
+function modelChoices(state: SidebarWebviewState, current: AgentId | null, currentModel: string, forChat: boolean): { selected: string; groups: Choice[][] } {
+  const groups = [...CLI_AGENT_IDS, ...API_AGENT_IDS].filter((id) => isConnected(id, state)).map((id): Choice[] => {
+    const models = state.agentModels[id];
+    const named = (models ?? []).map((m): Choice => [`${id}|${m.id}`, `${agentName(id)} · ${m.name}`]);
+    if (!isCliAgentId(id)) return named.length ? named : [[`${id}|${modelOfApi(id, state)}`, `${agentName(id)} · ${modelOfApi(id, state)}`]];
+    const chatModel = forChat ? "" : state.agentSettings.models[id];
+    const auto = chatModel
+      ? `${agentName(id)} · Như ô chat (${models?.find((m) => m.id === chatModel)?.name ?? chatModel})`
+      : autoModelLabel(agentName(id), models);
+    return [[`${id}|`, auto], ...named];
+  });
+  if (!current) return { selected: "", groups };
+  const model = currentModel || (isCliAgentId(current) ? "" : modelOfApi(current, state));
+  const selected = `${current}|${model}`;
+  if (!groups.flat().some(([value]) => value === selected)) {
+    groups.unshift([[selected, [agentName(current), model].filter(Boolean).join(" · ") + missingNote(current, state)]]);
+  }
+  return { selected, groups };
+}
+
 function renderAgentSettings(state: SidebarWebviewState): string {
   const {
     engine,
@@ -195,16 +289,21 @@ function renderAgentSettings(state: SidebarWebviewState): string {
     fallback,
     customRoles,
   } = state.agentSettings;
-  const clis = CLI_AGENT_IDS.map((id) => [id, CLI_INFO[id].label] as const);
-  const apis = API_AGENT_IDS.map((id) => [id, API_AGENT_LABELS[id]] as const);
-  const allAgents = [["", "Giống AI đang chọn"], ...clis, ...apis] as const;
-  const agentLabel = (id: string) =>
-    allAgents.find(([value]) => value === id)?.[1] ?? id;
+  const agentLabel = (id: AgentId | "") => (id ? agentName(id) : "Giống AI trả lời");
+  /** Agents without a model of their own: they use the one of the chat. */
+  const connectedAgents = (...alsoShow: string[]): Choice[] =>
+    [...CLI_AGENT_IDS, ...API_AGENT_IDS]
+      .filter((id) => isConnected(id, state) || alsoShow.includes(id))
+      .map((id) => {
+        const model = isCliAgentId(id) ? state.agentSettings.models[id] : modelOfApi(id, state);
+        const name = state.agentModels[id]?.find((m) => m.id === model)?.name ?? model;
+        return [id, [agentName(id), name].filter(Boolean).join(" · ") + (isConnected(id, state) ? "" : missingNote(id, state))];
+      });
   const options = (selected: string, choices: readonly (readonly [string, string])[]) =>
     choices
       .map(
         ([value, label]) =>
-          `<option value="${value}" ${value === selected ? "selected" : ""}>${escapeHtml(label)}</option>`,
+          `<option value="${escapeHtml(value)}" ${value === selected ? "selected" : ""}>${escapeHtml(label)}</option>`,
       )
       .join("");
   const rows = CLI_AGENT_IDS.map((id) => {
@@ -236,7 +335,7 @@ function renderAgentSettings(state: SidebarWebviewState): string {
       : "";
     const quotaWarning =
       signedIn && usage?.lastQuotaError
-        ? `⚠ Đã hết lượt: ${usage.lastQuotaError}`
+        ? `⚠ Lần gần nhất báo hết lượt: ${usage.lastQuotaError}`
         : "";
     const planPill =
       signedIn && status?.plan
@@ -267,17 +366,25 @@ function renderAgentSettings(state: SidebarWebviewState): string {
         ${actions ? `<div class="vb-file-actions" style="flex-wrap:wrap;">${actions}</div>` : ""}
       </div>`;
   }).join("");
-  const roleSelect = (role: "planner" | "coder" | "reviewer", label: string) =>
-    `<div><label for="vb-role-${role}">${label}</label><select id="vb-role-${role}">${options(roles[role], [["", "Giống AI đang chọn"], ...clis, ...apis])}</select></div>`;
-  const modelInput = (id: string, label: string, value: string | undefined) =>
-    `<div><label for="${id}">${label}</label><input id="${id}" value="${escapeHtml(value ?? "")}" placeholder="Mặc định, hoặc nhập: opus, sonnet" /></div>`;
+  const engineAgent: AgentId = engine === "api" ? `api-${state.provider}` : engine;
+  const anyConnected = [...CLI_AGENT_IDS, ...API_AGENT_IDS].some((id) => isConnected(id, state));
+  const modelSelect = (id: string, agent: AgentId | null, model: string, forChat: boolean, sameAs?: string): string => {
+    const { selected, groups } = modelChoices(state, agent, model, forChat);
+    const all = sameAs ? [[["", sameAs] as const], ...groups] : groups;
+    return `<select id="${id}">${all.map((group) => options(selected, group)).join("<hr>")}</select>`;
+  };
+  const roleSelect = (role: "planner" | "coder" | "reviewer", label: string) => {
+    const model = roleModels[role] ?? "";
+    return `<div><label for="vb-role-${role}">${label}</label>${modelSelect(`vb-role-${role}`, roles[role] || (model ? engineAgent : null), model, false, "Giống AI trả lời")}</div>`;
+  };
   return `<div class="vb-card">
       <div class="vb-card-title">Dùng gói bạn đang có</div>
       <div class="vb-hero-sub">Dùng gói Claude, ChatGPT hoặc Google sẵn có. Vibecode không đọc token đăng nhập của bạn.</div>
       ${rows}
       <div>
         <label for="vb-engine">AI trả lời</label>
-        <select id="vb-engine">${options(engine, [["api", "API key (nhập ở cuối trang)"], ...clis])}</select>
+        ${modelSelect("vb-engine", engineAgent, engine === "api" ? state.model : (state.agentSettings.models[engine] ?? ""), true)}
+        ${anyConnected ? "" : `<div class="vb-hero-sub">Chưa có AI nào kết nối. Hãy đăng nhập ở trên, hoặc nhập API key ở cuối trang.</div>`}
       </div>
       <div class="vb-card-title">Đội AI (chế độ Team và Autopilot)</div>
       <div class="vb-hero-sub">Chọn một đội dựng sẵn, hoặc tự phân vai bên dưới.</div>
@@ -286,16 +393,12 @@ function renderAgentSettings(state: SidebarWebviewState): string {
       <details class="vb-more" data-keep="team">
         <summary>Tự phân vai và quy tắc của đội</summary>
       ${roleSelect("planner", "Lập kế hoạch")}
-      ${modelInput("vb-role-model-planner", "Model lập kế hoạch", roleModels.planner)}
       ${roleSelect("coder", "Viết code")}
-      ${modelInput("vb-role-model-coder", "Model viết code", roleModels.coder)}
       <div>
         <label for="vb-role-secondary-coder">Người viết code thứ hai</label>
-        <select id="vb-role-secondary-coder">${options(secondaryCoder, [["", "Giống người viết code chính"], ...clis, ...apis])}</select>
+        ${modelSelect("vb-role-secondary-coder", secondaryCoder || (roleModels.secondaryCoder ? roles.coder || engineAgent : null), roleModels.secondaryCoder ?? "", false, "Giống người viết code chính")}
       </div>
-      ${modelInput("vb-role-model-secondary-coder", "Model của người viết code thứ hai", roleModels.secondaryCoder)}
       ${roleSelect("reviewer", "Rà soát")}
-      ${modelInput("vb-role-model-reviewer", "Model rà soát", roleModels.reviewer)}
       <div>
         <label for="vb-parallel">Cho hai người viết code cùng lúc</label>
         <select id="vb-parallel">${options(parallelCoders ? "on" : "off", [["on", "Khi kế hoạch cho phép"], ["off", "Không"]])}</select>
@@ -355,7 +458,7 @@ function renderAgentSettings(state: SidebarWebviewState): string {
           </div>
           <div>
             <label for="vb-cr-agent">AI dùng cho vai này</label>
-            <select id="vb-cr-agent">${options("", allAgents)}</select>
+            <select id="vb-cr-agent">${options("", [["", "Giống AI trả lời"], ...connectedAgents(...customRoles.map((r) => r.agent))])}</select>
           </div>
           <div>
             <label for="vb-cr-stage">Khi nào làm việc</label>
@@ -388,7 +491,7 @@ function renderAgentSettings(state: SidebarWebviewState): string {
         .map(
           (i) => `<div>
         <label for="vb-fallback-${i}">${i === 0 ? "Khi AI hết lượt thì dùng" : "Sau đó dùng"}</label>
-        <select id="vb-fallback-${i}">${options(fallback[i] ?? "", [["", i === 0 ? "Không ai, hỏi tôi" : "Không ai"], ...clis, ...apis])}</select>
+        <select id="vb-fallback-${i}">${options(fallback[i] ?? "", [["", i === 0 ? "Không ai, hỏi tôi" : "Không ai"], ...connectedAgents(fallback[i] ?? "")])}</select>
       </div>`,
         )
         .join("")}
@@ -958,13 +1061,9 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       gap: 6px;
       flex-wrap: wrap;
     }
-    .vb-model-badge {
-      font-size: 12px;
-      color: var(--vb-muted);
-      padding: 2px 6px;
-      border-radius: 5px;
-    }
-    .vb-model-badge, .vb-mode-btn { white-space: nowrap; }
+    .vb-mode-btn { white-space: nowrap; }
+    .vb-model-badge { min-width: 0; }
+    .vb-model-badge span { overflow: hidden; text-overflow: ellipsis; }
     .vb-mode-btn {
       border: 0;
       border-radius: 6px;
@@ -978,6 +1077,35 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       align-items: center;
       gap: 4px;
     }
+    .vb-menu {
+      position: fixed;
+      inset: auto;
+      margin: 0;
+      width: min(280px, calc(100vw - 16px));
+      padding: 4px;
+      border: 1px solid var(--vb-border);
+      border-radius: 10px;
+      background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
+      color: var(--vb-bright);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+    .vb-menu-item {
+      display: flex;
+      gap: 6px;
+      width: 100%;
+      padding: 8px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+    .vb-menu-item:hover, .vb-menu-item:focus-visible { background: var(--vb-hover); outline: none; }
+    .vb-menu-item b { display: block; font-size: 13px; font-weight: 600; }
+    .vb-menu-item small { display: block; margin-top: 2px; font-size: 12px; line-height: 1.4; color: var(--vb-muted); }
+    .vb-menu-check { flex: 0 0 14px; padding-top: 2px; color: var(--vb-accent-text); }
     .vb-mode-btn:hover { background: var(--vb-hover); color: var(--vb-bright); }
     .vb-send-btn {
       width: 26px;
@@ -1204,7 +1332,8 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               </div>
               <div>
                 <label for="vb-model">Tên model</label>
-                <input id="vb-model" value="${escapeHtml(state.model)}" />
+                <select id="vb-model" data-model="${escapeHtml(state.model)}"></select>
+                <input id="vb-other-model" aria-label="Tên model khác" placeholder="Tên model, rồi nhấn Enter" maxlength="80" hidden />
               </div>
               <div>
                 <label for="vb-baseurl">Địa chỉ Ollama hoặc máy chủ riêng</label>
@@ -1244,21 +1373,14 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
             </div>
             <textarea id="vb-prompt" rows="2" placeholder="${state.activeTab === "spec" ? "Mô tả tính năng, AI sẽ viết yêu cầu, thiết kế và việc cần làm" : "Bạn muốn làm gì?"}"></textarea>
             <div class="vb-composer-foot">
-              <span class="vb-model-badge">${
-                state.agentSettings.engine === "api"
-                  ? `${escapeHtml(state.provider)} · ${escapeHtml(state.model)}`
-                  : escapeHtml(CLI_INFO[state.agentSettings.engine].label)
-              }</span>
+              <button type="button" class="vb-mode-btn vb-model-badge" data-action="pickModel" title="Đổi AI và model"><span>${escapeHtml(modelBadge(state))} ▾</span></button>
               <div style="display:flex;align-items:center;gap:4px;margin-left:auto;">
                 ${
                   state.activeTab === "vibe"
-                    ? `<button type="button" class="vb-mode-btn" data-action="switchRunMode" title="Chat: một AI trả lời. Team: nhiều AI cùng lập kế hoạch, viết code và rà soát, tốn nhiều hạn mức hoặc tiền API hơn. Autopilot: cả đội tự làm một mục tiêu dài cho tới khi hết giờ bạn chọn.">${svgIcon("layers", 12)}<span>${RUN_MODE_LABELS[state.runMode]} ▾</span></button>`
+                    ? renderMenu("setRunMode", svgIcon("layers", 12), "Cách làm việc", RUN_MODE_CHOICES, state.runMode)
                     : ""
                 }
-                <button type="button" class="vb-mode-btn" data-action="togglePersona" title="Vibe trả lời gọn. Teach giải thích từng bước.">
-                  ${svgIcon(state.persona === "teach" ? "graduation" : "sparkle", 12)}
-                  <span>${state.persona === "teach" ? "Teach ▾" : "Vibe ▾"}</span>
-                </button>
+                ${renderMenu("setPersona", svgIcon(state.persona === "teach" ? "graduation" : "sparkle", 12), "Cách trả lời", PERSONA_CHOICES, state.persona)}
                 ${
                   state.isBusy
                     ? `<button type="button" class="vb-btn-sm" data-action="stopGeneration" title="Dừng" style="border-color:rgba(248,81,73,0.45);color:var(--vb-danger);">${svgIcon("stop", 12)}<span>Dừng</span></button>`
@@ -1286,11 +1408,13 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
 
       // The page is rebuilt when a background check ends, so settings that are not saved yet are kept.
       const settings = [...document.querySelectorAll('[id^="vb-"]:is(select, input)')].filter(
-        (el) => !el.id.startsWith("vb-cr-") && el.id !== "vb-deploy-provider",
+        (el) => !el.id.startsWith("vb-cr-") && !["vb-deploy-provider", "vb-other-model"].includes(el.id),
       );
       settings.forEach((el) => {
         const value = saved().settings?.[el.id];
-        if (value !== undefined) el.value = value;
+        // An AI can have been disconnected since then.
+        if (value === undefined || (el.tagName === "SELECT" && ![...el.options].some((o) => o.value === value))) return;
+        el.value = value;
       });
       const keepSettings = () =>
         save({ settings: Object.fromEntries(settings.map((el) => [el.id, el.value])) });
@@ -1299,7 +1423,51 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         save({ settings: Object.fromEntries(kept) });
       };
 
-      const customRolesData = ${JSON.stringify(state.agentSettings.customRoles).replaceAll("</", "<\\/")};
+      // The models of the API key belong to the provider that is chosen above them.
+      const modelLists = ${scriptJson(Object.fromEntries(API_AGENT_IDS.map((id) => [apiProviderOf(id), state.agentModels[id]])))};
+      const providerDefaults = ${scriptJson(DEFAULT_AI_MODELS)};
+      const providerEl = document.getElementById("vb-provider");
+      const modelEl = document.getElementById("vb-model");
+      const otherEl = document.getElementById("vb-other-model");
+      const OTHER = "|other";
+      const fillModels = (value) => {
+        const known = modelLists[providerEl.value] || [];
+        const listed = known.some((m) => m.id === value);
+        modelEl.replaceChildren(
+          ...(listed ? [] : [new Option(value, value)]),
+          ...known.map((m) => new Option(m.name, m.id)),
+          new Option("Nhập tên khác…", OTHER),
+        );
+        modelEl.value = value;
+        modelEl.dataset.model = value;
+      };
+      if (modelEl) {
+        fillModels(saved().settings?.["vb-model"] ?? modelEl.dataset.model);
+        providerEl.addEventListener("change", () => fillModels(providerDefaults[providerEl.value]));
+        modelEl.addEventListener("change", () => {
+          const other = modelEl.value === OTHER;
+          otherEl.hidden = !other;
+          if (!other) {
+            modelEl.dataset.model = modelEl.value;
+            return;
+          }
+          modelEl.value = modelEl.dataset.model;
+          otherEl.value = "";
+          otherEl.focus();
+        });
+        otherEl.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") otherEl.blur();
+        });
+        otherEl.addEventListener("blur", () => {
+          const name = otherEl.value.trim();
+          otherEl.hidden = true;
+          if (!name) return;
+          fillModels(name);
+          keepSettings();
+        });
+      }
+
+      const customRolesData = ${scriptJson(state.agentSettings.customRoles)};
       const crForm = document.getElementById("vb-custom-role-form");
       const crId = document.getElementById("vb-cr-id");
       const crName = document.getElementById("vb-cr-name");
@@ -1375,6 +1543,24 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         });
       });
 
+      document.querySelectorAll(".vb-menu").forEach((menu) => {
+        const items = [...menu.querySelectorAll(".vb-menu-item")];
+        menu.addEventListener("toggle", (e) => {
+          if (e.newState !== "open") return;
+          const button = document.querySelector('[popovertarget="' + menu.id + '"]').getBoundingClientRect();
+          menu.style.left = Math.max(8, Math.min(button.left, innerWidth - menu.offsetWidth - 8)) + "px";
+          menu.style.top = Math.max(8, button.top - menu.offsetHeight - 6) + "px";
+          (items.find((i) => i.ariaChecked === "true") || items[0]).focus();
+        });
+        menu.addEventListener("keydown", (e) => {
+          const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+          if (!step) return;
+          e.preventDefault();
+          items[(items.indexOf(document.activeElement) + step + items.length) % items.length].focus();
+        });
+        menu.addEventListener("click", () => menu.hidePopover());
+      });
+
       document.querySelectorAll("[data-tab]").forEach((el) => {
         el.addEventListener("click", () => {
           save({ settings: {} });
@@ -1396,18 +1582,18 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           }
           if (action === "saveAgents") {
             const value = (id) => document.getElementById(id)?.value;
+            const picked = (id, name) => {
+              const [agent, model = ""] = (value(id) || "").split("|");
+              return { [name]: agent, [name + "Model"]: model };
+            };
             post({
               type: "saveAgents",
-              engine: value("vb-engine"),
-              planner: value("vb-role-planner"),
-              plannerModel: value("vb-role-model-planner")?.trim() || "",
-              coder: value("vb-role-coder"),
-              coderModel: value("vb-role-model-coder")?.trim() || "",
-              secondaryCoderModel: value("vb-role-model-secondary-coder")?.trim() || "",
-              reviewerModel: value("vb-role-model-reviewer")?.trim() || "",
+              ...picked("vb-engine", "engine"),
+              ...picked("vb-role-planner", "planner"),
+              ...picked("vb-role-coder", "coder"),
+              ...picked("vb-role-secondary-coder", "secondaryCoder"),
+              ...picked("vb-role-reviewer", "reviewer"),
               uiCheck: value("vb-ui-check") === "on",
-              secondaryCoder: value("vb-role-secondary-coder"),
-              reviewer: value("vb-role-reviewer"),
               parallel: value("vb-parallel") === "on",
               crossAudit: value("vb-cross-audit") !== "off",
               decisionGate: value("vb-decision-gate") !== "off",
@@ -1433,6 +1619,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
             extId: el.dataset.extId,
             schedule: el.dataset.schedule,
             preset: el.dataset.preset,
+            value: el.dataset.value,
             roleId: el.dataset.roleId,
             dir: el.dataset.dir,
             step: el.dataset.step !== undefined ? Number(el.dataset.step) : undefined,
@@ -1457,21 +1644,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         });
       });
 
-      const providerDefaults = ${JSON.stringify(DEFAULT_AI_MODELS)};
-      const oldDefaults = ["gemini-2.5-flash", "gpt-4.1-mini", "claude-sonnet-4-5"];
-      const defaultModelSet = new Set([...Object.values(providerDefaults), ...oldDefaults]);
-      const providerEl = document.getElementById("vb-provider");
-      const modelEl = document.getElementById("vb-model");
-      if (providerEl && modelEl) {
-        providerEl.addEventListener("change", () => {
-          const nextDefault = providerDefaults[providerEl.value];
-          const cur = (modelEl.value || "").trim();
-          if (nextDefault && (!cur || defaultModelSet.has(cur))) {
-            modelEl.value = nextDefault;
-          }
-        });
-      }
-      // After the listener above, which can change the model too.
+      // After the listeners above, which can change the models too.
       settings.forEach((el) => {
         el.addEventListener("change", keepSettings);
         el.addEventListener("input", keepSettings);

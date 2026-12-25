@@ -198,7 +198,8 @@ export async function applyGeneratedFilesToWorkspace(
     if (!targetUri) {
       continue;
     }
-    edit.createFile(targetUri, { ignoreIfExists: true, overwrite: false });
+    // With `overwrite` present, even as false, VS Code fails on an existing file instead of ignoring it.
+    edit.createFile(targetUri, { ignoreIfExists: true });
 
     let existingLen = 0;
     let endLine = 0;

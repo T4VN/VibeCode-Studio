@@ -22,6 +22,10 @@ export function buildWindowsInstaller({ appDir, outDir }) {
     fs.readFileSync(path.join(appDir, "resources", "app", "product.json"), "utf8"),
   );
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-win-"));
+  // Inno Setup cannot read paths over 260 characters, and some extensions have very deep folders.
+  // It reads the app through this short link instead.
+  const shortAppDir = path.join(tempDir, "app");
+  fs.symlinkSync(path.resolve(appDir), shortAppDir, "junction");
   try {
     // `target` tells the updater that this copy was installed by setup, so it can update itself.
     // The portable .zip has no target and only links to the download.
@@ -36,7 +40,7 @@ export function buildWindowsInstaller({ appDir, outDir }) {
       AppUserModelId: product.win32AppUserModelId,
       MutexName: product.win32MutexName,
       IconFile: path.join(DESKTOP_DIR, "branding", "icon.ico"),
-      AppDir: appDir,
+      AppDir: shortAppDir,
       ProductJson: productJson,
       OutDir: outDir,
       OutName: setupName.replace(/\.exe$/, ""),
@@ -53,6 +57,8 @@ export function buildWindowsInstaller({ appDir, outDir }) {
     );
     return path.join(outDir, setupName);
   } finally {
+    // The link goes first and on its own, so that the cleanup can never follow it into the app.
+    fs.unlinkSync(shortAppDir);
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 }

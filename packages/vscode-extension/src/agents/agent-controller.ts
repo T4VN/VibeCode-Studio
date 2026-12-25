@@ -12,6 +12,7 @@ import { runAutopilot, type AutopilotOutcome } from "./autopilot.ts";
 import { createCliBackend } from "./backends.ts";
 import { CLI_INFO, locateCli, readCliStatus, type CliStatus } from "./cli-locator.ts";
 import { sanitizeCustomRoles, type CustomRoleConfig } from "./custom-roles.ts";
+import { autoModelLabel, listApiModels, listCliModels, type AgentModel } from "./models.ts";
 import {
   DECISION_NAMES,
   DEFAULT_TEAM_LIMITS,
@@ -84,6 +85,8 @@ export interface RoleModelPins {
 }
 
 export interface AgentSettings {
+  /** The model of each agent when a role does not name one. */
+  readonly models: Readonly<Record<string, string>>;
   readonly engine: AgentEngine;
   /** Empty = same as the engine. */
   readonly roles: Readonly<Record<TeamRole, AgentId | "">>;
@@ -133,6 +136,7 @@ export function readAgentSettings(): AgentSettings {
   const template = cfg.get<string>("agents.template");
   const fallback = cfg.get<unknown>("agents.fallback");
   return {
+    models: cfg.get<Record<string, string>>("agents.models") ?? {},
     engine: isCliAgentId(engine) ? engine : "api",
     roles: { planner: role("planner"), coder: role("coder"), reviewer: role("reviewer") },
     secondaryCoder: isAgentId(secondaryRaw) ? secondaryRaw : "",
@@ -149,6 +153,27 @@ export function readAgentSettings(): AgentSettings {
 
 function configuredPath(id: CliAgentId): string {
   return vscode.workspace.getConfiguration("vibecode").get<string>(PATH_SETTINGS[id]) ?? "";
+}
+
+/** An empty model goes back to the default of that AI. */
+export async function saveAgentModel(id: AgentId, model: string): Promise<void> {
+  const cfg = vscode.workspace.getConfiguration("vibecode");
+  const { [id]: _old, ...others } = cfg.get<Record<string, string>>("agents.models") ?? {};
+  await cfg.update("agents.models", model ? { ...others, [id]: model } : others, vscode.ConfigurationTarget.Global);
+}
+
+/** Who answers in the chat, and with which model. */
+export async function saveEngine(agent: AgentId, model: string): Promise<void> {
+  const cfg = vscode.workspace.getConfiguration("vibecode");
+  if (isCliAgentId(agent)) {
+    await saveAgentModel(agent, model);
+  } else {
+    // A model that is set for this provider elsewhere would win over the chosen one.
+    await saveAgentModel(agent, "");
+    await cfg.update("provider", providerOf(agent), vscode.ConfigurationTarget.Global);
+    if (model) await cfg.update("model", model, vscode.ConfigurationTarget.Global);
+  }
+  await cfg.update("engine", isCliAgentId(agent) ? agent : "api", vscode.ConfigurationTarget.Global);
 }
 
 const providerOf = (id: ApiAgentId): AiProviderId => id.slice("api-".length) as AiProviderId;
@@ -232,6 +257,8 @@ export class AgentController {
   readonly #globalState: vscode.Memento | undefined;
   readonly #statuses = new Map<CliAgentId, CliStatus>();
   readonly #dailyUsage = new Map<CliAgentId, CliDailyUsage>();
+  readonly #models = new Map<AgentId, readonly AgentModel[]>();
+  readonly #modelRuns = new Map<AgentId, number>();
   readonly #billingAccepted = new Set<CliAgentId>();
   #chatSession: { engine: AgentId; id: string } | null = null;
 
@@ -322,6 +349,83 @@ export class AgentController {
     await Promise.all(
       ids.map(async (id) => this.#statuses.set(id, await readCliStatus(id, configuredPath(id)))),
     );
+    this.#onStatusChange();
+    // The models depend on the account, so they are read again with it.
+    void this.refreshModels(ids);
+  }
+
+  /** The models that each signed-in account or saved API key can use. Agents without a list are left out. */
+  get models(): Readonly<Partial<Record<AgentId, readonly AgentModel[]>>> {
+    return Object.fromEntries(this.#models);
+  }
+
+  async refreshModels(ids: readonly AgentId[] = [...CLI_AGENT_IDS, ...API_AGENT_IDS]): Promise<void> {
+    const before = JSON.stringify(this.models);
+    await Promise.all(
+      ids.map(async (id) => {
+        const run = (this.#modelRuns.get(id) ?? 0) + 1;
+        this.#modelRuns.set(id, run);
+        const models = await this.#listModels(id).catch(() => null);
+        if (this.#modelRuns.get(id) !== run) return; // A newer check, maybe for another account.
+        if (models) this.#models.set(id, models);
+        else this.#models.delete(id);
+      }),
+    );
+    if (JSON.stringify(this.models) !== before) this.#onStatusChange();
+  }
+
+  async #listModels(id: AgentId): Promise<AgentModel[] | null> {
+    if (isCliAgentId(id)) {
+      return this.#statuses.get(id)?.auth === "signed-out" ? null : listCliModels(id, configuredPath(id));
+    }
+    const provider = providerOf(id);
+    const customUrl = vscode.workspace.getConfiguration("vibecode").get<string>("customBaseUrl");
+    return listApiModels(provider, await this.#getKey(provider), customUrl);
+  }
+
+  /** Lets the user choose who answers and with which model, from what their accounts and keys offer. */
+  async pickModel(): Promise<void> {
+    const cfg = vscode.workspace.getConfiguration("vibecode");
+    const { engine } = readAgentSettings();
+    const current: AgentId = engine === "api" ? apiAgentOf(cfg.get<string>("provider")) : engine;
+    const currentModel = this.#member(current).model ?? "";
+    type Item = vscode.QuickPickItem & { readonly agent?: AgentId; readonly model?: string };
+    const load = async (): Promise<Item[]> => {
+      if (this.#statuses.size === 0) await this.refreshStatuses();
+      if (this.#models.size === 0) await this.refreshModels();
+      const items: Item[] = [];
+      for (const agent of [...CLI_AGENT_IDS, ...API_AGENT_IDS]) {
+        const models = this.#models.get(agent) ?? [];
+        const ready = isCliAgentId(agent)
+          ? this.#statuses.get(agent)?.auth === "signed-in"
+          : models.length > 0 || Boolean(await this.#getKey(providerOf(agent)));
+        if (!ready) continue;
+        const fallback = isCliAgentId(agent) ? "" : DEFAULT_AI_MODELS[providerOf(agent)];
+        const choices = [
+          ...(isCliAgentId(agent) || models.length === 0 ? [{ id: fallback, name: fallback || autoModelLabel(labelOf(agent), models) }] : []),
+          ...models,
+        ];
+        items.push({ label: labelOf(agent), kind: vscode.QuickPickItemKind.Separator });
+        for (const { id: model, name } of choices) {
+          const inUse = agent === current && model === currentModel;
+          items.push({
+            label: `${inUse ? "$(check) " : ""}${name}`,
+            description: [labelOf(agent), name === model ? "" : model].filter(Boolean).join(" · "),
+            agent,
+            model,
+          });
+        }
+      }
+      return items.length ? items : [{ label: "Chưa có AI nào sẵn sàng", detail: "Đăng nhập một AI hoặc nhập API key trong tab Cài đặt." }];
+    };
+    const picked = await vscode.window.showQuickPick(load(), {
+      placeHolder: "Chọn AI và model để trả lời. Gõ để lọc.",
+      matchOnDescription: true,
+      ignoreFocusOut: true, // The first list takes a few seconds.
+    });
+    if (!picked?.agent) return;
+    const { agent, model = "" } = picked;
+    await saveEngine(agent, model);
     this.#onStatusChange();
   }
 
@@ -546,7 +650,7 @@ export class AgentController {
 
   /** Null when the user does not want to go on. */
   async #assembleCrew(chosen: AgentEngine, unattended = false): Promise<Crew | null> {
-    const { roles, secondaryCoder, customRoles } = readAgentSettings();
+    const { roles, secondaryCoder, customRoles, parallelCoders, crossAudit } = readAgentSettings();
     const engine: AgentId =
       chosen === "api"
         ? apiAgentOf(vscode.workspace.getConfiguration("vibecode").get<string>("provider"))
@@ -556,7 +660,8 @@ export class AgentController {
       coder: roles.coder || engine,
       reviewer: roles.reviewer || engine,
     };
-    const secondaryCoderId: AgentId | null = secondaryCoder ? secondaryCoder : null;
+    // Not needed, and so not checked, while nothing uses a second coder.
+    const secondaryCoderId: AgentId | null = (parallelCoders || crossAudit) && secondaryCoder ? secondaryCoder : null;
     const needed = new Set<AgentId>([
       ...Object.values(ids),
       ...(secondaryCoderId ? [secondaryCoderId] : []),
@@ -602,9 +707,11 @@ export class AgentController {
         coder: this.#member(crew.ids.coder, roleModels.coder),
         reviewer: this.#member(crew.ids.reviewer, roleModels.reviewer),
       },
-      secondaryCoder: crew.secondaryCoderId
-        ? this.#member(crew.secondaryCoderId, roleModels.secondaryCoder)
-        : undefined,
+      // The same agent as the first coder can still have a model of its own.
+      secondaryCoder:
+        crew.secondaryCoderId || roleModels.secondaryCoder
+          ? this.#member(crew.secondaryCoderId ?? crew.ids.coder, roleModels.secondaryCoder)
+          : undefined,
       parallel: parallelCoders,
       crossAudit,
       decisionGate,

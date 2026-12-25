@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import fs from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import test, { type TestContext } from "node:test";
+import { pathToFileURL } from "node:url";
 import {
   CLOUDFLARE_CRON_TEMPLATES,
   buildCustomCronPrompt,
@@ -9,6 +15,8 @@ import {
   buildN8nGeneratorPrompt,
   listN8nWorkflows,
   pushN8nWorkflow,
+  readN8nKey,
+  serializeN8nKey,
   setN8nWorkflowActive,
   validateN8nBaseUrl,
   validateN8nWorkflowJson,
@@ -18,12 +26,16 @@ import {
   buildN8nDockerStopCommand,
   buildN8nGlobalInstallCommand,
   buildN8nStartCommand,
+  buildN8nStartEnv,
   buildNodeInstallCommand,
   checkN8nServerHealth,
   detectN8nLocalEnv,
+  hostPortOf,
+  isDataInVolume,
   isExposedPortBinding,
   isNodeVersionSupportedForN8n,
   parseNodeMajorMinor,
+  portOfUrl,
 } from "../packages/vscode-extension/src/automation/n8n-runtime.ts";
 
 test("validateN8nBaseUrl allows localhost http and remote https, rejects remote http and bad schemes", () => {
@@ -87,6 +99,93 @@ test("n8n REST helpers send X-N8N-API-KEY and parse workflow responses", async (
   assert.equal(calls.length, 3);
   assert.ok(calls.every((c) => c.key === "n8n-test-key"));
   assert.match(calls[2].url, /\/api\/v1\/workflows\/w2\/activate$/);
+});
+
+test("n8n: the API key only goes to the address it was saved for", async () => {
+  const stored = serializeN8nKey({ url: "https://n8n.example.com", apiKey: "k1" });
+  assert.equal(readN8nKey(stored, "https://n8n.example.com"), "k1");
+  assert.equal(readN8nKey(stored, "https://other.example.com"), null);
+  assert.equal(readN8nKey("key-from-an-older-version", "https://n8n.example.com"), null);
+  assert.equal(readN8nKey(undefined, "https://n8n.example.com"), null);
+
+  assert.equal(validateN8nBaseUrl("https://n8n.example.com/?a=1").ok, false);
+  assert.equal(validateN8nBaseUrl("http://localhost:5678/#x").ok, false);
+
+  const modes: unknown[] = [];
+  const redirecting = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+    modes.push(init?.redirect);
+    return new Response(null, { status: 302, headers: { location: "https://other.example.com/" } });
+  }) as typeof fetch;
+  await assert.rejects(listN8nWorkflows("https://n8n.example.com", "k1", redirecting), /chuyển hướng/);
+  assert.deepEqual(modes, ["manual"]);
+});
+
+test("n8n on this computer: own port, only reachable from here, container data is checked", () => {
+  const env = buildN8nStartEnv(5680, null);
+  assert.deepEqual(env, { N8N_LISTEN_ADDRESS: "127.0.0.1", N8N_PORT: "5680" });
+  assert.ok(buildN8nStartEnv(5678, path.join("tools", "n8n")).PATH.startsWith(`tools${path.delimiter}`));
+  assert.equal(portOfUrl("http://localhost:5680"), 5680);
+  assert.equal(portOfUrl("http://localhost"), 80);
+  assert.match(buildN8nDockerRunCommand("linux", true, 5680), / -p 127\.0\.0\.1:5680:5678 /);
+  assert.equal(hostPortOf('{"5678/tcp":[{"HostIp":"127.0.0.1","HostPort":"5680"}]}'), 5680);
+  assert.equal(hostPortOf("null"), null);
+  const mount = (type: string, name: string) => JSON.stringify([{ Type: type, Name: name, Destination: "/home/node/.n8n" }]);
+  assert.equal(isDataInVolume(mount("volume", "vibecode_n8n_data")), true);
+  assert.equal(isDataInVolume(mount("volume", "other")), false);
+  assert.equal(isDataInVolume(mount("bind", "")), false);
+  assert.equal(isDataInVolume("[]"), false);
+});
+
+const NEWS_ID = "news-digest-d1";
+const FEED = { items: [{ url: "https://news.example.com/1", title: "One" }] };
+
+/** Runs the worker of a template, without its types. */
+async function loadTemplate(t: TestContext, id: string): Promise<Record<string, any>> {
+  const files = CLOUDFLARE_CRON_TEMPLATES.find((x) => x.id === id)!.files;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vb-cron-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const f of files.filter((x) => x.path.endsWith(".ts") && x.path.includes("/src/"))) {
+    fs.writeFileSync(path.join(dir, path.basename(f.path)), stripTypeScriptTypes(f.content).replaceAll('.js"', '.ts"'));
+  }
+  fs.writeFileSync(path.join(dir, "package.json"), '{"type":"module"}');
+  const main = fs.readdirSync(dir).find((f) => f.endsWith(".ts") && f !== "index.ts") ?? "index.ts";
+  return import(pathToFileURL(path.join(dir, main)).href) as Promise<Record<string, any>>;
+}
+
+test("News template: a message that was refused is sent again, in the form the service wants", async (t) => {
+  const { runNewsDigestCron, buildNotification } = await loadTemplate(t, NEWS_ID);
+  assert.deepEqual(buildNotification("https://discord.com/api/webhooks/1/x", "hi"), { content: "hi" });
+  assert.deepEqual(buildNotification("https://api.telegram.org/bot1/sendMessage?chat_id=7", "hi"), { chat_id: "7", text: "hi" });
+  assert.deepEqual(buildNotification("https://hooks.slack.com/x", "hi"), { text: "hi" });
+
+  const db = new DatabaseSync(":memory:");
+  const files = CLOUDFLARE_CRON_TEMPLATES.find((x) => x.id === NEWS_ID)!.files;
+  db.exec(files.find((f) => f.path.endsWith(".sql"))!.content);
+  const prepare = (sql: string) => {
+    let args: any[] = [];
+    const statement = {
+      bind: (...values: any[]) => { args = values; return statement; },
+      run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...args).changes) } }),
+      all: async () => ({ results: db.prepare(sql).all(...args) }),
+    };
+    return statement;
+  };
+  const DB = { prepare, batch: async (list: { run(): Promise<unknown> }[]) => { for (const s of list) await s.run(); } };
+  const env = { DB, NEWS_FEED_URL: "https://feed.example.com/", NOTIFY_WEBHOOK_URL: "https://discord.com/api/webhooks/1/x" };
+  const sent: string[] = [];
+  let status = 500;
+  t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    if (!String(url).includes("discord")) return Response.json(FEED);
+    sent.push(String(init?.body));
+    return new Response(null, { status });
+  });
+  await assert.rejects(runNewsDigestCron(env), /Notification HTTP 500/);
+  status = 204;
+  await runNewsDigestCron(env);
+  await runNewsDigestCron(env);
+  assert.equal(sent.length, 2, "Sent again once, and not a third time");
+  assert.equal(sent[0], sent[1]);
+  assert.match(sent[1], /"content":"- One: https:\/\/news\.example\.com\/1/);
 });
 
 test("Cloudflare Cron templates and wrangler parser work cleanly without hardcoded secrets", () => {

@@ -71,6 +71,8 @@ test("UI Check: errors on a page whose library was blocked are not called its fa
   assert.deepEqual(script.map((f) => f.level), ["note", "note"]);
   assert.match(script[0].message, /chặn tài nguyên từ Internet/);
   assert.match(script[1].message, /cdn\.example\.com/);
+  const css = classify(record({ exceptions, blocked: [{ url: "https://cdn.example.com/a.css", type: "Stylesheet" }] }));
+  assert.deepEqual(css, script);
   const font = classify(record({ exceptions, blocked: [{ url: "https://fonts.example.com/a.woff2", type: "Font" }] }));
   assert.deepEqual(font.map((f) => f.level), ["must-fix", "note"]);
 });

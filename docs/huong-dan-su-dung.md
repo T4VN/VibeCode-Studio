@@ -79,11 +79,11 @@ npm run start:desktop
 
 ### Ô nhập yêu cầu
 
-Các nhãn phía trên ô nhập cho biết ngữ cảnh hiện tại: file đang mở, nhánh Git, số lỗi trong dự án. Phía dưới có hai nút chế độ:
+Các nhãn phía trên ô nhập cho biết ngữ cảnh hiện tại: file đang mở, nhánh Git, số lỗi trong dự án. Phía dưới có hai nút chế độ, bấm vào để mở danh sách chọn:
 
 | Nút | Tác dụng |
 |---|---|
-| **Chat / Team / Autopilot** | Mỗi lần bấm chuyển sang cách làm việc kế tiếp |
+| **Chat / Team / Autopilot** | Chọn cách làm việc: một AI trả lời, nhiều AI cùng làm, hoặc cả đội tự làm một mục tiêu dài |
 | **Vibe / Teach** | Vibe (tức Dev) trả lời gọn; Teach giải thích từng bước cho người học |
 
 ![Chế độ Teach được bật ở ô nhập và thanh trạng thái](images/huong-dan/che-do-day.png)
@@ -105,9 +105,11 @@ Vibecode Studio không thu phí.
 ![Phần Dùng API key của bạn trong tab Cài đặt](images/huong-dan/cai-dat-api-key.png)
 
 1. Vào **Cài đặt**, kéo xuống **Dùng API key của bạn**.
-2. Chọn **Nhà cung cấp AI** và điền **Tên model**, rồi bấm **Lưu**.
+2. Chọn **Nhà cung cấp AI** và **Tên model**, rồi bấm **Lưu**. Có API key thì app hiện các model mà key đó dùng được.
 3. Bấm **Nhập API key**, chọn nhà cung cấp và dán key vào ô hiện ra.
 4. Bấm **Thử kết nối** để kiểm tra.
+
+Muốn đổi nhanh, bấm tên AI ngay dưới ô chat. Bảng chọn gồm model của mọi tài khoản và API key đang dùng được.
 
 ![Chọn nhà cung cấp để lưu key](images/huong-dan/nhap-api-key.png)
 
@@ -121,7 +123,7 @@ Key được lưu trong kho bí mật của hệ điều hành. **Xóa mọi key
 2. App hiện đúng lệnh sẽ chạy. Đồng ý thì bấm **Cài** và chờ terminal chạy xong.
 3. Đóng terminal đó, hoặc bấm **Kiểm tra** để app kiểm tra lại.
 4. Bấm **Đăng nhập**. CLI tự mở trình duyệt để bạn đăng nhập.
-5. Ở **AI trả lời**, chọn CLI vừa cài, rồi bấm **Lưu lựa chọn AI**.
+5. Ở **AI trả lời**, chọn AI và model vừa kết nối, rồi bấm **Lưu lựa chọn AI**.
 
 ![Hộp xác nhận trước khi cài CLI](images/huong-dan/cai-cli.png)
 
@@ -171,10 +173,10 @@ Các agent làm trong một bản sao tạm. Dự án thật giữ nguyên cho t
 
 ![Cài đặt đội trong tab Cài đặt](images/huong-dan/cai-dat-team.png)
 
-- **Lập kế hoạch / Viết code / Rà soát:** chọn AI riêng cho từng vai, hoặc để **Giống AI đang chọn**.
+- **Lập kế hoạch / Viết code / Rà soát:** chọn AI và model riêng cho từng vai, ví dụ **Claude Code · Opus 5.6**, hoặc để **Giống AI trả lời**. Danh sách chỉ có AI đã đăng nhập hoặc đã có API key, với các model mà tài khoản đó dùng được.
 - **Cho hai người viết code cùng lúc:** cho phép hai coder chạy song song khi kế hoạch chia được thành các phần không trùng file.
-- **Người viết code thứ hai:** chọn AI cho coder thứ hai.
-- **Model** của từng vai: để trống thì dùng model mặc định. Model rà soát tách riêng với model lập kế hoạch.
+- **Người viết code thứ hai:** chọn AI và model cho coder thứ hai.
+- **Để Antigravity tự chọn** (tương tự với AI khác): app không chỉ định model, AI đó dùng model mặc định của nó.
 - **Kiểm tra xung đột trước khi viết:** sau khi có kế hoạch, đội xem lại code hiện có để dùng lại phần đã có và tránh làm hỏng phần khác. Tốn thêm một lượt gọi agent.
 - **Hai người viết code kiểm tra chéo:** coder thứ hai xem lại phần của coder chính.
 - **UI Check: mở thử web khi làm xong:** xem phần [UI Check](#ui-check-mở-thử-web) bên dưới. Tắt sẵn.
@@ -354,7 +356,7 @@ Bạn cũng có thể mô tả tính năng ở ô nhập trong tab này để AI
 | **Quét sâu bằng Strix** | Quét sâu bằng Strix, cần Docker và có thể tốn token |
 | **Cài phần còn thiếu** | Cài các extension gợi ý còn thiếu |
 
-App hỗ trợ **Cloudflare, Vercel, Netlify** và **GitHub Pages**. Chọn nền tảng, bấm **Đăng nhập** trước, rồi mới bấm **Đưa lên mạng**.
+App hỗ trợ **Cloudflare, Vercel, Netlify** và **GitHub Pages**. Chọn nền tảng, bấm **Đăng nhập** trước, rồi mới bấm **Đưa lên mạng**. Với Netlify, app build trước rồi quét kết quả. Với GitHub Pages, GitHub tự quét lại và không đăng trang nếu thấy khóa bí mật.
 
 Trước khi đưa lên, app quét khóa bí mật trong cả code và thư mục đã build. App chỉ dừng lại hỏi khi thấy khóa hoặc có tệp chưa quét được. Nếu không có gì, dự án lên mạng **ngay khi bấm** và người khác có thể xem được, nên hãy kiểm tra kỹ trước.
 
@@ -366,7 +368,7 @@ Biểu tượng **đồng hồ** ở cột ngoài cùng bên trái tạo các vi
 
 - **Mẫu có sẵn:** theo dõi giá vàng, viết bài SEO mỗi ngày, tổng hợp tin mới. Mỗi mẫu là một dự án Cloudflare riêng trong thư mục `workers/`. Hãy đọc `README.md` trong đó để đặt khóa và đưa lên mạng.
 - **Nhờ AI tạo:** chọn giờ chạy, viết việc cần làm, rồi để AI viết code.
-- **Chỉ xuất tệp lịch, không dùng AI:** tạo tệp lịch cho Cloudflare, Vercel, Netlify hoặc GitHub Actions.
+- **Chỉ xuất tệp lịch, không dùng AI:** tạo tệp lịch cho Cloudflare, Vercel, Netlify hoặc GitHub Actions. GitHub Actions chỉ nhận lịch cách nhau từ 5 phút.
 - **Chạy thử:** mở máy chủ thử bằng `cf dev`. Khi terminal hiện địa chỉ `localhost`, mở địa chỉ đó và thêm `/cdn-cgi/local/scheduled` để chạy lịch ngay một lần.
 - **Đưa lên mạng:** quét khóa bí mật, rồi chạy `cf deploy` trong thư mục của lịch.
 
@@ -378,10 +380,10 @@ Biểu tượng **quy trình** ở cột ngoài cùng bên trái giúp bạn ch�
 
 1. Bấm **Kiểm tra lại** để app xem máy đã có gì. n8n cần **Node.js 24 trở lên** hoặc **Docker**.
 2. Chọn **Cài n8n**, **Chạy thử, không cài** hoặc **Chạy nền bằng Docker**. App cho xem lệnh trước khi chạy.
-3. Bấm **Mở n8n**, tạo tài khoản, rồi bấm **Lấy API key** để tạo key và **Nhập API key** để dán key vào app. Key lưu trong kho bí mật của hệ điều hành.
+3. Bấm **Mở n8n**, tạo tài khoản, rồi bấm **Lấy API key** để tạo key và **Nhập API key** để dán key vào app. Key lưu trong kho bí mật của hệ điều hành và chỉ dùng cho địa chỉ n8n đang đặt. Đổi địa chỉ thì cần nhập lại key.
 4. Mô tả việc cần làm và bấm **Tạo quy trình**.
 
-n8n chạy bằng Docker từ app chỉ mở được trên máy này. Nếu bạn đã chạy nó bằng bản app cũ, máy khác trong mạng có thể mở được: bấm **Tạo lại cho an toàn**. Dữ liệu n8n vẫn giữ nguyên.
+n8n chạy bằng Docker từ app chỉ mở được trên máy này. Nếu bạn đã chạy nó bằng bản app cũ, máy khác trong mạng có thể mở được: bấm **Tạo lại cho an toàn**. Dữ liệu n8n vẫn giữ nguyên. Nếu dữ liệu không nằm trong volume của app, app sẽ báo và không xóa gì.
 
 ## 15. Git và menu chuột phải
 

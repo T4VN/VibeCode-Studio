@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
+import { autoModelLabel, listApiModels, readAgyModels, readCliModels } from "../packages/vscode-extension/src/agents/models.ts";
 import { fileURLToPath } from "node:url";
 import { createApiBackend } from "../packages/vscode-extension/src/agents/api-backend.ts";
 import { createCliBackend } from "../packages/vscode-extension/src/agents/backends.ts";
@@ -181,6 +182,9 @@ test("Agent CLIs: finds newest Claude Desktop MSIX bundled claude.exe and ignore
     "Claude-Data/claude_pkg/claude-code/2.1.100/oldbuild/claude.exe": "old",
     "Claude-Data/claude_pkg/claude-code/2.1.355/abc123/claude.exe": "new",
   });
+  for (const file of ["2.1.100/oldbuild", "2.1.355/abc123"]) {
+    fs.chmodSync(path.join(localAppData, "Claude-Data/claude_pkg/claude-code", file, "claude.exe"), 0o755);
+  }
   const found = findClaudeDesktopBundledBinary(localAppData, appData);
   assert.equal(
     found,
@@ -324,9 +328,10 @@ test("Agent Settings UI: renders CLI account, plan badge, quota summary, daily u
     isBusy: false,
     agentSettings: {
       engine: "claude-code",
-      roles: { planner: "", coder: "", reviewer: "" },
+      roles: { planner: "antigravity", coder: "codex", reviewer: "" },
       secondaryCoder: "",
-      roleModels: {},
+      models: { antigravity: "gemini-x" },
+      roleModels: { reviewer: "retired" },
       parallelCoders: true,
       crossAudit: true,
       decisionGate: true,
@@ -334,6 +339,7 @@ test("Agent Settings UI: renders CLI account, plan badge, quota summary, daily u
       fallback: [],
       customRoles: [],
     },
+    agentModels: { antigravity: [{ id: "gemini-x", name: "Gemini </script> X" }] },
     cliStatuses: [
       {
         id: "claude-code",
@@ -394,13 +400,29 @@ test("Agent Settings UI: renders CLI account, plan badge, quota summary, daily u
   assert.match(html, /2\.1\.358 · Đã đăng nhập: alice@example\.com/);
   assert.match(html, /<span class="vb-pill vb-pill-warn">Pro<\/span>/);
   assert.match(html, /Hôm nay trong Vibecode: 3 lượt · 15\.4k tokens/);
-  assert.match(html, /⚠ Đã hết lượt: 5-hour usage limit reached until 14:00/);
+  assert.match(html, /⚠ Lần gần nhất báo hết lượt: 5-hour usage limit reached until 14:00/);
   assert.match(html, /1\.6\.4 · Đã đăng nhập: builder@example\.com/);
   assert.match(html, /Hạn mức: tuần còn 88%, 5h còn 83% · Hôm nay trong Vibecode: 1 lượt/);
   assert.match(html, /data-action="cliUsage" data-cli="claude-code">Mức dùng<\/button>/);
   assert.match(html, /data-action="cliLogin" data-cli="claude-code">Đổi tài khoản<\/button>/);
   assert.match(html, /#6d55e8/);
   assert.doesNotMatch(html, /#2f81f7|#4493f8|#60a5fa/i);
+
+  // One list holds AI and model together, and only what is connected.
+  const choices = (id: string): string[] =>
+    [...(new RegExp(`<select id="${id}">([\\s\\S]*?)</select>`).exec(html)?.[1] ?? "").matchAll(/value="([^"]*)" (selected)?>([^<]*)/g)]
+      .map(([, value, selected, label]) => `${selected ? "*" : ""}${value}=${label}`);
+  assert.deepEqual(choices("vb-engine"), [
+    "*claude-code|=Để Claude Code tự chọn",
+    "antigravity|=Để Antigravity tự chọn",
+    "antigravity|gemini-x=Antigravity · Gemini &lt;/script&gt; X",
+  ]);
+  assert.ok(choices("vb-role-planner").includes("*antigravity|=Antigravity · Như ô chat (Gemini &lt;/script&gt; X)"));
+  // A choice from before is shown with its reason, for that job only.
+  assert.ok(choices("vb-role-coder").includes("*codex|=Codex (chưa kết nối)"));
+  assert.ok(!choices("vb-role-planner").join().includes("codex"));
+  assert.ok(choices("vb-role-reviewer").includes("*claude-code|retired=Claude Code · retired (không có trong danh sách)"));
+  assert.deepEqual(choices("vb-fallback-0").map((c) => c.split("=")[0]), ["*", "claude-code", "antigravity"]);
 });
 
 const PROJECT = {
@@ -637,6 +659,76 @@ test("Team: failed checks and review problems go back to the coder, the project 
     ["read", "edit", "read"],
   );
   assert.equal(fs.readFileSync(path.join(root, "a.js"), "utf8"), "original\n");
+});
+
+test("Team: extra steps and fixes never use the call that the review needs", async (t) => {
+  // Plan, code and the first audit try use three of four calls: the audit may not try again.
+  const audit = await team(
+    t,
+    { planner: [answer(PLAN)], coder: [edit("1\n")], reviewer: [answer(PASS)] },
+    {
+      hooks: { replaceMember: async () => ({ backend: scripted([answer(PASS)]) }) },
+      request: { limits: { agentCalls: 4 }, crossAudit: true, secondaryCoder: { backend: scripted([outOfQuota], "codex") } },
+    },
+  );
+  const audited = await audit.outcome;
+  assert.equal(audited.status, "done");
+  assert.equal(audited.reviewSummary, "Good");
+  // One call left is not enough for a fix and its review.
+  const fix = await team(
+    t,
+    { planner: [answer(PLAN)], coder: [edit("1\n"), edit("2\n")], reviewer: [answer(FAIL)] },
+    { request: { limits: { agentCalls: 4 } } },
+  );
+  const stopped = await fix.outcome;
+  assert.equal(stopped.status, "done");
+  assert.equal(stopped.agentCalls, 3);
+  assert.deepEqual(stopped.changes.map((c) => c.content), ["1\n"]);
+});
+
+test("Models: only what the account or key offers, without unusable names", async () => {
+  const claude = readCliModels("claude-code", {
+    type: "control_response",
+    response: { response: { models: [
+      { value: "default", displayName: "Default", resolvedModel: "claude-opus-x" },
+      { value: "opus", displayName: "Opus 5.6", resolvedModel: "claude-opus-x" },
+      { value: "--dangerous", displayName: "x" },
+      { value: "opus", displayName: "Again" },
+    ] } },
+  });
+  assert.deepEqual(claude, [{ id: "opus", name: "Opus 5.6", isDefault: true }]);
+  assert.equal(autoModelLabel("Claude Code", claude ?? []), "Để Claude Code tự chọn (đang là Opus 5.6)");
+  assert.equal(autoModelLabel("Antigravity", undefined), "Để Antigravity tự chọn");
+  assert.equal(readCliModels("claude-code", { type: "system" }), null);
+  assert.equal(readCliModels("codex", { id: 0, result: { userAgent: "x" } }), null);
+  assert.deepEqual(
+    readCliModels("codex", { id: 1, result: { data: [{ id: "a", model: "gpt-a", displayName: "GPT A" }, { id: "b", hidden: true }] } }),
+    [{ id: "gpt-a", name: "GPT A" }],
+  );
+  assert.deepEqual(readAgyModels("Fetching available models...\r\ngemini-x\tGemini X (High)\r\n"), [{ id: "gemini-x", name: "Gemini X (High)" }]);
+
+  const seen: { url: string; init?: RequestInit }[] = [];
+  const answer = (body: unknown, status = 200) => (async (url: string, init?: RequestInit) => {
+    seen.push({ url, init });
+    return Response.json(body, { status });
+  }) as unknown as typeof fetch;
+  assert.deepEqual(
+    await listApiModels("gemini", "k", undefined, answer({ models: [
+      { name: "models/g1", displayName: "G1", supportedGenerationMethods: ["generateContent"] },
+      { name: "models/e1", supportedGenerationMethods: ["embedContent"] },
+    ] })),
+    [{ id: "g1", name: "G1" }],
+  );
+  assert.ok(!seen[0].url.includes("k&") && !seen[0].url.includes("key="), "The key stays out of the address");
+  assert.deepEqual(
+    (await listApiModels("openai", "k", undefined, answer({ data: [{ id: "gpt-b" }, { id: "text-embedding-3" }, { id: "gpt-a" }] })))?.map((m) => m.id),
+    ["gpt-a", "gpt-b"],
+  );
+  await listApiModels("custom", "", "http://localhost:1234/v1/chat/completions", answer({ data: [{ id: "qwen:7b" }] }));
+  assert.equal(seen.at(-1)?.url, "http://localhost:1234/v1/models");
+  assert.ok(seen.every((s) => s.init?.redirect === "error"));
+  assert.equal(await listApiModels("claude", undefined, undefined, answer({})), null);
+  assert.equal(await listApiModels("claude", "bad", undefined, answer({ error: "x" }, 401)), null);
 });
 
 test("Team: stops after the allowed fix rounds and reports what is still wrong", async (t) => {

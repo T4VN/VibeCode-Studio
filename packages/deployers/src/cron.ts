@@ -1,5 +1,5 @@
 import { buildCronWorkerFiles } from "./cloudflare.ts";
-import { parseCronSchedule, toCloudflareSchedule } from "./cron-schedule.ts";
+import { parseCronSchedule, shortestCronGap, toCloudflareSchedule } from "./cron-schedule.ts";
 import type { DeployProviderId } from "./providers.ts";
 import type { DeployFile } from "./types.ts";
 
@@ -128,6 +128,9 @@ export default async function handler(request: Request): Promise<Response> {
       ];
 
     case "github-pages":
+      if (shortestCronGap(safeSchedule) < 5) {
+        throw new Error("GitHub Actions chỉ chạy lịch cách nhau từ 5 phút trở lên. Hãy chọn lịch thưa hơn.");
+      }
       return [
         {
           path: `.github/workflows/cron-${slug}.yml`,
@@ -152,6 +155,10 @@ jobs:
             const targetUrl = process.env.CRON_TARGET_URL;
             if (!targetUrl) {
               console.error("Missing CRON_TARGET_URL repository secret.");
+              process.exit(1);
+            }
+            if (process.env.CRON_SECRET && !targetUrl.startsWith("https://")) {
+              console.error("CRON_TARGET_URL must start with https:// so that CRON_SECRET stays private.");
               process.exit(1);
             }
             const headers = process.env.CRON_SECRET

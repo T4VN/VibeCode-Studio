@@ -2,6 +2,8 @@ import * as vscode from "vscode";
 import type { AiProviderId } from "@vibecode/studio-ui";
 
 const KEY_PREFIX = "vibecode.byok.";
+/** API keys stored by name. "Xóa mọi API key" must delete these too. */
+const NAMED_API_KEYS = ["n8nApiKey"] as const;
 const PROVIDERS: readonly AiProviderId[] = ["gemini", "openai", "claude", "custom"];
 
 export class VscodeSecretKeyStore {
@@ -29,7 +31,10 @@ export class VscodeSecretKeyStore {
   }
 
   async wipeAllKeys(): Promise<void> {
-    await Promise.all(PROVIDERS.map((p) => this.deleteKey(p)));
+    await Promise.all([
+      ...PROVIDERS.map((p) => this.deleteKey(p)),
+      ...NAMED_API_KEYS.map((name) => this.setNamedSecret(name, "")),
+    ]);
   }
 
   async getConfiguredProviders(): Promise<AiProviderId[]> {

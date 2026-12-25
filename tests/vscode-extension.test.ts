@@ -160,7 +160,33 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
   const accountRequests: Array<{ id: string; options: unknown }> = [];
 
   const existingFiles = new Set(["/ws/main.py", "/ws/pyproject.toml", "/ws/src/index.ts"]);
+  const builds: string[] = [];
+  let buildExitCode = 0;
+  const taskEnded = new Set<(e: unknown) => void>();
   const vscodeMock = {
+    Task: class {
+      command: string;
+      constructor(_kind: unknown, _folder: unknown, _name: string, _source: string, execution: { command: string }) {
+        this.command = execution.command;
+      }
+    },
+    ShellExecution: class {
+      command: string;
+      constructor(command: string) { this.command = command; }
+    },
+    tasks: {
+      onDidEndTask: () => ({ dispose() {} }),
+      onDidEndTaskProcess: (cb: (e: unknown) => void) => {
+        taskEnded.add(cb);
+        return { dispose: () => taskEnded.delete(cb) };
+      },
+      executeTask: async (task: { command: string }) => {
+        builds.push(task.command);
+        const execution = {};
+        setTimeout(() => taskEnded.forEach((cb) => cb({ execution, exitCode: buildExitCode })), 1);
+        return execution;
+      },
+    },
     EventEmitter: MockEventEmitter,
     Uri: MockUri,
     WorkspaceEdit: MockWorkspaceEdit,
@@ -321,6 +347,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       },
       createTerminal: () => ({
         show() {},
+        dispose() {},
         sendText: (cmd: string) => terminalCommands.push(cmd),
         exitStatus: undefined,
       }),
@@ -615,6 +642,17 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       terminalCommands.slice(termCountBeforeDeploy).some((c) => c.includes("netlify")),
       "Expected deploy commands to run Netlify CLI in terminal",
     );
+    // The site is built first, so that the check sees what goes online. A failed build stops there.
+    assert.deepEqual(builds, ["npx netlify build --offline"]);
+    assert.ok(terminalCommands.includes("npx netlify deploy --prod --no-build"));
+    {
+      const before = terminalCommands.length;
+      buildExitCode = 1;
+      await onMessageCb?.({ type: "deployProd" });
+      await new Promise((r) => setTimeout(r, 30));
+      buildExitCode = 0;
+      assert.equal(terminalCommands.length, before, "A failed build must not go online");
+    }
 
     // Verify deployProd warns via modal confirmation when leaked secrets exist
     const origReadFile = vscodeMock.workspace.fs.readFile;
@@ -641,6 +679,18 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       vscodeMock.workspace.fs.stat = async () => ({ size: 50_000_000 });
       await registeredCommands.get("vibecode.cfDeploy")!();
       vscodeMock.workspace.fs.stat = origStat;
+      // A key in .env is only a problem when a build copies it into the pages.
+      existingFiles.add("/ws/.env.production");
+      const findFiles = vscodeMock.workspace.findFiles;
+      vscodeMock.workspace.findFiles = (async () => [MockUri.from({ scheme: "file", path: "/ws/.env.production" })]) as unknown as typeof findFiles;
+      await registeredCommands.get("vibecode.cfDeploy")!();
+      assert.equal(warnCalls.length, 3, "A private value in .env needs no warning");
+      terminalCommands.pop();
+      vscodeMock.workspace.fs.readFile = async () => Buffer.from(`VITE_KEY=${fakeAws}\n`);
+      await registeredCommands.get("vibecode.cfDeploy")!();
+      assert.equal(warnCalls.length, 4, "A public value in .env goes online");
+      vscodeMock.workspace.findFiles = findFiles;
+      existingFiles.delete("/ws/.env.production");
       assert.match(String(warnCalls[2]?.[0]), /Chưa quét hết/);
       assert.equal(terminalCommands.length, termBeforeBlocked);
     } finally {
@@ -687,7 +737,15 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       ),
     );
 
-    await onMessageCb?.({ type: "switchRunMode" }); // chat -> team
+    await onMessageCb?.({ type: "setPersona", value: "teach" });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(configMap.get("vibecode.persona"), "teach");
+    assert.match(renderedHtml, /aria-checked="true" data-action="setPersona" data-value="teach"/);
+    await onMessageCb?.({ type: "setPersona", value: "dev" });
+    await onMessageCb?.({ type: "setRunMode", value: "team" });
+    await onMessageCb?.({ type: "setRunMode", value: "something else" });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.match(renderedHtml, /aria-checked="true" data-action="setRunMode" data-value="team"/);
     await onMessageCb?.({ type: "sendPrompt", prompt: "Build profile UI" });
     await new Promise((r) => setTimeout(r, 30));
     assert.match(renderedHtml, /Hãy mở một thư mục trước\./);
@@ -707,14 +765,13 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     assert.match(renderedHtml, /id="vb-role-secondary-coder"/);
     assert.match(renderedHtml, /id="vb-decision-gate"/);
     assert.match(renderedHtml, /id="vb-cross-audit"/);
-    assert.match(renderedHtml, /id="vb-role-model-planner"/);
     assert.match(renderedHtml, /data-action="presetOpusDualAudit"/);
 
     configMap.set("vibecode.agents.fallback", ["codex"]);
     await onMessageCb?.({ type: "presetOpusDualAudit" });
     for (
       let i = 0;
-      i < 150 && !renderedHtml.includes('id="vb-role-model-planner" value="opus"');
+      i < 150 && !renderedHtml.includes('value="claude-code|opus" selected');
       i++
     ) {
       await new Promise((r) => setTimeout(r, 40));
@@ -732,11 +789,12 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       reviewer: "opus",
     });
     assert.deepEqual(configMap.get("vibecode.agents.fallback"), ["codex"], "The user's own list stays");
-    assert.match(renderedHtml, /id="vb-role-model-planner" value="opus"/);
+    assert.match(renderedHtml, /value="claude-code\|opus" selected/);
 
     await onMessageCb?.({
       type: "saveAgents",
       engine: "antigravity",
+      engineModel: "gemini-x",
       planner: "claude-code",
       plannerModel: "sonnet",
       coder: "antigravity",
@@ -760,6 +818,10 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       reviewer: "opus",
     });
     assert.equal(configMap.get("vibecode.agents.uiCheck"), true);
+    assert.deepEqual(configMap.get("vibecode.agents.models"), { antigravity: "gemini-x" });
+    await onMessageCb?.({ type: "saveAgents", engine: "antigravity", engineModel: "" });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual(configMap.get("vibecode.agents.models"), {}, "An empty model goes back to the default");
     configMap.set("vibecode.agents.uiCheck", false);
 
     // The other team has one coder and no pinned models, whatever was chosen before.
@@ -901,6 +963,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     // 4. Verify SecretStorage BYOK save & wipe
     await registeredCommands.get("vibecode.configureApiKey")!();
     assert.equal(secretMap.get("vibecode.byok.gemini"), "test-api-key-123");
+    secretMap.set("vibecode.secret.n8nApiKey", "x");
     await registeredCommands.get("vibecode.wipeApiKeys")!();
     assert.equal(secretMap.size, 0);
 

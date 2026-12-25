@@ -17,7 +17,8 @@ import { createProjectFiles, type CreatedFiles } from "./diff-apply.ts";
 /** Built files count too: they are what really goes online, with keys that the build put in. */
 const DEPLOY_SECRET_SCAN_GLOBS = [
   "**/*.{ts,tsx,js,jsx,mjs,cjs,vue,svelte,astro,json,map,toml,yml,yaml,env,html,css,xml,svg,txt,md,sh,py,go,rs,cs,php}",
-  "**/{dist,build,out,public}/**/.env*",
+  // A build puts the public values from .env.production and the like into the pages.
+  "**/.env*",
 ];
 const DEPLOY_SECRET_SCAN_EXCLUDE =
   "**/{node_modules,.git,.wrangler,target,bin,obj,.venv,.next/cache}/**";
@@ -27,14 +28,27 @@ const SECRET_SCAN_BATCH = 16;
 
 const terminals = new Map<string, vscode.Terminal>();
 
-export function runInVibecodeTerminal(name: string, command: string, cwd?: vscode.Uri): void {
-  let term = terminals.get(name);
+/**
+ * With a folder or environment it always starts a new terminal: an open one can be in another
+ * folder by now, and would for example put the wrong project online.
+ */
+export function runInVibecodeTerminal(
+  name: string,
+  command: string | readonly string[],
+  options: { readonly cwd?: vscode.Uri; readonly env?: Record<string, string> } = {},
+): void {
+  const key = `${name}\n${options.cwd?.toString() ?? ""}`;
+  let term = terminals.get(key);
+  if (term && (options.cwd || options.env)) {
+    term.dispose();
+    term = undefined;
+  }
   if (!term || term.exitStatus !== undefined) {
-    term = vscode.window.createTerminal({ name, ...(cwd ? { cwd } : {}) });
-    terminals.set(name, term);
+    term = vscode.window.createTerminal({ name, ...options });
+    terminals.set(key, term);
   }
   term.show(true);
-  term.sendText(command, true);
+  for (const line of typeof command === "string" ? [command] : command) term.sendText(line, true);
 }
 
 export async function collectWorkspaceFileInventory(
@@ -70,9 +84,10 @@ export async function collectWorkspaceFileInventory(
   return files;
 }
 
+/** Null when the user cancels. */
 export async function autoConfigureVscodeDebug(
   startImmediately = false,
-): Promise<{ detectedStack: string; requiredExtensionId: string }> {
+): Promise<{ detectedStack: string; requiredExtensionId: string } | null> {
   const folder = vscode.workspace.workspaceFolders?.[0];
   if (!folder) {
     throw new Error("Hãy mở một thư mục trước khi thiết lập debug.");
@@ -82,7 +97,7 @@ export async function autoConfigureVscodeDebug(
   const blueprint = generateVscodeDebugAndTasks(files);
 
   // Starting right away uses the found settings anyway, so there is nothing to ask then.
-  await createProjectFiles([
+  const created = await createProjectFiles([
     {
       path: ".vscode/launch.json",
       content: `${JSON.stringify(blueprint.launchJson, null, 2)}\n`,
@@ -92,6 +107,7 @@ export async function autoConfigureVscodeDebug(
       content: `${JSON.stringify(blueprint.tasksJson, null, 2)}\n`,
     },
   ], startImmediately ? "keep" : "ask");
+  if (!created) return null;
 
   if (
     blueprint.requiredExtensionId &&
@@ -100,7 +116,7 @@ export async function autoConfigureVscodeDebug(
     const choice = await vscode.window.showInformationMessage(
       `Đã thiết lập cho ${blueprint.detectedStack}. Cài thêm trình debug "${blueprint.requiredExtensionId}"?`,
       "Cài extension",
-      "Later",
+      "Để sau",
     );
     if (choice === "Cài extension") {
       await vscode.commands.executeCommand(
@@ -111,12 +127,22 @@ export async function autoConfigureVscodeDebug(
   }
 
   if (startImmediately) {
-    const configs = Array.isArray(blueprint.launchJson.configurations)
-      ? (blueprint.launchJson.configurations as vscode.DebugConfiguration[])
-      : [];
-    if (configs.length > 0) {
-      await vscode.debug.startDebugging(folder, configs[0]);
+    const own = created.kept.includes(".vscode/launch.json")
+      ? vscode.workspace.getConfiguration("launch", folder.uri).get<vscode.DebugConfiguration[]>("configurations")?.[0]
+      : undefined;
+    const generated = Array.isArray(blueprint.launchJson.configurations)
+      ? (blueprint.launchJson.configurations as vscode.DebugConfiguration[])[0]
+      : undefined;
+    // Our configuration needs our task, which a tasks.json that was there before may not have.
+    const task: unknown = own ? undefined : generated?.preLaunchTask;
+    if (task && created.kept.includes(".vscode/tasks.json")) {
+      const tasks = vscode.workspace.getConfiguration("tasks", folder.uri).get<{ label?: string }[]>("tasks") ?? [];
+      if (!tasks.some((t) => t.label === task)) {
+        throw new Error(`Tệp .vscode/tasks.json chưa có tác vụ "${String(task)}". Hãy thêm tác vụ này, hoặc chạy lệnh thiết lập debug rồi chọn Ghi đè.`);
+      }
     }
+    const config = own ?? generated;
+    if (config) await vscode.debug.startDebugging(folder, config);
   }
 
   return {
@@ -177,6 +203,15 @@ export interface DeploySecretScan {
   readonly truncated: boolean;
 }
 
+/** Values that a build copies into the pages. The rest of a .env file stays on this computer, so a key there is fine. */
+const PUBLIC_ENV_LINE = /^\s*(?:export\s+)?(?:VITE|PUBLIC|NEXT_PUBLIC|NUXT_PUBLIC|REACT_APP|VUE_APP|GATSBY|EXPO_PUBLIC)_/;
+
+/** What of a file can go online. */
+function deployedPart(path: string, content: string): string {
+  const isOwnEnv = /(^|\/)\.env[^/]*$/.test(path) && !/(^|\/)(dist|build|out|public)\//.test(path);
+  return isOwnEnv ? content.split("\n").filter((line) => PUBLIC_ENV_LINE.test(line)).join("\n") : content;
+}
+
 export async function scanWorkspaceForDeploySecrets(
   maxFiles = MAX_SECRET_SCAN_FILES,
 ): Promise<DeploySecretScan> {
@@ -199,7 +234,7 @@ export async function scanWorkspaceForDeploySecrets(
         return;
       }
       const content = decoder.decode(await vscode.workspace.fs.readFile(uri));
-      findings.push(...scanFilesForLeakedSecrets([{ path, content }]));
+      findings.push(...scanFilesForLeakedSecrets([{ path, content: deployedPart(path, content) }]));
     } catch {
       skipped.push(path);
     }
@@ -269,7 +304,32 @@ export function runDeployProviderDev(provider: DeployProviderId): void {
 
 export async function runDeployProviderProd(provider: DeployProviderId): Promise<boolean> {
   const spec = DEPLOY_PROVIDERS[provider];
+  const folder = vscode.workspace.workspaceFolders?.[0];
+  if (folder && spec.buildCommand && !(await runBuild(folder, spec.buildCommand))) {
+    throw new Error(`Build bị lỗi nên chưa đưa lên ${spec.label}. Xem chi tiết trong terminal.`);
+  }
   if (!(await confirmDeploy(spec.label))) return false;
-  runInVibecodeTerminal(`Vibecode ${spec.label} Deploy`, spec.deployCommand);
+  runInVibecodeTerminal(`Vibecode ${spec.label} Deploy`, spec.deployCommand, { cwd: folder?.uri });
   return true;
+}
+
+/** Waits for the build, so that what it wrote can be checked for secret keys. */
+async function runBuild(folder: vscode.WorkspaceFolder, command: string): Promise<boolean> {
+  const task = new vscode.Task({ type: "shell" }, folder, "Build trước khi đưa lên mạng", "Vibecode", new vscode.ShellExecution(command));
+  return new Promise((resolve, reject) => {
+    let execution: vscode.TaskExecution | undefined;
+    const ended = vscode.tasks.onDidEndTask((e) => {
+      if (e.execution !== execution) return;
+      processEnded.dispose();
+      ended.dispose();
+      resolve(false); // Closed before the build process gave a result.
+    });
+    const processEnded = vscode.tasks.onDidEndTaskProcess((e) => {
+      if (e.execution !== execution) return;
+      processEnded.dispose();
+      ended.dispose();
+      resolve(e.exitCode === 0);
+    });
+    vscode.tasks.executeTask(task).then((started) => (execution = started), reject);
+  });
 }

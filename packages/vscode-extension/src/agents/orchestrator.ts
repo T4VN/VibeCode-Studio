@@ -433,6 +433,7 @@ export function scriptsOf(packageJson: string | null): string {
 
 /** What comes after the coding: at least the main reviewer still needs a call. */
 const CALLS_KEPT_FOR_REVIEW = 1;
+const NEAR_CALL_LIMIT = "đã gần hết số lượt gọi AI cho một yêu cầu";
 
 class RunCancelled extends Error {}
 class ReadOnlyViolation extends Error {}
@@ -527,6 +528,8 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
     const focusRole: TeamRole = role === "coder" && access === "read" ? "reviewer" : role;
     for (;;) {
       if (stop.aborted) throw new RunCancelled();
+      // Also when another agent takes over: an extra step must leave the review its call.
+      if (extra.optional && agentCalls >= limits.agentCalls - CALLS_KEPT_FOR_REVIEW) throw new Error(NEAR_CALL_LIMIT);
       if (agentCalls >= limits.agentCalls) {
         throw new Error(`Đã dừng sau ${agentCalls} lượt gọi AI, mức tối đa cho một yêu cầu.`);
       }
@@ -636,7 +639,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
   ): Promise<void> => {
     try {
       if (agentCalls >= limits.agentCalls - keepCalls) {
-        throw new Error("đã gần hết số lượt gọi AI cho một yêu cầu");
+        throw new Error(NEAR_CALL_LIMIT);
       }
       await work();
     } catch (err) {
@@ -758,6 +761,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
         const rawDecision = await callRole("planner", decisionPrompt, {
           schema: DECISION_SCHEMA,
           label: "Kiểm tra trước khi làm",
+          optional: true,
           instructions: DECISION_INSTRUCTIONS,
         });
         const parsed = readDecision(rawDecision.structured);
@@ -975,7 +979,8 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
         }, 0);
       }
       const serious = issues.filter((i) => i.severity === "high");
-      if (serious.length === 0 || !canFix || agentCalls >= limits.agentCalls) return outcome("done");
+      // The extra reviews may have used calls since then. A fix takes one, and its review another.
+      if (serious.length === 0 || !canFix || agentCalls >= limits.agentCalls - CALLS_KEPT_FOR_REVIEW) return outcome("done");
       feedback = serious.map((i) => `- ${i.file}: ${i.message}`).join("\n");
     }
   } catch (err) {

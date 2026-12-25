@@ -1,4 +1,4 @@
-import { sanitizeProjectSlug } from "./security.ts";
+import { SECRET_GREP_PATTERN, sanitizeProjectSlug } from "./security.ts";
 import { buildCfVicodeProjectBundle } from "./cloudflare.ts";
 import type { DeployFile } from "./types.ts";
 
@@ -19,6 +19,8 @@ export interface DeployProviderSpec {
   readonly loginCommand: string;
   readonly devCommand: string;
   readonly deployCommand: string;
+  /** Makes the files that go online, so that they can be checked before the deploy command runs. */
+  readonly buildCommand?: string;
   readonly configHint: string;
 }
 
@@ -50,7 +52,9 @@ export const DEPLOY_PROVIDERS: Readonly<Record<DeployProviderId, DeployProviderS
     freeTierNote: "Free 100GB bandwidth + Scheduled Functions",
     loginCommand: "npx netlify login",
     devCommand: "npx netlify dev",
-    deployCommand: "npx netlify deploy --prod",
+    buildCommand: "npx netlify build --offline",
+    // Without its own build, which would replace the files that were checked.
+    deployCommand: "npx netlify deploy --prod --no-build",
     configHint: "netlify.toml",
   }),
   "github-pages": Object.freeze({
@@ -178,6 +182,25 @@ jobs:
         run: |
           if [ -f package-lock.json ]; then npm ci; elif [ -f package.json ]; then npm install; fi
           if [ -f package.json ]; then npm run build --if-present; fi
+      - name: Collect the files of a site without a build
+        run: |
+          if [ ! -f package.json ] && [ ! -d dist ]; then
+            mkdir dist
+            git ls-files -z \\
+              | grep -zE '\\.(html|css|js|mjs|json|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|txt|xml|webmanifest|pdf|mp3|mp4|webm)$' \\
+              | grep -zvE '(^|/)\\.|^(workflows|workers|migrations|node_modules)/' \\
+              | xargs -0 -r cp --parents -t dist
+          fi
+          if [ ! -f dist/index.html ]; then
+            echo "::error::dist/index.html was not found. The build must write the site to dist."
+            exit 1
+          fi
+      - name: Check for secret keys
+        run: |
+          if grep -rElI -e '${SECRET_GREP_PATTERN}' dist; then
+            echo "::error::These files contain a secret key, so the site was not published."
+            exit 1
+          fi
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload artifact

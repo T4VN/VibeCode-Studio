@@ -9,6 +9,8 @@ export interface ProcessRequest {
   readonly args: readonly string[];
   readonly cwd?: string;
   readonly stdin?: string;
+  /** For a program that ends together with its input. Stop it with `signal` once it has answered. */
+  readonly keepStdinOpen?: boolean;
   readonly timeoutMs: number;
   readonly signal?: AbortSignal;
   /** Only for commands the user has read and approved word for word. */
@@ -103,7 +105,8 @@ export function runProcess(req: ProcessRequest): Promise<ProcessResult> {
     child.stdin.on("error", () => {
       // The program may exit without reading its input.
     });
-    child.stdin.end(req.stdin ?? "");
+    if (req.keepStdinOpen) child.stdin.write(req.stdin ?? "");
+    else child.stdin.end(req.stdin ?? "");
   });
 }
 

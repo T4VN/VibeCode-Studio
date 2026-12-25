@@ -86,6 +86,12 @@ interface GoldFeedRow {
   sell?: number;
 }
 
+/** An API key must not travel over an open connection. */
+function requireHttps(url: string): string {
+  if (!url.startsWith("https://")) throw new Error("The AI address must start with https://");
+  return url;
+}
+
 export async function runGoldPriceCron(env: GoldCronEnv): Promise<void> {
   const feedUrl = env.GOLD_API_URL?.trim();
   if (!feedUrl) return;
@@ -100,7 +106,7 @@ export async function runGoldPriceCron(env: GoldCronEnv): Promise<void> {
   let summary = \`Buy: \${buyPrice}, Sell: \${sellPrice}\`;
 
   if (env.AI_API_URL && env.AI_API_KEY) {
-    const aiRes = await fetch(env.AI_API_URL, {
+    const aiRes = await fetch(requireHttps(env.AI_API_URL), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -176,10 +182,16 @@ export default {
   AI_API_KEY?: string;
 }
 
+/** An API key must not travel over an open connection. */
+function requireHttps(url: string): string {
+  if (!url.startsWith("https://")) throw new Error("The AI address must start with https://");
+  return url;
+}
+
 export async function runAutoBlogCron(env: AutoBlogEnv): Promise<void> {
   if (!env.CONTENT_AI_URL || !env.AI_API_KEY) return;
 
-  const contentRes = await fetch(env.CONTENT_AI_URL, {
+  const contentRes = await fetch(requireHttps(env.CONTENT_AI_URL), {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -197,7 +209,7 @@ export async function runAutoBlogCron(env: AutoBlogEnv): Promise<void> {
 
   let imageKey = "";
   if (env.IMAGE_AI_URL) {
-    const imgRes = await fetch(env.IMAGE_AI_URL, {
+    const imgRes = await fetch(requireHttps(env.IMAGE_AI_URL), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -248,6 +260,7 @@ export default {
       otherFiles: [
         templateReadme("Tổng hợp tin mới", "news-digest-cron", ["NEWS_FEED_URL"], [
           "Muốn nhận tin qua Telegram hoặc Discord: thêm `NOTIFY_WEBHOOK_URL=` vào `.env`, rồi bỏ dấu `//` trước dòng `NOTIFY_WEBHOOK_URL` trong `cloudflare.config.ts`.",
+          "Với Discord, dán địa chỉ webhook của kênh. Với Telegram, dùng `https://api.telegram.org/bot<TOKEN>/sendMessage?chat_id=<ID>`.",
         ]),
         TEMPLATE_GITIGNORE,
         {
@@ -257,7 +270,9 @@ export default {
   external_url TEXT NOT NULL UNIQUE,
   title TEXT NOT NULL,
   summary TEXT NOT NULL,
-  published_at TEXT NOT NULL
+  published_at TEXT NOT NULL,
+  -- Empty until the message with this item has been sent.
+  notified_at TEXT
 );
 `,
         },
@@ -274,6 +289,49 @@ interface FeedItem {
   summary?: string;
 }
 
+interface PendingItem {
+  id: number;
+  external_url: string;
+  title: string;
+}
+
+const MAX_MESSAGE_LENGTH = 1900; // Discord takes 2000 characters.
+
+/** Discord, Telegram and most other services each want the text in their own field. */
+export function buildNotification(webhookUrl: string, text: string): Record<string, string> {
+  const { hostname, searchParams } = new URL(webhookUrl);
+  if (/(^|\\.)discord(app)?\\.com$/.test(hostname)) return { content: text };
+  const chatId = searchParams.get("chat_id");
+  return hostname === "api.telegram.org" && chatId ? { chat_id: chatId, text } : { text };
+}
+
+/** Items stay pending until the service accepts the message, so a failed one is sent again next time. */
+async function sendPendingNews(env: NewsDigestEnv, webhookUrl: string): Promise<void> {
+  const { results } = await env.DB.prepare(
+    "SELECT id, external_url, title FROM news_items WHERE notified_at IS NULL ORDER BY id LIMIT 10",
+  ).all<PendingItem>();
+  const sent: PendingItem[] = [];
+  let text = "";
+  for (const item of results) {
+    const line = \`- \${item.title.slice(0, 200)}: \${item.external_url}\`.slice(0, MAX_MESSAGE_LENGTH);
+    if (text && text.length + line.length + 1 > MAX_MESSAGE_LENGTH) break;
+    text += (text ? "\\n" : "") + line;
+    sent.push(item);
+  }
+  if (sent.length === 0) return;
+
+  const res = await fetch(webhookUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(buildNotification(webhookUrl, text)),
+  });
+  if (!res.ok) throw new Error(\`Notification HTTP \${res.status}\`);
+  const now = new Date().toISOString();
+  await env.DB.batch(
+    sent.map(({ id }) => env.DB.prepare("UPDATE news_items SET notified_at = ? WHERE id = ?").bind(now, id)),
+  );
+}
+
 export async function runNewsDigestCron(env: NewsDigestEnv): Promise<void> {
   if (!env.NEWS_FEED_URL) return;
   const res = await fetch(env.NEWS_FEED_URL, { headers: { Accept: "application/json" } });
@@ -281,26 +339,19 @@ export async function runNewsDigestCron(env: NewsDigestEnv): Promise<void> {
   const payload = (await res.json()) as { items?: FeedItem[] };
   const items = Array.isArray(payload.items) ? payload.items.slice(0, 10) : [];
 
-  const inserted: FeedItem[] = [];
+  const webhookUrl = env.NOTIFY_WEBHOOK_URL?.trim();
   for (const item of items) {
     if (!item.url || !item.title) continue;
-    const result = await env.DB.prepare(
-      "INSERT OR IGNORE INTO news_items (external_url, title, summary, published_at) VALUES (?, ?, ?, ?)",
+    const now = new Date().toISOString();
+    // Without a webhook there is nothing to send later either.
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO news_items (external_url, title, summary, published_at, notified_at) VALUES (?, ?, ?, ?, ?)",
     )
-      .bind(item.url, item.title, item.summary ?? "", new Date().toISOString())
+      .bind(item.url, item.title, item.summary ?? "", now, webhookUrl ? null : now)
       .run();
-    if ((result.meta?.changes ?? 0) > 0) inserted.push(item);
   }
 
-  if (inserted.length > 0 && env.NOTIFY_WEBHOOK_URL) {
-    await fetch(env.NOTIFY_WEBHOOK_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        text: inserted.map((i) => \`- \${i.title}: \${i.url}\`).join("\\n"),
-      }),
-    });
-  }
+  if (webhookUrl) await sendPendingNews(env, webhookUrl);
 }
 
 export default {

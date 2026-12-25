@@ -11,6 +11,7 @@ import {
   scanFilesForLeakedSecrets,
   type DeployProviderId,
 } from "../packages/deployers/src/index.ts";
+import { SECRET_GREP_PATTERN } from "../packages/deployers/src/security.ts";
 
 test("DEPLOY_PROVIDER_IDS, DEPLOY_PROVIDERS, and isDeployProviderId cover all 4 providers", () => {
   assert.deepEqual(DEPLOY_PROVIDER_IDS, ["cloudflare", "vercel", "netlify", "github-pages"]);
@@ -58,7 +59,7 @@ test("DEPLOY_PROVIDER_IDS, DEPLOY_PROVIDERS, and isDeployProviderId cover all 4 
   );
   assert.equal(DEPLOY_PROVIDERS.netlify.loginCommand, "npx netlify login");
   assert.equal(DEPLOY_PROVIDERS.netlify.devCommand, "npx netlify dev");
-  assert.equal(DEPLOY_PROVIDERS.netlify.deployCommand, "npx netlify deploy --prod");
+  assert.equal(DEPLOY_PROVIDERS.netlify.deployCommand, "npx netlify deploy --prod --no-build");
   assert.equal(DEPLOY_PROVIDERS.netlify.configHint, "netlify.toml");
 
   assert.equal(DEPLOY_PROVIDERS["github-pages"].label, "GitHub Pages");
@@ -181,6 +182,26 @@ test("buildCronExportFiles generates provider-specific cron files with zero leak
     buildCronExportFiles(provider, "0 1 * * *", "Health Check"),
   );
   assert.deepEqual(scanFilesForLeakedSecrets(allCronFiles), []);
+});
+
+test("GitHub Actions: schedules under five minutes are refused, a secret only goes over https", () => {
+  const build = (schedule: string) => buildCronExportFiles("github-pages", schedule, "x");
+  for (const bad of ["* * * * *", "*/4 * * * *", "0,3 * * * *", "1-9/2 5 * * *", "58,0 * * * *"]) {
+    assert.throws(() => build(bad), /5 phút/, bad);
+  }
+  for (const good of ["*/5 * * * *", "0,30 * * * *", "0 1 * * *", "58 * * * *", "0,58 1 * * *"]) assert.ok(build(good), good);
+  assert.ok(buildCronExportFiles("cloudflare", "* * * * *", "x"));
+  assert.match(build("0 1 * * *")[0].content, /CRON_SECRET && !targetUrl\.startsWith\("https:\/\/"\)/);
+  assert.equal(parseCronSchedule("0 0 * * 7/2").ok, false);
+  assert.equal(parseCronSchedule("0 0 * * 7").ok, true);
+});
+
+test("GitHub Pages: the published folder is checked for the same keys as in the app", () => {
+  const workflow = buildDeployConfigFiles("github-pages", "Docs Site")[0].content;
+  assert.ok(workflow.includes(`grep -rElI -e '${SECRET_GREP_PATTERN}' dist`));
+  assert.doesNotMatch(SECRET_GREP_PATTERN, /'|\(\?/);
+  assert.match("x ghp_" + "a".repeat(24), new RegExp(SECRET_GREP_PATTERN));
+  assert.ok(workflow.indexOf("Check for secret keys") < workflow.indexOf("upload-pages-artifact"));
 });
 
 test("buildCronExportFiles prevents path traversal and refuses invalid schedules", () => {

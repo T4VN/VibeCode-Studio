@@ -5,6 +5,24 @@ export interface N8nWorkflowSummary {
   readonly updatedAt?: string;
 }
 
+/** An API key together with the only address it may be sent to. */
+export interface N8nConnection {
+  readonly url: string;
+  readonly apiKey: string;
+}
+
+export const serializeN8nKey = ({ url, apiKey }: N8nConnection): string => JSON.stringify({ url, apiKey });
+
+/** Null when there is no key, or when it belongs to another address. */
+export function readN8nKey(stored: string | undefined, url: string): string | null {
+  try {
+    const saved = JSON.parse(stored ?? "null") as Partial<N8nConnection> | null;
+    return saved?.url === url && typeof saved.apiKey === "string" && saved.apiKey ? saved.apiKey : null;
+  } catch {
+    return null; // Saved by an older version, without its address.
+  }
+}
+
 export interface N8nWorkflowPayload {
   readonly name: string;
   readonly nodes: unknown[];
@@ -24,6 +42,9 @@ export function validateN8nBaseUrl(
     parsed = new URL(trimmed);
   } catch {
     return { ok: false, error: "Địa chỉ n8n không đúng." };
+  }
+  if (parsed.search || parsed.hash) {
+    return { ok: false, error: "Địa chỉ n8n không được có phần sau dấu ? hoặc #." };
   }
   const protocol = parsed.protocol.toLowerCase();
   const host = parsed.hostname.toLowerCase();
@@ -97,7 +118,11 @@ async function n8nFetch(
     ...(init.body ? { "Content-Type": "application/json" } : {}),
     ...(apiKey.trim() ? { "X-N8N-API-KEY": apiKey.trim() } : {}),
   };
-  const res = await fetchImpl(url, { ...init, headers });
+  // Followed by itself, a redirect would hand the API key to whatever address it names.
+  const res = await fetchImpl(url, { ...init, headers, redirect: "manual" });
+  if (res.status >= 300 && res.status < 400) {
+    throw new Error("Địa chỉ n8n chuyển hướng sang nơi khác nên app không gửi API key. Hãy nhập đúng địa chỉ cuối cùng.");
+  }
   const text = await res.text();
   if (!res.ok) {
     throw new Error(`n8n báo lỗi HTTP ${res.status}: ${text.slice(0, 200) || res.statusText}`);

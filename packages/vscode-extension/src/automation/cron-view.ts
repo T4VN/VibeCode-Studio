@@ -17,8 +17,8 @@ import {
 
 /** A Cloudflare project in the workspace that has at least one schedule. */
 interface CronProject {
-  /** Relative to the workspace, or "" for the workspace itself. */
-  readonly folder: string;
+  /** What the user sees: the folder inside the workspace, with the workspace folder when there are several. */
+  readonly label: string;
   readonly uri: vscode.Uri;
   readonly crons: readonly string[];
 }
@@ -56,14 +56,15 @@ export class VibecodeCronViewProvider implements vscode.WebviewViewProvider {
     for (const uri of uris) {
       try {
         const crons = extractCrons(decoder.decode(await vscode.workspace.fs.readFile(uri)));
-        const rel = vscode.workspace.asRelativePath(uri, false);
-        const folder = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
-        if (crons.length > 0) projects.set(folder, { folder, uri: vscode.Uri.joinPath(uri, ".."), crons });
+        const rel = vscode.workspace.asRelativePath(uri, (vscode.workspace.workspaceFolders?.length ?? 0) > 1);
+        const label = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "Thư mục gốc";
+        const folder = vscode.Uri.joinPath(uri, "..");
+        if (crons.length > 0) projects.set(folder.toString(), { label, uri: folder, crons });
       } catch {
         // Ignore an unreadable config
       }
     }
-    return [...projects.values()].sort((a, b) => (a.folder < b.folder ? -1 : 1));
+    return [...projects.values()].sort((a, b) => (a.label < b.label ? -1 : 1));
   }
 
   /** Null when there is none, or the user closed the list. */
@@ -72,7 +73,7 @@ export class VibecodeCronViewProvider implements vscode.WebviewViewProvider {
     if (projects.length < 2) return projects[0] ?? null;
     const picked = await vscode.window.showQuickPick(
       projects.map((project) => ({
-        label: project.folder || "Thư mục gốc",
+        label: project.label,
         description: project.crons.join(", "),
         project,
       })),
@@ -82,12 +83,10 @@ export class VibecodeCronViewProvider implements vscode.WebviewViewProvider {
   }
 
   async #runCf(project: CronProject, title: string, command: string): Promise<void> {
-    const name = `${title}${project.folder ? ` (${project.folder})` : ""}`;
     const installed = await vscode.workspace.fs
       .stat(vscode.Uri.joinPath(project.uri, "node_modules"))
       .then(() => true, () => false);
-    if (!installed) runInVibecodeTerminal(name, "npm install", project.uri);
-    runInVibecodeTerminal(name, command, project.uri);
+    runInVibecodeTerminal(`${title} (${project.label})`, installed ? command : ["npm install", command], { cwd: project.uri });
   }
 
   async refresh(): Promise<void> {

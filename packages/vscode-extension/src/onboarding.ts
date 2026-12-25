@@ -435,6 +435,11 @@ export function buildOnboardingPanelHtml(currentTrack?: OnboardingTrack | null):
       }
     });
 
+    // The choice was not saved, so let the user try again.
+    window.addEventListener("message", (e) => {
+      if (e.data?.type === "retry") submitted = false;
+    });
+
     const skipBtn = document.getElementById("skip-btn");
     if (skipBtn) {
       skipBtn.addEventListener("click", () => {
@@ -453,7 +458,13 @@ export async function applyOnboardingTrack(
   track: OnboardingTrack,
 ): Promise<void> {
   const cfg = vscode.workspace.getConfiguration("vibecode");
-  await cfg.update("persona", track === "beginner" ? "teach" : "dev", vscode.ConfigurationTarget.Global);
+  const persona = track === "beginner" ? "teach" : "dev";
+  await cfg.update("persona", persona, vscode.ConfigurationTarget.Global);
+  // A value in the project wins over the user's own, so the choice would have no effect.
+  const inProject = cfg.inspect?.("persona")?.workspaceValue;
+  if (inProject !== undefined && inProject !== persona) {
+    await cfg.update("persona", persona, vscode.ConfigurationTarget.Workspace);
+  }
   await context.globalState?.update(ONBOARDING_COMPLETED_KEY, true);
   await context.globalState?.update(ONBOARDING_TRACK_KEY, track);
   await context.globalState?.update(ONBOARDING_GUIDE_VISIBLE_KEY, track === "beginner");
@@ -502,7 +513,13 @@ export class OnboardingPanel implements vscode.Disposable {
     panel.webview.onDidReceiveMessage(async (msg: Record<string, unknown>) => {
       if (msg.type === "selectTrack" && (msg.track === "beginner" || msg.track === "pro")) {
         const track: OnboardingTrack = msg.track;
-        await applyOnboardingTrack(this.#context, track);
+        try {
+          await applyOnboardingTrack(this.#context, track);
+        } catch (err) {
+          void vscode.window.showErrorMessage(`Chưa lưu được lựa chọn: ${err instanceof Error ? err.message : String(err)}`);
+          void panel.webview.postMessage({ type: "retry" });
+          return;
+        }
         if (this.#panel === panel) {
           this.#onChosen?.(track);
           panel.dispose();

@@ -6,9 +6,12 @@ import {
   buildN8nGeneratorPrompt,
   listN8nWorkflows,
   pushN8nWorkflow,
+  readN8nKey,
+  serializeN8nKey,
   setN8nWorkflowActive,
   validateN8nBaseUrl,
   validateN8nWorkflowJson,
+  type N8nConnection,
   type N8nWorkflowSummary,
 } from "./n8n-client.ts";
 import {
@@ -16,9 +19,11 @@ import {
   buildN8nDockerStopCommand,
   buildN8nGlobalInstallCommand,
   buildN8nStartCommand,
+  buildN8nStartEnv,
   buildNodeInstallCommand,
   detectN8nLocalEnv,
   MIN_N8N_NODE_MAJOR,
+  portOfUrl,
   type N8nLocalEnvStatus,
 } from "./n8n-runtime.ts";
 
@@ -43,9 +48,19 @@ const N8N_RECIPES: readonly { readonly label: string; readonly goal: string }[] 
   },
 ];
 
+interface LocalFile {
+  readonly uri: vscode.Uri;
+  readonly label: string;
+}
+
 export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
   #view?: vscode.WebviewView;
   #workflows: N8nWorkflowSummary[] = [];
+  /** Where the list came from. Its rows must never act on another server. */
+  #listedFrom: N8nConnection | null = null;
+  /** Only these files can be opened or uploaded from the page. */
+  #localFiles: readonly LocalFile[] = [];
+  #pollRun = 0;
   #envStatus: N8nLocalEnvStatus | null = null;
   #pollTimer: ReturnType<typeof setTimeout> | null = null;
   #statusMessage = "";
@@ -108,6 +123,7 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
   }
 
   #stopHealthPolling(): void {
+    this.#pollRun++; // A check that is still waiting for its answer must not start the next one.
     if (this.#pollTimer !== null) {
       clearTimeout(this.#pollTimer);
       this.#pollTimer = null;
@@ -116,6 +132,7 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
 
   #startHealthPolling(): void {
     this.#stopHealthPolling();
+    const run = this.#pollRun;
     let attempts = 0;
     const pollNext = () => {
       const timer = setTimeout(async () => {
@@ -123,6 +140,7 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
         attempts += 1;
         const localUrl = this.#getLocalN8nUrl();
         const env = await detectN8nLocalEnv(localUrl);
+        if (run !== this.#pollRun) return;
         this.#envStatus = env;
         if (env.serverRunning) {
           this.#stopHealthPolling();
@@ -175,18 +193,59 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
     terminal.sendText(wrappedCommand, true);
   }
 
-  async #scanWorkspaceWorkflows(): Promise<string[]> {
-    if (!vscode.workspace.workspaceFolders?.length) return [];
+  async #scanWorkspaceWorkflows(): Promise<LocalFile[]> {
+    const folders = vscode.workspace.workspaceFolders?.length ?? 0;
+    if (folders === 0) return [];
     const uris = await vscode.workspace.findFiles("**/*.n8n.json", "**/node_modules/**", 20);
-    return uris.map((u) => vscode.workspace.asRelativePath(u, false)).sort();
+    return uris
+      .map((uri) => ({ uri, label: vscode.workspace.asRelativePath(uri, folders > 1) }))
+      .sort((a, b) => (a.label < b.label ? -1 : 1));
+  }
+
+  /** The key is only given out for the address it was saved for. */
+  async #getApiKey(url: string): Promise<string | null> {
+    return readN8nKey(await this.#secrets.getNamedSecret(N8N_SECRET_KEY), url);
+  }
+
+  /** The server of the rows on the page, or null when the settings point somewhere else by now. */
+  async #getListedConnection(): Promise<N8nConnection | null> {
+    const listed = this.#listedFrom;
+    const check = validateN8nBaseUrl(this.#getBaseUrl());
+    if (listed && check.ok && check.url === listed.url && (await this.#getApiKey(check.url)) === listed.apiKey) return listed;
+    this.#forgetWorkflows();
+    this.#statusMessage = "Địa chỉ hoặc API key đã đổi. Hãy tải lại danh sách quy trình.";
+    this.#statusError = true;
+    await this.refresh();
+    return null;
+  }
+
+  #forgetWorkflows(): void {
+    this.#workflows = [];
+    this.#listedFrom = null;
+  }
+
+  /** For after a change that n8n already accepted: a list that does not load must not look like a failed change. */
+  async #refreshAfterChange(done: string): Promise<void> {
+    this.#statusError = false;
+    try {
+      await this.#refreshRemoteWorkflows();
+      if (this.#statusError) return;
+      this.#statusMessage = done;
+    } catch {
+      this.#statusMessage = `${done} Chưa tải lại được danh sách quy trình.`;
+    }
+    this.#statusError = false;
+    await this.refresh();
   }
 
   async refresh(): Promise<void> {
     if (!this.#view) return;
     const baseUrl = this.#getBaseUrl();
-    const hasApiKey = Boolean(await this.#secrets.getNamedSecret(N8N_SECRET_KEY));
+    const checkUrl = validateN8nBaseUrl(baseUrl);
+    const hasApiKey = checkUrl.ok && (await this.#getApiKey(checkUrl.url)) !== null;
     const hasFolder = Boolean(vscode.workspace.workspaceFolders?.length);
     const localFiles = await this.#scanWorkspaceWorkflows();
+    this.#localFiles = localFiles;
     this.#view.webview.html = this.#buildHtml({
       baseUrl,
       localUrl: this.#getLocalN8nUrl(),
@@ -204,14 +263,19 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
       await this.refresh();
       return;
     }
-    const apiKey = (await this.#secrets.getNamedSecret(N8N_SECRET_KEY)) ?? "";
+    const apiKey = await this.#getApiKey(checkUrl.url);
     if (!apiKey) {
-      this.#statusMessage = "Hãy nhập API key của n8n trước.";
+      this.#statusMessage = "Hãy nhập API key cho địa chỉ n8n này trước.";
       this.#statusError = true;
       await this.refresh();
       return;
     }
-    this.#workflows = await listN8nWorkflows(checkUrl.url, apiKey);
+    const workflows = await listN8nWorkflows(checkUrl.url, apiKey);
+    // The settings can change while the answer is on its way.
+    const now = validateN8nBaseUrl(this.#getBaseUrl());
+    if (!now.ok || now.url !== checkUrl.url || (await this.#getApiKey(now.url)) !== apiKey) return;
+    this.#workflows = workflows;
+    this.#listedFrom = { url: checkUrl.url, apiKey };
     this.#statusMessage = `Đã kết nối, có ${this.#workflows.length} quy trình.`;
     this.#statusError = false;
     await this.refresh();
@@ -232,20 +296,27 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
         await vscode.workspace
           .getConfiguration("vibecode")
           .update("n8n.baseUrl", check.url, vscode.ConfigurationTarget.Global);
-        this.#statusMessage = `Đã lưu địa chỉ ${check.url}.`;
+        if (this.#listedFrom?.url !== check.url) this.#forgetWorkflows();
+        this.#statusMessage = (await this.#getApiKey(check.url))
+          ? `Đã lưu địa chỉ ${check.url}.`
+          : `Đã lưu địa chỉ ${check.url}. Hãy nhập API key của địa chỉ này.`;
         this.#statusError = false;
         await this.refresh();
         void this.#refreshEnvStatus();
         return;
       }
       case "setApiKey": {
+        const checkUrl = validateN8nBaseUrl(this.#getBaseUrl());
+        if (!checkUrl.ok) throw new Error(checkUrl.error);
         const key = await vscode.window.showInputBox({
-          prompt: "Nhập API key của n8n. Key được lưu trong kho khóa của hệ điều hành. Để trống để xóa.",
+          prompt: `Nhập API key của ${checkUrl.url}. Key được lưu trong kho khóa của hệ điều hành và chỉ gửi tới địa chỉ này. Để trống để xóa.`,
           password: true,
           ignoreFocusOut: true,
         });
         if (key === undefined) return;
-        await this.#secrets.setNamedSecret(N8N_SECRET_KEY, key);
+        const apiKey = key.trim();
+        await this.#secrets.setNamedSecret(N8N_SECRET_KEY, apiKey ? serializeN8nKey({ url: checkUrl.url, apiKey }) : "");
+        this.#forgetWorkflows();
         this.#statusMessage = key.trim() ? "Đã lưu API key." : "Đã xóa API key.";
         this.#statusError = false;
         await this.refresh();
@@ -330,7 +401,9 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
       case "startLocalN8n": {
         const hasGlobalN8n = Boolean(this.#envStatus?.n8nVersion);
         const command = buildN8nStartCommand(hasGlobalN8n);
-        runInVibecodeTerminal("Vibecode n8n (Local)", command);
+        runInVibecodeTerminal("Vibecode n8n (Local)", command, {
+          env: buildN8nStartEnv(portOfUrl(this.#getLocalN8nUrl()), this.#envStatus?.n8nPath ?? null),
+        });
         this.#statusMessage = `Đang mở n8n tại ${this.#getLocalN8nUrl()}…`;
         this.#statusError = false;
         this.#startHealthPolling();
@@ -338,16 +411,24 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
         return;
       }
       case "startDockerN8n": {
-        const recreate = this.#envStatus?.dockerExposed ?? false;
-        const command = buildN8nDockerRunCommand(process.platform, recreate);
+        const env = await this.#refreshEnvStatus();
+        const port = portOfUrl(this.#getLocalN8nUrl());
+        const otherPort = env.dockerPort !== null && env.dockerPort !== port;
+        const recreate = env.dockerExposed || otherPort;
+        if (recreate && !env.dockerDataInVolume) {
+          throw new Error(
+            "Container vibecode-n8n cần tạo lại, nhưng dữ liệu của nó không nằm trong volume vibecode_n8n_data nên app không xóa. Hãy xuất quy trình ra tệp, tự xóa container rồi thử lại.",
+          );
+        }
+        const command = buildN8nDockerRunCommand(process.platform, recreate, port);
         const recreateNote = recreate
-          ? "Container cũ cho cả mạng truy cập, nên app sẽ xóa và tạo lại nó. Dữ liệu trong volume giữ nguyên. "
+          ? `Container cũ ${env.dockerExposed ? "cho cả mạng truy cập" : `dùng cổng ${env.dockerPort}`}, nên app sẽ xóa và tạo lại nó. Dữ liệu trong volume giữ nguyên. `
           : "";
         const answer = await vscode.window.showInformationMessage(
           "Chạy n8n bằng Docker?",
           {
             modal: true,
-            detail: `${recreateNote}n8n sẽ chạy nền ở cổng 5678, chỉ máy này mở được, cho tới khi bạn dừng. Dữ liệu nằm trong volume vibecode_n8n_data. Lệnh sẽ chạy:\n\n${command}`,
+            detail: `${recreateNote}n8n sẽ chạy nền ở cổng ${port}, chỉ máy này mở được, cho tới khi bạn dừng. Dữ liệu nằm trong volume vibecode_n8n_data. Lệnh sẽ chạy:\n\n${command}`,
           },
           "Chạy",
         );
@@ -398,17 +479,15 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
         return;
       }
       case "openFile": {
-        const rel = typeof msg.file === "string" ? msg.file : "";
-        const root = vscode.workspace.workspaceFolders?.[0]?.uri;
-        if (!root || !rel) return;
-        const doc = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(root, rel));
+        const uri = this.#localFiles.find((f) => f.uri.toString() === msg.file)?.uri;
+        if (!uri) return;
+        const doc = await vscode.workspace.openTextDocument(uri);
         await vscode.window.showTextDocument(doc);
         return;
       }
       case "pushFile": {
-        const rel = typeof msg.file === "string" ? msg.file : "";
-        const root = vscode.workspace.workspaceFolders?.[0]?.uri;
-        if (!root || !rel) return;
+        const uri = this.#localFiles.find((f) => f.uri.toString() === msg.file)?.uri;
+        if (!uri) return;
         const checkUrl = validateN8nBaseUrl(this.#getBaseUrl());
         if (!checkUrl.ok) {
           this.#statusMessage = checkUrl.error;
@@ -416,14 +495,14 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
           await this.refresh();
           return;
         }
-        const apiKey = (await this.#secrets.getNamedSecret(N8N_SECRET_KEY)) ?? "";
+        const apiKey = await this.#getApiKey(checkUrl.url);
         if (!apiKey) {
-          this.#statusMessage = "Hãy nhập API key của n8n trước khi đưa quy trình lên.";
+          this.#statusMessage = "Hãy nhập API key cho địa chỉ n8n này trước khi đưa quy trình lên.";
           this.#statusError = true;
           await this.refresh();
           return;
         }
-        const bytes = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(root, rel));
+        const bytes = await vscode.workspace.fs.readFile(uri);
         const validated = validateN8nWorkflowJson(new TextDecoder().decode(bytes));
         if (!validated.ok) {
           this.#statusMessage = validated.error;
@@ -432,27 +511,25 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
           return;
         }
         const created = await pushN8nWorkflow(checkUrl.url, apiKey, validated.payload);
-        this.#statusMessage = `Đã đưa "${created.name}" lên n8n.`;
-        this.#statusError = false;
-        await this.#refreshRemoteWorkflows();
+        await this.#refreshAfterChange(`Đã đưa "${created.name}" lên n8n.`);
         return;
       }
       case "toggleWorkflow": {
         const id = typeof msg.id === "string" ? msg.id : "";
         const active = msg.active === true;
         if (!id) return;
-        const checkUrl = validateN8nBaseUrl(this.#getBaseUrl());
-        const apiKey = (await this.#secrets.getNamedSecret(N8N_SECRET_KEY)) ?? "";
-        if (!checkUrl.ok || !apiKey) return;
-        await setN8nWorkflowActive(checkUrl.url, apiKey, id, !active);
-        await this.#refreshRemoteWorkflows();
+        const server = await this.#getListedConnection();
+        if (!server) return;
+        await setN8nWorkflowActive(server.url, server.apiKey, id, !active);
+        this.#workflows = this.#workflows.map((w) => (w.id === id ? { ...w, active: !active } : w));
+        await this.#refreshAfterChange(active ? "Đã tắt quy trình." : "Đã bật quy trình.");
         return;
       }
       case "openWorkflow": {
         const id = typeof msg.id === "string" ? msg.id : "";
-        const checkUrl = validateN8nBaseUrl(this.#getBaseUrl());
-        if (!id || !checkUrl.ok) return;
-        await vscode.env.openExternal(vscode.Uri.parse(`${checkUrl.url}/workflow/${encodeURIComponent(id)}`));
+        const server = id ? await this.#getListedConnection() : null;
+        if (!server) return;
+        await vscode.env.openExternal(vscode.Uri.parse(`${server.url}/workflow/${encodeURIComponent(id)}`));
         return;
       }
     }
@@ -565,7 +642,7 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
     localUrl: string;
     hasApiKey: boolean;
     hasFolder: boolean;
-    localFiles: readonly string[];
+    localFiles: readonly LocalFile[];
   }): string {
     const nonce = crypto.randomUUID().replaceAll("-", "");
     const statusBox = this.#statusMessage
@@ -582,10 +659,10 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
         : data.localFiles
             .map(
               (f) => `<div class="vb-row">
-                <span class="vb-path">${escapeHtml(f)}</span>
+                <span class="vb-path">${escapeHtml(f.label)}</span>
                 <div class="vb-row-actions">
-                  <button type="button" class="vb-btn-sm" data-action="openFile" data-file="${escapeHtml(f)}">Mở</button>
-                  <button type="button" class="vb-btn-sm vb-btn-primary" data-action="pushFile" data-file="${escapeHtml(f)}">Đưa lên n8n</button>
+                  <button type="button" class="vb-btn-sm" data-action="openFile" data-file="${escapeHtml(f.uri.toString())}">Mở</button>
+                  <button type="button" class="vb-btn-sm vb-btn-primary" data-action="pushFile" data-file="${escapeHtml(f.uri.toString())}">Đưa lên n8n</button>
                 </div>
               </div>`,
             )

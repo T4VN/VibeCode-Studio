@@ -85,8 +85,8 @@ export interface PageRecord {
   } | null;
 }
 
-/** Without these a page can still look different, but its code does not stop working. */
-const HARMLESS_WHEN_BLOCKED = new Set(["Stylesheet", "Font", "Image", "Media", "Ping"]);
+/** Without these a page can look different, but it still works. CSS is not here: a page can wait for it and stay blank. */
+const HARMLESS_WHEN_BLOCKED = new Set(["Font", "Image", "Media", "Ping"]);
 
 const isLocal = (url: string): boolean => {
   try {

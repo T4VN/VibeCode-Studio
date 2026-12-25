@@ -16,6 +16,10 @@ export interface N8nLocalEnvStatus {
   readonly dockerContainerRunning: boolean;
   /** Our container was made by an older version, which let the whole network in. */
   readonly dockerExposed: boolean;
+  /** The port on this computer that our container uses, or null without a container. */
+  readonly dockerPort: number | null;
+  /** Its data is in our volume, so the container can be made again without losing anything. */
+  readonly dockerDataInVolume: boolean;
 }
 
 /** What n8n 2.x asks for in its package.json. */
@@ -76,13 +80,32 @@ export function buildN8nStartCommand(hasGlobalN8n: boolean): string {
   return hasGlobalN8n ? "n8n start" : "npx --yes n8n";
 }
 
+/** For the terminal that runs n8n: only this computer can reach it, at the address that the app checks and opens. */
+export function buildN8nStartEnv(port: number, n8nPath: string | null): Record<string, string> {
+  return {
+    N8N_LISTEN_ADDRESS: "127.0.0.1",
+    N8N_PORT: String(port),
+    // n8n can be installed in a folder that the terminal does not search.
+    ...(n8nPath ? { PATH: [path.dirname(n8nPath), process.env.PATH ?? ""].join(path.delimiter) } : {}),
+  };
+}
+
+export function portOfUrl(url: string): number {
+  const { port, protocol } = new URL(url);
+  return Number(port) || (protocol === "https:" ? 443 : 80);
+}
+
+const N8N_VOLUME = "vibecode_n8n_data";
+const N8N_DATA_DIR = "/home/node/.n8n";
+
 /** Only this computer can reach the port. `recreate` replaces our old container, its data stays in the volume. */
 export function buildN8nDockerRunCommand(
   platform: NodeJS.Platform = process.platform,
   recreate = false,
+  port = 5678,
 ): string {
   const runCmd =
-    "docker run -d --restart unless-stopped --name vibecode-n8n -p 127.0.0.1:5678:5678 -v vibecode_n8n_data:/home/node/.n8n docker.n8n.io/n8nio/n8n";
+    `docker run -d --restart unless-stopped --name vibecode-n8n -p 127.0.0.1:${port}:5678 -v ${N8N_VOLUME}:${N8N_DATA_DIR} docker.n8n.io/n8nio/n8n`;
   if (recreate) return `docker rm -f vibecode-n8n; ${runCmd}`;
   if (platform === "win32") {
     return `docker start vibecode-n8n 2>$null; if ($LASTEXITCODE -ne 0) { ${runCmd} }`;
@@ -340,15 +363,20 @@ async function detectDocker(): Promise<{
   dockerAvailable: boolean;
   dockerContainerRunning: boolean;
   dockerExposed: boolean;
+  dockerPort: number | null;
+  dockerDataInVolume: boolean;
 }> {
   const dockerBin = locateDockerBinary();
   const verRes = await execFileSafe(dockerBin, ["--version"]);
   if (!verRes.ok || !verRes.stdout) {
-    return { dockerAvailable: false, dockerContainerRunning: false, dockerExposed: false };
+    return {
+      dockerAvailable: false, dockerContainerRunning: false, dockerExposed: false, dockerPort: null, dockerDataInVolume: false,
+    };
   }
-  const [psRes, portsRes] = await Promise.all([
+  const [psRes, portsRes, mountsRes] = await Promise.all([
     execFileSafe(dockerBin, ["ps", "--filter", "name=^/vibecode-n8n$", "--format", "{{.Names}}"]),
     execFileSafe(dockerBin, ["inspect", "--format", "{{json .HostConfig.PortBindings}}", "vibecode-n8n"]),
+    execFileSafe(dockerBin, ["inspect", "--format", "{{json .Mounts}}", "vibecode-n8n"]),
   ]);
   const dockerContainerRunning =
     psRes.ok &&
@@ -360,6 +388,8 @@ async function detectDocker(): Promise<{
     dockerAvailable: true,
     dockerContainerRunning,
     dockerExposed: portsRes.ok && isExposedPortBinding(portsRes.stdout),
+    dockerPort: portsRes.ok ? hostPortOf(portsRes.stdout) : null,
+    dockerDataInVolume: mountsRes.ok && isDataInVolume(mountsRes.stdout),
   };
 }
 
@@ -370,6 +400,24 @@ export function isExposedPortBinding(json: string): boolean {
     return Object.values(bindings ?? {})
       .flatMap((list) => list ?? [])
       .some(({ HostIp }) => !HostIp || !/^(127\.|::1$)/.test(HostIp));
+  } catch {
+    return false;
+  }
+}
+
+export function hostPortOf(json: string): number | null {
+  try {
+    const bindings = JSON.parse(json) as Record<string, { HostPort?: string }[] | null> | null;
+    return Number(bindings?.["5678/tcp"]?.[0]?.HostPort) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function isDataInVolume(json: string): boolean {
+  try {
+    const mounts = JSON.parse(json) as { Type?: string; Name?: string; Destination?: string }[] | null;
+    return (mounts ?? []).some((m) => m.Type === "volume" && m.Name === N8N_VOLUME && m.Destination === N8N_DATA_DIR);
   } catch {
     return false;
   }

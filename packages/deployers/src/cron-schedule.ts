@@ -75,8 +75,27 @@ export function parseCronSchedule(text: string): CronParseResult {
     normalized.push(field);
   }
   // Not every platform knows 7 as Sunday.
-  if (/7/.test(normalized[4].replace(/\/\d+/g, ""))) normalized[4] = expandWeekdays(normalized[4]).join(",");
+  if (/7/.test(normalized[4].replace(/\/\d+/g, ""))) {
+    normalized[4] = expandWeekdays(normalized[4]).join(",");
+    if (!normalized[4]) return { ok: false, error: `Phần thứ "${fields[4]}" không có ngày nào. Dùng 0 cho Chủ Nhật.` };
+  }
   return { ok: true, schedule: normalized.join(" ") };
+}
+
+/** The shortest time in minutes between two runs in the same hour, or from one hour to the next. */
+export function shortestCronGap(schedule: string): number {
+  const [minuteField, hourField] = schedule.split(" ");
+  const minutes = new Set<number>();
+  for (const part of minuteField.split(",")) {
+    const [range, step] = part.split("/");
+    const [from, to] = range === "*" ? [0, 59] : range.split("-").map(Number);
+    const last = to ?? (step === undefined ? from : 59);
+    for (let minute = from; minute <= last; minute += Number(step ?? 1)) minutes.add(minute);
+  }
+  const sorted = [...minutes].sort((a, b) => a - b);
+  const gaps = sorted.slice(1).map((minute, i) => minute - sorted[i]);
+  if (!/^\d+$/.test(hourField)) gaps.push(60 - sorted.at(-1)! + sorted[0]);
+  return Math.min(...gaps, 60);
 }
 
 function expandWeekdays(field: string): number[] {

@@ -24,6 +24,7 @@ import {
   apiAgentOf,
   labelOf,
   readAgentSettings,
+  saveEngine,
   type AgentEngine,
   type AutopilotOptions,
 } from "./agents/agent-controller.ts";
@@ -47,7 +48,7 @@ import {
 } from "./agents/schedule.ts";
 import { formatAutopilotOutcome, formatTeamOutcome, formatTeamPlan } from "./agents/team-report.ts";
 import { isTeamTemplateId } from "./agents/team-templates.ts";
-import { isAgentId, isCliAgentId, type AgentId } from "./agents/types.ts";
+import { API_AGENT_IDS, isAgentId, isCliAgentId, type AgentId } from "./agents/types.ts";
 import type { FileChange } from "./agents/workspace-copy.ts";
 import { registerAccountProvider } from "./account-provider.ts";
 import { VibecodeCronViewProvider } from "./automation/cron-view.ts";
@@ -113,7 +114,6 @@ import {
 
 const SCHEDULES_KEY = "vibecode.schedules";
 const SCHEDULE_TICK_MS = 30_000;
-const NEXT_MODE: Readonly<Record<RunMode, RunMode>> = { chat: "team", team: "autopilot", autopilot: "chat" };
 
 function getConfig() {
   const cfg = vscode.workspace.getConfiguration("vibecode");
@@ -261,6 +261,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       strixOptIn: this.#strixOptIn,
       agentSettings: readAgentSettings(),
       cliStatuses: this.#agents.statuses,
+      agentModels: this.#agents.models,
       cliUsage: this.#agents.dailyUsage,
       runMode: this.#runMode,
       schedules: this.#schedules,
@@ -272,6 +273,16 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       undoableMessages: this.#messages.flatMap((m, i) => (this.#undoByMessage.has(m) ? [i] : [])),
       onboarding,
     });
+  }
+
+  #refreshAgents(): void {
+    void this.#agents.refreshStatuses();
+    void this.refreshApiModels();
+  }
+
+  /** After a key or an address has changed. */
+  refreshApiModels(): Promise<void> {
+    return this.#agents.refreshModels(API_AGENT_IDS);
   }
 
   #showProgress(line: string): void {
@@ -817,11 +828,12 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       case "switchTab": {
         this.#activeTab = (msg.tab as SidebarTabId) || "vibe";
         await this.refresh();
-        if (this.#activeTab === "settings") void this.#agents.refreshStatuses();
+        if (this.#activeTab === "settings") this.#refreshAgents();
         break;
       }
-      case "switchRunMode": {
-        this.#runMode = NEXT_MODE[this.#runMode];
+      case "setRunMode": {
+        if (msg.value !== "chat" && msg.value !== "team" && msg.value !== "autopilot") break;
+        this.#runMode = msg.value;
         await this.refresh();
         break;
       }
@@ -868,6 +880,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         else await this.#agents.refreshStatuses([msg.cli]);
         break;
       }
+      case "pickModel": {
+        await this.#agents.pickModel();
+        break;
+      }
       case "saveAgents": {
         const cfg = vscode.workspace.getConfiguration("vibecode");
         const role = (value: unknown) => (isAgentId(value) ? value : "");
@@ -882,8 +898,8 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
             ...(msg.reviewerModel === undefined ? {} : { reviewer: model(msg.reviewerModel) }),
           }).filter(([, value]) => value),
         );
+        if (isAgentId(msg.engine)) await saveEngine(msg.engine, model(msg.engineModel));
         for (const [key, value] of [
-          ["engine", isCliAgentId(msg.engine) ? msg.engine : "api"],
           ["agents.planner", role(msg.planner)],
           ["agents.coder", role(msg.coder)],
           ["agents.secondaryCoder", role(msg.secondaryCoder)],
@@ -1069,8 +1085,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         await this.#saveSchedules(this.#schedules.filter((s) => s.id !== msg.schedule));
         break;
       }
-      case "togglePersona": {
-        await vscode.commands.executeCommand("vibecode.toggleTeachMode");
+      case "setPersona": {
+        if (msg.value !== "dev" && msg.value !== "teach") break;
+        await vscode.workspace.getConfiguration("vibecode").update("persona", msg.value, vscode.ConfigurationTarget.Global);
+        await this.refresh();
         break;
       }
       case "toggleStrixOptIn": {
@@ -1137,7 +1155,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         this.beginOnboardingAtStep(0);
         await this.#globalState?.update(ONBOARDING_STEP_KEY, 0);
         await this.refresh();
-        void this.#agents.refreshStatuses();
+        this.#refreshAgents();
         break;
       }
       case "onboardingGoDeploy": {
@@ -1341,6 +1359,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         }
         void vscode.window.showInformationMessage("Đã lưu cài đặt AI.");
         await this.refresh();
+        void this.refreshApiModels();
         break;
       }
     }
@@ -1489,12 +1508,14 @@ export function activate(context: vscode.ExtensionContext): void {
     await secrets.setKey(provider as AiProviderId, key);
     void vscode.window.showInformationMessage(`Đã lưu API key cho ${provider}.`);
     await sidebarProvider.refresh();
+    void sidebarProvider.refreshApiModels();
   });
 
   reg("vibecode.wipeApiKeys", async () => {
     await secrets.wipeAllKeys();
     void vscode.window.showInformationMessage("Đã xóa mọi API key đã lưu.");
     await sidebarProvider.refresh();
+    void sidebarProvider.refreshApiModels();
   });
 
   reg("vibecode.toggleTeachMode", async () => {
@@ -1552,6 +1573,7 @@ export function activate(context: vscode.ExtensionContext): void {
   reg("vibecode.autoConfigureDebug", async () => {
     try {
       const result = await autoConfigureVscodeDebug(false);
+      if (!result) return;
       void vscode.window.showInformationMessage(
         `Đã thiết lập debug cho ${result.detectedStack}. Nhấn F5 để chạy.`,
       );
@@ -1579,7 +1601,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   reg("vibecode.cfDeploy", async () => {
     if (!(await confirmDeploy(DEPLOY_PROVIDERS.cloudflare.label))) return;
-    runInVibecodeTerminal("Vibecode cf deploy", "cf deploy");
+    runInVibecodeTerminal("Vibecode cf deploy", "cf deploy", { cwd: vscode.workspace.workspaceFolders?.[0]?.uri });
   });
 
   reg("vibecode.runStrixCli", () => {
