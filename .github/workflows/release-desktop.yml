@@ -1,13 +1,9 @@
 name: Release Desktop IDE
 
-# Started by hand. Leave "publish" off to get test installers without releasing anything.
+# Started by hand. Makes a draft release that only maintainers can see. Publishing the draft on GitHub
+# releases it, and publish-update-feed.yml then offers it to installed apps.
 on:
   workflow_dispatch:
-    inputs:
-      publish:
-        description: "Create the GitHub release and offer it to installed apps as an update"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -164,54 +160,40 @@ jobs:
           compression-level: 0
           retention-days: 2
 
-  publish:
-    if: inputs.publish
+  draft:
     needs: [resolve, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
       VERSION: ${{ needs.resolve.outputs.version }}
       TAG: ${{ needs.resolve.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
           path: release-assets
           merge-multiple: true
 
-      # "Re-run failed jobs" keeps the version and the installers, so it can finish a half-done release.
-      - name: Create GitHub release
-        run: |
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" release-assets/* --clobber
-            gh release edit "$TAG" --draft=false --latest
-          else
-            gh release create "$TAG" release-assets/* \
-              --target "$GITHUB_SHA" \
-              --title "Vibecode Studio $VERSION" \
-              --generate-notes \
-              --latest
-          fi
-
-      # Runs last, so installed apps only hear about the update once its downloads exist.
-      - name: Publish update feed
+      # "Re-run failed jobs" keeps the version and the installers, so it can finish a half-done draft.
+      - name: Create draft release
         run: |
           set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if git fetch --depth=1 origin desktop-updates; then
-            git worktree add -B desktop-updates "$RUNNER_TEMP/feed" FETCH_HEAD
-          else
-            git worktree add --orphan -b desktop-updates "$RUNNER_TEMP/feed"
-          fi
-          node apps/desktop/scripts/release-feed.mjs release-assets "$RUNNER_TEMP/feed" "$VERSION"
-          cd "$RUNNER_TEMP/feed"
-          git add stable
-          git commit -m "Desktop update $VERSION"
-          git push origin desktop-updates
+          STATE="$(gh release view "$TAG" --json isDraft --jq .isDraft 2> /dev/null || echo none)"
+          case "$STATE" in
+            none)
+              gh release create "$TAG" release-assets/* \
+                --draft \
+                --target "$GITHUB_SHA" \
+                --title "Vibecode Studio $VERSION" \
+                --generate-notes
+              ;;
+            true) gh release upload "$TAG" release-assets/* --clobber ;;
+            *)
+              echo "::error::$TAG is already published, so its files are left alone."
+              exit 1
+              ;;
+          esac
+          echo "Draft for **$VERSION**: test its installers, then press Publish on the [releases page]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases)." >> "$GITHUB_STEP_SUMMARY"

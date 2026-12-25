@@ -37,8 +37,13 @@ Không commit các file này. Khi chưa có secret, workflow vẫn build Windows
 
 ## Phát hành
 
-1. GitHub → Actions → **Release Desktop IDE** → **Run workflow**, để trống ô `publish`. Tải file trong mục Artifacts và cài thử.
-2. Chạy lại với ô `publish` được chọn. Workflow tạo GitHub Release, sau đó mới cập nhật feed.
+1. GitHub → Actions → **Release Desktop IDE** → **Run workflow** trên `main`. Khi cả ba bản build xong, workflow tạo một **bản nháp** trong [Releases](https://github.com/T4VN/VibeCode-Studio/releases). Chỉ người có quyền ghi vào repo mới thấy.
+2. Tải bộ cài từ bản nháp và cài thử. Đây chính là file người dùng sẽ tải.
+3. Nếu ổn, mở bản nháp, sửa ghi chú nếu cần, giữ **Set as the latest release** rồi bấm **Publish release**. Nếu hỏng, xóa bản nháp.
+
+Sau khi bấm Publish, workflow **Offer Desktop Update** tự chạy và cập nhật feed. Nếu nó lỗi, bấm **Re-run jobs**: trang tải vẫn dùng được, chỉ app đã cài chưa thấy bản mới.
+
+Đừng đổi tag của bản nháp và đừng chọn **Set as a pre-release**, vì feed sẽ không được cập nhật đúng.
 
 App kiểm tra feed khoảng 30 giây sau khi mở, rồi mỗi giờ một lần.
 
@@ -50,7 +55,7 @@ App kiểm tra feed khoảng 30 giây sau khi mở, rồi mỗi giờ một lầ
 
 ## Feed cập nhật
 
-Feed là các file `latest.json` trong branch `desktop-updates`. Workflow tự tạo branch này ở lần phát hành đầu. Repo phải ở chế độ public thì app mới đọc được.
+Feed là các file `latest.json` trong branch `desktop-updates`. Workflow tự tạo branch này ở lần phát hành đầu. Publish một bản nháp cũ không kéo feed lùi về bản cũ. Repo phải ở chế độ public thì app mới đọc được.
 
 Để ngừng đưa ra một bản lỗi, revert commit mới nhất của branch `desktop-updates`. Máy đã cập nhật không tự hạ phiên bản, nên hãy phát hành bản sửa.
 
