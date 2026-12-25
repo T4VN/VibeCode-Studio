@@ -70,7 +70,7 @@ jobs:
         run: npm run logo:sync
 
       # GitHub's image resets the permissions in /opt, and these browsers refuse to start without their sandbox.
-      - name: Repair the browser sandboxes for the UI tests
+      - name: Prepare the browser for the UI tests
         if: runner.os == 'Linux'
         run: |
           for sandbox in /opt/microsoft/msedge/msedge-sandbox /opt/google/chrome/chrome-sandbox; do
@@ -79,6 +79,8 @@ jobs:
               sudo chmod 4755 "$sandbox"
             fi
           done
+          # The first start is very slow here, so it should not count as part of a test.
+          time timeout 120 microsoft-edge --headless=new --user-data-dir="$RUNNER_TEMP/edge" --dump-dom about:blank || true
 
       - name: Typecheck, build & test
         shell: bash # stops at the first failing command, unlike PowerShell

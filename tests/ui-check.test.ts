@@ -162,6 +162,17 @@ const open = (dir: string, pages: string[] = [], extra = {}) =>
     onProgress: () => {}, limits: { settleMs: 500 }, ...extra,
   });
 
+// Windows cannot start a script as if it were a browser.
+test("UI Check: stopping works while the browser is still starting", { skip: process.platform === "win32" && "needs a shell script" }, async (t) => {
+  const dir = site(t, { "index.html": "<h1>x</h1>", "slow-browser": "#!/bin/sh\nsleep 30\n" });
+  const browserPath = path.join(dir, "slow-browser");
+  fs.chmodSync(browserPath, 0o755);
+  const before = Date.now();
+  const report = await open(dir, [], { browserPath, signal: AbortSignal.timeout(500) });
+  assert.deepEqual([report.status, report.reason], ["not-run", "Bạn đã dừng."]);
+  assert.ok(Date.now() - before < 5_000);
+});
+
 test("UI Check in a real browser: finds each kind of problem", { skip: !hasBrowser && "no Edge or Chrome here" }, async (t) => {
   const viewport = '<meta name="viewport" content="width=device-width">';
   const dir = site(t, {
