@@ -150,6 +150,7 @@ function createUpstreamMacApp(dir: string): void {
     }),
   );
   write(path.join(contents, "MacOS", "VSCodium"), machO);
+  write(path.join(contents, "CodeResources"), "s8ch");
   for (const kind of ["", " (GPU)", " (Plugin)", " (Renderer)"]) {
     const name = `VSCodium Helper${kind}`;
     const helper = path.join(contents, "Frameworks", `${name}.app`, "Contents");
@@ -182,6 +183,7 @@ test("macOS rebrand renames the bundle, executables and helpers consistently", (
   });
   const contents = path.join(app, "Contents");
   const plist = fs.readFileSync(path.join(contents, "Info.plist"), "utf8");
+  assert.ok(!fs.existsSync(path.join(contents, "CodeResources")), "VSCodium's notarization ticket is still there");
   const value = (key: string) => new RegExp(`<key>${key}</key>\\s*<string>([^<]*)`).exec(plist)?.[1];
 
   // Every name in Info.plist has to match a real file, otherwise macOS or Electron will not start.
