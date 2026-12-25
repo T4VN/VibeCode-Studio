@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { runInVibecodeTerminal } from "../deploy-debug.ts";
 import type { VscodeSecretKeyStore } from "../secrets.ts";
-import { escapeHtml, PAGE_COLORS_CSS, svgIcon } from "../webview-ui-kit.ts";
+import { escapeHtml, pageColorsCss, svgIcon } from "../webview-ui-kit.ts";
 import {
   buildN8nGeneratorPrompt,
   listN8nWorkflows,
@@ -66,11 +66,11 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
   #statusMessage = "";
   #statusError = false;
   readonly #secrets: VscodeSecretKeyStore;
-  readonly #runAgentPrompt: (prompt: string) => Promise<void>;
+  readonly #runAgentPrompt: (prompt: string, shown: string) => Promise<void>;
 
   constructor(
     secrets: VscodeSecretKeyStore,
-    runAgentPrompt: (prompt: string) => Promise<void>,
+    runAgentPrompt: (prompt: string, shown: string) => Promise<void>,
   ) {
     this.#secrets = secrets;
     this.#runAgentPrompt = runAgentPrompt;
@@ -475,7 +475,7 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
       case "generateWorkflow": {
         const goal = typeof msg.goal === "string" ? msg.goal.trim() : "";
         if (!goal) return;
-        await this.#runAgentPrompt(buildN8nGeneratorPrompt(goal));
+        await this.#runAgentPrompt(buildN8nGeneratorPrompt(goal), `Tạo quy trình n8n: ${goal}`);
         return;
       }
       case "openFile": {
@@ -692,7 +692,7 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <style>${PAGE_COLORS_CSS}
+  <style>${pageColorsCss()}
     * { box-sizing: border-box; }
     body { margin: 0; padding: 10px; font-family: var(--vscode-font-family, sans-serif); font-size: 13px; color: var(--vb-text); background: var(--vb-bg); display: flex; flex-direction: column; gap: 10px; }
     .vb-card { border-radius: 14px; border: 1px solid var(--vb-border); background: var(--vb-surface); padding: 10px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -711,12 +711,12 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
     .vb-row-actions { display: flex; flex-wrap: wrap; gap: 4px; flex-shrink: 0; margin-left: auto; }
     .vb-btn { width: 100%; min-width: 0; min-height: 30px; border-radius: 7px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-bright); cursor: pointer; font-family: inherit; font-size: 13px; font-weight: 500; padding: 6px 9px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; text-align: center; }
     .vb-btn:hover { border-color: var(--vb-accent-border); }
-    .vb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent); color: #fff; }
-    .vb-btn-primary:hover { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); color: #ffffff; }
+    .vb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent-line); color: var(--vb-on-accent); }
+    .vb-btn-primary:hover { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); color: var(--vb-on-accent); }
     .vb-btn-sm { min-width: 26px; min-height: 26px; border-radius: 6px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface); color: var(--vb-text); cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 500; padding: 4px 8px; display: inline-flex; align-items: center; justify-content: center; }
     .vb-btn-sm:hover { border-color: var(--vb-accent-border); }
-    .vb-btn-sm.vb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent); color: #fff; }
-    .vb-btn-sm.vb-btn-primary:hover { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); color: #ffffff; }
+    .vb-btn-sm.vb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent-line); color: var(--vb-on-accent); }
+    .vb-btn-sm.vb-btn-primary:hover { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); color: var(--vb-on-accent); }
     input, textarea { width: 100%; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--vb-border-strong); background: var(--vb-field); color: var(--vb-bright); font-family: inherit; font-size: 13px; }
     textarea { resize: vertical; }
     label { font-size: 12px; color: var(--vb-muted); display: block; margin-bottom: 3px; }

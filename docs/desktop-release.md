@@ -43,6 +43,8 @@ Không commit các file này. Khi chưa có secret, workflow vẫn build Windows
 
 Sau khi bấm Publish, workflow **Offer Desktop Update** tự chạy và cập nhật feed. Nếu nó lỗi, bấm **Re-run jobs**: trang tải vẫn dùng được, chỉ app đã cài chưa thấy bản mới.
 
+App hỏi feed khoảng 30 giây sau khi mở, rồi mỗi giờ một lần, và báo bản mới ngay. Bản gốc VSCodium chờ 5 ngày; script đóng gói bỏ thời gian chờ này.
+
 Đừng đổi tag của bản nháp và đừng chọn **Set as a pre-release**, vì feed sẽ không được cập nhật đúng.
 
 App kiểm tra feed khoảng 30 giây sau khi mở, rồi mỗi giờ một lần.
@@ -63,7 +65,7 @@ Feed là các file `latest.json` trong branch `desktop-updates`. Workflow tự t
 
 - **Windows chưa ký code.** SmartScreen có thể cảnh báo khi tải. Cần chứng chỉ ký code riêng cho Windows.
 - **Windows cập nhật khi thoát app.** App tải trước, sau đó cài khi người dùng thoát hoặc bấm khởi động lại.
-- **Linux chưa có tự cập nhật**, và chỉ có gói `.deb` cho máy x64. Người dùng tải và cài bản mới bằng tay.
+- **Linux chỉ báo có bản mới.** Nút **Update** tải file `.deb` bằng trình duyệt, người dùng tự cài. Chỉ có gói `.deb` cho máy x64.
 
 ## Build trên máy
 

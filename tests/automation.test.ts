@@ -203,7 +203,7 @@ test("Cloudflare Cron templates and wrangler parser work cleanly without hardcod
   assert.deepEqual(extractCrons('{"triggers":{"crons":["*/15 * * * *"]}}'), [
     "*/15 * * * *",
   ]);
-  assert.match(buildN8nGeneratorPrompt("Giá vàng"), /\.n8n\.json/);
+  assert.match(buildN8nGeneratorPrompt("Giá vàng mỗi ngày, gửi đơn"), /workflows\/gia-vang-moi-ngay-gui-don\.n8n\.json/);
   assert.deepEqual(extractCrons('triggers: [\n  // triggers.scheduled({ schedule: "9 9 * * *" }),\n  triggers.scheduled({ schedule: "0 1 * * MON" }),\n],'), ["0 1 * * MON"]);
   assert.deepEqual(extractCrons("triggers: { crons: ['5 4 * * *'] }"), ["5 4 * * *"]);
   for (const template of CLOUDFLARE_CRON_TEMPLATES) {

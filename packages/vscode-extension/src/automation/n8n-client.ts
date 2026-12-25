@@ -1,3 +1,5 @@
+import { toSlug } from "@vibecode/deployers";
+
 export interface N8nWorkflowSummary {
   readonly id: string;
   readonly name: string;
@@ -179,12 +181,7 @@ export async function setN8nWorkflowActive(
 }
 
 export function buildN8nGeneratorPrompt(goal: string): string {
-  const slug =
-    goal
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 32) || "automation";
+  const slug = toSlug(goal, 32) || "automation";
   return [
     `Create an importable n8n workflow JSON file for this automation goal: ${goal}`,
     "",

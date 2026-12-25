@@ -207,7 +207,7 @@ export function extractVsixExtensionFolder(vsixPath, destExtensionDir, isBuiltin
   return entries;
 }
 
-function mergeProductJson(upstreamProduct, overrides, revision) {
+export function mergeProductJson(upstreamProduct, overrides, revision, platform = "") {
   const merged = { ...upstreamProduct, ...overrides };
   merged.linkProtectionTrustedDomains = [
     ...new Set([
@@ -222,6 +222,8 @@ function mergeProductJson(upstreamProduct, overrides, revision) {
     delete merged[key];
   }
   merged.enableTelemetry = false;
+  // On Linux the Update button opens this page. Without it, the button downloads the new .deb itself.
+  if (platform.startsWith("linux-")) merged.downloadUrl = "";
   return merged;
 }
 
@@ -428,6 +430,28 @@ function hideSignInCount(appRoot) {
     const label = "Sign in with {0} to use {1}";
     if (!text.includes(`${label} (1)`)) throw new Error(`The sign-in label was not found in ${name}.`);
     fs.writeFileSync(file, text.replaceAll(`${label} (1)`, label));
+  }
+}
+
+/**
+ * The app offers a new version as soon as it is published, on every system. VSCodium waits 120 hours before it says
+ * anything, which would also hold back an urgent fix, and its Linux build never looks by default.
+ * When it looks (30 seconds after the start, then every hour) is the editor's own schedule.
+ */
+export function turnOnUpdateChecks(appRoot) {
+  const product = JSON.parse(fs.readFileSync(path.join(appRoot, "product.json"), "utf8"));
+  const turnOn = (text) => {
+    const mode = /("update\.mode":\{type:"string",enum:\[[^\]]*\],default:)"\w+"/;
+    const wait = /("update\.minReleaseAge":\{type:"integer",default:)\d+/;
+    if (!mode.test(text)) throw new Error("The default of update.mode was not found.");
+    if (!wait.test(text)) throw new Error("The default of update.minReleaseAge was not found.");
+    return text.replace(mode, '$1"default"').replace(wait, "$10");
+  };
+  // The first file decides whether the app checks, the others show the setting.
+  for (const name of ["mainImpl.js", "vs/workbench/workbench.desktop.main.js", "vs/sessions/sessions.desktop.main.js"]) {
+    const file = path.join(appRoot, "out", name);
+    if (product.checksums?.[name]) patchCheckedFile(appRoot, name, turnOn);
+    else fs.writeFileSync(file, turnOn(fs.readFileSync(file, "utf8")), "utf8");
   }
 }
 
@@ -864,7 +888,7 @@ async function assemblePlatformDistro(platform, packageZip) {
     : {};
   // An in-place update reads our own product.json, where the version already has the revision.
   const revision = inPlaceHotUpdate ? undefined : process.env.VIBECODE_REVISION;
-  const merged = mergeProductJson(upstreamProduct, overrides, revision);
+  const merged = mergeProductJson(upstreamProduct, overrides, revision, platform);
   assertDistroInvariants(merged);
   fs.writeFileSync(productPath, JSON.stringify(merged, null, 2) + "\n", "utf8");
   patchAppPackageJson(path.join(appRoot, "package.json"));
@@ -882,6 +906,7 @@ async function assemblePlatformDistro(platform, packageZip) {
   if (!inPlaceHotUpdate) {
     hideSignInCount(appRoot);
     closeSecondarySideBar(appRoot);
+    turnOnUpdateChecks(appRoot);
   }
   applyWorkbenchLook(appRoot);
   renameInMessages(appRoot);

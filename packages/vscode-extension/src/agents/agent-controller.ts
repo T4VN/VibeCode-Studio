@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import * as vscode from "vscode";
 import {
@@ -605,6 +606,18 @@ export class AgentController {
       req.onProgress(`${labelOf(engine)} không chạy tiếp được. ${labelOf(next)} làm thay`);
       req.onText("");
       engine = next;
+    }
+  }
+
+  /** One short text from one AI. It runs in an empty folder: everything it needs is in the prompt. */
+  async writeText(engine: AgentId, instructions: string, prompt: string, signal: AbortSignal): Promise<AgentResult | null> {
+    if (isCliAgentId(engine) && !(await this.#confirmBilling(engine))) return null;
+    const { backend, model } = this.#member(engine);
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-text-"));
+    try {
+      return await backend.run({ cwd, access: "read", instructions, prompt, model, timeoutMs: 90_000, signal }, () => {});
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
     }
   }
 

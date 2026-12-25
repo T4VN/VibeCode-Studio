@@ -51,7 +51,7 @@ export function parseVibeFilesFromResponse(rawText: string): VirtualFile[] {
     if (!rawPath || rawPath.includes("..") || rawPath.startsWith(".git")) {
       continue;
     }
-    const content = match[2].replace(/^\r?\n/, "").replace(/\r?\n$/, "");
+    const content = match[2].replace(/^\r?\n/, "").replace(/\s+$/, "\n");
     files.push({ path: rawPath, content });
   }
 

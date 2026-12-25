@@ -1,4 +1,5 @@
 // Stands in for the real CLIs. Usage: node fake-agent-cli.mjs <scenario> <the CLI's own arguments>
+import path from "node:path";
 import fs from "node:fs";
 
 const [scenario, ...args] = process.argv.slice(2);
@@ -59,6 +60,18 @@ switch (scenario) {
       result: { conversation_id: "c1", status: "SUCCESS", response: JSON.stringify({ args, stdin }), usage: { input_tokens: 1, output_tokens: 1 } },
     });
     break;
+  case "agy-empty":
+    out({ event: "result", result: { conversation_id: "c1", status: "SUCCESS", response: "" } });
+    break;
+  case "agy-steps": {
+    const step = (step_index, more) => out({ event: "step_update", step_update: { step_index, state: "ACTIVE", ...more } });
+    const file = path.join(process.cwd(), "src", "a.js");
+    step(1, { step_type: "agent_response", text_delta: "I will read a.js. " });
+    step(2, { step_type: "tool", tool_name: "read_file", tool_info: { parameters: { Path: file } } });
+    step(3, { step_type: "agent_response", text_delta: `Xem [a.js](file:///${file}).` });
+    out({ event: "result", result: { conversation_id: "c1", status: "SUCCESS", response: `I will read a.js. Xem [a.js](file:///${file}).` } });
+    break;
+  }
   case "silent":
     break;
   case "bad-flag":

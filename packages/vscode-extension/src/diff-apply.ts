@@ -159,8 +159,6 @@ export async function createProjectFiles(
   }
   if (fresh.length > 0) {
     await applyGeneratedFilesToWorkspace(fresh);
-    // An edit alone leaves empty files on disk until the user saves, and the terminal reads the disk.
-    for (const { path } of fresh) await saveFile(resolveSafeWorkspaceTarget(rootUri, path));
   }
   return { written: fresh.map((f) => f.path), kept };
 }
@@ -228,5 +226,7 @@ export async function applyGeneratedFilesToWorkspace(
   if (!ok) {
     throw new Error("Không áp dụng được các thay đổi.");
   }
+  // The terminal, tests and previews read the disk, not the open editors. Ctrl+Z still works after this.
+  for (const file of files) await saveFile(resolveSafeWorkspaceTarget(rootUri, file.path));
   return applied;
 }
