@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import Module, { createRequire } from "node:module";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { inflateRawSync } from "node:zlib";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const extBundlePath = path.join(rootDir, "packages", "vscode-extension", "dist", "extension.cjs");
@@ -13,7 +14,7 @@ const vsixPath = path.join(
   "packages",
   "vscode-extension",
   "build",
-  "vibecode-ai-1.0.0.vsix",
+  "vibecode-studio-1.0.0.vsix",
 );
 
 test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Extension Host, ecosystems, secrets, debug & .vsix", async () => {
@@ -41,8 +42,18 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     provideTextDocumentContent: (uri: unknown) => string;
   } | null = null;
   let registeredUriHandler: unknown = null;
+  const registeredWebviewPanelSerializers = new Map<
+    string,
+    { deserializeWebviewPanel: (panel: unknown, state?: unknown) => Promise<void> }
+  >();
   const statusItems: Array<{ text: string; command?: string }> = [];
   const terminalCommands: string[] = [];
+  interface MockTab {
+    label: string;
+    input?: unknown;
+    isActive?: boolean;
+    group?: { viewColumn: number };
+  }
   interface MockWebviewPanelRecord {
     viewType: string;
     title: string;
@@ -55,7 +66,9 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     panel: {
       viewType: string;
       title: string;
+      iconPath?: unknown;
       webview: {
+        options: unknown;
         html: string;
         onDidReceiveMessage: (cb: (msg: Record<string, unknown>) => unknown) => { dispose: () => void };
         postMessage: (msg: unknown) => Promise<boolean>;
@@ -66,6 +79,87 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     };
   }
   const createdWebviewPanels: MockWebviewPanelRecord[] = [];
+  const makeMockWebviewPanelRecord = (
+    viewType: string,
+    initialTitle: string,
+    column: unknown,
+    initialOptions: unknown,
+  ): MockWebviewPanelRecord => {
+    let title = initialTitle;
+    let webviewOptions = initialOptions;
+    let html = "";
+    let messageListener: ((msg: Record<string, unknown>) => unknown) | null = null;
+    const disposeListeners: Array<() => void> = [];
+    const record: MockWebviewPanelRecord = {
+      viewType,
+      get title() {
+        return title;
+      },
+      set title(v: string) {
+        title = v;
+      },
+      column,
+      get options() {
+        return webviewOptions;
+      },
+      set options(v: unknown) {
+        webviewOptions = v;
+      },
+      get html() {
+        return html;
+      },
+      set html(v: string) {
+        html = v;
+      },
+      disposed: false,
+      revealCount: 0,
+      sendMessage: async (msg: Record<string, unknown>) => {
+        await messageListener?.(msg);
+      },
+      panel: {
+        viewType,
+        get title() {
+          return title;
+        },
+        set title(v: string) {
+          title = v;
+        },
+        iconPath: undefined,
+        webview: {
+          get options() {
+            return webviewOptions;
+          },
+          set options(v: unknown) {
+            webviewOptions = v;
+          },
+          get html() {
+            return html;
+          },
+          set html(v: string) {
+            html = v;
+          },
+          onDidReceiveMessage: (cb: (msg: Record<string, unknown>) => unknown) => {
+            messageListener = cb;
+            return { dispose() {} };
+          },
+          postMessage: async () => true,
+        },
+        reveal: () => {
+          record.revealCount += 1;
+        },
+        dispose: () => {
+          if (record.disposed) return;
+          record.disposed = true;
+          for (const fn of disposeListeners) fn();
+        },
+        onDidDispose: (cb: () => void) => {
+          disposeListeners.push(cb);
+          return { dispose() {} };
+        },
+      },
+    };
+    return record;
+  };
 
   class MockUri {
     scheme: string;
@@ -292,56 +386,49 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
         if (id === "vibecode.sidebarView") registeredWebviewProvider = provider;
         return { dispose() {} };
       },
-      createWebviewPanel: (viewType: string, title: string, column: unknown, options: unknown) => {
-        let html = "";
-        let messageListener: ((msg: Record<string, unknown>) => unknown) | null = null;
-        const disposeListeners: Array<() => void> = [];
-        const record: MockWebviewPanelRecord = {
-          viewType,
-          title,
-          column,
-          options,
-          get html() {
-            return html;
+      registerWebviewPanelSerializer: (
+        viewType: string,
+        serializer: { deserializeWebviewPanel: (panel: unknown, state?: unknown) => Promise<void> },
+      ) => {
+        registeredWebviewPanelSerializers.set(viewType, serializer);
+        return { dispose: () => registeredWebviewPanelSerializers.delete(viewType) };
+      },
+      tabGroups: (() => {
+        let openTabs: MockTab[] = [
+          { label: "Welcome", input: undefined, isActive: true },
+          { label: "Get Started", input: undefined, isActive: false },
+          {
+            label: "Welcome",
+            input: { viewType: "mainThreadWebview-vibecode.onboarding" },
+            isActive: false,
           },
-          set html(v: string) {
-            html = v;
+          {
+            label: "Welcome",
+            input: { uri: MockUri.from({ scheme: "file", path: "/ws/Welcome" }) },
+            isActive: false,
           },
-          disposed: false,
-          revealCount: 0,
-          sendMessage: async (msg: Record<string, unknown>) => {
-            await messageListener?.(msg);
+          {
+            label: "index.ts",
+            input: { uri: MockUri.from({ scheme: "file", path: "/ws/src/index.ts" }) },
+            isActive: false,
           },
-          panel: {
-            viewType,
-            title,
-            webview: {
-              get html() {
-                return html;
-              },
-              set html(v: string) {
-                html = v;
-              },
-              onDidReceiveMessage: (cb: (msg: Record<string, unknown>) => unknown) => {
-                messageListener = cb;
-                return { dispose() {} };
-              },
-              postMessage: async () => true,
-            },
-            reveal: () => {
-              record.revealCount += 1;
-            },
-            dispose: () => {
-              if (record.disposed) return;
-              record.disposed = true;
-              for (const fn of disposeListeners) fn();
-            },
-            onDidDispose: (cb: () => void) => {
-              disposeListeners.push(cb);
-              return { dispose() {} };
-            },
+        ];
+        return {
+          get all() {
+            return [{ isActive: true, viewColumn: 1, tabs: openTabs }];
+          },
+          setTabs(next: MockTab[]) {
+            openTabs = next;
+          },
+          close: async (tabs: MockTab | readonly MockTab[]) => {
+            const toClose = Array.isArray(tabs) ? tabs : [tabs];
+            openTabs = openTabs.filter((t) => !toClose.includes(t));
+            return true;
           },
         };
+      })(),
+      createWebviewPanel: (viewType: string, title: string, column: unknown, options: unknown) => {
+        const record = makeMockWebviewPanelRecord(viewType, title, column, options);
         createdWebviewPanels.push(record);
         return record.panel;
       },
@@ -415,6 +502,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     const globalStateMap = new Map<string, unknown>();
     ext.activate({
       subscriptions,
+      extensionUri: MockUri.from({ scheme: "file", path: "/ext/vibecode-studio" }),
       globalState: {
         get: (k: string, defaultValue?: unknown) =>
           globalStateMap.has(k) ? globalStateMap.get(k) : defaultValue,
@@ -560,8 +648,9 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     assert.match(renderedHtml, /id="vb-deploy-provider"/);
     assert.match(renderedHtml, /cloudflare\.config\.ts/);
     assert.match(renderedHtml, /Đưa lên mạng/);
-    assert.match(renderedHtml, /#6d55e8/);
-    assert.doesNotMatch(renderedHtml, /#2f81f7/);
+    assert.match(renderedHtml, /#1d7d4f/);
+    assert.match(renderedHtml, /#186f47/);
+    assert.doesNotMatch(renderedHtml, /#0078d4|#2f81f7|#6d55e8|#5e47db|#a394ff|#8f7cff/i);
     assert.match(renderedHtml, /data-action="installSingleExt"/);
     assert.match(renderedHtml, /data-action="generateCommitMessage"/);
 
@@ -886,7 +975,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       "https://antigravity.google/",
     ]);
 
-    // Verify Vibecode n8n & Cloudflare Cron Activity Bar webviews render with purple theme + CSP nonce
+    // Verify Vibecode n8n & Cloudflare Cron Activity Bar webviews render with Forest Emerald theme + CSP nonce
     let n8nHtml = "";
     let n8nOnMessage: ((m: unknown) => void) | null = null;
     registeredWebviewProviders.get("vibecode.n8nView")!.resolveWebviewView({
@@ -914,8 +1003,8 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     await new Promise((r) => setTimeout(r, 30));
     assert.match(n8nHtml, /n8n trên máy này/);
     assert.match(n8nHtml, /Lấy API key/);
-    assert.match(n8nHtml, /#6d55e8/);
-    assert.doesNotMatch(n8nHtml, /#2f81f7/);
+    assert.match(n8nHtml, /#1d7d4f/);
+    assert.doesNotMatch(n8nHtml, /#0078d4|#2f81f7|#6d55e8|#5e47db|#a394ff|#8f7cff/i);
 
     // Verify 1-click Get API Key opens /settings/api and modal installN8n works cleanly even when onDidCloseTerminal is omitted
     const urlsBeforeN8nKey = openedUrls.length;
@@ -942,8 +1031,8 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     assert.match(cronHtml, /id="vb-cron-platform"/);
     assert.match(cronHtml, /Vercel \(mỗi ngày một lần\)/);
     assert.match(cronHtml, /GitHub Actions/);
-    assert.match(cronHtml, /#6d55e8/);
-    assert.doesNotMatch(cronHtml, /#2f81f7/);
+    assert.match(cronHtml, /#1d7d4f/);
+    assert.doesNotMatch(cronHtml, /#0078d4|#2f81f7|#6d55e8|#5e47db|#a394ff|#8f7cff/i);
 
     const editsBeforeCronExport = appliedEdits.length;
     await cronOnMessage?.({
@@ -979,6 +1068,26 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     );
     const firstOnboarding = initialOnboardingPanels[0];
     assert.equal(firstOnboarding.title, "Chào mừng đến Vibecode Studio");
+    assert.equal(
+      String(firstOnboarding.panel.iconPath),
+      "file:///ext/vibecode-studio/media/logo.svg",
+      "Expected onboarding tab iconPath to use Vibecode green branch logo.svg",
+    );
+    assert.match(firstOnboarding.html, /<title>Chào mừng đến Vibecode Studio<\/title>/);
+    assert.ok(
+      registeredWebviewPanelSerializers.has("vibecode.onboarding"),
+      "Expected WebviewPanelSerializer to be registered for vibecode.onboarding",
+    );
+    // Built-in Welcome/Get Started and stale vibecode.onboarding webview tabs are closed while real file tabs (including a file named Welcome) remain open
+    const remainingStartupTabs = vscodeMock.window.tabGroups.all[0].tabs;
+    assert.deepEqual(
+      remainingStartupTabs.map((t) => [t.label, Boolean(t.input && typeof t.input === "object" && "uri" in t.input)]),
+      [
+        ["Welcome", true],
+        ["index.ts", true],
+      ],
+      "Opening OnboardingPanel must close editorless Welcome/Get Started & stale onboarding tabs without closing real file tabs",
+    );
     assert.equal(firstOnboarding.disposed, false);
     assert.equal(
       globalStateMap.get("vibecode.onboardingV2Completed"),
@@ -987,7 +1096,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     );
     assert.equal(configMap.get("vibecode.persona"), "dev");
 
-    // Verify strict CSP nonce on both <style> and <script>, Vibecode Purple palette, zero blue hexes, and track cards
+    // Verify strict CSP nonce on both <style> and <script>, Vibecode Forest Emerald palette, zero blue/purple hexes, and track cards
     const obStyleCsp = firstOnboarding.html.match(
       /<meta http-equiv="Content-Security-Policy"[^>]*style-src 'nonce-([a-f0-9]+)'[^>]*script-src 'nonce-([a-f0-9]+)'/,
     );
@@ -1001,8 +1110,9 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       firstOnboarding.html.includes(`<script nonce="${obStyleCsp[1]}">`),
       "Expected matching nonce attribute on <script> tag",
     );
-    assert.match(firstOnboarding.html, /#6d55e8/);
-    assert.doesNotMatch(firstOnboarding.html, /#2f81f7|#0078d4|#4493f8|#60a5fa/i);
+    assert.match(firstOnboarding.html, /#1d7d4f/);
+    assert.match(firstOnboarding.html, /#1B6043/i);
+    assert.doesNotMatch(firstOnboarding.html, /#2f81f7|#0078d4|#4493f8|#60a5fa|#6d55e8|#5e47db|#a394ff|#8f7cff|#150e2c|#2e1f6b|#7c65f2/i);
     assert.match(firstOnboarding.html, /data-select="beginner"/);
     assert.match(firstOnboarding.html, /data-select="pro"/);
 
@@ -1019,8 +1129,8 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       assert.equal(globalStateMap.get("vibecode.onboardingTrack"), "beginner");
       assert.match(renderedHtml, /Hướng dẫn nhanh cho người mới/);
       assert.match(renderedHtml, /data-action="onboardingGoSettings"/);
-      assert.match(renderedHtml, /#6d55e8/);
-      assert.doesNotMatch(renderedHtml, /#2f81f7/);
+      assert.match(renderedHtml, /#1d7d4f/);
+      assert.doesNotMatch(renderedHtml, /#0078d4|#2f81f7|#6d55e8|#5e47db|#a394ff|#8f7cff/i);
 
       // Step navigation (Step 2 -> folder, Step 4 -> preview & deploy)
       await onMessageCb?.({ type: "setOnboardingStep", step: 1 });
@@ -1081,6 +1191,92 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       closed.panel.dispose();
       await new Promise((r) => setTimeout(r, 10));
       assert.equal(globalStateMap.get("vibecode.onboardingV2Completed"), true);
+
+      // Serializer disposes zombie restored panels when onboarding is already completed
+      const onboardingSerializer = registeredWebviewPanelSerializers.get("vibecode.onboarding")!;
+      const zombieWhenDone = makeMockWebviewPanelRecord("vibecode.onboarding", "Welcome", 1, {});
+      await onboardingSerializer.deserializeWebviewPanel(zombieWhenDone.panel, {});
+      assert.equal(
+        zombieWhenDone.disposed,
+        true,
+        "Expected restored vibecode.onboarding tab to be disposed immediately when onboarding is already completed",
+      );
+      assert.equal(zombieWhenDone.html, "");
+
+      // Serializer hydrates & adopts restored panel on fresh/incomplete onboarding without opening a duplicate 2nd panel
+      const freshSubscriptions: Array<{ dispose?: () => void }> = [];
+      const freshState = new Map<string, unknown>([["vibecode.onboardingTrack", "pro"]]);
+      const panelsBeforeFresh = createdWebviewPanels.length;
+      const revivedTab: MockTab = {
+        label: "Welcome",
+        input: { viewType: "mainThreadWebview-vibecode.onboarding" },
+        isActive: true,
+      };
+      const builtinWelcomeTab: MockTab = { label: "Welcome", input: undefined, isActive: false };
+      const realWelcomeFileTab: MockTab = {
+        label: "Welcome",
+        input: { uri: MockUri.from({ scheme: "file", path: "/ws/Welcome" }) },
+        isActive: false,
+      };
+      vscodeMock.window.tabGroups.setTabs([revivedTab, builtinWelcomeTab, realWelcomeFileTab]);
+
+      ext.activate({
+        subscriptions: freshSubscriptions,
+        extensionUri: MockUri.from({ scheme: "file", path: "/ext/vibecode-studio" }),
+        globalState: {
+          get: (k: string, defaultValue?: unknown) =>
+            freshState.has(k) ? freshState.get(k) : defaultValue,
+          update: async (k: string, v: unknown) => {
+            if (v === undefined) freshState.delete(k);
+            else freshState.set(k, v);
+          },
+        },
+        secrets: {
+          get: async (k: string) => secretMap.get(k),
+          store: async (k: string, v: string) => {
+            secretMap.set(k, v);
+          },
+          delete: async (k: string) => {
+            secretMap.delete(k);
+          },
+        },
+      });
+      const freshSerializer = registeredWebviewPanelSerializers.get("vibecode.onboarding")!;
+      const restoredIncomplete = makeMockWebviewPanelRecord("vibecode.onboarding", "Welcome", 1, {});
+      await freshSerializer.deserializeWebviewPanel(restoredIncomplete.panel, {});
+      await new Promise((r) => setTimeout(r, 30));
+
+      assert.equal(restoredIncomplete.disposed, false, "Restored panel must be adopted when onboarding is not completed");
+      assert.equal(restoredIncomplete.title, "Chào mừng đến Vibecode Studio");
+      assert.equal(String(restoredIncomplete.panel.iconPath), "file:///ext/vibecode-studio/media/logo.svg");
+      assert.match(restoredIncomplete.html, /<title>Chào mừng đến Vibecode Studio<\/title>/);
+      assert.equal(
+        createdWebviewPanels.length,
+        panelsBeforeFresh,
+        "Adopting restored panel must prevent activate() from opening a duplicate 2nd OnboardingPanel",
+      );
+      assert.equal(
+        restoredIncomplete.revealCount >= 1,
+        true,
+        "activate() openOnboarding() should reveal the adopted panel",
+      );
+      // Built-in Welcome tab closed, while adopted onboarding tab and real Welcome file tab remain open
+      assert.deepEqual(vscodeMock.window.tabGroups.all[0].tabs, [revivedTab, realWelcomeFileTab]);
+
+      // If another duplicate restored panel arrives while #panel is already active, dispose the duplicate immediately
+      const duplicateRestored = makeMockWebviewPanelRecord("vibecode.onboarding", "Welcome", 1, {});
+      await freshSerializer.deserializeWebviewPanel(duplicateRestored.panel, {});
+      assert.equal(duplicateRestored.disposed, true, "Duplicate restored panel must be disposed when #panel is active");
+      assert.equal(restoredIncomplete.disposed, false, "Active adopted panel must stay open");
+      assert.equal(freshState.get("vibecode.onboardingV2Completed"), undefined);
+
+      // Hydrated restored panel handles selectTrack messages identically to a freshly opened panel
+      await restoredIncomplete.sendMessage({ type: "selectTrack", track: "beginner" });
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(restoredIncomplete.disposed, true);
+      assert.equal(freshState.get("vibecode.onboardingV2Completed"), true);
+      assert.equal(freshState.get("vibecode.onboardingTrack"), "beginner");
+      for (const s of freshSubscriptions) s.dispose?.();
     } finally {
       configMap.set("vibecode.persona", "dev");
     }
@@ -1115,7 +1311,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
   }
 
   // 8. Verify .vsix packaging & Code-OSS assemble-distro --verify
-  assert.equal(existsSync(vsixPath), true, "Expected vibecode-ai-1.0.0.vsix to exist");
+  assert.equal(existsSync(vsixPath), true, "Expected vibecode-studio-1.0.0.vsix to exist");
   const verifyOut = execFileSync(
     process.execPath,
     [path.join(rootDir, "apps", "desktop", "scripts", "assemble-distro.mjs"), "--verify"],
@@ -1123,3 +1319,501 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
   );
   assert.match(verifyOut, /verify/i);
 });
+
+function parseZipEntries(zipBuf: Buffer): Map<string, Buffer> {
+  let eocdOffset = -1;
+  const minOffset = Math.max(0, zipBuf.length - 65557);
+  for (let i = zipBuf.length - 22; i >= minOffset; i--) {
+    if (zipBuf.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  assert.ok(eocdOffset >= 0, "Expected valid PKZIP EOCD signature in .vsix");
+  const entryCount = zipBuf.readUInt16LE(eocdOffset + 10);
+  let cursor = zipBuf.readUInt32LE(eocdOffset + 16);
+  const entries = new Map<string, Buffer>();
+  for (let idx = 0; idx < entryCount; idx++) {
+    assert.equal(zipBuf.readUInt32LE(cursor), 0x02014b50, "Expected central directory header");
+    const method = zipBuf.readUInt16LE(cursor + 10);
+    const compSize = zipBuf.readUInt32LE(cursor + 20);
+    const nameLen = zipBuf.readUInt16LE(cursor + 28);
+    const extraLen = zipBuf.readUInt16LE(cursor + 30);
+    const commentLen = zipBuf.readUInt16LE(cursor + 32);
+    const localOffset = zipBuf.readUInt32LE(cursor + 42);
+    const name = zipBuf.subarray(cursor + 46, cursor + 46 + nameLen).toString("utf8");
+    cursor += 46 + nameLen + extraLen + commentLen;
+    if (name.endsWith("/")) continue;
+    const lNameLen = zipBuf.readUInt16LE(localOffset + 26);
+    const lExtraLen = zipBuf.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + lNameLen + lExtraLen;
+    const comp = zipBuf.subarray(dataStart, dataStart + compSize);
+    entries.set(name, method === 8 ? inflateRawSync(comp) : Buffer.from(comp));
+  }
+  return entries;
+}
+
+test("VS Code Marketplace & Open VSX package compliance (package.json, optional themes, PNG icon, HTTPS README, .vsixmanifest)", () => {
+  const extDir = path.join(rootDir, "packages", "vscode-extension");
+  const pkgBuf = readFileSync(path.join(extDir, "package.json"));
+  assert.notEqual(pkgBuf[0], 0xef, "package.json must not carry a UTF-8 BOM");
+  const pkg = JSON.parse(pkgBuf.toString("utf8")) as Record<string, unknown>;
+
+  // Standard VS Code installs must never hijack user color theme, telemetry, or formatOnSave.
+  assert.equal("configurationDefaults" in pkg, false, "Top-level configurationDefaults must be absent");
+  const contributes = pkg.contributes as Record<string, unknown>;
+  assert.equal(
+    "configurationDefaults" in contributes,
+    false,
+    "contributes.configurationDefaults must be absent for VS Code Marketplace compliance",
+  );
+
+  // Required Marketplace metadata
+  assert.equal(pkg.name, "vibecode-studio");
+  assert.equal(pkg.publisher, "t4vn");
+  assert.equal(pkg.displayName, "Vibecode Studio - AI Coding, Teach, Debug & Deploy (T4VN)");
+  assert.equal(pkg.homepage, "https://vibecode.t4vn.com");
+  assert.deepEqual(pkg.repository, {
+    type: "git",
+    url: "https://github.com/T4VN/VibeCode-Studio.git",
+    directory: "packages/vscode-extension",
+  });
+  assert.deepEqual(pkg.bugs, {
+    url: "https://github.com/T4VN/VibeCode-Studio/issues",
+    email: "security@t4vn.com",
+  });
+  assert.equal(pkg.qna, "https://github.com/T4VN/VibeCode-Studio/issues");
+  assert.ok(Array.isArray(pkg.keywords) && pkg.keywords.length >= 5 && pkg.keywords.length <= 30);
+  assert.deepEqual(pkg.galleryBanner, { color: "#121715", theme: "dark" });
+  assert.ok(pkg.capabilities && typeof pkg.capabilities === "object");
+
+  // Optional Vibecode Dark & Vibecode Light themes
+  const themes = contributes.themes as Array<{ label: string; uiTheme: string; path: string }>;
+  assert.deepEqual(themes, [
+    { label: "Vibecode Dark", uiTheme: "vs-dark", path: "./themes/vibecode-dark.json" },
+    { label: "Vibecode Light", uiTheme: "vs", path: "./themes/vibecode-light.json" },
+  ]);
+
+  for (const themeEntry of themes) {
+    const themeFile = path.join(extDir, themeEntry.path);
+    assert.equal(existsSync(themeFile), true, `Missing theme file: ${themeFile}`);
+    const buf = readFileSync(themeFile);
+    assert.equal(buf[0], 0x7b, `${themeEntry.path} must start with '{' (zero UTF-8 BOM)`);
+    const rawText = buf.toString("utf8");
+    assert.doesNotMatch(
+      rawText,
+      /#0078d4|#2f81f7|#6d55e8|#5e47db|#a394ff|#8f7cff|#16141f|#e9e5fc/i,
+      `${themeEntry.path} must contain zero blue or purple hexes`,
+    );
+    assert.doesNotMatch(
+      rawText,
+      /"(modernUI\.|modernPanel\.|modernActivityBar)/,
+      `${themeEntry.path} must omit desktop-only modernUI workbench patch tokens`,
+    );
+    const parsed = JSON.parse(rawText) as { name: string; type: string; colors: Record<string, string>; tokenColors: unknown[] };
+    assert.equal(parsed.name, themeEntry.label);
+    assert.ok(parsed.colors["button.background"], `Expected button.background in ${themeEntry.path}`);
+    assert.ok(Array.isArray(parsed.tokenColors));
+  }
+
+  // Marketplace icon must be valid PNG >= 128x128
+  const iconBuf = readFileSync(path.join(extDir, "media", "icon.png"));
+  assert.equal(iconBuf.subarray(0, 8).toString("hex"), "89504e470d0a1a0a", "icon.png must have PNG signature");
+  const iconWidth = iconBuf.readUInt32BE(16);
+  const iconHeight = iconBuf.readUInt32BE(20);
+  assert.ok(iconWidth >= 128 && iconHeight >= 128, `Expected icon.png >= 128x128, got ${iconWidth}x${iconHeight}`);
+
+  // Marketplace README & CHANGELOG: zero BOM, HTTPS-only image URLs
+  const readmeBuf = readFileSync(path.join(extDir, "README.md"));
+  const changelogBuf = readFileSync(path.join(extDir, "CHANGELOG.md"));
+  assert.notEqual(readmeBuf[0], 0xef, "README.md must not carry a UTF-8 BOM");
+  assert.notEqual(changelogBuf[0], 0xef, "CHANGELOG.md must not carry a UTF-8 BOM");
+  const readme = readmeBuf.toString("utf8");
+  const mdImageUrls = [...readme.matchAll(/!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)].map((m) => m[1]);
+  const htmlImageUrls = [...readme.matchAll(/<img\b[^>]*\bsrc=["']([^"']+)["']/gi)].map((m) => m[1]);
+  const allImages = [...mdImageUrls, ...htmlImageUrls];
+  assert.ok(allImages.length >= 1, "Expected README.md to include at least one HTTPS product screenshot");
+  for (const imgUrl of allImages) {
+    assert.match(imgUrl, /^https:\/\//, `Marketplace README image must use https://, got: ${imgUrl}`);
+  }
+
+  // Built .vsix archive contents & extension.vsixmanifest Marketplace properties
+  const vsixEntries = parseZipEntries(readFileSync(vsixPath));
+  for (const requiredEntry of [
+    "[Content_Types].xml",
+    "extension.vsixmanifest",
+    "extension/package.json",
+    "extension/README.md",
+    "extension/CHANGELOG.md",
+    "extension/LICENSE.txt",
+    "extension/media/icon.png",
+    "extension/themes/vibecode-dark.json",
+    "extension/themes/vibecode-light.json",
+  ]) {
+    assert.equal(vsixEntries.has(requiredEntry), true, `Expected .vsix to pack ${requiredEntry}`);
+  }
+
+  const contentTypes = vsixEntries.get("[Content_Types].xml")!.toString("utf8");
+  assert.doesNotMatch(contentTypes, /Extension="\./, "[Content_Types].xml Extension values must follow OPC (no leading dot)");
+
+  const manifestXml = vsixEntries.get("extension.vsixmanifest")!.toString("utf8");
+  assert.match(
+    manifestXml,
+    /<Identity Language="en-US" Id="vibecode-studio" Version="1\.0\.0" Publisher="t4vn"\/>/,
+  );
+  assert.match(manifestXml, /<GalleryFlags>Public<\/GalleryFlags>/);
+  assert.match(manifestXml, /<Tags>[^<]*multi-agent[^<]*<\/Tags>/);
+  assert.match(manifestXml, /Id="Microsoft\.VisualStudio\.Services\.Links\.Source"\s+Value="https:\/\/github\.com\/T4VN\/VibeCode-Studio\.git"/);
+  assert.match(manifestXml, /Id="Microsoft\.VisualStudio\.Services\.Branding\.Color"\s+Value="#121715"/);
+  assert.match(manifestXml, /Id="Microsoft\.VisualStudio\.Services\.Branding\.Theme"\s+Value="dark"/);
+  assert.match(manifestXml, /Id="Microsoft\.VisualStudio\.Services\.GitHubFlavoredMarkdown"\s+Value="true"/);
+  assert.match(manifestXml, /Type="Microsoft\.VisualStudio\.Services\.Content\.Changelog"\s+Path="extension\/CHANGELOG\.md"/);
+
+  const packedPkg = JSON.parse(vsixEntries.get("extension/package.json")!.toString("utf8"));
+  assert.equal("configurationDefaults" in (packedPkg.contributes ?? {}), false);
+});
+
+test("Extension webviews enforce responsive narrow-sidebar/split-pane CSS, WCAG AA contrast tokens, focus-visible rings, and aria-labels", async () => {
+  const hook = Module.registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === "vscode") {
+        return {
+          url: "data:text/javascript,export default {}; export const Uri = {}; export const workspace = {}; export const window = {}; export const ViewColumn = { One: 1 }; export const ConfigurationTarget = { Global: 1, Workspace: 2 };",
+          shortCircuit: true,
+        };
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  try {
+    const { PAGE_COLORS_CSS } = await import("../packages/vscode-extension/src/webview-ui-kit.ts");
+    const { buildSidebarHtml } = await import("../packages/vscode-extension/src/sidebar-webview.ts");
+    const { buildOnboardingPanelHtml } = await import("../packages/vscode-extension/src/onboarding.ts");
+
+  assert.match(PAGE_COLORS_CSS, /:focus-visible\s*\{[\s\S]*outline:\s*2px solid var\(--vb-focus\)/);
+  assert.match(PAGE_COLORS_CSS, /--vb-muted:\s*#a1a1aa/);
+  assert.match(PAGE_COLORS_CSS, /--vb-ok:\s*#116329/);
+  assert.match(PAGE_COLORS_CSS, /prefers-reduced-motion:\s*reduce/);
+  assert.doesNotMatch(PAGE_COLORS_CSS, /#0078d4|#2f81f7|#6d55e8|#5e47db|#a394ff|#8f7cff/i);
+
+  const sidebarChat = buildSidebarHtml({
+    activeTab: "vibe",
+    persona: "dev",
+    provider: "gemini",
+    model: "gemini-2.5-flash",
+    customBaseUrl: "http://localhost:11434/v1/chat/completions",
+    userLabel: "long.user@enterprise.t4vn.com",
+    configuredProviders: [],
+    activeFilePath: "src/index.ts",
+    gitSummary: "main",
+    diagnosticCount: 0,
+    messages: [],
+    ecosystem: [],
+    isBusy: false,
+    agentSettings: {
+      engine: "antigravity",
+      roles: { planner: "", coder: "", reviewer: "" },
+      secondaryCoder: "",
+      models: {},
+      roleModels: {},
+      parallelCoders: false,
+      crossAudit: false,
+      decisionGate: false,
+      uiCheck: false,
+      template: "standard",
+      fallback: [],
+      customRoles: [
+        {
+          id: "ux-auditor",
+          name: "UX Auditor",
+          agent: "",
+          stage: "review",
+          access: "read",
+          instructions: "Check responsive breakpoints.",
+          enabled: true,
+        },
+      ],
+    },
+    agentModels: {},
+    cliStatuses: [],
+    runMode: "chat",
+    schedules: [],
+    progress: [],
+    awaitingPlan: false,
+    hasWorkspaceFolder: false,
+    undoableMessages: [],
+    siteRules: null,
+    deployProvider: "cloudflare",
+  });
+
+  assert.match(sidebarChat, /@media \(max-width: 295px\)/);
+  assert.match(sidebarChat, /aria-label="Cuộc trò chuyện mới"/);
+  assert.match(sidebarChat, /aria-label="Mở lại hướng dẫn ban đầu"/);
+  assert.match(sidebarChat, /aria-label="Gửi tin nhắn"/);
+  assert.match(sidebarChat, /id="vb-prompt"[^>]*aria-label="/);
+  assert.match(sidebarChat, /!e\.isComposing && e\.keyCode !== 229/);
+  assert.doesNotMatch(sidebarChat, /#0078d4|#2f81f7|#6d55e8|#5e47db|#a394ff|#8f7cff/i);
+
+  const onboardingHtml = buildOnboardingPanelHtml("beginner");
+  assert.match(onboardingHtml, /<title>Chào mừng đến Vibecode Studio<\/title>/);
+  assert.match(onboardingHtml, /minmax\(min\(100%, 280px\), 1fr\)/);
+  assert.match(onboardingHtml, /@media \(max-width: 560px\)/);
+  assert.doesNotMatch(onboardingHtml, /#0078d4|#2f81f7|#6d55e8|#5e47db|#a394ff|#8f7cff/i);
+  } finally {
+    hook.deregister();
+  }
+});
+
+test("OnboardingPanel revives persisted tabs, disposes completed/duplicate zombie tabs, sets logo.svg iconPath, and closes redundant Welcome tabs safely", async () => {
+  interface SimTab {
+    label: string;
+    input?: unknown;
+    isActive?: boolean;
+    group?: { viewColumn: number };
+  }
+  let tabs: SimTab[] = [];
+  const closedCalls: Array<{ closed: SimTab[]; preserveFocus?: boolean }> = [];
+  const createdPanels: Array<{
+    title: string;
+    iconPath?: unknown;
+    html: string;
+    disposed: boolean;
+    revealCount: number;
+  }> = [];
+
+  const mockVscode = {
+    Uri: {
+      joinPath: (base: { path: string }, ...parts: string[]) => ({
+        path: [base.path.replace(/\/+$/, ""), ...parts].join("/"),
+        toString() {
+          return `file://${this.path}`;
+        },
+      }),
+    },
+    ViewColumn: { One: 1 },
+    ConfigurationTarget: { Global: 1, Workspace: 2 },
+    commands: {
+      executeCommand: async () => undefined,
+    },
+    workspace: {
+      getConfiguration: () => ({
+        update: async () => undefined,
+        inspect: () => undefined,
+      }),
+    },
+    window: {
+      showErrorMessage: async () => undefined,
+      tabGroups: {
+        get all() {
+          return [{ isActive: true, viewColumn: 1, tabs }];
+        },
+        close: async (target: SimTab | readonly SimTab[], preserveFocus?: boolean) => {
+          const list = Array.isArray(target) ? [...target] : [target];
+          closedCalls.push({ closed: list, preserveFocus });
+          tabs = tabs.filter((t) => !list.includes(t));
+          return true;
+        },
+      },
+      createWebviewPanel: (_viewType: string, initialTitle: string) => {
+        const rec = {
+          title: initialTitle,
+          iconPath: undefined as unknown,
+          html: "",
+          disposed: false,
+          revealCount: 0,
+        };
+        createdPanels.push(rec);
+        const disposeCbs: Array<() => void> = [];
+        return {
+          viewType: "vibecode.onboarding",
+          get title() {
+            return rec.title;
+          },
+          set title(v: string) {
+            rec.title = v;
+          },
+          get iconPath() {
+            return rec.iconPath;
+          },
+          set iconPath(v: unknown) {
+            rec.iconPath = v;
+          },
+          webview: {
+            options: {},
+            get html() {
+              return rec.html;
+            },
+            set html(v: string) {
+              rec.html = v;
+            },
+            onDidReceiveMessage: () => ({ dispose() {} }),
+            postMessage: async () => true,
+          },
+          reveal: () => {
+            rec.revealCount += 1;
+          },
+          dispose: () => {
+            if (rec.disposed) return;
+            rec.disposed = true;
+            for (const fn of disposeCbs) fn();
+          },
+          onDidDispose: (cb: () => void) => {
+            disposeCbs.push(cb);
+            return { dispose() {} };
+          },
+        };
+      },
+    },
+  };
+
+  const mockKey = "__vibecodeOnboardingTestVscodeMock";
+  (globalThis as Record<string, unknown>)[mockKey] = mockVscode;
+  const hook = Module.registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === "vscode") {
+        return {
+          url: `data:text/javascript,const m = globalThis.${mockKey}; export default m; export const Uri = m.Uri; export const ViewColumn = m.ViewColumn; export const ConfigurationTarget = m.ConfigurationTarget; export const commands = m.commands; export const workspace = m.workspace; export const window = m.window;`,
+          shortCircuit: true,
+        };
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+
+  try {
+    const onboardingMod = await import(
+      `../packages/vscode-extension/src/onboarding.ts?welcome-fix=${Date.now()}`
+    );
+    const { OnboardingPanel, ONBOARDING_COMPLETED_KEY } = onboardingMod;
+    const state = new Map<string, unknown>();
+    const ctx = {
+      extensionUri: { path: "/ext/vibecode" },
+      globalState: {
+        get: (k: string) => state.get(k),
+        update: async (k: string, v: unknown) => {
+          state.set(k, v);
+        },
+      },
+    };
+
+    const makeRestored = () => {
+      let title = "Welcome";
+      let html = "";
+      let disposed = false;
+      let iconPath: unknown;
+      let options: unknown = {};
+      const disposeCbs: Array<() => void> = [];
+      return {
+        get title() {
+          return title;
+        },
+        get html() {
+          return html;
+        },
+        get disposed() {
+          return disposed;
+        },
+        get iconPath() {
+          return iconPath;
+        },
+        get options() {
+          return options;
+        },
+        panel: {
+          viewType: "vibecode.onboarding",
+          get title() {
+            return title;
+          },
+          set title(v: string) {
+            title = v;
+          },
+          get iconPath() {
+            return iconPath;
+          },
+          set iconPath(v: unknown) {
+            iconPath = v;
+          },
+          webview: {
+            get options() {
+              return options;
+            },
+            set options(v: unknown) {
+              options = v;
+            },
+            get html() {
+              return html;
+            },
+            set html(v: string) {
+              html = v;
+            },
+            onDidReceiveMessage: () => ({ dispose() {} }),
+            postMessage: async () => true,
+          },
+          reveal: () => {},
+          dispose: () => {
+            if (disposed) return;
+            disposed = true;
+            for (const fn of disposeCbs) fn();
+          },
+          onDidDispose: (cb: () => void) => {
+            disposeCbs.push(cb);
+            return { dispose() {} };
+          },
+        },
+      };
+    };
+
+    // 1. Disposes zombie restored panel immediately when onboarding is already completed
+    state.set(ONBOARDING_COMPLETED_KEY, true);
+    const ob1 = new OnboardingPanel(ctx as never);
+    const zombie = makeRestored();
+    ob1.revive(zombie.panel as never);
+    assert.equal(zombie.disposed, true);
+    assert.equal(zombie.html, "");
+
+    // 2. Adopts & hydrates restored panel when incomplete, sets logo.svg iconPath, closes built-in Welcome & duplicate onboarding tabs, preserves real file tabs
+    state.set(ONBOARDING_COMPLETED_KEY, false);
+    const adoptedTab: SimTab = {
+      label: "Welcome",
+      input: { viewType: "mainThreadWebview-vibecode.onboarding" },
+      isActive: true,
+      group: { viewColumn: 1 },
+    };
+    const staleOnboardingTab: SimTab = {
+      label: "Welcome",
+      input: { viewType: "mainThreadWebview-vibecode.onboarding" },
+      isActive: false,
+      group: { viewColumn: 1 },
+    };
+    const builtinWelcome: SimTab = { label: "Welcome", input: undefined, isActive: false };
+    const builtinGetStarted: SimTab = { label: "Get Started", input: undefined, isActive: false };
+    const userWelcomeFile: SimTab = {
+      label: "Welcome",
+      input: { uri: { path: "/ws/Welcome" } },
+      isActive: false,
+    };
+    tabs = [adoptedTab, staleOnboardingTab, builtinWelcome, builtinGetStarted, userWelcomeFile];
+
+    const ob2 = new OnboardingPanel(ctx as never);
+    const revived = makeRestored();
+    ob2.revive(revived.panel as never);
+    await new Promise((r) => setTimeout(r, 10));
+
+    assert.equal(revived.disposed, false);
+    assert.equal(revived.title, "Chào mừng đến Vibecode Studio");
+    assert.equal(String(revived.iconPath), "file:///ext/vibecode/media/logo.svg");
+    assert.deepEqual(revived.options, { enableScripts: true, localResourceRoots: [] });
+    assert.match(revived.html, /<title>Chào mừng đến Vibecode Studio<\/title>/);
+    assert.deepEqual(tabs, [adoptedTab, userWelcomeFile]);
+    assert.equal(closedCalls.at(-1)?.preserveFocus, true);
+
+    // Calling open() after revive() reuses the revived panel instead of creating a 2nd panel
+    ob2.open();
+    assert.equal(createdPanels.length, 0);
+    ob2.dispose();
+  } finally {
+    hook.deregister();
+    delete (globalThis as Record<string, unknown>)[mockKey];
+  }
+});
+

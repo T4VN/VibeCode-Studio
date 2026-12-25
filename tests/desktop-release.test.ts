@@ -13,7 +13,7 @@ const release = await load("lib/release.mjs");
 const macos = await load("lib/macos-bundle.mjs");
 const { debFiles } = await load("package-linux.mjs");
 const { writeUpdateFeed } = await load("release-feed.mjs");
-const { applyWorkbenchLook, extractVsixExtensionFolder, rebrandDefaultThemes, rebrandInitialThemeSplash, renameInMessages } = await load("assemble-distro.mjs");
+const { applyWorkbenchLook, cleanStaleBuiltinExtensions, extractVsixExtensionFolder, rebrandDefaultThemes, rebrandInitialThemeSplash, renameInMessages } = await load("assemble-distro.mjs");
 
 function tempDir(t: { after: (fn: () => void) => void }): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-release-test-"));
@@ -245,6 +245,18 @@ test("Mac metadata in an extension is left out, because it breaks the signature 
   extractVsixExtensionFolder(vsix, path.join(dir, "out"));
   const files = fs.readdirSync(path.join(dir, "out"), { recursive: true, withFileTypes: true });
   assert.deepEqual(files.filter((f) => f.isFile()).map((f) => f.name).sort(), ["a._b.js", "package.json", "tool"]);
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(desktopDir, "extensions-manifest.json"), "utf8"));
+  assert.equal(manifest.builtin?.[0]?.id, "t4vn.vibecode-studio");
+  assert.equal(manifest.builtin?.[0]?.vsixPath, "../../packages/vscode-extension/build/vibecode-studio-1.0.0.vsix");
+
+  write(path.join(dir, "app", "extensions", "t4vn.vibecode-legacy", "package.json"), "{}");
+  write(path.join(dir, "app", "extensions", "t4vn.vibecode-studio", "package.json"), "{}");
+  write(path.join(dir, "app", "extensions", "theme-defaults", "package.json"), "{}");
+  cleanStaleBuiltinExtensions(path.join(dir, "app"), "t4vn.vibecode-studio");
+  assert.equal(fs.existsSync(path.join(dir, "app", "extensions", "t4vn.vibecode-legacy")), false);
+  assert.equal(fs.existsSync(path.join(dir, "app", "extensions", "t4vn.vibecode-studio")), true);
+  assert.equal(fs.existsSync(path.join(dir, "app", "extensions", "theme-defaults")), true);
 });
 
 test("macOS signing covers nested code first and gives each part its own entitlements", (t) => {
@@ -272,7 +284,7 @@ test("macOS signing covers nested code first and gives each part its own entitle
   }
 });
 
-test("Default Dark Modern and Light Modern themes preload Vibecode Purple with zero #0078D4 left on overridden keys", (t) => {
+test("Default Dark Modern and Light Modern themes preload Vibecode Forest Emerald with zero #0078D4 or purple left on overridden keys", (t) => {
   const dir = tempDir(t);
   const settings = JSON.parse(fs.readFileSync(path.join(desktopDir, "default-settings.json"), "utf8"));
   const darkCustomizations: Record<string, string> = settings["workbench.colorCustomizations"]["[*Dark Modern]"];
@@ -362,19 +374,25 @@ test("Default Dark Modern and Light Modern themes preload Vibecode Purple with z
     assert.equal(dark.colors[token], expected, `Expected dark_modern.json token ${token} to equal ${expected}`);
     assert.equal(String(dark.colors[token]).toLowerCase().includes("#0078d4"), false);
   }
-  assert.equal(dark.colors["button.background"], "#6d55e8");
+  assert.equal(dark.colors["button.background"], "#1d7d4f");
+  assert.equal(dark.colors["modernActivityBar.background"], "#25292a");
+  assert.equal(dark.colors["modernActivityBarItem.activeBackground"], "#202020");
+  assert.equal(dark.colors["modernActivityBarItem.activeForeground"], "#4cc38a");
   assert.equal(dark.colors["editor.background"], "#191919");
   assert.equal(dark.colors["sideBar.background"], "#202020");
   assert.equal(dark.colors["editor.foreground"], "#CCCCCC");
-  assert.equal(JSON.stringify(dark.colors).toLowerCase().includes("#0078d4"), false);
+  assert.doesNotMatch(JSON.stringify(dark.colors), /#0078d4|#2f81f7|#6d55e8|#5e47db|#a394ff|#8f7cff|#453b8a|#16141f/i);
 
   for (const [token, expected] of Object.entries(lightCustomizations)) {
     assert.equal(light.colors[token], expected, `Expected light_modern.json token ${token} to equal ${expected}`);
     assert.equal(String(light.colors[token]).toLowerCase().includes("#0078d4"), false);
     assert.equal(String(light.colors[token]).toLowerCase().includes("#005fb8"), false);
   }
-  assert.equal(light.colors["button.background"], "#5e47db");
+  assert.equal(light.colors["button.background"], "#186f47");
+  assert.equal(light.colors["modernActivityBar.background"], "#d4ded9");
+  assert.equal(light.colors["modernActivityBarItem.activeBackground"], "#ffffff");
   assert.equal(light.colors["editor.background"], "#FFFFFF");
+  assert.doesNotMatch(JSON.stringify(light.colors), /#0078d4|#005fb8|#2f81f7|#6d55e8|#5e47db|#a394ff|#8f7cff|#5449a8|#e9e5fc/i);
 
   // Also verify cold-boot Electron background + synchronous workbench initial color maps & checksum updates.
   write(
@@ -413,9 +431,10 @@ test("Default Dark Modern and Light Modern themes preload Vibecode Purple with z
     "utf8",
   );
   assert.match(patchedWorkbench, /COLOR_THEME_DARK="Dark Modern",r\.COLOR_THEME_LIGHT="Light Modern"/);
-  assert.match(patchedWorkbench, /"button\.background":"#6d55e8"/);
+  assert.match(patchedWorkbench, /"button\.background":"#1d7d4f"/);
+  assert.match(patchedWorkbench, /"modernActivityBar\.background":"#25292a"/);
   assert.match(patchedWorkbench, /"editor\.background":"#191919"/);
-  assert.doesNotMatch(patchedWorkbench, /#0078d4/i);
+  assert.doesNotMatch(patchedWorkbench, /#0078d4|#6d55e8|#5e47db|#a394ff|#8f7cff/i);
 
   const updatedProduct = JSON.parse(fs.readFileSync(path.join(dir, "product.json"), "utf8"));
   const expectedChecksum = (content: string) =>
@@ -437,7 +456,7 @@ test("The build turns on the app's look once, keeps checksums right and names th
   write(path.join(dir, "product.json"), JSON.stringify({ checksums: { [main]: "old", [css]: "old" } }));
   write(
     path.join(dir, "out", main),
-    '"workbench.experimental.modernUI":{type:"boolean",default:!1,description:d(1,null)},"workbench.experimental.modernUIUppercaseViewHeaders":{type:"boolean",default:!1},"workbench.welcomePage.extraAnnouncements":{scope:2,type:"boolean",default:!0,tags:[]}',
+    '"workbench.experimental.modernUI":{type:"boolean",default:!1,description:d(1,null)},"workbench.experimental.modernUIUppercaseViewHeaders":{type:"boolean",default:!1},"workbench.welcomePage.extraAnnouncements":{scope:2,type:"boolean",default:!0,tags:[]},"workbench.startupEditor":{scope:5,type:"string",default:"welcomePage"}',
   );
   write(path.join(dir, "out", css), ".stock{color:red}");
   for (const name of ["nls.messages.js", "nls.messages.json"]) {
@@ -455,6 +474,7 @@ test("The build turns on the app's look once, keeps checksums right and names th
   assert.match(script, /modernUI":\{type:"boolean",default:!0/);
   assert.match(script, /modernUIUppercaseViewHeaders":\{type:"boolean",default:!1/);
   assert.match(script, /extraAnnouncements":\{scope:2,type:"boolean",default:!1/);
+  assert.match(script, /startupEditor":\{scope:5,type:"string",default:"none"/);
   const styles = fs.readFileSync(path.join(dir, "out", css), "utf8");
   assert.equal(styles, once);
   assert.ok(styles.startsWith(".stock{color:red}"));

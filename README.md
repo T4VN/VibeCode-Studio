@@ -2,7 +2,7 @@
 
 [English](README.en.md) | **Tiếng Việt**
 
-**Vibecode Studio** (giấy phép **MIT**) là app lập trình cùng AI cho máy tính, dựa trên Code-OSS / VSCodium và extension `t4vn.vibecode-ai`. App dùng AI bằng API key của bạn, gói Claude / ChatGPT / Google qua CLI chính thức, hoặc Ollama trên máy.
+**Vibecode Studio** (giấy phép **MIT**) là app lập trình cùng AI cho máy tính, dựa trên Code-OSS / VSCodium và extension `t4vn.vibecode-studio`. App dùng AI bằng API key của bạn, gói Claude / ChatGPT / Google qua CLI chính thức, hoặc Ollama trên máy.
 
 **Hướng dẫn sử dụng app (có hình):** [docs/huong-dan-su-dung.md](docs/huong-dan-su-dung.md)
 
@@ -22,7 +22,7 @@
 
 ## Cấu trúc Monorepo
 
-- `packages/vscode-extension` (`t4vn.vibecode-ai`): extension chứa toàn bộ tính năng, đóng gói `.vsix`.
+- `packages/vscode-extension` (`t4vn.vibecode-studio`): extension chứa toàn bộ tính năng, đóng gói `.vsix`.
 - `packages/studio-ui` (`@vibecode/studio-ui`): phần lõi dùng chung: gọi AI, cấu hình debug, quét bảo mật.
 - `packages/deployers` (`@vibecode/deployers`): bộ khung dự án Cloudflare, cấu hình đăng web và lịch chạy cho từng nền tảng, bộ quét khóa bí mật.
 - `apps/desktop` (`@vibecode/desktop`): đóng gói app từ VSCodium + Open VSX + extension. Hướng dẫn phát hành: [docs/desktop-release.md](docs/desktop-release.md).

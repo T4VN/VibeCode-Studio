@@ -68,47 +68,64 @@ export function svgIcon(name: UiIconName, size = 14): string {
 export const PAGE_COLORS_CSS = `
     :root {
       color-scheme: light dark;
-      --vb-bg: var(--vscode-sideBar-background, #1c1c1f);
-      --vb-surface: #26262b;
-      --vb-surface-soft: #212126;
-      --vb-field: #161618;
-      --vb-code: #141416;
+      --vb-bg: var(--vscode-sideBar-background, #202020);
+      --vb-surface: #252826;
+      --vb-surface-soft: #202321;
+      --vb-field: #161717;
+      --vb-code: #141716;
       --vb-hover: rgba(255, 255, 255, 0.06);
-      --vb-border: rgba(255, 255, 255, 0.085);
-      --vb-border-strong: rgba(255, 255, 255, 0.14);
-      --vb-accent: #6d55e8;
-      --vb-accent-hover: #5e47db;
-      --vb-accent-text: #a394ff;
-      --vb-accent-border: rgba(143, 124, 255, 0.45);
-      --vb-accent-soft: rgba(109, 85, 232, 0.12);
-      --vb-accent-strong: rgba(109, 85, 232, 0.22);
-      --vb-text: var(--vscode-foreground, #d4d4d8);
-      --vb-bright: #f4f4f5;
-      --vb-muted: var(--vscode-descriptionForeground, #8e8e93);
+      --vb-border: #2b2f30;
+      --vb-border-strong: #3a4244;
+      --vb-accent: #1d7d4f;
+      --vb-accent-hover: #176841;
+      --vb-accent-text: #4cc38a;
+      --vb-accent-strong: #4cc38a;
+      --vb-accent-soft: rgba(29, 125, 79, 0.2);
+      --vb-accent-border: rgba(76, 195, 138, 0.42);
+      --vb-text: var(--vscode-foreground, #d3dad6);
+      --vb-bright: #f2f5f3;
+      --vb-muted: #a1a1aa;
       --vb-ok: #3fb950;
       --vb-ok-soft: rgba(63, 185, 80, 0.16);
-      --vb-danger: #f85149;
-      --vb-shadow: rgba(0, 0, 0, 0.22);
+      --vb-danger: #ff7b72;
+      --vb-danger-soft: rgba(248, 81, 73, 0.14);
+      --vb-danger-border: rgba(248, 81, 73, 0.45);
+      --vb-focus: #38a872;
+      --vb-shadow: rgba(0, 0, 0, 0.28);
     }
     body.vscode-light, body.vscode-high-contrast-light {
+      --vb-bg: var(--vscode-sideBar-background, #ffffff);
       --vb-surface: #ffffff;
-      --vb-surface-soft: #f6f4fe;
+      --vb-surface-soft: #f3f8f5;
       --vb-field: #ffffff;
-      --vb-code: #f6f4fe;
-      --vb-hover: rgba(94, 71, 219, 0.08);
-      --vb-border: #e4dffa;
-      --vb-border-strong: #cdc5f2;
-      --vb-accent: #5e47db;
-      --vb-accent-hover: #4a35bd;
-      --vb-accent-text: #5e47db;
-      --vb-accent-border: rgba(94, 71, 219, 0.45);
-      --vb-accent-soft: rgba(94, 71, 219, 0.08);
-      --vb-accent-strong: rgba(94, 71, 219, 0.14);
-      --vb-text: #3b3b3b;
-      --vb-bright: #1f1b33;
-      --vb-muted: #66637a;
-      --vb-ok: #1a7f37;
-      --vb-ok-soft: rgba(26, 127, 55, 0.12);
+      --vb-code: #f3f8f5;
+      --vb-hover: rgba(24, 111, 71, 0.08);
+      --vb-border: #c9ded3;
+      --vb-border-strong: #b4d1c2;
+      --vb-accent: #186f47;
+      --vb-accent-hover: #135939;
+      --vb-accent-text: #186f47;
+      --vb-accent-strong: #135939;
+      --vb-accent-soft: rgba(24, 111, 71, 0.12);
+      --vb-accent-border: rgba(24, 111, 71, 0.34);
+      --vb-text: #2f3834;
+      --vb-bright: #14241c;
+      --vb-muted: #52635b;
+      --vb-ok: #116329;
+      --vb-ok-soft: rgba(17, 99, 41, 0.11);
       --vb-danger: #c4291c;
-      --vb-shadow: rgba(94, 71, 219, 0.12);
+      --vb-danger-soft: rgba(196, 41, 28, 0.10);
+      --vb-danger-border: rgba(196, 41, 28, 0.42);
+      --vb-focus: #186f47;
+      --vb-shadow: rgba(20, 64, 43, 0.12);
+    }
+    :where(button, input, select, textarea, summary, [tabindex="0"]):focus-visible {
+      outline: 2px solid var(--vb-focus);
+      outline-offset: 2px;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+      }
     }`;

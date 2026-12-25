@@ -146,7 +146,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
       server.on("error", () => {
         // If port 49155 is busy, fall back to VS Code UriHandler callback.
         const scheme = vscode.env.uriScheme || "vscode";
-        pending.redirectUri = `${scheme}://t4vn.vibecode-ai/auth-callback`;
+        pending.redirectUri = `${scheme}://t4vn.vibecode-studio/auth-callback`;
         void this.openAuthorizeUrl(pending);
       });
 

@@ -1,16 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
   <defs>
     <linearGradient id="vsLogoBg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#150E2C"/>
-      <stop offset="100%" stop-color="#2E1F6B"/>
+      <stop offset="0%" stop-color="#0B241A"/>
+      <stop offset="100%" stop-color="#1B6043"/>
     </linearGradient>
     <linearGradient id="vsLogoBranch" x1="20" y1="10" x2="44" y2="54" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#C9BEFF"/>
-      <stop offset="100%" stop-color="#7C65F2"/>
+      <stop offset="0%" stop-color="#A9EEC8"/>
+      <stop offset="100%" stop-color="#29A86B"/>
     </linearGradient>
   </defs>
   <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#vsLogoBg)"/>
-  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="14.25" stroke="#B9ABFF" stroke-opacity="0.35" stroke-width="1.5"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="14.25" stroke="#7ED6A7" stroke-opacity="0.35" stroke-width="1.5"/>
   <g id="vsLogoMark" stroke="url(#vsLogoBranch)" stroke-width="5.4" stroke-linecap="round" stroke-linejoin="round">
     <path d="M31 53C31 45 33 40 33 33C33 26 30 21 32 12"/>
     <path d="M31 46.5C29 39 16 40 14 27"/>

@@ -2,7 +2,7 @@
 
 **English** | [Tiếng Việt](README.md)
 
-**Vibecode Studio** (**MIT** License) is a desktop app for coding with AI, built on Code-OSS / VSCodium and the `t4vn.vibecode-ai` extension. It runs on your own API key, your Claude / ChatGPT / Google plan through the official CLIs, or Ollama on your computer.
+**Vibecode Studio** (**MIT** License) is a desktop app for coding with AI, built on Code-OSS / VSCodium and the `t4vn.vibecode-studio` extension. It runs on your own API key, your Claude / ChatGPT / Google plan through the official CLIs, or Ollama on your computer.
 
 **User guide with screenshots (Vietnamese):** [docs/huong-dan-su-dung.md](docs/huong-dan-su-dung.md)
 
@@ -22,7 +22,7 @@
 
 ## Monorepo Layout
 
-- `packages/vscode-extension` (`t4vn.vibecode-ai`): the extension with all features, packaged as `.vsix`.
+- `packages/vscode-extension` (`t4vn.vibecode-studio`): the extension with all features, packaged as `.vsix`.
 - `packages/studio-ui` (`@vibecode/studio-ui`): shared core: AI requests, debug setup, security scan.
 - `packages/deployers` (`@vibecode/deployers`): Cloudflare starter project, deploy setup and schedules for each platform, and secret key scanner.
 - `apps/desktop` (`@vibecode/desktop`): builds the app from VSCodium + Open VSX + the extension. Release guide (Vietnamese): [docs/desktop-release.md](docs/desktop-release.md).

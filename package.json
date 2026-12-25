@@ -1,5 +1,5 @@
 {
-  "name": "vibecode-studio",
+  "name": "@vibecode/monorepo",
   "version": "1.0.0",
   "private": true,
   "license": "MIT",
@@ -9,14 +9,14 @@
     "apps/*"
   ],
   "scripts": {
-    "build:ext": "npm run pack:vsix --workspace=vibecode-ai",
+    "build:ext": "npm run pack:vsix --workspace=vibecode-studio",
     "build": "npm run build:ext && npm run build --workspace=@vibecode/desktop",
-    "build:desktop": "npm run pack:vsix --workspace=vibecode-ai && npm run build:desktop --workspace=@vibecode/desktop",
+    "build:desktop": "npm run pack:vsix --workspace=vibecode-studio && npm run build:desktop --workspace=@vibecode/desktop",
     "start:desktop": "npm run start:desktop --workspace=@vibecode/desktop",
     "package:desktop": "npm run package:desktop --workspace=@vibecode/desktop",
     "distro:assemble": "npm run distro:assemble --workspace=@vibecode/desktop --",
     "distro:fetch-extensions": "npm run distro:fetch-extensions --workspace=@vibecode/desktop --",
-    "typecheck": "npm run typecheck --workspace=@vibecode/deployers && npm run typecheck --workspace=@vibecode/studio-ui && npm run typecheck --workspace=vibecode-ai && npm run typecheck --workspace=@vibecode/desktop",
+    "typecheck": "npm run typecheck --workspace=@vibecode/deployers && npm run typecheck --workspace=@vibecode/studio-ui && npm run typecheck --workspace=vibecode-studio && npm run typecheck --workspace=@vibecode/desktop",
     "test": "node --experimental-strip-types --test tests/*.test.ts",
     "logo:sync": "node ./scripts/sync-logo.mjs"
   },

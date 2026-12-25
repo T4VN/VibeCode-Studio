@@ -185,9 +185,9 @@ function renderFallbackPng(size) {
     raw[rowStart] = 0;
     for (let x = 0; x < size; x++) {
       const px = rowStart + 1 + x * 4;
-      raw[px] = 94;
-      raw[px + 1] = 71;
-      raw[px + 2] = 219;
+      raw[px] = 27;
+      raw[px + 1] = 96;
+      raw[px + 2] = 67;
       raw[px + 3] = 255;
     }
   }

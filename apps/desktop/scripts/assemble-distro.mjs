@@ -166,6 +166,16 @@ function readZipEntries(zipBuf) {
  */
 const isMacMetadata = (entryPath) => /(^|\/)(__MACOSX\/|\._)/.test(entryPath);
 
+export function cleanStaleBuiltinExtensions(appRoot, currentBuiltinId) {
+  const extensionsDir = path.join(appRoot, "extensions");
+  if (!fs.existsSync(extensionsDir)) return;
+  for (const entry of fs.readdirSync(extensionsDir)) {
+    if (entry.startsWith("t4vn.vibecode-") && entry !== currentBuiltinId) {
+      fs.rmSync(path.join(extensionsDir, entry), { recursive: true, force: true });
+    }
+  }
+}
+
 export function extractVsixExtensionFolder(vsixPath, destExtensionDir, isBuiltin = false) {
   const buf = fs.readFileSync(vsixPath);
   const { entries, executables } = readZipEntries(buf);
@@ -239,21 +249,23 @@ function applyBuiltinDefaults(extensionDir, settings) {
   const packageJsonPath = path.join(extensionDir, "package.json");
   const pkg = JSON.parse(fs.readFileSync(packageJsonPath, "utf8").replace(/^\uFEFF/, ""));
   pkg.displayName = "Vibecode";
-  const key = "workbench.colorCustomizations";
+  const desktopDefaults = Object.fromEntries(
+    Object.entries(settings ?? {}).filter(([k]) => !k.startsWith("vibecode.")),
+  );
   const configuredTheme = normalizeBuiltinThemeId(
-    settings["workbench.colorTheme"] ?? pkg.contributes?.configurationDefaults?.["workbench.colorTheme"],
+    desktopDefaults["workbench.colorTheme"] ?? pkg.contributes?.configurationDefaults?.["workbench.colorTheme"],
   );
   pkg.contributes.configurationDefaults = {
     ...pkg.contributes.configurationDefaults,
+    ...desktopDefaults,
     ...(configuredTheme ? { "workbench.colorTheme": configuredTheme } : {}),
-    [key]: settings[key],
   };
   fs.writeFileSync(packageJsonPath, JSON.stringify(pkg, null, 2) + "\n", "utf8");
 }
 
 /**
  * Bakes Vibecode's Dark Modern and Light Modern color customizations directly into theme-defaults so
- * synchronous theme loading paints Vibecode Purple on frame 1 instead of flashing VS Code Blue (#0078D4).
+ * synchronous theme loading paints Vibecode Forest Emerald on frame 1 instead of flashing VS Code Blue (#0078D4).
  */
 export function rebrandDefaultThemes(appRoot, settings) {
   const customizations = settings?.["workbench.colorCustomizations"] ?? {};
@@ -289,7 +301,7 @@ function parseFlatStringObject(literal) {
 
 /**
  * Aligns Electron's cold-boot BrowserWindow background, renderer splash fallback, and WorkbenchThemeService's
- * synchronous pre-extension color maps with Vibecode Purple so cold and warm startups never flash VS Code Blue.
+ * synchronous pre-extension color maps with Vibecode Forest Emerald so cold and warm startups never flash VS Code Blue.
  */
 export function rebrandInitialThemeSplash(appRoot, settings) {
   const customizations = settings?.["workbench.colorCustomizations"] ?? {};
@@ -348,11 +360,11 @@ export function rebrandInitialThemeSplash(appRoot, settings) {
   }
 }
 
-/** Replaces the VSCodium icon and editor watermark, and turns the blue file icons violet. */
+/** Replaces the VSCodium icon and editor watermark, and turns the blue file icons emerald. */
 function rebrandWorkbenchArt(appRoot) {
   const mark = fs.readFileSync(path.join(BRANDING_DIR, "mark.svg"), "utf8");
   const art = {
-    "code-icon.svg": "#8f7cff",
+    "code-icon.svg": "#38a872",
     "letterpress-dark.svg": "#ffffff1f",
     "letterpress-light.svg": "#0000001a",
     "letterpress-hcDark.svg": "#ffffff4d",
@@ -374,7 +386,7 @@ function rebrandWorkbenchArt(appRoot) {
 
   const setiPath = path.join(appRoot, "extensions", "theme-seti", "icons", "vs-seti-icon-theme.json");
   const seti = fs.readFileSync(setiPath, "utf8");
-  fs.writeFileSync(setiPath, seti.replaceAll("#519aba", "#a394ff").replaceAll("#498ba7", "#5e47db"));
+  fs.writeFileSync(setiPath, seti.replaceAll("#519aba", "#4cc38a").replaceAll("#498ba7", "#186f47"));
 }
 
 /** Changes a file on the app's integrity list, together with its checksum. */
@@ -433,11 +445,18 @@ export function applyWorkbenchLook(appRoot) {
       return source.replace(setting, `$1${after}`);
     };
     // The announcements are news about VSCodium, downloaded from its repository.
+    // Core defaults workbench.startupEditor to "welcomePage" before built-in extension defaults load,
+    // which would open a duplicate English Welcome tab next to Vibecode's onboarding panel.
     return turn(
-      turn(text, "workbench.experimental.modernUI", "!1", "!0"),
-      "workbench.welcomePage.extraAnnouncements",
-      "!0",
-      "!1",
+      turn(
+        turn(text, "workbench.experimental.modernUI", "!1", "!0"),
+        "workbench.welcomePage.extraAnnouncements",
+        "!0",
+        "!1",
+      ),
+      "workbench.startupEditor",
+      '"welcomePage"|"welcomePageInEmptyWorkbench"',
+      '"none"',
     );
   });
 
@@ -558,6 +577,13 @@ function runVerifyMode() {
 
     fs.writeFileSync(path.join(mockAppDir, "product.json"), JSON.stringify(merged, null, 2) + "\n", "utf8");
     applyBuiltinDefaults(extDest, settings);
+    const patchedExtPkg = JSON.parse(fs.readFileSync(path.join(extDest, "package.json"), "utf8"));
+    if (
+      patchedExtPkg.contributes?.configurationDefaults?.["telemetry.telemetryLevel"] !== "off" ||
+      patchedExtPkg.contributes?.configurationDefaults?.["workbench.colorTheme"] !== "Dark Modern"
+    ) {
+      throw new Error("applyBuiltinDefaults failed to inject default-settings.json into built-in extension.");
+    }
     if (!fs.existsSync(path.join(extDest, "dist", "extension.cjs"))) {
       throw new Error("Extracted extension missing dist/extension.cjs.");
     }
@@ -603,18 +629,20 @@ function runVerifyMode() {
     const darkRebranded = JSON.parse(darkBuf.toString("utf8"));
     const lightRebranded = JSON.parse(lightBuf.toString("utf8"));
     if (
-      darkRebranded.colors["button.background"] !== "#6d55e8" ||
+      darkRebranded.colors["button.background"] !== "#1d7d4f" ||
+      darkRebranded.colors["modernActivityBar.background"] !== "#25292a" ||
       darkRebranded.colors["editor.background"] !== "#191919" ||
       darkRebranded.colors["sideBar.background"] !== "#202020" ||
       JSON.stringify(darkRebranded.colors).toLowerCase().includes("#0078d4")
     ) {
-      throw new Error("dark_modern.json was not rebranded from #0078D4 to Vibecode Purple (#6d55e8).");
+      throw new Error("dark_modern.json was not rebranded from #0078D4 to Vibecode Forest Emerald (#1d7d4f).");
     }
     if (
-      lightRebranded.colors["button.background"] !== "#5e47db" ||
+      lightRebranded.colors["button.background"] !== "#186f47" ||
+      lightRebranded.colors["modernActivityBar.background"] !== "#d4ded9" ||
       JSON.stringify(lightRebranded.colors).toLowerCase().includes("#005fb8")
     ) {
-      throw new Error("light_modern.json was not rebranded from #005FB8 to Vibecode Purple (#5e47db).");
+      throw new Error("light_modern.json was not rebranded from #005FB8 to Vibecode Forest Emerald (#186f47).");
     }
 
     console.log(
@@ -843,7 +871,9 @@ async function assemblePlatformDistro(platform, packageZip) {
 
   const builtin = manifest.builtin[0];
   const vsixPath = path.resolve(DESKTOP_DIR, builtin.vsixPath);
+  cleanStaleBuiltinExtensions(appRoot, builtin.id);
   const builtinDir = path.join(appRoot, "extensions", builtin.id);
+  fs.rmSync(builtinDir, { recursive: true, force: true });
   extractVsixExtensionFolder(vsixPath, builtinDir, true);
   applyBuiltinDefaults(builtinDir, settings);
   rebrandDefaultThemes(appRoot, settings);

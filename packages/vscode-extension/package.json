@@ -1,20 +1,56 @@
 {
-  "name": "vibecode-ai",
+  "name": "vibecode-studio",
   "publisher": "t4vn",
-  "displayName": "Vibecode AI - Coding, Teach, Debug & Deploy (T4VN)",
+  "displayName": "Vibecode Studio - AI Coding, Teach, Debug & Deploy (T4VN)",
   "description": "Zero-Backend BYOK AI Coding, Teaching, Debugging & Cloudflare Deployments inside VS Code.",
   "version": "1.0.0",
   "license": "MIT",
+  "homepage": "https://vibecode.t4vn.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/T4VN/VibeCode-Studio.git",
+    "directory": "packages/vscode-extension"
+  },
+  "bugs": {
+    "url": "https://github.com/T4VN/VibeCode-Studio/issues",
+    "email": "security@t4vn.com"
+  },
+  "qna": "https://github.com/T4VN/VibeCode-Studio/issues",
   "engines": {
     "vscode": "^1.90.0"
   },
   "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#121715",
+    "theme": "dark"
+  },
   "categories": [
     "AI",
     "Debuggers",
     "Education",
     "Other"
   ],
+  "keywords": [
+    "ai",
+    "agent",
+    "multi-agent",
+    "coding-assistant",
+    "teach",
+    "cloudflare",
+    "n8n",
+    "byok",
+    "claude",
+    "gemini"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Các lệnh kiểm tra, đăng web và tự động hóa chỉ chạy trong thư mục đã tin cậy."
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
   "activationEvents": [
     "onStartupFinished",
     "onUri"
@@ -34,7 +70,7 @@
       "activitybar": [
         {
           "id": "vibecode-activity",
-          "title": "Vibecode AI",
+          "title": "Vibecode Studio",
           "icon": "media/activity-icon.svg"
         },
         {
@@ -217,7 +253,7 @@
       }
     ],
     "configuration": {
-      "title": "Vibecode AI",
+      "title": "Vibecode Studio",
       "properties": {
         "vibecode.provider": {
           "type": "string",
@@ -470,14 +506,6 @@
         "label": "T4VN"
       }
     ],
-    "configurationDefaults": {
-      "workbench.colorTheme": "Default Dark Modern",
-      "telemetry.telemetryLevel": "off",
-      "editor.formatOnSave": true,
-      "editor.bracketPairColorization.enabled": true,
-      "editor.guides.bracketPairs": "active",
-      "debug.inlineValues": "on"
-    },
     "walkthroughs": [
       {
         "id": "vibecode.welcome",
@@ -509,6 +537,18 @@
             }
           }
         ]
+      }
+    ],
+    "themes": [
+      {
+        "label": "Vibecode Dark",
+        "uiTheme": "vs-dark",
+        "path": "./themes/vibecode-dark.json"
+      },
+      {
+        "label": "Vibecode Light",
+        "uiTheme": "vs",
+        "path": "./themes/vibecode-light.json"
       }
     ]
   }
