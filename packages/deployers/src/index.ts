@@ -1,3 +1,12 @@
 export type { DeployFile } from "./types.ts";
 export { scanFilesForLeakedSecrets } from "./security.ts";
-export { buildCfVicodeProjectBundle } from "./cloudflare.ts";
+export { buildCfVicodeProjectBundle, buildCronWorkerFiles, CF_DEV_DEPENDENCIES } from "./cloudflare.ts";
+export type { DeployProviderId, DeployProviderSpec } from "./providers.ts";
+export {
+  DEPLOY_PROVIDER_IDS,
+  DEPLOY_PROVIDERS,
+  isDeployProviderId,
+  buildDeployConfigFiles,
+} from "./providers.ts";
+export { buildCronExportFiles } from "./cron.ts";
+export { parseCronSchedule, type CronParseResult } from "./cron-schedule.ts";

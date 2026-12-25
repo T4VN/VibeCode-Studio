@@ -11,7 +11,7 @@ export const API_AGENT_LABELS = {
   "api-gemini": "Gemini (API key)",
   "api-openai": "OpenAI (API key)",
   "api-claude": "Claude (API key)",
-  "api-custom": "Ollama / Custom",
+  "api-custom": "ZCode / Ollama / Custom",
 } as const;
 
 export type ApiAgentId = keyof typeof API_AGENT_LABELS;

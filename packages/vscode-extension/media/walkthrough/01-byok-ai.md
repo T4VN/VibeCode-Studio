@@ -1,5 +1,5 @@
-### Zero-Backend BYOK AI & T4VN SSO
+### Kết nối AI
 
-1. Open the **Vibecode AI** sidebar (`Ctrl+Alt+I` / `Cmd+Alt+I`).
-2. Click **Sign In (T4VN)** to authenticate via `account.t4vn.com` (OIDC PKCE, token kept in RAM).
-3. Click **Set API Key** to store your Gemini, OpenAI, or Claude key in the **OS Keychain**, or connect a local **Ollama** endpoint (`http://localhost:11434/v1/chat/completions`).
+1. Mở khung **Vibecode AI** (`Ctrl+Alt+I`, trên Mac là `Cmd+Alt+I`).
+2. Vào tab **Cài đặt**, bấm **Đăng nhập** để dùng tài khoản T4VN.
+3. Bấm **Nhập API key** để lưu key Gemini, OpenAI hoặc Claude vào kho khóa của hệ điều hành, hoặc dùng **Ollama** trên máy (`http://localhost:11434/v1/chat/completions`).

@@ -26,7 +26,7 @@ export function inspectInstalledEcosystem(): EcosystemExtensionStatus[] {
   const statuses: EcosystemExtensionStatus[] = [
     {
       id: "vscode.git",
-      label: "VS Code Built-in Git",
+      label: "Git có sẵn trong app",
       pack: "core",
       role: "Branch, working tree changes & diff context",
       installed: Boolean(gitExt),
@@ -68,7 +68,7 @@ export function readVscodeGitContext(): VscodeGitContext {
         isRepo: false,
         branch: "",
         changedPaths: [],
-        summary: "No active Git repository detected.",
+        summary: "Chưa dùng Git",
       };
     }
 
@@ -83,8 +83,8 @@ export function readVscodeGitContext(): VscodeGitContext {
 
     const summary =
       changedPaths.length > 0
-        ? `Branch ${branch}, ${changedPaths.length} uncommitted file(s): ${changedPaths.slice(0, 12).join(", ")}`
-        : `Branch ${branch}, working tree clean.`;
+        ? `Nhánh ${branch}, ${changedPaths.length} tệp chưa commit: ${changedPaths.slice(0, 12).join(", ")}`
+        : `Nhánh ${branch}, không có thay đổi`;
 
     return { isRepo: true, branch, changedPaths, summary };
   } catch {
@@ -92,7 +92,7 @@ export function readVscodeGitContext(): VscodeGitContext {
       isRepo: false,
       branch: "",
       changedPaths: [],
-      summary: "Git API unavailable.",
+      summary: "Không đọc được Git",
     };
   }
 }
@@ -105,14 +105,14 @@ export async function triggerLivePreviewOrFallback(
     await vscode.commands.executeCommand("extension.liveServer.goOnline");
     return {
       mode: "live-server",
-      message: "Started Live Preview via installed ritwickdey.LiveServer.",
+      message: "Đã mở xem thử bằng Live Server.",
     };
   }
 
   runInTerminal("Vibecode Preview (cf dev)", "cf dev");
   return {
     mode: "cf-dev",
-    message: "Live Server not installed - started `cf dev` in Integrated Terminal.",
+    message: "Chưa cài Live Server, đang chạy `cf dev` trong terminal.",
   };
 }
 

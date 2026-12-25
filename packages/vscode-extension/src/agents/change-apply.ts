@@ -61,23 +61,23 @@ export async function applyChanges(
   );
   if (secrets.length > 0) {
     const answer = await vscode.window.showWarningMessage(
-      "These changes seem to contain secret keys.",
+      "Các thay đổi này có vẻ chứa khóa bí mật.",
       { modal: true, detail: secrets.join("\n") },
-      "Apply Anyway",
+      "Vẫn áp dụng",
     );
-    if (answer !== "Apply Anyway") return nothing;
+    if (answer !== "Vẫn áp dụng") return nothing;
   }
 
   const deletions = accepted.filter(({ change }) => change.kind === "deleted");
   if (deletions.length > 0) {
     const answer = await vscode.window.showWarningMessage(
-      `Delete ${deletions.length} file(s) from your project?`,
+      `Xóa ${deletions.length} tệp khỏi dự án?`,
       { modal: true, detail: deletions.map(({ change }) => change.path).join("\n") },
-      "Delete",
-      "Keep These Files",
+      "Xóa",
+      "Giữ các tệp này",
     );
     if (!answer) return nothing;
-    if (answer !== "Delete") accepted = accepted.filter(({ change }) => change.kind !== "deleted");
+    if (answer !== "Xóa") accepted = accepted.filter(({ change }) => change.kind !== "deleted");
   }
 
   const docs = new Map<string, vscode.TextDocument>();
@@ -104,12 +104,12 @@ export async function applyChanges(
       edit.createFile(uri, { contents: new TextEncoder().encode(change.content ?? "") });
     } else {
       const doc = docs.get(file);
-      if (!doc) throw new Error(`VS Code could not open ${change.path}.`);
+      if (!doc) throw new Error(`Không mở được ${change.path}.`);
       edit.replace(uri, new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length)), text);
     }
   }
   if (!(await vscode.workspace.applyEdit(edit))) {
-    throw new Error("VS Code could not apply the changes.");
+    throw new Error("Không áp dụng được các thay đổi.");
   }
   const unsaved: string[] = [];
   for (const { change, file } of accepted) {
@@ -140,18 +140,18 @@ export async function undoChanges(root: string, entries: readonly UndoEntry[]): 
   const unsaved = files.filter(({ file }) => file && findOpenDocument(file)?.isDirty);
   if (unsaved.length > 0) {
     void vscode.window.showWarningMessage(
-      `Save or close these files first: ${unsaved.map(({ entry }) => entry.path).join(", ")}`,
+      `Hãy lưu hoặc đóng các tệp này trước: ${unsaved.map(({ entry }) => entry.path).join(", ")}`,
     );
     return null;
   }
   const edited = files.filter(({ entry, file }) => file && hashFile(file) !== entry.afterHash);
   if (edited.length > 0) {
     const answer = await vscode.window.showWarningMessage(
-      "Some files changed after you applied them. Undo will also remove those later edits.",
+      "Một số tệp đã được sửa thêm sau khi áp dụng. Hoàn tác sẽ xóa cả các chỉnh sửa đó.",
       { modal: true, detail: edited.map(({ entry }) => entry.path).join("\n") },
-      "Undo Anyway",
+      "Vẫn hoàn tác",
     );
-    if (answer !== "Undo Anyway") return null;
+    if (answer !== "Vẫn hoàn tác") return null;
   }
   const left: UndoEntry[] = [];
   for (const { entry } of files) {

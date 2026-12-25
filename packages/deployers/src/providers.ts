@@ -1,0 +1,205 @@
+import { sanitizeProjectSlug } from "./security.ts";
+import { buildCfVicodeProjectBundle } from "./cloudflare.ts";
+import type { DeployFile } from "./types.ts";
+
+export type DeployProviderId = "cloudflare" | "vercel" | "netlify" | "github-pages";
+
+export const DEPLOY_PROVIDER_IDS: readonly DeployProviderId[] = Object.freeze([
+  "cloudflare",
+  "vercel",
+  "netlify",
+  "github-pages",
+]);
+
+export interface DeployProviderSpec {
+  readonly id: DeployProviderId;
+  readonly label: string;
+  readonly domainHint: string;
+  readonly freeTierNote: string;
+  readonly loginCommand: string;
+  readonly devCommand: string;
+  readonly deployCommand: string;
+  readonly configHint: string;
+}
+
+export const DEPLOY_PROVIDERS: Readonly<Record<DeployProviderId, DeployProviderSpec>> = Object.freeze({
+  cloudflare: Object.freeze({
+    id: "cloudflare",
+    label: "Cloudflare",
+    domainHint: "*.workers.dev / *.pages.dev",
+    freeTierNote: "Free Workers + Pages + D1 + R2 + minute/hourly Cron",
+    loginCommand: "npx cf auth login",
+    devCommand: "npx cf dev",
+    deployCommand: "npx cf deploy",
+    configHint: "cloudflare.config.ts",
+  }),
+  vercel: Object.freeze({
+    id: "vercel",
+    label: "Vercel",
+    domainHint: "*.vercel.app",
+    freeTierNote: "Free Hobby tier for Next.js/Vite/Static (daily Cron)",
+    loginCommand: "npx vercel login",
+    devCommand: "npx vercel dev",
+    deployCommand: "npx vercel --prod",
+    configHint: "vercel.json",
+  }),
+  netlify: Object.freeze({
+    id: "netlify",
+    label: "Netlify",
+    domainHint: "*.netlify.app",
+    freeTierNote: "Free 100GB bandwidth + Scheduled Functions",
+    loginCommand: "npx netlify login",
+    devCommand: "npx netlify dev",
+    deployCommand: "npx netlify deploy --prod",
+    configHint: "netlify.toml",
+  }),
+  "github-pages": Object.freeze({
+    id: "github-pages",
+    label: "GitHub Pages",
+    domainHint: "*.github.io",
+    freeTierNote: "Free static hosting + GitHub Actions Cron (2,000 min/mo)",
+    loginCommand: "gh auth login",
+    devCommand: "npx vite",
+    deployCommand: "git push origin main",
+    configHint: ".github/workflows/deploy.yml",
+  }),
+});
+
+/**
+ * Type guard checking whether an unknown value is a supported DeployProviderId.
+ */
+export function isDeployProviderId(value: unknown): value is DeployProviderId {
+  return typeof value === "string" && (DEPLOY_PROVIDER_IDS as readonly string[]).includes(value);
+}
+
+function assertNeverProvider(provider: never): never {
+  throw new Error(`Unsupported deploy provider: ${String(provider)}`);
+}
+
+/**
+ * Generates clean starter deployment configuration files for the selected provider.
+ */
+export function buildDeployConfigFiles(
+  provider: DeployProviderId,
+  projectName?: string,
+): DeployFile[] {
+  const slug = sanitizeProjectSlug(projectName ?? "vibecode-app");
+
+  switch (provider) {
+    case "cloudflare":
+      return buildCfVicodeProjectBundle(slug, []);
+
+    case "vercel":
+      return [
+        {
+          path: "vercel.json",
+          contentType: "application/json",
+          content: `${JSON.stringify(
+            {
+              $schema: "https://openapi.vercel.sh/vercel.json",
+              cleanUrls: true,
+              headers: [
+                {
+                  source: "/(.*)",
+                  headers: [
+                    { key: "X-Content-Type-Options", value: "nosniff" },
+                    { key: "X-Frame-Options", value: "DENY" },
+                    { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+                  ],
+                },
+              ],
+            },
+            null,
+            2,
+          )}\n`,
+        },
+      ];
+
+    case "netlify":
+      return [
+        {
+          path: "netlify.toml",
+          contentType: "application/toml",
+          content: `# Netlify deployment configuration for ${slug}
+# Deploy: npx netlify deploy --prod
+
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+
+# Uncomment below for Single Page Application (SPA) client-side routing fallback:
+# [[redirects]]
+#   from = "/*"
+#   to = "/index.html"
+#   status = 200
+`,
+        },
+      ];
+
+    case "github-pages":
+      return [
+        {
+          path: ".github/workflows/deploy.yml",
+          contentType: "application/yaml",
+          content: `name: Deploy ${slug} to GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install and build
+        run: |
+          if [ -f package-lock.json ]; then npm ci; elif [ -f package.json ]; then npm install; fi
+          if [ -f package.json ]; then npm run build --if-present; fi
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "./dist"
+
+  deploy:
+    environment:
+      name: github-pages
+      url: \${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+`,
+        },
+      ];
+
+    default:
+      return assertNeverProvider(provider);
+  }
+}

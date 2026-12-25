@@ -1,6 +1,103 @@
 import { sanitizeProjectSlug } from "./security.ts";
 import type { DeployFile } from "./types.ts";
 
+/** Versions that `cf dev`, `cf build` and `cf deploy` need in the project itself. */
+export const CF_DEV_DEPENDENCIES: Readonly<Record<string, string>> = {
+  "@cloudflare/vite-plugin": "^2.2.0",
+  "@cloudflare/workers-types": "^5.20261217.1",
+  cf: "^1.2.0",
+  typescript: "^7.1.2",
+  vite: "^8.4.4",
+};
+
+function cfPackageJson(name: string): DeployFile {
+  return {
+    path: "package.json",
+    contentType: "application/json",
+    content: JSON.stringify(
+      {
+        name,
+        version: "1.0.0",
+        private: true,
+        type: "module",
+        scripts: { dev: "cf dev", build: "cf build", deploy: "cf deploy" },
+        devDependencies: CF_DEV_DEPENDENCIES,
+      },
+      null,
+      2,
+    ),
+  };
+}
+
+export interface CronWorkerSpec {
+  /** Folder of its own, so that it never touches the site of the project. */
+  readonly folder: string;
+  readonly name: string;
+  /** Five fields, already in the form Cloudflare reads. */
+  readonly schedule: string;
+  /** The `env` entries of the config, one per line. Secrets are only named here, never given. */
+  readonly env?: readonly string[];
+  /** Code of src/index.ts, with a scheduled() handler. */
+  readonly code: string;
+  readonly otherFiles?: readonly DeployFile[];
+}
+
+/** A small project that runs with `cf dev` and goes online with `cf deploy`. */
+export function buildCronWorkerFiles(spec: CronWorkerSpec): DeployFile[] {
+  const env = spec.env ?? [];
+  const inFolder = (file: DeployFile): DeployFile => ({ ...file, path: `${spec.folder}/${file.path}` });
+  return [
+    cfPackageJson(spec.name),
+    {
+      path: "cloudflare.config.ts",
+      contentType: "text/typescript",
+      content: `import { ${env.length > 0 ? "bindings, " : ""}defineConfig, triggers } from "cf/config";
+
+export default defineConfig({
+  worker: {
+    name: "${spec.name}",
+    entrypoint: "./src/index.ts",
+    compatibilityDate: "2026-12-01",
+${env.length > 0 ? `    env: {\n${env.map((line) => `      ${line}`).join("\n")}\n    },\n` : ""}    // UTC, 7 hours behind Vietnam.
+    triggers: [triggers.scheduled({ schedule: "${spec.schedule}" })],
+  },
+});
+`,
+    },
+    {
+      path: "vite.config.ts",
+      contentType: "text/typescript",
+      content: `import { defineConfig } from "vite";
+import { cloudflare } from "@cloudflare/vite-plugin";
+
+export default defineConfig({ plugins: [cloudflare()] });
+`,
+    },
+    {
+      path: "tsconfig.json",
+      contentType: "application/json",
+      content: `${JSON.stringify(
+        {
+          compilerOptions: {
+            target: "ESNext",
+            module: "ESNext",
+            moduleResolution: "Bundler",
+            types: ["@cloudflare/workers-types"],
+            strict: true,
+            skipLibCheck: true,
+            noEmit: true,
+          },
+          include: ["src"],
+        },
+        null,
+        2,
+      )}\n`,
+    },
+    { path: "src/index.ts", contentType: "text/typescript", content: spec.code },
+    ...(spec.otherFiles ?? []),
+  ].map(inFolder);
+}
+
 /**
  * Wraps workspace files into a ready-to-run CF-ViCode project bundle (`cloudflare.config.ts` + `@cloudflare/vite-plugin`).
  */
@@ -25,32 +122,7 @@ export function buildCfVicodeProjectBundle(
   }
 
   if (!byPath.has("package.json")) {
-    byPath.set("package.json", {
-      path: "package.json",
-      contentType: "application/json",
-      content: JSON.stringify(
-        {
-          name: slug,
-          version: "1.0.0",
-          private: true,
-          type: "module",
-          scripts: {
-            dev: "cf dev",
-            build: "cf build",
-            deploy: "cf deploy",
-          },
-          devDependencies: {
-            "@cloudflare/vite-plugin": "^2.2.0",
-            "@cloudflare/workers-types": "^5.20261217.1",
-            cf: "^1.2.0",
-            typescript: "^7.1.2",
-            vite: "^8.4.4",
-          },
-        },
-        null,
-        2,
-      ),
-    });
+    byPath.set("package.json", cfPackageJson(slug));
   }
 
   if (!byPath.has("cloudflare.config.ts")) {

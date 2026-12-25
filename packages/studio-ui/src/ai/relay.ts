@@ -73,7 +73,7 @@ async function readSseLines(
     }
     if (typeof parsed !== "object" || parsed === null) return;
     const data = parsed as Record<string, unknown>;
-    if (data.error) throw new AiRequestError(`AI stream error: ${errorDetail(data) || "unknown"}`, null);
+    if (data.error) throw new AiRequestError(`AI báo lỗi: ${errorDetail(data) || "không rõ"}`, null);
     onEventData(data);
   };
 
@@ -113,9 +113,9 @@ async function openStream(res: Response, label: string): Promise<ReadableStream<
   // Providers repeat part of a wrong key in 401 answers, so that text is not shown.
   const detail =
     res.status === 401
-      ? "The API key was not accepted."
+      ? "API key không được chấp nhận."
       : errorDetail(await res.json().catch(() => null));
-  throw new AiRequestError(`${label} API error (${res.status}).${detail ? ` ${detail}` : ""}`, res.status);
+  throw new AiRequestError(`${label} báo lỗi (${res.status}).${detail ? ` ${detail}` : ""}`, res.status);
 }
 
 const FINISH_REASONS: Readonly<Record<string, AiFinishReason>> = {

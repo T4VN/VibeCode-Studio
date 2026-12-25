@@ -1,17 +1,36 @@
 import * as vscode from "vscode";
-import { buildCfVicodeProjectBundle } from "@vibecode/deployers";
+import {
+  CF_DEV_DEPENDENCIES,
+  DEPLOY_PROVIDERS,
+  buildCfVicodeProjectBundle,
+  buildDeployConfigFiles,
+  isDeployProviderId,
+  scanFilesForLeakedSecrets,
+  type DeployProviderId,
+} from "@vibecode/deployers";
 import {
   generateVscodeDebugAndTasks,
   type VirtualFile,
 } from "@vibecode/studio-ui";
-import { applyGeneratedFilesToWorkspace } from "./diff-apply.ts";
+import { createProjectFiles, type CreatedFiles } from "./diff-apply.ts";
+
+/** Built files count too: they are what really goes online, with keys that the build put in. */
+const DEPLOY_SECRET_SCAN_GLOBS = [
+  "**/*.{ts,tsx,js,jsx,mjs,cjs,vue,svelte,astro,json,map,toml,yml,yaml,env,html,css,xml,svg,txt,md,sh,py,go,rs,cs,php}",
+  "**/{dist,build,out,public}/**/.env*",
+];
+const DEPLOY_SECRET_SCAN_EXCLUDE =
+  "**/{node_modules,.git,.wrangler,target,bin,obj,.venv,.next/cache}/**";
+const MAX_SECRET_SCAN_FILES = 5_000;
+const MAX_SECRET_SCAN_BYTES = 5 * 1024 * 1024;
+const SECRET_SCAN_BATCH = 16;
 
 const terminals = new Map<string, vscode.Terminal>();
 
-export function runInVibecodeTerminal(name: string, command: string): void {
+export function runInVibecodeTerminal(name: string, command: string, cwd?: vscode.Uri): void {
   let term = terminals.get(name);
   if (!term || term.exitStatus !== undefined) {
-    term = vscode.window.createTerminal({ name });
+    term = vscode.window.createTerminal({ name, ...(cwd ? { cwd } : {}) });
     terminals.set(name, term);
   }
   term.show(true);
@@ -56,13 +75,14 @@ export async function autoConfigureVscodeDebug(
 ): Promise<{ detectedStack: string; requiredExtensionId: string }> {
   const folder = vscode.workspace.workspaceFolders?.[0];
   if (!folder) {
-    throw new Error("Open a workspace folder before configuring debug.");
+    throw new Error("Hãy mở một thư mục trước khi thiết lập debug.");
   }
 
   const files = await collectWorkspaceFileInventory();
   const blueprint = generateVscodeDebugAndTasks(files);
 
-  await applyGeneratedFilesToWorkspace([
+  // Starting right away uses the found settings anyway, so there is nothing to ask then.
+  await createProjectFiles([
     {
       path: ".vscode/launch.json",
       content: `${JSON.stringify(blueprint.launchJson, null, 2)}\n`,
@@ -71,18 +91,18 @@ export async function autoConfigureVscodeDebug(
       path: ".vscode/tasks.json",
       content: `${JSON.stringify(blueprint.tasksJson, null, 2)}\n`,
     },
-  ]);
+  ], startImmediately ? "keep" : "ask");
 
   if (
     blueprint.requiredExtensionId &&
     !vscode.extensions.getExtension(blueprint.requiredExtensionId)
   ) {
     const choice = await vscode.window.showInformationMessage(
-      `Vibecode configured ${blueprint.detectedStack}. Install recommended debugger "${blueprint.requiredExtensionId}"?`,
-      "Install Extension",
+      `Đã thiết lập cho ${blueprint.detectedStack}. Cài thêm trình debug "${blueprint.requiredExtensionId}"?`,
+      "Cài extension",
       "Later",
     );
-    if (choice === "Install Extension") {
+    if (choice === "Cài extension") {
       await vscode.commands.executeCommand(
         "workbench.extensions.installExtension",
         blueprint.requiredExtensionId,
@@ -105,10 +125,11 @@ export async function autoConfigureVscodeDebug(
   };
 }
 
-export async function scaffoldCfVicodeStarter(): Promise<number> {
+/** Null when the user cancels. */
+export async function scaffoldCfVicodeStarter(): Promise<CreatedFiles | null> {
   const folder = vscode.workspace.workspaceFolders?.[0];
   if (!folder) {
-    throw new Error("Open a workspace folder first.");
+    throw new Error("Hãy mở một thư mục trước.");
   }
 
   const starterFiles = buildCfVicodeProjectBundle(folder.name, [
@@ -133,5 +154,122 @@ export async function scaffoldCfVicodeStarter(): Promise<number> {
     },
   ]);
 
-  return applyGeneratedFilesToWorkspace(starterFiles);
+  return createProjectFiles(starterFiles);
+}
+
+export function getConfiguredDeployProvider(): DeployProviderId {
+  const raw = vscode.workspace.getConfiguration("vibecode").get<unknown>("deploy.provider");
+  return isDeployProviderId(raw) ? raw : "cloudflare";
+}
+
+export async function setConfiguredDeployProvider(provider: DeployProviderId): Promise<void> {
+  const target = vscode.workspace.workspaceFolders?.length
+    ? vscode.ConfigurationTarget.Workspace
+    : vscode.ConfigurationTarget.Global;
+  await vscode.workspace.getConfiguration("vibecode").update("deploy.provider", provider, target);
+}
+
+export interface DeploySecretScan {
+  readonly findings: readonly string[];
+  /** Files that were not looked at: too large or unreadable. */
+  readonly skipped: readonly string[];
+  /** There were more files than one scan reads. */
+  readonly truncated: boolean;
+}
+
+export async function scanWorkspaceForDeploySecrets(
+  maxFiles = MAX_SECRET_SCAN_FILES,
+): Promise<DeploySecretScan> {
+  if (!vscode.workspace.workspaceFolders?.length) return { findings: [], skipped: [], truncated: false };
+  const found = await Promise.all(
+    DEPLOY_SECRET_SCAN_GLOBS.map((glob) =>
+      vscode.workspace.findFiles(glob, DEPLOY_SECRET_SCAN_EXCLUDE, maxFiles + 1),
+    ),
+  );
+  const uris = [...new Map(found.flat().map((uri) => [uri.toString(), uri])).values()];
+  const findings: string[] = [];
+  const skipped: string[] = [];
+  const decoder = new TextDecoder();
+  const scan = async (uri: vscode.Uri): Promise<void> => {
+    const path = vscode.workspace.asRelativePath(uri, false);
+    try {
+      const { size } = await vscode.workspace.fs.stat(uri);
+      if (size > MAX_SECRET_SCAN_BYTES) {
+        skipped.push(path);
+        return;
+      }
+      const content = decoder.decode(await vscode.workspace.fs.readFile(uri));
+      findings.push(...scanFilesForLeakedSecrets([{ path, content }]));
+    } catch {
+      skipped.push(path);
+    }
+  };
+  const read = uris.slice(0, maxFiles);
+  for (let i = 0; i < read.length; i += SECRET_SCAN_BATCH) {
+    await Promise.all(read.slice(i, i + SECRET_SCAN_BATCH).map(scan));
+  }
+  return { findings, skipped, truncated: uris.length > maxFiles };
+}
+
+const listSome = (items: readonly string[]): string =>
+  `${items.slice(0, 5).join("\n")}${items.length > 5 ? `\n...và ${items.length - 5} chỗ khác` : ""}`;
+
+/** Every way of putting the project online goes through here first. */
+export async function confirmDeploy(label: string): Promise<boolean> {
+  const { findings, skipped, truncated } = await scanWorkspaceForDeploySecrets();
+  const unread = [
+    truncated ? `Dự án có hơn ${MAX_SECRET_SCAN_FILES} tệp nên chưa quét hết.` : "",
+    skipped.length ? `Chưa đọc được các tệp này (quá 5 MB hoặc bị khóa):\n${listSome(skipped)}` : "",
+  ].filter(Boolean);
+  if (findings.length === 0 && unread.length === 0) return true;
+  const choice = await vscode.window.showWarningMessage(
+    findings.length ? `Có thể lộ khóa bí mật nếu đưa lên ${label}.` : `Chưa quét hết khóa bí mật trước khi đưa lên ${label}.`,
+    { modal: true, detail: [findings.length ? listSome(findings) : "", ...unread].filter(Boolean).join("\n\n") },
+    "Vẫn đưa lên",
+  );
+  return choice === "Vẫn đưa lên";
+}
+
+/** Null when the user cancels. */
+export async function initDeployConfigForProvider(
+  provider: DeployProviderId,
+): Promise<(CreatedFiles & { readonly missing: readonly string[] }) | null> {
+  const folder = vscode.workspace.workspaceFolders?.[0];
+  if (!folder) {
+    throw new Error("Hãy mở một thư mục trước.");
+  }
+  const result = await createProjectFiles(buildDeployConfigFiles(provider, folder.name));
+  if (!result) return null;
+  const missing =
+    provider === "cloudflare" && result.kept.includes("package.json") ? await missingCfPackages(folder.uri) : [];
+  return { ...result, missing };
+}
+
+/** An existing package.json is never replaced, so it can lack what the config imports. */
+async function missingCfPackages(root: vscode.Uri): Promise<string[]> {
+  try {
+    const bytes = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(root, "package.json"));
+    const pkg = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, Record<string, string> | undefined>;
+    const has = { ...pkg.dependencies, ...pkg.devDependencies };
+    return Object.keys(CF_DEV_DEPENDENCIES).filter((name) => !(name in has));
+  } catch {
+    return [];
+  }
+}
+
+export function runDeployProviderLogin(provider: DeployProviderId): void {
+  const spec = DEPLOY_PROVIDERS[provider];
+  runInVibecodeTerminal(`Vibecode ${spec.label} Login`, spec.loginCommand);
+}
+
+export function runDeployProviderDev(provider: DeployProviderId): void {
+  const spec = DEPLOY_PROVIDERS[provider];
+  runInVibecodeTerminal(`Vibecode ${spec.label} Dev`, spec.devCommand);
+}
+
+export async function runDeployProviderProd(provider: DeployProviderId): Promise<boolean> {
+  const spec = DEPLOY_PROVIDERS[provider];
+  if (!(await confirmDeploy(spec.label))) return false;
+  runInVibecodeTerminal(`Vibecode ${spec.label} Deploy`, spec.deployCommand);
+  return true;
 }

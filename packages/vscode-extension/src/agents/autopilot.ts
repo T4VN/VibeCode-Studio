@@ -54,7 +54,7 @@ export async function runAutopilot(req: AutopilotRequest): Promise<AutopilotOutc
 
   for (let round = 1; round <= maxRounds; round++) {
     if (signal.aborted) return end(interrupted());
-    req.onProgress(`autopilot · round ${round} of at most ${maxRounds}`);
+    req.onProgress(`Autopilot · vòng ${round}, tối đa ${maxRounds}`);
     const problems = last ? openProblems(last) : "";
     const note = [
       "Nobody is watching this run, so do not ask questions. Plan only the next part of the goal that fits in one round.",

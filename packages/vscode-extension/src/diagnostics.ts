@@ -51,14 +51,14 @@ export class VibecodeCodeActionProvider implements vscode.CodeActionProvider {
     }
 
     const fixAction = new vscode.CodeAction(
-      "Vibecode AI: Fix diagnostic with AI",
+      "Vibecode: Nhờ AI sửa lỗi này",
       vscode.CodeActionKind.QuickFix,
     );
     fixAction.diagnostics = [...context.diagnostics];
     fixAction.isPreferred = false;
     fixAction.command = {
       command: "vibecode.fixDiagnostics",
-      title: "Fix Diagnostics with Vibecode AI",
+      title: "Nhờ AI sửa lỗi",
       arguments: [document.uri, context.diagnostics],
     };
     return [fixAction];

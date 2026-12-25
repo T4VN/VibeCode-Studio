@@ -1,5 +1,5 @@
-### Live Preview & Cloudflare Free Tier Deploy
+### Xem thử và đăng web
 
-- Click **Live Preview** to launch `ritwickdey.LiveServer` or `cf dev` in the Integrated Terminal.
-- Click **cf deploy** to publish your Worker + D1 + KV + R2 app to Cloudflare Free Tier.
-- Toggle **Dev Mode** ↔ **Teach Mode** anytime in the sidebar header or status bar.
+- Bấm **Xem thử** để mở website trên máy.
+- Vào tab **Đăng web**, bấm **Đưa lên mạng** để đưa website lên gói miễn phí của Cloudflare.
+- Đổi giữa **Dev** (trả lời gọn) và **Teach** (giải thích từng bước) ở đầu khung Vibecode hoặc trên thanh trạng thái.

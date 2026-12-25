@@ -8,10 +8,12 @@
 
 ## Điểm nổi bật
 
-- **Chat, Team và Autopilot:** hỏi và sửa code, giao việc cho đội Planner → Coder → Reviewer, hoặc để AI tự chạy dài và chạy theo lịch. Team và Autopilot làm trong bản sao tạm; dự án thật chỉ đổi khi bạn bấm Apply.
+- **Chat, Team và Autopilot:** hỏi và sửa code, giao việc cho đội Planner → Coder → Reviewer, hoặc để AI tự chạy dài và chạy theo lịch. Team và Autopilot làm trong bản sao tạm; dự án thật chỉ đổi khi bạn bấm Áp dụng.
 - **AI của chính bạn:** API key (Gemini, OpenAI, Claude), CLI chính thức (Claude Code, Codex, Antigravity) hoặc Ollama. Yêu cầu đi thẳng từ máy bạn tới nhà cung cấp, không qua máy chủ T4VN. API key lưu trong kho bí mật của hệ điều hành.
 - **Dev và Teach:** trả lời gọn cho người đã quen, hoặc giải thích từng bước cho người học.
-- **Debug, Git, Cloudflare:** tự tạo cấu hình F5, viết nội dung commit, chạy `cf dev` và `cf deploy` bằng tài khoản của bạn.
+- **Đội tùy chỉnh:** thêm vai trò riêng, kiểm tra xung đột trước khi viết code, và UI Check (tắt sẵn) mở thử web bằng trình duyệt ẩn để báo lỗi trang.
+- **Debug, Git, đăng web:** tự tạo cấu hình F5, viết nội dung commit, đưa web lên Cloudflare, Vercel, Netlify hoặc GitHub Pages bằng tài khoản của bạn. App quét khóa bí mật trước khi đưa lên.
+- **Lịch chạy và n8n:** tạo việc chạy định kỳ trên mạng, và nhờ AI tạo quy trình n8n chạy trên máy bạn.
 - **Quét bảo mật trên máy:** tìm lỗi phổ biến mà không gọi AI, và cảnh báo khi thay đổi chứa khóa bí mật.
 - **Quy tắc website Việt Nam (tùy chọn):** nhắc AI theo luật Việt Nam và SEO khi làm website, kèm nút kiểm tra không gọi AI. Đây không phải tư vấn pháp lý.
 - **Đăng nhập T4VN (tùy chọn):** OIDC PKCE qua `account.t4vn.com`, dùng để gửi góp ý. Xem [SECURITY.md](SECURITY.md).

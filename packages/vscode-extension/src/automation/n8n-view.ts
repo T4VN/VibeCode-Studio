@@ -1,0 +1,726 @@
+import * as vscode from "vscode";
+import { runInVibecodeTerminal } from "../deploy-debug.ts";
+import type { VscodeSecretKeyStore } from "../secrets.ts";
+import { escapeHtml, PAGE_COLORS_CSS, svgIcon } from "../webview-ui-kit.ts";
+import {
+  buildN8nGeneratorPrompt,
+  listN8nWorkflows,
+  pushN8nWorkflow,
+  setN8nWorkflowActive,
+  validateN8nBaseUrl,
+  validateN8nWorkflowJson,
+  type N8nWorkflowSummary,
+} from "./n8n-client.ts";
+import {
+  buildN8nDockerRunCommand,
+  buildN8nDockerStopCommand,
+  buildN8nGlobalInstallCommand,
+  buildN8nStartCommand,
+  buildNodeInstallCommand,
+  detectN8nLocalEnv,
+  MIN_N8N_NODE_MAJOR,
+  type N8nLocalEnvStatus,
+} from "./n8n-runtime.ts";
+
+const N8N_SECRET_KEY = "n8nApiKey";
+const DEFAULT_N8N_URL = "http://localhost:5678";
+const HEALTH_POLL_MAX_ATTEMPTS = 12;
+const HEALTH_POLL_INTERVAL_MS = 2500;
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+const N8N_RECIPES: readonly { readonly label: string; readonly goal: string }[] = [
+  {
+    label: "Viết và đăng bài",
+    goal: "Daily schedule -> AI writes SEO article -> generate cover image -> upload & publish to CMS/WordPress + notify Telegram",
+  },
+  {
+    label: "Theo dõi giá vàng",
+    goal: "Hourly schedule -> fetch gold price API -> AI summarizes trend -> upsert into database & alert Telegram if price spikes",
+  },
+  {
+    label: "Tổng hợp tin mới",
+    goal: "Every 3 hours -> fetch RSS/news feeds -> deduplicate & AI summarize -> insert into database & send digest",
+  },
+];
+
+export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
+  #view?: vscode.WebviewView;
+  #workflows: N8nWorkflowSummary[] = [];
+  #envStatus: N8nLocalEnvStatus | null = null;
+  #pollTimer: ReturnType<typeof setTimeout> | null = null;
+  #statusMessage = "";
+  #statusError = false;
+  readonly #secrets: VscodeSecretKeyStore;
+  readonly #runAgentPrompt: (prompt: string) => Promise<void>;
+
+  constructor(
+    secrets: VscodeSecretKeyStore,
+    runAgentPrompt: (prompt: string) => Promise<void>,
+  ) {
+    this.#secrets = secrets;
+    this.#runAgentPrompt = runAgentPrompt;
+  }
+
+  resolveWebviewView(webviewView: vscode.WebviewView): void {
+    this.#view = webviewView;
+    webviewView.webview.options = { enableScripts: true };
+    if (typeof webviewView.onDidDispose === "function") {
+      webviewView.onDidDispose(() => {
+        this.#stopHealthPolling();
+      });
+    }
+    webviewView.webview.onDidReceiveMessage((msg) => {
+      this.#handleMessage(msg as Record<string, unknown>).catch((err: unknown) => {
+        this.#statusMessage = err instanceof Error ? err.message : String(err);
+        this.#statusError = true;
+        void this.refresh();
+      });
+    });
+    void this.refresh();
+    void this.#refreshEnvStatus();
+  }
+
+  #getBaseUrl(): string {
+    return (
+      vscode.workspace.getConfiguration("vibecode").get<string>("n8n.baseUrl")?.trim() ||
+      DEFAULT_N8N_URL
+    );
+  }
+
+  #getLocalN8nUrl(): string {
+    const baseUrl = this.#getBaseUrl();
+    try {
+      const parsed = new URL(baseUrl);
+      if (LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
+        return parsed.origin;
+      }
+    } catch {
+      // Fall back to default localhost URL
+    }
+    return DEFAULT_N8N_URL;
+  }
+
+  async #refreshEnvStatus(): Promise<N8nLocalEnvStatus> {
+    const status = await detectN8nLocalEnv(this.#getLocalN8nUrl());
+    this.#envStatus = status;
+    await this.refresh();
+    return status;
+  }
+
+  #stopHealthPolling(): void {
+    if (this.#pollTimer !== null) {
+      clearTimeout(this.#pollTimer);
+      this.#pollTimer = null;
+    }
+  }
+
+  #startHealthPolling(): void {
+    this.#stopHealthPolling();
+    let attempts = 0;
+    const pollNext = () => {
+      const timer = setTimeout(async () => {
+        this.#pollTimer = null;
+        attempts += 1;
+        const localUrl = this.#getLocalN8nUrl();
+        const env = await detectN8nLocalEnv(localUrl);
+        this.#envStatus = env;
+        if (env.serverRunning) {
+          this.#stopHealthPolling();
+          this.#statusMessage = `n8n đang chạy tại ${localUrl}.`;
+          this.#statusError = false;
+          await this.refresh();
+          void vscode.window
+            .showInformationMessage(`n8n đang chạy tại ${localUrl}.`, "Mở n8n")
+            .then((choice) => {
+              if (choice === "Mở n8n") {
+                void vscode.env.openExternal(vscode.Uri.parse(localUrl));
+              }
+            });
+          return;
+        }
+        if (attempts < HEALTH_POLL_MAX_ATTEMPTS) {
+          pollNext();
+        } else {
+          await this.refresh();
+        }
+      }, HEALTH_POLL_INTERVAL_MS);
+      timer.unref?.();
+      this.#pollTimer = timer;
+    };
+    pollNext();
+  }
+
+  #recheckOnTerminalClose(terminal: vscode.Terminal): void {
+    if (typeof vscode.window.onDidCloseTerminal !== "function") return;
+    const subscription = vscode.window.onDidCloseTerminal((closed) => {
+      if (closed !== terminal) return;
+      subscription.dispose();
+      void this.#refreshEnvStatus();
+    });
+  }
+
+  #launchManagedSetupTerminal(terminalName: string, command: string): void {
+    const windows = process.platform === "win32";
+    const terminal = vscode.window.createTerminal({
+      name: terminalName,
+      ...(windows
+        ? { shellPath: "powershell.exe", shellArgs: ["-NoProfile"] }
+        : { shellPath: "/bin/bash" }),
+    });
+    this.#recheckOnTerminalClose(terminal);
+    terminal.show();
+    const wrappedCommand = windows
+      ? `${command}; Write-Host ''; Write-Host 'Xong! Nhấn Enter để đóng và cập nhật Vibecode...'; Read-Host; exit`
+      : `${command}; echo ''; read -r -p 'Xong! Nhấn Enter để đóng và cập nhật Vibecode...'; exit`;
+    terminal.sendText(wrappedCommand, true);
+  }
+
+  async #scanWorkspaceWorkflows(): Promise<string[]> {
+    if (!vscode.workspace.workspaceFolders?.length) return [];
+    const uris = await vscode.workspace.findFiles("**/*.n8n.json", "**/node_modules/**", 20);
+    return uris.map((u) => vscode.workspace.asRelativePath(u, false)).sort();
+  }
+
+  async refresh(): Promise<void> {
+    if (!this.#view) return;
+    const baseUrl = this.#getBaseUrl();
+    const hasApiKey = Boolean(await this.#secrets.getNamedSecret(N8N_SECRET_KEY));
+    const hasFolder = Boolean(vscode.workspace.workspaceFolders?.length);
+    const localFiles = await this.#scanWorkspaceWorkflows();
+    this.#view.webview.html = this.#buildHtml({
+      baseUrl,
+      localUrl: this.#getLocalN8nUrl(),
+      hasApiKey,
+      hasFolder,
+      localFiles,
+    });
+  }
+
+  async #refreshRemoteWorkflows(): Promise<void> {
+    const checkUrl = validateN8nBaseUrl(this.#getBaseUrl());
+    if (!checkUrl.ok) {
+      this.#statusMessage = checkUrl.error;
+      this.#statusError = true;
+      await this.refresh();
+      return;
+    }
+    const apiKey = (await this.#secrets.getNamedSecret(N8N_SECRET_KEY)) ?? "";
+    if (!apiKey) {
+      this.#statusMessage = "Hãy nhập API key của n8n trước.";
+      this.#statusError = true;
+      await this.refresh();
+      return;
+    }
+    this.#workflows = await listN8nWorkflows(checkUrl.url, apiKey);
+    this.#statusMessage = `Đã kết nối, có ${this.#workflows.length} quy trình.`;
+    this.#statusError = false;
+    await this.refresh();
+  }
+
+  async #handleMessage(msg: Record<string, unknown>): Promise<void> {
+    const type = String(msg.type || "");
+    switch (type) {
+      case "saveUrl": {
+        const raw = typeof msg.url === "string" ? msg.url : "";
+        const check = validateN8nBaseUrl(raw);
+        if (!check.ok) {
+          this.#statusMessage = check.error;
+          this.#statusError = true;
+          await this.refresh();
+          return;
+        }
+        await vscode.workspace
+          .getConfiguration("vibecode")
+          .update("n8n.baseUrl", check.url, vscode.ConfigurationTarget.Global);
+        this.#statusMessage = `Đã lưu địa chỉ ${check.url}.`;
+        this.#statusError = false;
+        await this.refresh();
+        void this.#refreshEnvStatus();
+        return;
+      }
+      case "setApiKey": {
+        const key = await vscode.window.showInputBox({
+          prompt: "Nhập API key của n8n. Key được lưu trong kho khóa của hệ điều hành. Để trống để xóa.",
+          password: true,
+          ignoreFocusOut: true,
+        });
+        if (key === undefined) return;
+        await this.#secrets.setNamedSecret(N8N_SECRET_KEY, key);
+        this.#statusMessage = key.trim() ? "Đã lưu API key." : "Đã xóa API key.";
+        this.#statusError = false;
+        await this.refresh();
+        return;
+      }
+      case "openApiKeySettings": {
+        const check = validateN8nBaseUrl(this.#getBaseUrl());
+        if (!check.ok) {
+          this.#statusMessage = check.error;
+          this.#statusError = true;
+          await this.refresh();
+          return;
+        }
+        await vscode.env.openExternal(vscode.Uri.parse(`${check.url}/settings/api`));
+        return;
+      }
+      case "checkEnv": {
+        this.#statusMessage = "Đang kiểm tra máy của bạn…";
+        this.#statusError = false;
+        await this.#refreshEnvStatus();
+        const env = this.#envStatus;
+        this.#statusMessage = env?.serverRunning
+          ? `n8n đang chạy tại ${this.#getLocalN8nUrl()}.`
+          : env?.n8nVersion
+            ? `Máy đã cài n8n ${env.n8nVersion}.`
+            : env?.nodeSupported
+              ? `Máy có Node.js ${env.nodeVersion}, chưa cài n8n.`
+              : env?.dockerAvailable
+                ? "Máy có Docker."
+                : `Máy chưa có Node.js ${MIN_N8N_NODE_MAJOR} trở lên hoặc Docker.`;
+        await this.refresh();
+        return;
+      }
+      case "installNode": {
+        const { command, fallbackUrl } = buildNodeInstallCommand(process.platform);
+        const answer = await vscode.window.showInformationMessage(
+          "Cài Node.js?",
+          {
+            modal: true,
+            detail: `App sẽ chạy lệnh này trong terminal:\n\n${command}\n\nCài xong, nếu app chưa nhận ra Node.js thì hãy mở lại Vibecode.`,
+          },
+          "Cài",
+          "Tải từ nodejs.org",
+        );
+        if (answer === "Tải từ nodejs.org") {
+          await vscode.env.openExternal(vscode.Uri.parse(fallbackUrl));
+          return;
+        }
+        if (answer !== "Cài") return;
+        this.#launchManagedSetupTerminal("Cài Node.js LTS", command);
+        this.#statusMessage = "Đang cài Node.js trong terminal…";
+        this.#statusError = false;
+        await this.refresh();
+        return;
+      }
+      case "openNodeDownload": {
+        const { fallbackUrl } = buildNodeInstallCommand(process.platform);
+        await vscode.env.openExternal(vscode.Uri.parse(fallbackUrl));
+        return;
+      }
+      case "installN8n": {
+        const command = buildN8nGlobalInstallCommand();
+        const answer = await vscode.window.showInformationMessage(
+          "Cài hoặc cập nhật n8n?",
+          {
+            modal: true,
+            detail: `App sẽ tải bản n8n chính thức về máy bằng lệnh:\n\n${command}`,
+          },
+          "Cài",
+        );
+        if (answer !== "Cài") return;
+        this.#launchManagedSetupTerminal("Install n8n CLI", command);
+        this.#statusMessage = "Đang cài n8n trong terminal…";
+        this.#statusError = false;
+        await this.refresh();
+        return;
+      }
+      case "refreshWorkflows": {
+        await this.#refreshRemoteWorkflows();
+        return;
+      }
+      case "startLocalN8n": {
+        const hasGlobalN8n = Boolean(this.#envStatus?.n8nVersion);
+        const command = buildN8nStartCommand(hasGlobalN8n);
+        runInVibecodeTerminal("Vibecode n8n (Local)", command);
+        this.#statusMessage = `Đang mở n8n tại ${this.#getLocalN8nUrl()}…`;
+        this.#statusError = false;
+        this.#startHealthPolling();
+        await this.refresh();
+        return;
+      }
+      case "startDockerN8n": {
+        const recreate = this.#envStatus?.dockerExposed ?? false;
+        const command = buildN8nDockerRunCommand(process.platform, recreate);
+        const recreateNote = recreate
+          ? "Container cũ cho cả mạng truy cập, nên app sẽ xóa và tạo lại nó. Dữ liệu trong volume giữ nguyên. "
+          : "";
+        const answer = await vscode.window.showInformationMessage(
+          "Chạy n8n bằng Docker?",
+          {
+            modal: true,
+            detail: `${recreateNote}n8n sẽ chạy nền ở cổng 5678, chỉ máy này mở được, cho tới khi bạn dừng. Dữ liệu nằm trong volume vibecode_n8n_data. Lệnh sẽ chạy:\n\n${command}`,
+          },
+          "Chạy",
+        );
+        if (answer !== "Chạy") return;
+        this.#launchManagedSetupTerminal("Vibecode n8n (Docker)", command);
+        this.#statusMessage = "Đang mở n8n bằng Docker…";
+        this.#statusError = false;
+        this.#startHealthPolling();
+        await this.refresh();
+        return;
+      }
+      case "stopDockerN8n": {
+        this.#stopHealthPolling();
+        const command = buildN8nDockerStopCommand();
+        this.#launchManagedSetupTerminal("Dừng n8n (Docker)", command);
+        this.#statusMessage = "Đang dừng n8n trong Docker…";
+        this.#statusError = false;
+        await this.refresh();
+        return;
+      }
+      case "openN8nUi": {
+        const check = validateN8nBaseUrl(this.#getBaseUrl());
+        if (!check.ok) {
+          this.#statusMessage = check.error;
+          this.#statusError = true;
+          await this.refresh();
+          return;
+        }
+        await vscode.env.openExternal(vscode.Uri.parse(check.url));
+        return;
+      }
+      case "openFolder": {
+        const picked = await vscode.window.showOpenDialog({
+          canSelectFiles: false,
+          canSelectFolders: true,
+          canSelectMany: false,
+          openLabel: "Mở thư mục",
+        });
+        if (picked?.[0]) {
+          await vscode.commands.executeCommand("vscode.openFolder", picked[0], false);
+        }
+        return;
+      }
+      case "generateWorkflow": {
+        const goal = typeof msg.goal === "string" ? msg.goal.trim() : "";
+        if (!goal) return;
+        await this.#runAgentPrompt(buildN8nGeneratorPrompt(goal));
+        return;
+      }
+      case "openFile": {
+        const rel = typeof msg.file === "string" ? msg.file : "";
+        const root = vscode.workspace.workspaceFolders?.[0]?.uri;
+        if (!root || !rel) return;
+        const doc = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(root, rel));
+        await vscode.window.showTextDocument(doc);
+        return;
+      }
+      case "pushFile": {
+        const rel = typeof msg.file === "string" ? msg.file : "";
+        const root = vscode.workspace.workspaceFolders?.[0]?.uri;
+        if (!root || !rel) return;
+        const checkUrl = validateN8nBaseUrl(this.#getBaseUrl());
+        if (!checkUrl.ok) {
+          this.#statusMessage = checkUrl.error;
+          this.#statusError = true;
+          await this.refresh();
+          return;
+        }
+        const apiKey = (await this.#secrets.getNamedSecret(N8N_SECRET_KEY)) ?? "";
+        if (!apiKey) {
+          this.#statusMessage = "Hãy nhập API key của n8n trước khi đưa quy trình lên.";
+          this.#statusError = true;
+          await this.refresh();
+          return;
+        }
+        const bytes = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(root, rel));
+        const validated = validateN8nWorkflowJson(new TextDecoder().decode(bytes));
+        if (!validated.ok) {
+          this.#statusMessage = validated.error;
+          this.#statusError = true;
+          await this.refresh();
+          return;
+        }
+        const created = await pushN8nWorkflow(checkUrl.url, apiKey, validated.payload);
+        this.#statusMessage = `Đã đưa "${created.name}" lên n8n.`;
+        this.#statusError = false;
+        await this.#refreshRemoteWorkflows();
+        return;
+      }
+      case "toggleWorkflow": {
+        const id = typeof msg.id === "string" ? msg.id : "";
+        const active = msg.active === true;
+        if (!id) return;
+        const checkUrl = validateN8nBaseUrl(this.#getBaseUrl());
+        const apiKey = (await this.#secrets.getNamedSecret(N8N_SECRET_KEY)) ?? "";
+        if (!checkUrl.ok || !apiKey) return;
+        await setN8nWorkflowActive(checkUrl.url, apiKey, id, !active);
+        await this.#refreshRemoteWorkflows();
+        return;
+      }
+      case "openWorkflow": {
+        const id = typeof msg.id === "string" ? msg.id : "";
+        const checkUrl = validateN8nBaseUrl(this.#getBaseUrl());
+        if (!id || !checkUrl.ok) return;
+        await vscode.env.openExternal(vscode.Uri.parse(`${checkUrl.url}/workflow/${encodeURIComponent(id)}`));
+        return;
+      }
+    }
+  }
+
+  #buildLocalSetupBoxHtml(localUrl: string): string {
+    const env = this.#envStatus;
+    let hostLabel = "localhost:5678";
+    try {
+      hostLabel = new URL(localUrl).host;
+    } catch {
+      // Keep default label
+    }
+
+    if (env === null) {
+      return `
+      <div class="vb-setup-box">
+        <div class="vb-setup-head">
+          <span class="vb-setup-title">n8n trên máy này</span>
+          <button type="button" class="vb-btn-sm" data-action="checkEnv">Kiểm tra lại</button>
+        </div>
+        <div class="vb-muted">Đang kiểm tra máy của bạn…</div>
+      </div>`;
+    }
+
+    if (env.serverRunning) {
+      return `
+      <div class="vb-setup-box">
+        <div class="vb-setup-head">
+          <span class="vb-setup-title">n8n trên máy này</span>
+          <span class="vb-pill-running">● Đang chạy</span>
+        </div>
+        <div class="vb-muted">Địa chỉ: <code>${escapeHtml(hostLabel)}</code>${env.dockerContainerRunning ? " (Docker)" : ""}</div>
+        ${
+          env.dockerContainerRunning && env.dockerExposed
+            ? `<div class="vb-muted">⚠ Máy khác trong mạng cũng mở được n8n này. Hãy tạo lại để chỉ máy này dùng, dữ liệu vẫn giữ.</div>
+               <button type="button" class="vb-btn vb-btn-primary" data-action="startDockerN8n">${svgIcon("refresh", 13)}<span>Tạo lại cho an toàn</span></button>`
+            : ""
+        }
+        ${
+          env.dockerContainerRunning
+            ? `<button type="button" class="vb-btn" data-action="stopDockerN8n">${svgIcon("stop", 13)}<span>Dừng Docker</span></button>`
+            : ""
+        }
+      </div>`;
+    }
+
+    const dockerBtn = env.dockerAvailable
+      ? `<button type="button" class="vb-btn" data-action="startDockerN8n">${svgIcon("layers", 13)}<span>Chạy nền bằng Docker</span></button>`
+      : "";
+
+    if (!env.nodeSupported && !env.dockerAvailable) {
+      return `
+      <div class="vb-setup-box">
+        <div class="vb-setup-head">
+          <span class="vb-setup-title">n8n trên máy này</span>
+          <button type="button" class="vb-btn-sm" data-action="checkEnv">Kiểm tra lại</button>
+        </div>
+        <div class="vb-muted">Cần Node.js ${MIN_N8N_NODE_MAJOR} trở lên hoặc Docker để chạy n8n.${env.nodeVersion ? ` Máy đang có ${escapeHtml(env.nodeVersion)}.` : ""}</div>
+        <button type="button" class="vb-btn vb-btn-primary" data-action="installNode">${svgIcon("plus", 13)}<span>Cài Node.js</span></button>
+        <button type="button" class="vb-btn" data-action="openNodeDownload">${svgIcon("globe", 13)}<span>Tải từ nodejs.org</span></button>
+      </div>`;
+    }
+
+    if (env.nodeSupported && !env.n8nVersion) {
+      return `
+      <div class="vb-setup-box">
+        <div class="vb-setup-head">
+          <span class="vb-setup-title">n8n trên máy này</span>
+          <button type="button" class="vb-btn-sm" data-action="checkEnv">Kiểm tra lại</button>
+        </div>
+        <div class="vb-muted">Đã có Node.js, chưa cài n8n.</div>
+        <button type="button" class="vb-btn vb-btn-primary" data-action="installN8n">${svgIcon("plus", 13)}<span>Cài n8n</span></button>
+        <button type="button" class="vb-btn" data-action="startLocalN8n">${svgIcon("play", 13)}<span>Chạy thử, không cài</span></button>
+        ${dockerBtn}
+      </div>`;
+    }
+
+    if (env.n8nVersion) {
+      return `
+      <div class="vb-setup-box">
+        <div class="vb-setup-head">
+          <span class="vb-setup-title">n8n trên máy này</span>
+          <button type="button" class="vb-btn-sm" data-action="checkEnv">Kiểm tra lại</button>
+        </div>
+        <div class="vb-muted">Đã cài n8n ${escapeHtml(env.n8nVersion)}, chưa chạy.</div>
+        <div class="vb-grid-2">
+          <button type="button" class="vb-btn vb-btn-primary" data-action="startLocalN8n">${svgIcon("play", 13)}<span>Chạy n8n</span></button>
+          <button type="button" class="vb-btn" data-action="installN8n">${svgIcon("refresh", 13)}<span>Cập nhật</span></button>
+        </div>
+        ${dockerBtn}
+      </div>`;
+    }
+
+    // Docker is available, Node.js is not installed or too old
+    return `
+      <div class="vb-setup-box">
+        <div class="vb-setup-head">
+          <span class="vb-setup-title">n8n trên máy này</span>
+          <button type="button" class="vb-btn-sm" data-action="checkEnv">Kiểm tra lại</button>
+        </div>
+        <div class="vb-muted">Đã có Docker, có thể chạy n8n ngay.</div>
+        ${dockerBtn}
+        <button type="button" class="vb-btn" data-action="installNode">${svgIcon("plus", 13)}<span>Cài Node.js</span></button>
+      </div>`;
+  }
+
+  #buildHtml(data: {
+    baseUrl: string;
+    localUrl: string;
+    hasApiKey: boolean;
+    hasFolder: boolean;
+    localFiles: readonly string[];
+  }): string {
+    const nonce = crypto.randomUUID().replaceAll("-", "");
+    const statusBox = this.#statusMessage
+      ? `<div class="vb-status ${this.#statusError ? "err" : "ok"}">${escapeHtml(this.#statusMessage)}</div>`
+      : "";
+
+    const localSetupHtml = this.#buildLocalSetupBoxHtml(data.localUrl);
+
+    const localFilesHtml = !data.hasFolder
+      ? `<div class="vb-muted">Mở thư mục dự án để tạo và lưu quy trình.</div>
+         <button type="button" class="vb-btn vb-btn-primary" data-action="openFolder">${svgIcon("folder", 13)}<span>Mở thư mục</span></button>`
+      : data.localFiles.length === 0
+        ? `<div class="vb-muted">Chưa có quy trình nào.</div>`
+        : data.localFiles
+            .map(
+              (f) => `<div class="vb-row">
+                <span class="vb-path">${escapeHtml(f)}</span>
+                <div class="vb-row-actions">
+                  <button type="button" class="vb-btn-sm" data-action="openFile" data-file="${escapeHtml(f)}">Mở</button>
+                  <button type="button" class="vb-btn-sm vb-btn-primary" data-action="pushFile" data-file="${escapeHtml(f)}">Đưa lên n8n</button>
+                </div>
+              </div>`,
+            )
+            .join("");
+
+    const remoteHtml =
+      this.#workflows.length === 0
+        ? `<div class="vb-muted">Nhập API key, rồi bấm <strong>Tải danh sách</strong>.</div>`
+        : this.#workflows
+            .map(
+              (w) => `<div class="vb-row">
+                <div style="min-width:0;">
+                  <div class="vb-name">${escapeHtml(w.name)}</div>
+                  <div class="vb-muted">${w.active ? "Đang bật" : "Đang tắt"} · #${escapeHtml(w.id)}</div>
+                </div>
+                <div class="vb-row-actions">
+                  <button type="button" class="vb-btn-sm" data-action="toggleWorkflow" data-id="${escapeHtml(w.id)}" data-active="${w.active ? "1" : "0"}">${w.active ? "Tắt" : "Bật"}</button>
+                  <button type="button" class="vb-btn-sm" data-action="openWorkflow" data-id="${escapeHtml(w.id)}">Mở</button>
+                </div>
+              </div>`,
+            )
+            .join("");
+
+    return `<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <style>${PAGE_COLORS_CSS}
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 10px; font-family: var(--vscode-font-family, sans-serif); font-size: 13px; color: var(--vb-text); background: var(--vb-bg); display: flex; flex-direction: column; gap: 10px; }
+    .vb-card { border-radius: 14px; border: 1px solid var(--vb-border); background: var(--vb-surface); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+    .vb-title { font-size: 12px; font-weight: 600; color: var(--vb-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .vb-setup-box { border-radius: 8px; border: 1px solid var(--vb-accent-border); background: var(--vb-surface-soft); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+    .vb-setup-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .vb-setup-title { font-size: 12.5px; font-weight: 600; color: var(--vb-bright); }
+    .vb-pill-running { font-size: 12px; font-weight: 600; color: var(--vb-ok); background: var(--vb-ok-soft); border: 1px solid var(--vb-ok); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+    .vb-name { font-size: 13px; font-weight: 600; color: var(--vb-bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .vb-muted { font-size: 12px; color: var(--vb-muted); line-height: 1.4; }
+    .vb-path { font-size: 12.5px; color: var(--vb-bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .vb-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .vb-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; border-radius: 7px; background: var(--vb-surface-soft); border: 1px solid var(--vb-border); }
+    .vb-row-actions { display: flex; gap: 4px; flex-shrink: 0; }
+    .vb-btn { width: 100%; border-radius: 7px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-bright); cursor: pointer; font-family: inherit; font-size: 13px; font-weight: 500; padding: 6px 9px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+    .vb-btn:hover { border-color: var(--vb-accent-border); }
+    .vb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent); color: #fff; }
+    .vb-btn-primary:hover { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); color: #ffffff; }
+    .vb-btn-sm { border-radius: 6px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface); color: var(--vb-text); cursor: pointer; font-size: 12px; font-weight: 500; padding: 3px 8px; }
+    .vb-btn-sm:hover { border-color: var(--vb-accent-border); }
+    .vb-btn-sm.vb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent); color: #fff; }
+    input, textarea { width: 100%; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--vb-border-strong); background: var(--vb-field); color: var(--vb-bright); font-family: inherit; font-size: 13px; }
+    textarea { resize: vertical; }
+    label { font-size: 12px; color: var(--vb-muted); display: block; margin-bottom: 3px; }
+    .vb-status { font-size: 12.5px; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--vb-accent-border); background: var(--vb-accent-soft); color: var(--vb-bright); }
+    .vb-status.err { border-color: rgba(248, 81, 73, 0.45); background: rgba(248, 81, 73, 0.12); }
+    .vb-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+    .vb-inline { display: flex; gap: 6px; }
+    .vb-inline input { flex: 1; min-width: 0; }
+    code { color: var(--vb-accent-text); }
+  </style>
+</head>
+<body>
+  ${statusBox}
+  <div class="vb-card">
+    <div class="vb-title">Tạo quy trình bằng AI</div>
+    <div class="vb-muted">Mô tả việc cần tự động, hoặc chọn một mẫu. AI tạo tệp quy trình trong dự án để bạn xem trước.</div>
+    <textarea id="vb-n8n-goal" rows="2" aria-label="Việc cần tự động" placeholder="Ví dụ: có đơn hàng mới thì nhắn Telegram cho tôi"></textarea>
+    <button type="button" class="vb-btn vb-btn-primary" id="vb-n8n-gen">${svgIcon("sparkle", 13)}<span>Tạo quy trình</span></button>
+    <div class="vb-chips">${N8N_RECIPES.map(
+      (r) => `<button type="button" class="vb-btn-sm" data-recipe="${escapeHtml(r.goal)}">${escapeHtml(r.label)}</button>`,
+    ).join("")}</div>
+  </div>
+
+  <div class="vb-card">
+    <div class="vb-title">Quy trình trong dự án</div>
+    ${localFilesHtml}
+  </div>
+
+  <div class="vb-card">
+    <div class="vb-title">Kết nối n8n</div>
+    ${localSetupHtml}
+    <div>
+      <label for="vb-n8n-url">Địa chỉ n8n</label>
+      <div class="vb-inline">
+        <input id="vb-n8n-url" value="${escapeHtml(data.baseUrl)}" placeholder="http://localhost:5678" />
+        <button type="button" class="vb-btn-sm" data-action="saveUrl">Lưu</button>
+      </div>
+    </div>
+    <div class="vb-grid-2">
+      <button type="button" class="vb-btn" data-action="openApiKeySettings">${svgIcon("globe", 13)}<span>Lấy API key</span></button>
+      <button type="button" class="vb-btn" data-action="setApiKey">${svgIcon("key", 13)}<span>${data.hasApiKey ? "Đổi API key" : "Nhập API key"}</span></button>
+    </div>
+  </div>
+
+  <div class="vb-card">
+    <div class="vb-title">Quy trình trên n8n</div>
+    ${remoteHtml}
+    <div class="vb-grid-2">
+      <button type="button" class="vb-btn" data-action="refreshWorkflows">${svgIcon("refresh", 13)}<span>Tải danh sách</span></button>
+      <button type="button" class="vb-btn" data-action="openN8nUi">${svgIcon("globe", 13)}<span>Mở n8n</span></button>
+    </div>
+  </div>
+
+  <script nonce="${nonce}">
+    (() => {
+      const vscode = typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : null;
+      const post = (m) => vscode && vscode.postMessage(m);
+      document.querySelectorAll("[data-action]").forEach((el) => {
+        el.addEventListener("click", () => {
+          const action = el.dataset.action;
+          if (action === "saveUrl") {
+            post({ type: "saveUrl", url: document.getElementById("vb-n8n-url")?.value || "" });
+            return;
+          }
+          post({
+            type: action,
+            file: el.dataset.file,
+            id: el.dataset.id,
+            active: el.dataset.active === "1",
+          });
+        });
+      });
+      document.querySelectorAll("[data-recipe]").forEach((el) => {
+        el.addEventListener("click", () => {
+          post({ type: "generateWorkflow", goal: el.dataset.recipe || "" });
+        });
+      });
+      document.getElementById("vb-n8n-gen")?.addEventListener("click", () => {
+        const goal = document.getElementById("vb-n8n-goal")?.value?.trim() || "";
+        if (goal) post({ type: "generateWorkflow", goal });
+      });
+    })();
+  </script>
+</body>
+</html>`;
+  }
+}

@@ -226,7 +226,7 @@ test("Desktop IDE helpers: detectProjectTasks, buildIdeSystemPrompt, generateVsc
     diagnostics: [{ file: "Program.cs", line: 1, severity: "Error", message: "Missing semicolon" }],
     gitSummary: "Branch main, 1 uncommitted file(s)",
   });
-  assert.match(specPrompt, /Kiro Spec-Driven Mode/i);
+  assert.match(specPrompt, /Vibecode Spec-Driven Mode/i);
   assert.match(specPrompt, /\.vibecode\/specs\//);
   assert.match(specPrompt, /Teach/i);
   assert.match(specPrompt, /Missing semicolon/);

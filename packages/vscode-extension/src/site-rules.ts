@@ -1,5 +1,5 @@
 import {
-  SITE_CATEGORIES,
+  SITE_CATEGORY_NAMES,
   buildSiteRulesPrompt,
   checkSite,
   isSiteCategory,
@@ -22,7 +22,7 @@ export function readSiteRules(): SiteCategory | null {
 
 /** Saved with the project, so that everyone who works on it gets the same rules. */
 export async function saveSiteRules(value: unknown): Promise<void> {
-  if (!vscode.workspace.workspaceFolders?.length) throw new Error("Open a folder first.");
+  if (!vscode.workspace.workspaceFolders?.length) throw new Error("Hãy mở một thư mục trước.");
   await vscode.workspace
     .getConfiguration("vibecode")
     .update(SETTING, isSiteCategory(value) ? value : undefined, vscode.ConfigurationTarget.Workspace);
@@ -30,8 +30,8 @@ export async function saveSiteRules(value: unknown): Promise<void> {
 
 export async function askSiteCategory(): Promise<SiteCategory | null> {
   const picked = await vscode.window.showQuickPick(
-    Object.entries(SITE_CATEGORIES).map(([id, label]) => ({ label, id })),
-    { title: "Check Website", placeHolder: "What kind of website is this?" },
+    Object.entries(SITE_CATEGORY_NAMES).map(([id, label]) => ({ label, id })),
+    { title: "Kiểm tra website", placeHolder: "Đây là loại website nào?" },
   );
   return isSiteCategory(picked?.id) ? picked.id : null;
 }

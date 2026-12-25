@@ -13,7 +13,10 @@ export interface ProcessRequest {
   readonly signal?: AbortSignal;
   /** Only for commands the user has read and approved word for word. */
   readonly shell?: boolean;
+  /** Set on top of the user's own variables. */
+  readonly env?: Readonly<Record<string, string>>;
   readonly onStdout?: (chunk: string) => void;
+  readonly onStderr?: (chunk: string) => void;
 }
 
 export interface ProcessResult {
@@ -32,7 +35,7 @@ export function childEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEn
 }
 
 /** Stops only the process we started and its children. */
-function killTree(child: ChildProcess): void {
+export function killTree(child: ChildProcess): void {
   const { pid } = child;
   if (!pid) return;
   if (process.platform === "win32") {
@@ -65,7 +68,7 @@ export function runProcess(req: ProcessRequest): Promise<ProcessResult> {
     let stderr = "";
     const child = spawn(req.command, [...req.args], {
       cwd: req.cwd,
-      env: childEnv(),
+      env: { ...childEnv(), ...req.env },
       shell: req.shell ?? false,
       windowsHide: true,
       detached: process.platform !== "win32",
@@ -95,6 +98,7 @@ export function runProcess(req: ProcessRequest): Promise<ProcessResult> {
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => req.onStdout?.(chunk));
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
       stderr = (stderr + chunk).slice(-20_000);
+      req.onStderr?.(chunk);
     });
     child.stdin.on("error", () => {
       // The program may exit without reading its input.

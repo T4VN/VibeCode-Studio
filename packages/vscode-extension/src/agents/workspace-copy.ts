@@ -216,7 +216,7 @@ export class ProjectTooLargeError extends Error {
   readonly files: number;
   readonly bytes: number;
   constructor(files: number, bytes: number) {
-    super(`The project has ${files} files (${Math.round(bytes / 1024 / 1024)} MB).`);
+    super(`Dự án có ${files} tệp (${Math.round(bytes / 1024 / 1024)} MB).`);
     this.files = files;
     this.bytes = bytes;
   }
@@ -402,7 +402,7 @@ export class WorkspaceCopy {
     if (clashes.length > 0) return clashes.map((c) => c.path);
     const isPlain = linkGuard(this.dir);
     for (const { path: file } of theirs) {
-      if (!(await isPlain(file))) throw new Error(`${file} was not merged, because it leads through a link.`);
+      if (!(await isPlain(file))) throw new Error(`Không gộp ${file} vì đường dẫn đi qua một liên kết.`);
     }
     for (const change of theirs) {
       const target = path.join(this.dir, change.path);

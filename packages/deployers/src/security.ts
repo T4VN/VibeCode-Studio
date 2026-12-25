@@ -27,7 +27,7 @@ export function scanFilesForLeakedSecrets(files: readonly DeployFile[]): string[
     for (const pattern of SECRET_PATTERNS) {
       pattern.regex.lastIndex = 0;
       if (pattern.regex.test(file.content)) {
-        findings.push(`${file.path}: detected ${pattern.name}`);
+        findings.push(`${file.path}: có ${pattern.name}`);
       }
     }
   }

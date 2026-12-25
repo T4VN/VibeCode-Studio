@@ -65,7 +65,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
     const url = URL.canParse(origin) ? new URL(origin) : null;
     const isLocal = url !== null && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
     if (url?.protocol !== "https:" && !(url?.protocol === "http:" && isLocal)) {
-      throw new Error("The setting vibecode.accountOrigin must start with https://.");
+      throw new Error("Cài đặt vibecode.accountOrigin phải bắt đầu bằng https://.");
     }
     return origin;
   }
@@ -83,11 +83,11 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
     if (this.#session) {
       const label = this.#session.email || this.#session.name || this.#session.sub;
       this.#statusBar.text = `$(account) ${label}`;
-      this.#statusBar.tooltip = `Signed in to T4VN (${this.#sessionOrigin})`;
+      this.#statusBar.tooltip = `Đã đăng nhập T4VN. Bấm để đăng xuất (${this.#sessionOrigin})`;
       this.#statusBar.command = "vibecode.logout";
     } else {
-      this.#statusBar.text = "$(sign-in) T4VN Sign In";
-      this.#statusBar.tooltip = "Sign in with T4VN Account (OIDC PKCE)";
+      this.#statusBar.text = "$(sign-in) Đăng nhập T4VN";
+      this.#statusBar.tooltip = "Đăng nhập bằng tài khoản T4VN";
       this.#statusBar.command = "vibecode.login";
     }
   }
@@ -124,13 +124,13 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
           const cbState = reqUrl.searchParams.get("state");
           if (!code || cbState !== pending.state) {
             res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
-            res.end("<h3>OIDC state mismatch or missing authorization code.</h3>");
+            res.end("<h3>Đăng nhập không hợp lệ. Hãy quay lại Vibecode và thử lại.</h3>");
             return;
           }
 
           res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
           res.end(
-            "<h3>Signed in to Vibecode AI! You can close this browser tab and return to VS Code.</h3>",
+            "<h3>Đã đăng nhập. Bạn có thể đóng tab này và quay lại Vibecode.</h3>",
           );
           await this.completeCodeExchange(code, pending.verifier, pending.redirectUri);
         } catch (err) {
@@ -140,7 +140,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
 
       pending.server = server;
       pending.timer = setTimeout(() => {
-        this.failPending(new Error("T4VN sign-in timed out after 120 seconds."));
+        this.failPending(new Error("Đăng nhập T4VN quá 120 giây. Hãy thử lại."));
       }, 120_000);
 
       server.on("error", () => {
@@ -175,7 +175,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
     const code = params.get("code");
     const state = params.get("state");
     if (!code || state !== this.#pending.state) {
-      this.failPending(new Error("OIDC URI callback state mismatch or missing code."));
+      this.failPending(new Error("Đăng nhập không hợp lệ. Hãy thử lại."));
       return;
     }
     await this.completeCodeExchange(code, this.#pending.verifier, this.#pending.redirectUri);
@@ -207,7 +207,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
     });
 
     if (!res.ok) {
-      throw new Error(`T4VN token exchange failed (${res.status}).`);
+      throw new Error(`T4VN từ chối đăng nhập (${res.status}).`);
     }
 
     const payload = (await res.json()) as {
@@ -225,7 +225,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
     };
 
     if (!payload.access_token) {
-      throw new Error("T4VN token response missing access_token.");
+      throw new Error("T4VN trả lời thiếu thông tin đăng nhập.");
     }
 
     const claims = decodeJwtClaims(payload.access_token);
@@ -235,7 +235,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
       (typeof claims?.sub === "string" ? claims.sub : "");
 
     if (!sub) {
-      throw new Error("Unable to resolve user identity from T4VN token.");
+      throw new Error("Không đọc được thông tin tài khoản T4VN.");
     }
 
     this.#accessToken = payload.access_token;

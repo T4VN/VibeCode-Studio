@@ -38,4 +38,17 @@ export class VscodeSecretKeyStore {
     );
     return results.filter((p): p is AiProviderId => p !== null);
   }
+
+  async getNamedSecret(name: string): Promise<string | undefined> {
+    return this.#secrets.get(`vibecode.secret.${name}`);
+  }
+
+  async setNamedSecret(name: string, value: string): Promise<void> {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      await this.#secrets.delete(`vibecode.secret.${name}`);
+      return;
+    }
+    await this.#secrets.store(`vibecode.secret.${name}`, trimmed);
+  }
 }
