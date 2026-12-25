@@ -1,0 +1,51 @@
+name: Offer Desktop Update
+
+# Runs when a draft from "Release Desktop IDE" is published by hand. Installed apps only hear about
+# an update from here, so they are never pointed at a draft that they cannot download.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-update-feed
+  cancel-in-progress: false
+
+jobs:
+  feed:
+    if: startsWith(github.event.release.tag_name, 'desktop-v') && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Download the files that apps update from
+        run: gh release download "$TAG" --dir release-assets --pattern "*-Setup-x64-*.exe" --pattern "*-darwin-*.zip"
+
+      - name: Publish update feed
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#desktop-v}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch --depth=1 origin desktop-updates; then
+            git worktree add -B desktop-updates "$RUNNER_TEMP/feed" FETCH_HEAD
+          else
+            git worktree add --orphan -b desktop-updates "$RUNNER_TEMP/feed"
+          fi
+          node apps/desktop/scripts/release-feed.mjs release-assets "$RUNNER_TEMP/feed" "$VERSION"
+          cd "$RUNNER_TEMP/feed"
+          git add stable
+          if git diff --cached --quiet; then
+            echo "Nothing to update."
+          else
+            git commit -m "Desktop update $VERSION"
+            git push origin desktop-updates
+          fi
