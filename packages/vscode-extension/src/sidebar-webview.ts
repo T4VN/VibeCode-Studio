@@ -432,17 +432,17 @@ function renderAgentSettings(state: SidebarWebviewState): string {
         ${customRoles
           .map(
             (r, idx) => `<div class="vb-eco-row" style="align-items:flex-start;flex-direction:column;gap:5px;opacity:${r.enabled ? "1" : "0.6"};">
-              <div style="display:flex;align-items:center;justify-content:space-between;width:100%;gap:6px;">
-                <div style="min-width:0;">
+              <div style="display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;width:100%;gap:6px;">
+                <div style="min-width:0;flex:1 1 145px;">
                   <div class="vb-eco-name">${escapeHtml(r.name)}${r.enabled ? "" : " (đang tắt)"}</div>
                   <div class="vb-eco-id">${escapeHtml(CUSTOM_ROLE_STAGE_LABELS[r.stage])} · ${r.access === "edit" ? "Được sửa tệp" : "Chỉ đọc"} · ${escapeHtml(agentLabel(r.agent))}</div>
                 </div>
-                <div class="vb-file-actions" style="flex-shrink:0;">
+                <div class="vb-file-actions" style="flex-wrap:wrap;">
                   <button type="button" class="vb-btn-sm" data-action="toggleCustomRole" data-role-id="${escapeHtml(r.id)}">${r.enabled ? "Tắt" : "Bật"}</button>
-                  <button type="button" class="vb-btn-sm" data-action="moveCustomRole" data-role-id="${escapeHtml(r.id)}" data-dir="up" ${idx === 0 ? "disabled" : ""}>↑</button>
-                  <button type="button" class="vb-btn-sm" data-action="moveCustomRole" data-role-id="${escapeHtml(r.id)}" data-dir="down" ${idx === customRoles.length - 1 ? "disabled" : ""}>↓</button>
+                  <button type="button" class="vb-btn-sm" data-action="moveCustomRole" data-role-id="${escapeHtml(r.id)}" data-dir="up" aria-label="Chuyển vai trò ${escapeHtml(r.name)} lên" title="Chuyển lên" ${idx === 0 ? "disabled" : ""}>↑</button>
+                  <button type="button" class="vb-btn-sm" data-action="moveCustomRole" data-role-id="${escapeHtml(r.id)}" data-dir="down" aria-label="Chuyển vai trò ${escapeHtml(r.name)} xuống" title="Chuyển xuống" ${idx === customRoles.length - 1 ? "disabled" : ""}>↓</button>
                   <button type="button" class="vb-btn-sm" data-edit-role="${escapeHtml(r.id)}">Sửa</button>
-                  <button type="button" class="vb-btn-sm" data-action="removeCustomRole" data-role-id="${escapeHtml(r.id)}">✕</button>
+                  <button type="button" class="vb-btn-sm" data-action="removeCustomRole" data-role-id="${escapeHtml(r.id)}" aria-label="Xóa vai trò ${escapeHtml(r.name)}" title="Xóa vai trò">✕</button>
                 </div>
               </div>
               ${r.instructions ? `<div class="vb-eco-id" style="white-space:normal;line-height:1.35;">${escapeHtml(r.instructions.slice(0, 140))}${r.instructions.length > 140 ? "…" : ""}</div>` : ""}
@@ -523,7 +523,7 @@ function renderProjectCard(schedules: readonly Schedule[], siteRules: SiteCatego
   const rows = schedules
     .map(
       (s) => `<div class="vb-eco-row">
-        <div style="min-width:0;">
+        <div style="min-width:0;flex:1 1 135px;">
           <div class="vb-eco-name">${escapeHtml(s.goal)}</div>
           <div class="vb-eco-id">${REPEAT_LABELS[s.repeat]} · lần tới ${escapeHtml(new Date(s.nextRun).toLocaleString("vi"))} · tối đa ${s.budgetMinutes} phút</div>
         </div>
@@ -671,7 +671,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
   const ecoRows = state.ecosystem
     .map(
       (ext) => `<div class="vb-eco-row">
-        <div style="min-width:0;">
+        <div style="min-width:0;flex:1 1 130px;">
           <div class="vb-eco-name">${escapeHtml(ext.label)}</div>
           <div class="vb-eco-id">${escapeHtml(ext.id)}</div>
         </div>
@@ -688,8 +688,8 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
   const deploySpec = DEPLOY_PROVIDERS[state.deployProvider] ?? DEPLOY_PROVIDERS.cloudflare;
   const noFolderBanner = !state.hasWorkspaceFolder
     ? `<div class="vb-card" style="border-color:var(--vb-accent-border);background:var(--vb-accent-soft);">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-          <div style="min-width:0;">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">
+          <div style="min-width:0;flex:1 1 130px;">
             <div class="vb-eco-name">Chưa mở dự án</div>
             <div class="vb-eco-id">Mở thư mục để AI đọc và sửa được tệp.</div>
           </div>
@@ -746,8 +746,11 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       white-space: nowrap;
     }
     .vb-icon-btn {
-      width: 25px;
-      height: 25px;
+      width: 26px;
+      height: 26px;
+      min-width: 26px;
+      min-height: 26px;
+      flex-shrink: 0;
       border: 0;
       border-radius: 6px;
       background: transparent;
@@ -765,8 +768,9 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       border-bottom: 1px solid var(--vb-border);
     }
     .vb-tab {
-      flex: 1 1 auto;
+      flex: 1 1 0;
       min-width: 0;
+      min-height: 28px;
       padding: 6px 4px;
       background: transparent;
       border: 0;
@@ -776,6 +780,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       font-family: inherit;
       font-size: 12px;
       font-weight: 500;
+      white-space: nowrap;
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -860,6 +865,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     .vb-edit-head {
       padding: 7px 10px;
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 6px;
@@ -872,8 +878,8 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       font-weight: 600;
       padding: 1px 7px;
       border-radius: 999px;
-      background: var(--vb-accent-strong);
-      color: var(--vb-accent-text);
+      background: var(--vb-accent-soft);
+      color: var(--vb-accent-strong);
     }
     .vb-edit-body {
       padding: 7px 9px;
@@ -912,6 +918,10 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       align-items: center;
     }
     .vb-md-copy, .vb-copy-btn {
+      min-height: 24px;
+      min-width: 24px;
+      padding: 2px 6px;
+      border-radius: 4px;
       background: transparent;
       border: 0;
       color: var(--vb-accent-text);
@@ -955,8 +965,11 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .vb-file-actions { display: flex; gap: 4px; flex-shrink: 0; }
+    .vb-file-actions { display: flex; flex-wrap: wrap; gap: 4px; flex-shrink: 0; max-width: 100%; }
     .vb-btn, .vb-btn-sm {
+      min-width: 26px;
+      min-height: 26px;
+      max-width: 100%;
       border: 1px solid var(--vb-border);
       border-radius: 6px;
       background: var(--vb-surface);
@@ -968,9 +981,10 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       align-items: center;
       justify-content: center;
       gap: 6px;
+      text-align: center;
     }
     .vb-btn:hover, .vb-btn-sm:hover { border-color: var(--vb-border-strong); color: var(--vb-bright); }
-    .vb-btn-sm { padding: 3px 8px; font-size: 12px; }
+    .vb-btn-sm { padding: 4px 8px; font-size: 12px; }
     .vb-btn-primary {
       background: var(--vb-accent);
       border-color: var(--vb-accent);
@@ -986,6 +1000,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       display: flex;
       flex-direction: column;
       gap: 8px;
+      min-width: 0;
     }
     .vb-card-title {
       font-size: 12px;
@@ -993,8 +1008,10 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       color: var(--vb-muted);
     }
     .vb-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .vb-grid-2 > * { min-width: 0; }
     .vb-eco-row {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       padding: 7px 9px;
@@ -1002,19 +1019,28 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       background: var(--vb-surface-soft);
       border: 1px solid var(--vb-border);
       gap: 8px;
+      min-width: 0;
     }
-    .vb-eco-name { font-size: 13px; font-weight: 600; color: var(--vb-bright); }
-    .vb-eco-id { font-size: 12px; color: var(--vb-muted); }
+    .vb-eco-name { font-size: 13px; font-weight: 600; color: var(--vb-bright); overflow-wrap: anywhere; }
+    .vb-eco-id { font-size: 12px; color: var(--vb-muted); overflow-wrap: anywhere; }
     .vb-pill {
       font-size: 12px;
-      padding: 2px 7px;
+      padding: 2px 8px;
       border-radius: 999px;
       font-weight: 600;
       flex-shrink: 0;
     }
     .vb-pill-ok { background: var(--vb-ok-soft); color: var(--vb-ok); }
-    .vb-pill-warn { background: var(--vb-accent-strong); color: var(--vb-accent-text); }
-    .vb-pill-action { border: 0; cursor: pointer; }
+    .vb-pill-warn { background: var(--vb-accent-soft); color: var(--vb-accent-strong); }
+    .vb-pill-action {
+      min-height: 24px;
+      min-width: 28px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 0;
+      cursor: pointer;
+    }
     .vb-composer-wrap { padding: 4px 10px 10px; }
     .vb-composer {
       border-radius: 13px;
@@ -1026,12 +1052,16 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       gap: 7px;
       box-shadow: 0 8px 24px var(--vb-shadow);
     }
-    .vb-composer:focus-within { border-color: var(--vb-accent-border); }
+    .vb-composer:focus-within {
+      border-color: var(--vb-accent-border);
+      box-shadow: 0 0 0 2px var(--vb-accent-soft), 0 8px 24px var(--vb-shadow);
+    }
     .vb-ctx-row { display: flex; flex-wrap: wrap; gap: 4px; }
     .vb-ctx-pill {
       display: inline-flex;
       align-items: center;
       gap: 4px;
+      min-height: 24px;
       padding: 2px 7px;
       border-radius: 6px;
       font-size: 12px;
@@ -1054,17 +1084,30 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       font-size: 13px;
       line-height: 1.46;
     }
+    .vb-composer textarea:focus-visible { outline: none; }
     .vb-composer-foot {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 6px;
       flex-wrap: wrap;
+      min-width: 0;
+    }
+    .vb-composer-tools {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      margin-left: auto;
+      flex-wrap: wrap;
+      min-width: 0;
+      max-width: 100%;
     }
     .vb-mode-btn { white-space: nowrap; }
-    .vb-model-badge { min-width: 0; }
-    .vb-model-badge span { overflow: hidden; text-overflow: ellipsis; }
+    .vb-model-badge { min-width: 0; max-width: 100%; flex: 0 1 auto; }
+    .vb-model-badge span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
     .vb-mode-btn {
+      min-height: 24px;
+      min-width: 24px;
       border: 0;
       border-radius: 6px;
       background: transparent;
@@ -1085,9 +1128,9 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       padding: 4px;
       border: 1px solid var(--vb-border);
       border-radius: 10px;
-      background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
+      background: var(--vscode-menu-background, var(--vscode-editorWidget-background, var(--vb-surface)));
       color: var(--vb-bright);
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      box-shadow: 0 8px 24px var(--vb-shadow);
     }
     .vb-menu-item {
       display: flex;
@@ -1102,14 +1145,18 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       text-align: left;
       cursor: pointer;
     }
-    .vb-menu-item:hover, .vb-menu-item:focus-visible { background: var(--vb-hover); outline: none; }
+    .vb-menu-item:hover { background: var(--vb-hover); }
+    .vb-menu-item:focus-visible { background: var(--vb-hover); outline: 2px solid var(--vb-focus); outline-offset: -2px; }
     .vb-menu-item b { display: block; font-size: 13px; font-weight: 600; }
     .vb-menu-item small { display: block; margin-top: 2px; font-size: 12px; line-height: 1.4; color: var(--vb-muted); }
     .vb-menu-check { flex: 0 0 14px; padding-top: 2px; color: var(--vb-accent-text); }
     .vb-mode-btn:hover { background: var(--vb-hover); color: var(--vb-bright); }
     .vb-send-btn {
-      width: 26px;
-      height: 26px;
+      width: 28px;
+      height: 28px;
+      min-width: 28px;
+      min-height: 28px;
+      flex-shrink: 0;
       border-radius: 999px;
       border: 0;
       background: var(--vb-accent);
@@ -1143,6 +1190,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     }
     .vb-onboard-head {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
@@ -1154,6 +1202,8 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       display: inline-flex;
       align-items: center;
       gap: 6px;
+      min-width: 0;
+      flex: 1 1 140px;
     }
     .vb-onboard-bar {
       height: 5px;
@@ -1173,6 +1223,8 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       gap: 5px;
     }
     .vb-onboard-pill {
+      min-height: 26px;
+      min-width: 0;
       padding: 5px 7px;
       border-radius: 7px;
       border: 1px solid var(--vb-border);
@@ -1193,7 +1245,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     }
     .vb-onboard-pill.active {
       border-color: var(--vb-accent-border);
-      background: var(--vb-accent-strong);
+      background: var(--vb-accent-soft);
       color: var(--vb-bright);
       font-weight: 600;
     }
@@ -1225,6 +1277,20 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       flex-wrap: wrap;
       gap: 6px;
     }
+    @media (max-width: 295px) {
+      .vb-tabs { padding: 6px 5px; gap: 3px; }
+      .vb-tab {
+        flex-direction: column;
+        gap: 2px;
+        padding: 5px 2px;
+        border-radius: 9px;
+        font-size: 11px;
+        line-height: 1.2;
+      }
+      .vb-grid-2, .vb-onboard-steps { grid-template-columns: 1fr; }
+      .vb-content { padding: 10px 8px; }
+      .vb-composer-wrap { padding: 4px 8px 8px; }
+    }
   </style>
 </head>
 <body>
@@ -1236,10 +1302,10 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     <div style="display:flex;align-items:center;gap:4px;">
       ${
         isChatTab
-          ? `<button type="button" class="vb-icon-btn" data-action="clearChat" title="Cuộc trò chuyện mới">${svgIcon("plus", 14)}</button>`
+          ? `<button type="button" class="vb-icon-btn" data-action="clearChat" aria-label="Cuộc trò chuyện mới" title="Cuộc trò chuyện mới">${svgIcon("plus", 14)}</button>`
           : ""
       }
-      <button type="button" class="vb-icon-btn" data-action="openOnboarding" title="Mở lại hướng dẫn ban đầu">${svgIcon("help", 14)}</button>
+      <button type="button" class="vb-icon-btn" data-action="openOnboarding" aria-label="Mở lại hướng dẫn ban đầu" title="Mở lại hướng dẫn ban đầu">${svgIcon("help", 14)}</button>
     </div>
   </div>
 
@@ -1304,16 +1370,16 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
                 <button type="button" class="vb-btn vb-btn-primary" data-action="strixCliScan">${svgIcon("bug", 14)}<span>Quét sâu bằng Strix</span></button>
               </div>
             </div>
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px;">
+            <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px;margin-top:2px;">
               <span class="vb-card-title">Extension gợi ý</span>
               <button type="button" class="vb-btn-sm" data-action="installPack">Cài phần còn thiếu</button>
             </div>
             ${ecoRows}`
           : `<div class="vb-card">
               <div class="vb-card-title">Tài khoản T4VN</div>
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                <span style="font-size:13px;">${escapeHtml(state.userLabel ?? "Chưa đăng nhập")}</span>
-                <button type="button" class="vb-btn-sm vb-btn-primary" data-action="${state.userLabel ? "logout" : "login"}">${state.userLabel ? "Đăng xuất" : "Đăng nhập"}</button>
+              <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">
+                <span style="font-size:13px;min-width:0;overflow-wrap:anywhere;">${escapeHtml(state.userLabel ?? "Chưa đăng nhập")}</span>
+                <button type="button" class="vb-btn-sm vb-btn-primary" data-action="${state.userLabel ? "logout" : "login"}" style="flex-shrink:0;">${state.userLabel ? "Đăng xuất" : "Đăng nhập"}</button>
               </div>
               <button type="button" class="vb-btn" data-action="giveFeedback">Gửi góp ý</button>
             </div>
@@ -1369,12 +1435,12 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               <span class="vb-ctx-pill">${svgIcon("code", 11)} ${escapeHtml(state.activeFilePath ?? "chưa mở tệp")}</span>
               <span class="vb-ctx-pill">${svgIcon("git", 11)} ${escapeHtml(state.gitSummary)}</span>
               <span class="vb-ctx-pill">${svgIcon("alert", 11)} ${state.diagnosticCount} lỗi, cảnh báo</span>
-              <button type="button" class="vb-ctx-pill" data-action="toggleStrixOptIn" title="Thêm bước kiểm tra bảo mật vào câu trả lời. Khi bật sẽ tốn thêm token." style="cursor:pointer;${state.strixOptIn ? "border-color:var(--vb-accent-border);color:var(--vb-bright);background:var(--vb-accent-strong);" : ""}">${state.strixOptIn ? "☑" : "☐"} Strix Scan</button>
+              <button type="button" class="vb-ctx-pill" data-action="toggleStrixOptIn" title="Thêm bước kiểm tra bảo mật vào câu trả lời. Khi bật sẽ tốn thêm token." style="cursor:pointer;${state.strixOptIn ? "border-color:var(--vb-accent-border);color:var(--vb-bright);background:var(--vb-accent-soft);" : ""}">${state.strixOptIn ? "☑" : "☐"} Strix Scan</button>
             </div>
-            <textarea id="vb-prompt" rows="2" placeholder="${state.activeTab === "spec" ? "Mô tả tính năng, AI sẽ viết yêu cầu, thiết kế và việc cần làm" : "Bạn muốn làm gì?"}"></textarea>
+            <textarea id="vb-prompt" rows="2" aria-label="${state.activeTab === "spec" ? "Mô tả tính năng cần viết đặc tả" : "Nhập yêu cầu cho trợ lý AI"}" placeholder="${state.activeTab === "spec" ? "Mô tả tính năng, AI sẽ viết yêu cầu, thiết kế và việc cần làm" : "Bạn muốn làm gì?"}"></textarea>
             <div class="vb-composer-foot">
               <button type="button" class="vb-mode-btn vb-model-badge" data-action="pickModel" title="Đổi AI và model"><span>${escapeHtml(modelBadge(state))} ▾</span></button>
-              <div style="display:flex;align-items:center;gap:4px;margin-left:auto;">
+              <div class="vb-composer-tools">
                 ${
                   state.activeTab === "vibe"
                     ? renderMenu("setRunMode", svgIcon("layers", 12), "Cách làm việc", RUN_MODE_CHOICES, state.runMode)
@@ -1383,8 +1449,8 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
                 ${renderMenu("setPersona", svgIcon(state.persona === "teach" ? "graduation" : "sparkle", 12), "Cách trả lời", PERSONA_CHOICES, state.persona)}
                 ${
                   state.isBusy
-                    ? `<button type="button" class="vb-btn-sm" data-action="stopGeneration" title="Dừng" style="border-color:rgba(248,81,73,0.45);color:var(--vb-danger);">${svgIcon("stop", 12)}<span>Dừng</span></button>`
-                    : `<button type="submit" class="vb-send-btn" title="Gửi">${svgIcon("arrowUp", 14)}</button>`
+                    ? `<button type="button" class="vb-btn-sm" data-action="stopGeneration" aria-label="Dừng tạo câu trả lời" title="Dừng" style="border-color:var(--vb-danger-border);background:var(--vb-danger-soft);color:var(--vb-danger);">${svgIcon("stop", 12)}<span>Dừng</span></button>`
+                    : `<button type="submit" class="vb-send-btn" aria-label="Gửi tin nhắn" title="Gửi">${svgIcon("arrowUp", 14)}</button>`
                 }
               </div>
             </div>
@@ -1692,7 +1758,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         input.value = saved().draft || "";
         input.addEventListener("input", () => save({ draft: input.value }));
         input.addEventListener("keydown", (e) => {
-          if (e.key === "Enter" && !e.shiftKey) {
+          if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
             e.preventDefault();
             form.requestSubmit();
           }

@@ -1,14 +1,53 @@
-# Vibecode AI (`t4vn.vibecode-ai`)
+# Vibecode Studio (`t4vn.vibecode-studio`)
 
-Standards-compliant VS Code Extension for **Zero-Backend BYOK AI Coding, Teaching, Debugging, and Deployments** (Cloudflare, Vercel, Netlify, GitHub Pages) by T4VN.
+Zero-Backend BYOK AI Coding, Multi-Agent Team Review, Step-by-Step Teaching, Debugging, Local Automation, and Multi-Cloud Deployments inside VS Code.
 
-## Symbiotic VS Code Extension Architecture
+![Vibecode Studio in VS Code](https://vibecode.t4vn.com/app-dark.webp)
 
-`t4vn.vibecode-ai` lives directly inside the standard VS Code Extension Host and integrates with the ecosystem rather than replacing it:
+---
 
-- **T4VN OIDC PKCE (`src/auth.ts`):** Signs in via `https://account.t4vn.com` (`client_id: "vibecode-app"`) using `vscode.UriHandler` (`vibecode://` / `vscode://`) or `127.0.0.1:49155` loopback, keeping the `access_token` strictly in RAM.
-- **OS Keychain BYOK (`src/secrets.ts`):** Stores AI provider keys in `context.secrets` (`SecretStorage`), never sent to any Vibecode backend.
-- **Ecosystem Bridge (`src/ecosystem-bridge.ts`):** Inspects `CURATED_VSCODE_EXTENSIONS` (`GitLens`, `Error Lens`, `ESLint`, `Prettier`, `Live Server`, `Python`, `rust-analyzer`, `CodeLLDB`, `C#`, etc.), reads live Git context from `vscode.git`, delegates Live Preview to `ritwickdey.LiveServer` (with `cf dev` fallback), and offers 1-click pack installation.
-- **Native Diff & Undo (`src/diff-apply.ts`):** Uses `vscode.diff` with a `vibecode-proposed` `TextDocumentContentProvider` and applies changes via `vscode.WorkspaceEdit` so `Ctrl+Z` works natively.
-- **Language-Server Diagnostics (`src/diagnostics.ts`):** Provides `QuickFix` lightbulbs (`VibecodeCodeActionProvider`) on diagnostics from any installed language server and collects `@problems` context.
-- **One-Click F5 Debug & Deploy (`src/deploy-debug.ts`):** Generates `.vscode/launch.json` and `.vscode/tasks.json` via `generateVscodeDebugAndTasks`, checks required debuggers, and runs local previews, deploys and tests in VS Code's Integrated Terminal. Every deploy scans for secret keys first.
+## English Overview
+
+**Vibecode Studio** brings a multi-agent coding team, beginner-friendly teaching mode, local security checks, and 1-click deployments directly into Visual Studio Code without routing your code or keys through any intermediary AI backend.
+
+- **Zero-Backend BYOK & Official Subscriptions:** Connect your existing **Claude Code**, **Codex**, or **Antigravity** CLI subscription, enter your own **Google Gemini**, **OpenAI**, or **Anthropic Claude** API key (stored in your OS Keychain via VS Code `SecretStorage`), or run 100% offline with **Ollama** / **LM Studio**. Requests go straight from your machine to your chosen AI provider.
+- **Multi-Agent Team & Safe Copy Review:** Run a coordinated team (Planner, Dual Parallel Coders, Peer Cross-Audit, Reviewer, plus Custom Roles) inside an isolated temporary staging copy of your project. Your real workspace files only change when you inspect the native VS Code Diff and click **Apply** (`Ctrl+Z` Undo supported).
+- **Beginner (`Teach`) & Pro (`Dev`) Modes:** Switch anytime between **Teach** mode (step-by-step guided explanations for learners) and **Dev** mode (concise code and architecture output for experienced engineers).
+- **1-Click Multi-Cloud Deploy, Local n8n & Cron Automation:** Built-in pre-deploy secret key scanner before publishing to **Cloudflare** (`cf dev` / `cf deploy`), **Vercel**, **Netlify**, or **GitHub Pages**, plus dedicated Activity Bar views for local **n8n** workflows and scheduled **Cron** jobs.
+- **Local Security & Quality Checks:** Offline Strix SAST rules, local headless browser **UI Check**, 1-click `F5` debug setup (`.vscode/launch.json` and `.vscode/tasks.json`), `@problems` QuickFix lightbulbs, AI Git Commit generation, and optional Vietnam Law & SEO site checks.
+- **Optional Vibecode Emerald Themes:** Ships with optional **Vibecode Dark** and **Vibecode Light** color themes (`Ctrl+K Ctrl+T` -> `Vibecode Dark` / `Vibecode Light`). Installing the extension never overrides your existing VS Code theme or telemetry settings.
+
+---
+
+## Tổng quan (Tiếng Việt)
+
+**Vibecode Studio** mang đội ngũ AI đa tác tử, chế độ hướng dẫn từng bước cho người mới, công cụ rà soát bảo mật trên máy và tính năng đưa web lên mạng chỉ với 1 cú nhấp vào ngay trong Visual Studio Code.
+
+- **BYOK Không Máy Chủ Trung Gian & Gói Đăng Ký Chính Thức:** Dùng trực tiếp gói **Claude Code**, **Codex**, **Antigravity CLI** sẵn có trên máy, nhập API key **Gemini / OpenAI / Claude** (lưu an toàn trong két hệ điều hành qua `SecretStorage`), hoặc chạy nội bộ 100% với **Ollama**. Yêu cầu đi thẳng từ máy bạn tới nhà cung cấp AI đã chọn.
+- **Đội Ngũ Đa Tác Tử & Duyệt Bản Sao An Toàn:** Lập kế hoạch (Planner), hai AI viết code song song (Dual Coders), kiểm tra chéo (Cross-Audit), rà soát (Reviewer) và thêm vai trò tùy chỉnh trên bản sao tạm. Thư mục dự án thật chỉ thay đổi khi bạn xem Diff và bấm **Áp dụng** (hỗ trợ `Ctrl+Z` hoàn tác).
+- **Hai Chế Độ `Teach` (Người Mới) & `Dev` (Chuyên Nghiệp):** Chuyển nhanh giữa giải thích từng bước dễ hiểu hoặc trả lời ngắn gọn, tập trung vào mã nguồn.
+- **Đăng Web Đa Nền Tảng, n8n & Lịch Chạy Tự Động:** Tự động quét lộ khóa bí mật trước khi đăng lên **Cloudflare**, **Vercel**, **Netlify**, **GitHub Pages**, kèm khung quản lý quy trình **n8n** trên máy và xuất lịch **Cron**.
+- **Kiểm Tra Bảo Mật & Chất Lượng Ngay Trên Máy:** Quét mã nguồn Strix SAST ngoại tuyến, mở trình duyệt ẩn kiểm tra giao diện (**UI Check**), tự tạo cấu hình gỡ lỗi `F5` và kiểm tra quy tắc website theo luật Việt Nam & SEO (tùy chọn).
+- **Giao Diện Xanh Vibecode Tùy Chọn:** Kèm 2 giao diện màu dịu mắt **Vibecode Dark** và **Vibecode Light** (`Ctrl+K Ctrl+T`), không tự ý đổi giao diện hay cài đặt sẵn có của VS Code.
+
+---
+
+## Quick Shortcuts
+
+| Action | Shortcut / Command |
+|---|---|
+| Open Vibecode Studio Sidebar | `Ctrl+Alt+I` (`Cmd+Alt+I` on macOS) |
+| Auto-Configure `F5` Debug | `Ctrl+Alt+D` (`Cmd+Alt+D` on macOS) |
+| Welcome & Track Setup | `Vibecode: Màn hình chào mừng và thiết lập` |
+| Switch `Dev` / `Teach` Mode | `Vibecode: Đổi giữa Dev và Teach` |
+| Switch Color Theme (Optional) | `Preferences: Color Theme` -> `Vibecode Dark` / `Vibecode Light` |
+
+---
+
+## Links & Support
+
+- **Website:** [https://vibecode.t4vn.com](https://vibecode.t4vn.com)
+- **Standalone Desktop IDE (Windows / macOS / Linux):** [https://vibecode.t4vn.com/download](https://vibecode.t4vn.com/download)
+- **Source Code & Issues:** [https://github.com/T4VN/VibeCode-Studio](https://github.com/T4VN/VibeCode-Studio)
+- **Privacy Policy:** [https://vibecode.t4vn.com/privacy](https://vibecode.t4vn.com/privacy)
+- **License:** MIT License - Copyright (c) T4VN

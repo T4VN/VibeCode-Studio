@@ -172,7 +172,7 @@ export async function scaffoldCfVicodeStarter(): Promise<CreatedFiles | null> {
 <body style="font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:52rem;margin:2rem auto;padding:0 1rem;">
   <main>
     <h1>${folder.name}</h1>
-    <p>Khởi tạo với CF-ViCode &amp; Vibecode AI (t4vn.vibecode-ai).</p>
+    <p>Khởi tạo với CF-ViCode &amp; Vibecode Studio (t4vn.vibecode-studio).</p>
   </main>
 </body>
 </html>

@@ -5,14 +5,14 @@ import type { T4vnVscodeAuth } from "./auth.ts";
 const PROVIDER_ID = "t4vn";
 const SCOPES = ["openid", "profile", "email"] as const;
 
-/** A person with a violet tick. The app crops it to a circle, so the tick stays inside that circle. */
+/** A person with an emerald tick. The app crops it to a circle, so the tick stays inside that circle. */
 const SIGNED_IN_ICON = `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none">
   <g stroke="#9d9da6" stroke-width="1.5">
     <circle cx="11" cy="11" r="8.6"/>
     <circle cx="11" cy="8.6" r="2.9"/>
     <path d="M5.4 17.4C5.4 14.6 7.6 13.6 11 13.6C14.4 13.6 16.6 14.6 16.6 17.4"/>
   </g>
-  <circle cx="16.6" cy="16.6" r="5" fill="#6d55e8"/>
+  <circle cx="16.6" cy="16.6" r="5" fill="#1d7d4f"/>
   <path d="M14.3 16.8L16 18.4L19 15.2" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>`;
 

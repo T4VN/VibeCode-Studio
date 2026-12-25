@@ -306,7 +306,7 @@ test("Agent CLIs: parseCliStatusDetails extracts account, plan and quota while s
   }
 });
 
-test("Agent Settings UI: renders CLI account, plan badge, quota summary, daily usage & actions in Vibecode purple", () => {
+test("Agent Settings UI: renders CLI account, plan badge, quota summary, daily usage & actions in Vibecode Forest Emerald", () => {
   assert.equal(formatTokens(0), "0");
   assert.equal(formatTokens(850), "850");
   assert.equal(formatTokens(15_400), "15.4k");
@@ -405,8 +405,9 @@ test("Agent Settings UI: renders CLI account, plan badge, quota summary, daily u
   assert.match(html, /Hạn mức: tuần còn 88%, 5h còn 83% · Hôm nay trong Vibecode: 1 lượt/);
   assert.match(html, /data-action="cliUsage" data-cli="claude-code">Mức dùng<\/button>/);
   assert.match(html, /data-action="cliLogin" data-cli="claude-code">Đổi tài khoản<\/button>/);
-  assert.match(html, /#6d55e8/);
-  assert.doesNotMatch(html, /#2f81f7|#4493f8|#60a5fa/i);
+  assert.match(html, /#1d7d4f/);
+  assert.match(html, /#186f47/);
+  assert.doesNotMatch(html, /#0078d4|#2f81f7|#4493f8|#60a5fa|#6d55e8|#5e47db|#a394ff|#8f7cff/i);
 
   // One list holds AI and model together, and only what is connected.
   const choices = (id: string): string[] =>
@@ -1094,7 +1095,7 @@ test("Custom roles: sanitizeCustomRoles enforces read-only outside after-code an
 
 test("Team: custom roles run at before-plan, after-code (edit), and review stages", async (t) => {
   const designer = scripted([() => ({ status: "ok", text: "Use 2-column responsive layout.", deniedTools: [] })]);
-  const polisher = scripted([edit("body { color: #6d55e8; }\n", "style.css"), edit("body { color: #6d55e8; }\n", "style.css")]);
+  const polisher = scripted([edit("body { color: #1d7d4f; }\n", "style.css"), edit("body { color: #1d7d4f; }\n", "style.css")]);
   const auditor = scripted([
     answer({ summary: "Missing aria-label", issues: [{ severity: "high", file: "a.js", message: "Add aria-label" }], learned: [] }),
     answer(PASS),

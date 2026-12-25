@@ -35,16 +35,16 @@ export function computeRecommendedOnboardingStep(
 const VIBECODE_LOGO_SVG = `<svg width="48" height="48" viewBox="0 0 64 64" fill="none" aria-hidden="true">
   <defs>
     <linearGradient id="vsLogoBg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#150E2C"/>
-      <stop offset="100%" stop-color="#2E1F6B"/>
+      <stop offset="0%" stop-color="#0B241A"/>
+      <stop offset="100%" stop-color="#1B6043"/>
     </linearGradient>
     <linearGradient id="vsLogoBranch" x1="20" y1="10" x2="44" y2="54" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#C9BEFF"/>
-      <stop offset="100%" stop-color="#7C65F2"/>
+      <stop offset="0%" stop-color="#A9EEC8"/>
+      <stop offset="100%" stop-color="#29A86B"/>
     </linearGradient>
   </defs>
   <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#vsLogoBg)"/>
-  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="14.25" stroke="#B9ABFF" stroke-opacity="0.35" stroke-width="1.5"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="14.25" stroke="#7ED6A7" stroke-opacity="0.35" stroke-width="1.5"/>
   <g stroke="url(#vsLogoBranch)" stroke-width="5.4" stroke-linecap="round" stroke-linejoin="round">
     <path d="M31 53C31 45 33 40 33 33C33 26 30 21 32 12"/>
     <path d="M31 46.5C29 39 16 40 14 27"/>
@@ -68,7 +68,7 @@ export function buildOnboardingPanelHtml(currentTrack?: OnboardingTrack | null):
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src data:;" />
-<title>Welcome to Vibecode Studio</title>
+<title>Chào mừng đến Vibecode Studio</title>
 <style nonce="${nonce}">${PAGE_COLORS_CSS}
   *, *::before, *::after {
     box-sizing: border-box;
@@ -91,7 +91,7 @@ export function buildOnboardingPanelHtml(currentTrack?: OnboardingTrack | null):
     align-items: center;
     justify-content: center;
     padding: 40px 24px;
-    background: radial-gradient(ellipse 420px 180px at 50% 0%, rgba(109, 85, 232, 0.16), transparent);
+    background: radial-gradient(ellipse 420px 180px at 50% 0%, var(--vb-accent-soft), transparent);
   }
   .onboard-container {
     width: 100%;
@@ -110,7 +110,7 @@ export function buildOnboardingPanelHtml(currentTrack?: OnboardingTrack | null):
     align-items: center;
     justify-content: center;
     margin-bottom: 14px;
-    filter: drop-shadow(0 8px 20px rgba(109, 85, 232, 0.24));
+    filter: drop-shadow(0 8px 20px var(--vb-shadow));
   }
   .hero-badge {
     display: inline-flex;
@@ -123,8 +123,8 @@ export function buildOnboardingPanelHtml(currentTrack?: OnboardingTrack | null):
     letter-spacing: 0.09em;
     text-transform: uppercase;
     color: var(--vb-accent-text);
-    background: rgba(109, 85, 232, 0.14);
-    border: 1px solid rgba(143, 124, 255, 0.28);
+    background: var(--vb-accent-soft);
+    border: 1px solid var(--vb-accent-border);
   }
   .hero-title {
     margin: 0 0 8px;
@@ -143,12 +143,13 @@ export function buildOnboardingPanelHtml(currentTrack?: OnboardingTrack | null):
   }
   .track-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
     gap: 16px;
   }
   .track-card {
     display: flex;
     flex-direction: column;
+    min-width: 0;
     padding: 22px;
     border-radius: 12px;
     background: var(--vb-surface-soft);
@@ -165,15 +166,16 @@ export function buildOnboardingPanelHtml(currentTrack?: OnboardingTrack | null):
   }
   .track-card.is-active {
     border-color: var(--vb-accent-border);
-    box-shadow: 0 0 0 1px rgba(143, 124, 255, 0.2), 0 10px 24px var(--vb-shadow);
+    box-shadow: 0 0 0 1px var(--vb-accent-strong), 0 10px 24px var(--vb-shadow);
   }
   .track-card:focus-visible {
-    outline: 2px solid var(--vb-accent-text);
+    outline: 2px solid var(--vb-focus);
     outline-offset: 2px;
     border-color: var(--vb-accent-border);
   }
   .card-top {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
@@ -187,8 +189,8 @@ export function buildOnboardingPanelHtml(currentTrack?: OnboardingTrack | null):
     align-items: center;
     justify-content: center;
     color: var(--vb-accent-text);
-    background: rgba(109, 85, 232, 0.16);
-    border: 1px solid rgba(143, 124, 255, 0.26);
+    background: var(--vb-accent-soft);
+    border: 1px solid var(--vb-accent-border);
     flex-shrink: 0;
   }
   .track-pill {
@@ -199,8 +201,8 @@ export function buildOnboardingPanelHtml(currentTrack?: OnboardingTrack | null):
     font-size: 12px;
     font-weight: 600;
     color: var(--vb-accent-text);
-    background: rgba(109, 85, 232, 0.12);
-    border: 1px solid rgba(143, 124, 255, 0.22);
+    background: var(--vb-accent-soft);
+    border: 1px solid var(--vb-accent-border);
   }
   .card-title {
     margin: 0 0 6px;
@@ -241,6 +243,7 @@ export function buildOnboardingPanelHtml(currentTrack?: OnboardingTrack | null):
   }
   .cta {
     width: 100%;
+    min-height: 36px;
     padding: 10px 14px;
     border-radius: 8px;
     font: inherit;
@@ -251,7 +254,7 @@ export function buildOnboardingPanelHtml(currentTrack?: OnboardingTrack | null):
     text-align: center;
   }
   .cta:focus-visible {
-    outline: 2px solid var(--vb-accent-text);
+    outline: 2px solid var(--vb-focus);
     outline-offset: 2px;
   }
   .cta-primary {
@@ -264,8 +267,8 @@ export function buildOnboardingPanelHtml(currentTrack?: OnboardingTrack | null):
     border-color: var(--vb-accent-hover);
   }
   .cta-pro {
-    background: rgba(109, 85, 232, 0.08);
-    border: 1px solid rgba(143, 124, 255, 0.3);
+    background: var(--vb-accent-soft);
+    border: 1px solid var(--vb-accent-border);
     color: var(--vb-bright);
   }
   .track-card:hover .cta-pro,
@@ -308,9 +311,10 @@ export function buildOnboardingPanelHtml(currentTrack?: OnboardingTrack | null):
     font-weight: 700;
     color: var(--vb-accent-text);
     background: var(--vb-surface);
-    border: 1px solid rgba(143, 124, 255, 0.25);
+    border: 1px solid var(--vb-accent-border);
   }
   .skip-btn {
+    min-height: 30px;
     padding: 6px 12px;
     border-radius: 6px;
     border: 1px solid transparent;
@@ -328,8 +332,23 @@ export function buildOnboardingPanelHtml(currentTrack?: OnboardingTrack | null):
     border-color: var(--vb-border);
   }
   .skip-btn:focus-visible {
-    outline: 2px solid var(--vb-accent-text);
+    outline: 2px solid var(--vb-focus);
     outline-offset: 2px;
+  }
+  @media (max-width: 560px) {
+    .onboard-shell {
+      padding: 24px 16px;
+      justify-content: flex-start;
+    }
+    .hero {
+      margin-bottom: 20px;
+    }
+    .hero-title {
+      font-size: 20px;
+    }
+    .track-card {
+      padding: 18px;
+    }
   }
 </style>
 </head>
@@ -472,6 +491,21 @@ export async function applyOnboardingTrack(
   await vscode.commands.executeCommand("vibecode.sidebarView.focus");
 }
 
+const ONBOARDING_VIEW_TYPE = "vibecode.onboarding";
+const ONBOARDING_PANEL_TITLE = "Chào mừng đến Vibecode Studio";
+
+function isOnboardingWebviewTab(tab: vscode.Tab): boolean {
+  if (!tab.input || typeof tab.input !== "object" || !("viewType" in tab.input)) {
+    return false;
+  }
+  const viewType = (tab.input as { viewType?: unknown }).viewType;
+  return typeof viewType === "string" && viewType.includes(ONBOARDING_VIEW_TYPE);
+}
+
+function hasTabFileUri(tab: vscode.Tab): boolean {
+  return Boolean(tab.input && typeof tab.input === "object" && "uri" in tab.input);
+}
+
 export class OnboardingPanel implements vscode.Disposable {
   readonly #context: vscode.ExtensionContext;
   #panel: vscode.WebviewPanel | null = null;
@@ -490,19 +524,55 @@ export class OnboardingPanel implements vscode.Disposable {
     if (this.#panel) {
       this.#panel.reveal(vscode.ViewColumn.One);
       this.#panel.webview.html = buildOnboardingPanelHtml(currentTrack);
+      void this.#closeRedundantWelcomeTabs();
       return;
     }
 
+    const preExistingOnboardingTabs = new Set(
+      this.#collectAllTabs().filter(isOnboardingWebviewTab),
+    );
     const panel = vscode.window.createWebviewPanel(
-      "vibecode.onboarding",
-      "Chào mừng đến Vibecode Studio",
+      ONBOARDING_VIEW_TYPE,
+      ONBOARDING_PANEL_TITLE,
       vscode.ViewColumn.One,
       {
         enableScripts: true,
         localResourceRoots: [],
       },
     );
+    this.#attachPanel(panel, currentTrack);
+    void this.#closeRedundantWelcomeTabs(preExistingOnboardingTabs);
+  }
+
+  revive(panel: vscode.WebviewPanel, onChosen?: (track: OnboardingTrack) => void): void {
+    if (
+      this.#context.globalState?.get<boolean>(ONBOARDING_COMPLETED_KEY) ||
+      (this.#panel !== null && this.#panel !== panel)
+    ) {
+      panel.dispose();
+      return;
+    }
+    this.#onChosen = onChosen;
+    const currentTrack =
+      this.#context.globalState?.get<OnboardingTrack>(ONBOARDING_TRACK_KEY) ?? null;
+    panel.title = ONBOARDING_PANEL_TITLE;
+    panel.webview.options = {
+      enableScripts: true,
+      localResourceRoots: [],
+    };
+    if (this.#panel !== panel) {
+      this.#attachPanel(panel, currentTrack);
+    } else {
+      panel.webview.html = buildOnboardingPanelHtml(currentTrack);
+    }
+    void this.#closeRedundantWelcomeTabs();
+  }
+
+  #attachPanel(panel: vscode.WebviewPanel, currentTrack: OnboardingTrack | null): void {
     this.#panel = panel;
+    if (this.#context.extensionUri && typeof vscode.Uri?.joinPath === "function") {
+      panel.iconPath = vscode.Uri.joinPath(this.#context.extensionUri, "media", "logo.svg");
+    }
     panel.onDidDispose(() => {
       // Closing the tab is an answer too. Without this it would open again at every start.
       if (!this.#closing) void this.#context.globalState?.update(ONBOARDING_COMPLETED_KEY, true);
@@ -532,6 +602,63 @@ export class OnboardingPanel implements vscode.Disposable {
       }
     });
     panel.webview.html = buildOnboardingPanelHtml(currentTrack);
+  }
+
+  #collectAllTabs(): vscode.Tab[] {
+    const groups = vscode.window.tabGroups?.all;
+    if (!Array.isArray(groups)) return [];
+    const all: vscode.Tab[] = [];
+    for (const group of groups) {
+      if (Array.isArray(group?.tabs)) {
+        all.push(...group.tabs);
+      }
+    }
+    return all;
+  }
+
+  async #closeRedundantWelcomeTabs(
+    preExistingOnboardingTabs?: ReadonlySet<vscode.Tab>,
+  ): Promise<void> {
+    try {
+      const tabGroups = vscode.window.tabGroups;
+      if (!tabGroups || typeof tabGroups.close !== "function") return;
+
+      const allTabs = this.#collectAllTabs();
+      if (allTabs.length === 0) return;
+
+      const candidateActiveOnboardingTabs = allTabs.filter(
+        (tab) => isOnboardingWebviewTab(tab) && !preExistingOnboardingTabs?.has(tab),
+      );
+      let keptOnboardingTab: vscode.Tab | null = null;
+      if (this.#panel && candidateActiveOnboardingTabs.length > 0) {
+        keptOnboardingTab =
+          candidateActiveOnboardingTabs.find(
+            (tab) =>
+              tab.isActive &&
+              (this.#panel?.viewColumn === undefined ||
+                tab.group?.viewColumn === this.#panel.viewColumn),
+          ) ??
+          candidateActiveOnboardingTabs.find((tab) => tab.isActive) ??
+          candidateActiveOnboardingTabs.find((tab) => tab.label === ONBOARDING_PANEL_TITLE) ??
+          candidateActiveOnboardingTabs[0] ??
+          null;
+      }
+
+      const tabsToClose = allTabs.filter((tab) => {
+        if (tab === keptOnboardingTab) return false;
+        if (isOnboardingWebviewTab(tab)) return true;
+        if ((tab.label === "Welcome" || tab.label === "Get Started") && !hasTabFileUri(tab)) {
+          return true;
+        }
+        return false;
+      });
+
+      if (tabsToClose.length > 0) {
+        await tabGroups.close(tabsToClose, true);
+      }
+    } catch {
+      // Never throw if tab groups are unavailable or already closing.
+    }
   }
 
   /** The app is closing, not the user. */

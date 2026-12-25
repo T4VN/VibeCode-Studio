@@ -200,26 +200,33 @@ export class VibecodeCronViewProvider implements vscode.WebviewViewProvider {
   <style>${PAGE_COLORS_CSS}
     * { box-sizing: border-box; }
     body { margin: 0; padding: 10px; font-family: var(--vscode-font-family, sans-serif); font-size: 13px; color: var(--vb-text); background: var(--vb-bg); display: flex; flex-direction: column; gap: 10px; }
-    .vb-card { border-radius: 14px; border: 1px solid var(--vb-border); background: var(--vb-surface); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
-    .vb-tpl { border-radius: 8px; border: 1px solid var(--vb-border); background: var(--vb-surface-soft); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+    .vb-card { border-radius: 14px; border: 1px solid var(--vb-border); background: var(--vb-surface); padding: 10px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+    .vb-tpl { border-radius: 8px; border: 1px solid var(--vb-border); background: var(--vb-surface-soft); padding: 8px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
     .vb-title { font-size: 12px; font-weight: 600; color: var(--vb-muted); text-transform: uppercase; letter-spacing: 0.04em; }
-    .vb-name { font-size: 13px; font-weight: 600; color: var(--vb-bright); }
-    .vb-muted { font-size: 12px; color: var(--vb-muted); line-height: 1.4; }
+    .vb-name { font-size: 13px; font-weight: 600; color: var(--vb-bright); overflow-wrap: anywhere; }
+    .vb-muted { font-size: 12px; color: var(--vb-muted); line-height: 1.4; overflow-wrap: anywhere; }
     .vb-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-    .vb-btn { width: 100%; border-radius: 7px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-bright); cursor: pointer; font-family: inherit; font-size: 13px; font-weight: 500; padding: 6px 9px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+    .vb-grid-2 > * { min-width: 0; }
+    .vb-btn { width: 100%; min-width: 0; min-height: 30px; border-radius: 7px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-bright); cursor: pointer; font-family: inherit; font-size: 13px; font-weight: 500; padding: 6px 9px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; text-align: center; }
     .vb-btn:hover { border-color: var(--vb-accent-border); }
     .vb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent); color: #fff; }
     .vb-btn-primary:hover { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); color: #ffffff; }
-    .vb-btn-sm { border-radius: 6px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface); color: var(--vb-text); cursor: pointer; font-size: 12px; font-weight: 500; padding: 4px 8px; }
+    .vb-btn-sm { min-width: 26px; min-height: 26px; border-radius: 6px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface); color: var(--vb-text); cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 500; padding: 4px 8px; display: inline-flex; align-items: center; justify-content: center; text-align: center; }
+    .vb-btn-sm:hover { border-color: var(--vb-accent-border); }
     .vb-btn-sm.vb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent); color: #fff; }
+    .vb-btn-sm.vb-btn-primary:hover { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); color: #ffffff; }
     select, input, textarea { width: 100%; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--vb-border-strong); background: var(--vb-field); color: var(--vb-bright); font-family: inherit; font-size: 13px; }
     textarea { resize: vertical; }
     label { font-size: 12px; color: var(--vb-muted); display: block; margin-bottom: 3px; }
-    .vb-status { font-size: 12.5px; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--vb-accent-border); background: var(--vb-accent-soft); color: var(--vb-bright); }
+    .vb-status { font-size: 12.5px; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--vb-accent-border); background: var(--vb-accent-soft); color: var(--vb-bright); overflow-wrap: anywhere; }
     .vb-more { border-top: 1px solid var(--vb-border); padding-top: 8px; }
     .vb-more > summary { cursor: pointer; font-size: 13px; color: var(--vb-accent-text); }
     .vb-more[open] > * + * { margin-top: 8px; }
     code { color: var(--vb-accent-text); white-space: nowrap; }
+    @media (max-width: 285px) {
+      body { padding: 8px; }
+      .vb-grid-2 { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>

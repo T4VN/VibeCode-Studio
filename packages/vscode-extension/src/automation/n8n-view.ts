@@ -659,7 +659,7 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
         : data.localFiles
             .map(
               (f) => `<div class="vb-row">
-                <span class="vb-path">${escapeHtml(f.label)}</span>
+                <span class="vb-path" title="${escapeHtml(f.label)}">${escapeHtml(f.label)}</span>
                 <div class="vb-row-actions">
                   <button type="button" class="vb-btn-sm" data-action="openFile" data-file="${escapeHtml(f.uri.toString())}">Mở</button>
                   <button type="button" class="vb-btn-sm vb-btn-primary" data-action="pushFile" data-file="${escapeHtml(f.uri.toString())}">Đưa lên n8n</button>
@@ -674,8 +674,8 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
         : this.#workflows
             .map(
               (w) => `<div class="vb-row">
-                <div style="min-width:0;">
-                  <div class="vb-name">${escapeHtml(w.name)}</div>
+                <div class="vb-row-info">
+                  <div class="vb-name" title="${escapeHtml(w.name)}">${escapeHtml(w.name)}</div>
                   <div class="vb-muted">${w.active ? "Đang bật" : "Đang tắt"} · #${escapeHtml(w.id)}</div>
                 </div>
                 <div class="vb-row-actions">
@@ -695,34 +695,41 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
   <style>${PAGE_COLORS_CSS}
     * { box-sizing: border-box; }
     body { margin: 0; padding: 10px; font-family: var(--vscode-font-family, sans-serif); font-size: 13px; color: var(--vb-text); background: var(--vb-bg); display: flex; flex-direction: column; gap: 10px; }
-    .vb-card { border-radius: 14px; border: 1px solid var(--vb-border); background: var(--vb-surface); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+    .vb-card { border-radius: 14px; border: 1px solid var(--vb-border); background: var(--vb-surface); padding: 10px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
     .vb-title { font-size: 12px; font-weight: 600; color: var(--vb-muted); text-transform: uppercase; letter-spacing: 0.04em; }
-    .vb-setup-box { border-radius: 8px; border: 1px solid var(--vb-accent-border); background: var(--vb-surface-soft); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
-    .vb-setup-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .vb-setup-box { border-radius: 8px; border: 1px solid var(--vb-accent-border); background: var(--vb-surface-soft); padding: 8px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+    .vb-setup-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
     .vb-setup-title { font-size: 12.5px; font-weight: 600; color: var(--vb-bright); }
     .vb-pill-running { font-size: 12px; font-weight: 600; color: var(--vb-ok); background: var(--vb-ok-soft); border: 1px solid var(--vb-ok); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
     .vb-name { font-size: 13px; font-weight: 600; color: var(--vb-bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .vb-muted { font-size: 12px; color: var(--vb-muted); line-height: 1.4; }
-    .vb-path { font-size: 12.5px; color: var(--vb-bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .vb-muted { font-size: 12px; color: var(--vb-muted); line-height: 1.4; overflow-wrap: anywhere; }
+    .vb-path { font-size: 12.5px; color: var(--vb-bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 135px; }
+    .vb-row-info { min-width: 0; flex: 1 1 135px; }
     .vb-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-    .vb-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; border-radius: 7px; background: var(--vb-surface-soft); border: 1px solid var(--vb-border); }
-    .vb-row-actions { display: flex; gap: 4px; flex-shrink: 0; }
-    .vb-btn { width: 100%; border-radius: 7px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-bright); cursor: pointer; font-family: inherit; font-size: 13px; font-weight: 500; padding: 6px 9px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+    .vb-grid-2 > * { min-width: 0; }
+    .vb-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; border-radius: 7px; background: var(--vb-surface-soft); border: 1px solid var(--vb-border); min-width: 0; }
+    .vb-row-actions { display: flex; flex-wrap: wrap; gap: 4px; flex-shrink: 0; margin-left: auto; }
+    .vb-btn { width: 100%; min-width: 0; min-height: 30px; border-radius: 7px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-bright); cursor: pointer; font-family: inherit; font-size: 13px; font-weight: 500; padding: 6px 9px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; text-align: center; }
     .vb-btn:hover { border-color: var(--vb-accent-border); }
     .vb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent); color: #fff; }
     .vb-btn-primary:hover { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); color: #ffffff; }
-    .vb-btn-sm { border-radius: 6px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface); color: var(--vb-text); cursor: pointer; font-size: 12px; font-weight: 500; padding: 3px 8px; }
+    .vb-btn-sm { min-width: 26px; min-height: 26px; border-radius: 6px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface); color: var(--vb-text); cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 500; padding: 4px 8px; display: inline-flex; align-items: center; justify-content: center; }
     .vb-btn-sm:hover { border-color: var(--vb-accent-border); }
     .vb-btn-sm.vb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent); color: #fff; }
+    .vb-btn-sm.vb-btn-primary:hover { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); color: #ffffff; }
     input, textarea { width: 100%; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--vb-border-strong); background: var(--vb-field); color: var(--vb-bright); font-family: inherit; font-size: 13px; }
     textarea { resize: vertical; }
     label { font-size: 12px; color: var(--vb-muted); display: block; margin-bottom: 3px; }
-    .vb-status { font-size: 12.5px; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--vb-accent-border); background: var(--vb-accent-soft); color: var(--vb-bright); }
-    .vb-status.err { border-color: rgba(248, 81, 73, 0.45); background: rgba(248, 81, 73, 0.12); }
+    .vb-status { font-size: 12.5px; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--vb-accent-border); background: var(--vb-accent-soft); color: var(--vb-bright); overflow-wrap: anywhere; }
+    .vb-status.err { border-color: var(--vb-danger-border); background: var(--vb-danger-soft); }
     .vb-chips { display: flex; flex-wrap: wrap; gap: 5px; }
-    .vb-inline { display: flex; gap: 6px; }
-    .vb-inline input { flex: 1; min-width: 0; }
-    code { color: var(--vb-accent-text); }
+    .vb-inline { display: flex; flex-wrap: wrap; gap: 6px; }
+    .vb-inline input { flex: 1 1 130px; min-width: 0; }
+    code { color: var(--vb-accent-text); overflow-wrap: anywhere; }
+    @media (max-width: 285px) {
+      body { padding: 8px; }
+      .vb-grid-2 { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>

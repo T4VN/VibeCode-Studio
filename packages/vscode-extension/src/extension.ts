@@ -1385,15 +1385,27 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const onboardingPanel = new OnboardingPanel(context);
   let sidebarProvider: VibecodeSidebarProvider;
-  const openOnboarding = () => {
-    onboardingPanel.open((track) => {
-      if (track === "beginner") {
-        sidebarProvider.beginOnboardingAtStep(0);
-      }
-      updatePersonaBar();
-      void sidebarProvider.refresh();
-    });
+  const handleOnboardingTrackChosen = (track: OnboardingTrack) => {
+    if (track === "beginner") {
+      sidebarProvider.beginOnboardingAtStep(0);
+    }
+    updatePersonaBar();
+    void sidebarProvider.refresh();
   };
+  const openOnboarding = () => {
+    onboardingPanel.open(handleOnboardingTrackChosen);
+  };
+  const onboardingSerializer = vscode.window.registerWebviewPanelSerializer?.(
+    "vibecode.onboarding",
+    {
+      async deserializeWebviewPanel(panel: vscode.WebviewPanel): Promise<void> {
+        onboardingPanel.revive(panel, handleOnboardingTrackChosen);
+      },
+    },
+  );
+  if (onboardingSerializer) {
+    context.subscriptions.push(onboardingSerializer);
+  }
 
   sidebarProvider = new VibecodeSidebarProvider(
     context,
@@ -1738,7 +1750,7 @@ export function activate(context: vscode.ExtensionContext): void {
     void vscode.window.showInformationMessage(`Đã viết lời commit: ${commitMsg}`);
   });
 
-  // Focus Vibecode AI sidebar on first launch, then offer Beginner/Pro setup
+  // Focus Vibecode Studio sidebar on first launch, then offer Beginner/Pro setup
   void (async () => {
     try {
       if (!context.globalState?.get<boolean>("vibecode.firstLaunchFocused")) {

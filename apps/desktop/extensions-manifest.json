@@ -1,8 +1,8 @@
 {
   "builtin": [
     {
-      "id": "t4vn.vibecode-ai",
-      "vsixPath": "../../packages/vscode-extension/build/vibecode-ai-1.0.0.vsix"
+      "id": "t4vn.vibecode-studio",
+      "vsixPath": "../../packages/vscode-extension/build/vibecode-studio-1.0.0.vsix"
     }
   ],
   "packs": {

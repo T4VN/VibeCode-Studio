@@ -1,6 +1,6 @@
 # Vibecode Studio - AI Agent Architecture & Security Rules
 
-**Vibecode Studio** (`T4VN/vibecode-studio`, MIT License) is a **Code-OSS / VSCodium Desktop IDE + VS Code Extension (`t4vn.vibecode-ai`)** for Windows, macOS, and Linux. The former Web Studio and `*.sdk.io.vn` hosting were removed; their last version is the git tag `web-studio-last`.
+**Vibecode Studio** (`T4VN/vibecode-studio`, MIT License) is a **Code-OSS / VSCodium Desktop IDE + VS Code Extension (`t4vn.vibecode-studio`)** for Windows, macOS, and Linux. The former Web Studio and `*.sdk.io.vn` hosting were removed; their last version is the git tag `web-studio-last`.
 
 ---
 
@@ -20,7 +20,7 @@ vibecode-studio/
 ├── README.md / README.en.md   # Bilingual documentation (VI / EN)
 ├── packages/
 │   ├── studio-ui/             # @vibecode/studio-ui - AI relay, security scan rules, & VS Code debug/extension helpers
-│   ├── vscode-extension/      # t4vn.vibecode-ai - Pure VS Code Extension (Dev/Teach/Debug/Deploy) living in VS Code Extension Host
+│   ├── vscode-extension/      # t4vn.vibecode-studio - Pure VS Code Extension (Dev/Teach/Debug/Deploy) living in VS Code Extension Host
 │   └── deployers/             # @vibecode/deployers - shared by the app
 │       └── src/
 │           ├── cloudflare.ts  # Starter project for the user's own Cloudflare account
@@ -30,7 +30,7 @@ vibecode-studio/
 └── apps/
     └── desktop/               # @vibecode/desktop - Code-OSS / VSCodium Distro Assembler (Win / macOS / Linux)
         ├── product.overrides.json     # MIT VSCodium branding, Open VSX gallery, telemetry stripped
-        ├── extensions-manifest.json   # Built-in t4vn.vibecode-ai + Open VSX packs
+        ├── extensions-manifest.json   # Built-in t4vn.vibecode-studio + Open VSX packs
         ├── default-settings.json      # Dev & Teach defaults; the build applies its workbench colours to the app
         └── scripts/                   # assemble-distro, fetch-openvsx, package-windows, package-macos, package-linux & release-feed
 ```
@@ -39,9 +39,9 @@ vibecode-studio/
 
 ## 2. Desktop IDE
 
-- **Desktop IDE (`t4vn.vibecode-ai` + Code-OSS / VSCodium Distro, Windows / macOS / Linux):**
-  - Built on **Option B**: `packages/vscode-extension` (`t4vn.vibecode-ai`) is a pure, standards-compliant VS Code extension living inside the **VS Code Extension Host** (symbiotic with Open VSX extensions like `eamodio.gitlens`, `usernamehw.errorlens`, `ritwickdey.LiveServer`, `ms-python.python`, `rust-lang.rust-analyzer`, `vadimcn.vscode-lldb`, `muhammad-sammy.csharp`, etc.).
-  - `apps/desktop` assembles a **100% standalone `Vibecode Studio`** (`Vibecode.exe` / `Vibecode.app` / `vibecode`) from clean MIT **VSCodium / Code-OSS** via `npm run build:desktop` and `npm run start:desktop`, strips telemetry & upstream Authenticode signatures, isolates user data under `.vibecode` and `.vibecode-shared` (`%APPDATA%\Vibecode`), points `extensionsGallery` to **Open VSX**, bundles `t4vn.vibecode-ai`, and supports **Beginner (`Teach`)** vs **Pro (`Dev`)** personas, `+ New Chat`, `■ Stop` (`AbortController`), `Test Connection`, `AI Git Commit` (`scm/title`), native VS Code Diff (`WorkspaceEdit` + `Ctrl+Z`), `@problems` CodeActions, `F5` `.vscode/launch.json` + `.vscode/tasks.json` generation, and local `cf dev`/`cf deploy` via VS Code Integrated Terminal.
+- **Desktop IDE (`t4vn.vibecode-studio` + Code-OSS / VSCodium Distro, Windows / macOS / Linux):**
+  - Built on **Option B**: `packages/vscode-extension` (`t4vn.vibecode-studio`) is a pure, standards-compliant VS Code extension living inside the **VS Code Extension Host** (symbiotic with Open VSX extensions like `eamodio.gitlens`, `usernamehw.errorlens`, `ritwickdey.LiveServer`, `ms-python.python`, `rust-lang.rust-analyzer`, `vadimcn.vscode-lldb`, `muhammad-sammy.csharp`, etc.).
+  - `apps/desktop` assembles a **100% standalone `Vibecode Studio`** (`Vibecode.exe` / `Vibecode.app` / `vibecode`) from clean MIT **VSCodium / Code-OSS** via `npm run build:desktop` and `npm run start:desktop`, strips telemetry & upstream Authenticode signatures, isolates user data under `.vibecode` and `.vibecode-shared` (`%APPDATA%\Vibecode`), points `extensionsGallery` to **Open VSX**, bundles `t4vn.vibecode-studio`, and supports **Beginner (`Teach`)** vs **Pro (`Dev`)** personas, `+ New Chat`, `■ Stop` (`AbortController`), `Test Connection`, `AI Git Commit` (`scm/title`), native VS Code Diff (`WorkspaceEdit` + `Ctrl+Z`), `@problems` CodeActions, `F5` `.vscode/launch.json` + `.vscode/tasks.json` generation, and local `cf dev`/`cf deploy` via VS Code Integrated Terminal.
   - **App look:** the build turns on the editor's Modern UI and adds `apps/desktop/branding/workbench.css` (shapes and spacing) to its style sheet. Colours go in `default-settings.json`, for both the dark and the light theme. Our own pages take theirs from `PAGE_COLORS_CSS` in `webview-ui-kit.ts`: never hard-code a colour there, or it becomes unreadable in the other theme.
   - **Panel texts, command names, setting descriptions, dialogs, notifications and error messages** are in Vietnamese (prompts for the AI stay in English): short, plain words, one main button per card. Keep `docs/huong-dan-su-dung.md` in step with button names.
   - **Bundled packs (`extensions-manifest.json`):** a bundled extension cannot be updated or repaired by the user. Leave out those that download their own platform package (CodeLLDB) or open a welcome page on first start (GitLens); users install them from the Deploy tab. After changing the list, open the assembled app with a new profile.
