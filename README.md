@@ -9,7 +9,7 @@
 ## Điểm nổi bật
 
 - **Chat, Team và Autopilot:** hỏi và sửa code, giao việc cho đội Planner → Coder → Reviewer, hoặc để AI tự chạy dài và chạy theo lịch. Team và Autopilot làm trong bản sao tạm; dự án thật chỉ đổi khi bạn bấm Áp dụng.
-- **AI của chính bạn:** API key (Gemini, OpenAI, Claude), CLI chính thức (Claude Code, Codex, Antigravity) hoặc Ollama. Yêu cầu đi thẳng từ máy bạn tới nhà cung cấp, không qua máy chủ T4VN. API key lưu trong kho bí mật của hệ điều hành.
+- **AI của chính bạn:** API key (Gemini, OpenAI, Claude), CLI chính thức (Claude Code, Codex, Antigravity) hoặc Ollama. Yêu cầu đi thẳng từ máy bạn tới nhà cung cấp, không qua máy chủ T4VN. API key lưu trong kho bí mật của hệ điều hành. Danh sách model lấy theo đúng tài khoản hoặc key bạn đang dùng.
 - **Dev và Teach:** trả lời gọn cho người đã quen, hoặc giải thích từng bước cho người học.
 - **Đội tùy chỉnh:** thêm vai trò riêng, kiểm tra xung đột trước khi viết code, và UI Check (tắt sẵn) mở thử web bằng trình duyệt ẩn để báo lỗi trang.
 - **Debug, Git, đăng web:** tự tạo cấu hình F5, viết nội dung commit, đưa web lên Cloudflare, Vercel, Netlify hoặc GitHub Pages bằng tài khoản của bạn. App quét khóa bí mật trước khi đưa lên.
@@ -18,11 +18,13 @@
 - **Quy tắc website Việt Nam (tùy chọn):** nhắc AI theo luật Việt Nam và SEO khi làm website, kèm nút kiểm tra không gọi AI. Đây không phải tư vấn pháp lý.
 - **Đăng nhập T4VN (tùy chọn):** OIDC PKCE qua `account.t4vn.com`, dùng để gửi góp ý. Xem [SECURITY.md](SECURITY.md).
 
+**Máy hỗ trợ:** Windows x64 và Mac chip Apple (M1 trở lên). Hiện chưa có bản phát hành công khai, hãy build từ mã nguồn theo phần bên dưới.
+
 ## Cấu trúc Monorepo
 
 - `packages/vscode-extension` (`t4vn.vibecode-ai`): extension chứa toàn bộ tính năng, đóng gói `.vsix`.
 - `packages/studio-ui` (`@vibecode/studio-ui`): phần lõi dùng chung: gọi AI, cấu hình debug, quét bảo mật.
-- `packages/deployers` (`@vibecode/deployers`): bộ khung dự án Cloudflare và bộ quét khóa bí mật.
+- `packages/deployers` (`@vibecode/deployers`): bộ khung dự án Cloudflare, cấu hình đăng web và lịch chạy cho từng nền tảng, bộ quét khóa bí mật.
 - `apps/desktop` (`@vibecode/desktop`): đóng gói app từ VSCodium + Open VSX + extension. Hướng dẫn phát hành: [docs/desktop-release.md](docs/desktop-release.md).
 
 ## Khởi chạy phát triển

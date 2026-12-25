@@ -9,7 +9,7 @@
 ## Highlights
 
 - **Chat, Team and Autopilot:** ask and edit, give work to a Planner → Coder → Reviewer team, or let AI work for longer and on a schedule. Team and Autopilot work in a temporary copy; your project changes only when you click Áp dụng (Apply).
-- **Your own AI:** API keys (Gemini, OpenAI, Claude), official CLIs (Claude Code, Codex, Antigravity) or Ollama. Requests go straight from your computer to the provider, never through a T4VN server. API keys are kept in the operating system's secret storage.
+- **Your own AI:** API keys (Gemini, OpenAI, Claude), official CLIs (Claude Code, Codex, Antigravity) or Ollama. Requests go straight from your computer to the provider, never through a T4VN server. API keys are kept in the operating system's secret storage. Model lists come from the account or key you are using.
 - **Dev and Teach:** short answers for professionals, or step-by-step explanations for learners.
 - **A team you can shape:** add your own roles, look for conflicts before any code is written, and use UI Check (off by default) to open the site in a hidden browser and report page errors.
 - **Debug, Git, deploy:** creates the F5 setup, writes commit messages, and puts your site on Cloudflare, Vercel, Netlify or GitHub Pages with your account. The app scans for secret keys first.
@@ -18,11 +18,13 @@
 - **Vietnam website rules (optional):** reminds the AI of Vietnamese law and SEO when it builds a website, with a check that calls no AI. This is not legal advice.
 - **T4VN sign-in (optional):** OIDC PKCE through `account.t4vn.com`, used to send feedback. See [SECURITY.md](SECURITY.md).
 
+**Supported computers:** Windows x64 and Macs with Apple silicon (M1 or later). There is no public release yet, so build it from source as shown below.
+
 ## Monorepo Layout
 
 - `packages/vscode-extension` (`t4vn.vibecode-ai`): the extension with all features, packaged as `.vsix`.
 - `packages/studio-ui` (`@vibecode/studio-ui`): shared core: AI requests, debug setup, security scan.
-- `packages/deployers` (`@vibecode/deployers`): Cloudflare starter project and secret key scanner.
+- `packages/deployers` (`@vibecode/deployers`): Cloudflare starter project, deploy setup and schedules for each platform, and secret key scanner.
 - `apps/desktop` (`@vibecode/desktop`): builds the app from VSCodium + Open VSX + the extension. Release guide (Vietnamese): [docs/desktop-release.md](docs/desktop-release.md).
 
 ## Development
