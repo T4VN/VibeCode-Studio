@@ -7,7 +7,8 @@ Bản Desktop phát hành qua **GitHub Releases**, không qua Microsoft Store ha
 | Windows x64 | `Vibecode-Studio-Setup-x64-<version>.exe` | Có |
 | Windows x64, bản portable | `Vibecode-Studio-win32-x64-<version>.zip` | Chỉ báo có bản mới và mở link tải |
 | macOS Apple Silicon | `Vibecode-Studio-macOS-arm64-<version>.dmg` | Có |
-| macOS Intel | `Vibecode-Studio-macOS-x64-<version>.dmg` | Có |
+
+Không có bản cho Mac chip Intel. Muốn thêm lại, thêm `macos-latest` với `darwin-x64` vào `matrix` của hai workflow.
 
 File `Vibecode-Studio-darwin-*.zip` dành cho bộ cập nhật trên Mac, người dùng không cần tải.
 

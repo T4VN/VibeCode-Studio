@@ -18,6 +18,9 @@ const BRANDING_DIR = path.join(DESKTOP_DIR, "branding");
 const CACHE_OPENVSX_DIR = path.join(DESKTOP_DIR, ".cache", "openvsx");
 const CACHE_VSCODIUM_DIR = path.join(DESKTOP_DIR, ".cache", "vscodium");
 const OUT_DISTRO_DIR = path.join(DESKTOP_DIR, "out-distro");
+// Windows' own tar also handles zip. Expand-Archive fails on GitHub's runners: PowerShell 7 starts this script,
+// and Windows PowerShell then picks up the modules of version 7, which do not work in it.
+const WINDOWS_TAR = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
 
 const SUPPORTED_PLATFORMS = new Set([
   "win32-x64",
@@ -811,11 +814,7 @@ async function assemblePlatformDistro(platform, packageZip) {
     if (archivePath.endsWith(".tar.gz")) {
       execFileSync("tar", ["-xzf", archivePath, "-C", outDir], { stdio: "inherit" });
     } else if (process.platform === "win32") {
-      execFileSync(
-        "powershell.exe",
-        ["-NoProfile", "-Command", `Expand-Archive -Path '${archivePath}' -DestinationPath '${outDir}' -Force`],
-        { stdio: "inherit" },
-      );
+      execFileSync(WINDOWS_TAR, ["-xf", archivePath, "-C", outDir], { stdio: "inherit" });
     } else {
       execFileSync("unzip", ["-q", archivePath, "-d", outDir], { stdio: "inherit" });
     }
@@ -906,11 +905,7 @@ async function assemblePlatformDistro(platform, packageZip) {
     const zipOut = path.join(OUT_DISTRO_DIR, `Vibecode-Studio-${platform}.zip`);
     fs.rmSync(zipOut, { force: true });
     if (process.platform === "win32") {
-      execFileSync(
-        "powershell.exe",
-        ["-NoProfile", "-Command", `Compress-Archive -Path '${outDir}\\*' -DestinationPath '${zipOut}' -Force`],
-        { stdio: "inherit" },
-      );
+      execFileSync(WINDOWS_TAR, ["-a", "-cf", zipOut, "-C", outDir, "."], { stdio: "inherit" });
     } else {
       execFileSync("zip", ["-rq", zipOut, "."], { cwd: outDir, stdio: "inherit" });
     }
