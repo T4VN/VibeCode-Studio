@@ -69,6 +69,17 @@ jobs:
       - name: Sync branding & icons
         run: npm run logo:sync
 
+      # GitHub's image resets the permissions in /opt, and these browsers refuse to start without their sandbox.
+      - name: Repair the browser sandboxes for the UI tests
+        if: runner.os == 'Linux'
+        run: |
+          for sandbox in /opt/microsoft/msedge/msedge-sandbox /opt/google/chrome/chrome-sandbox; do
+            if [ -f "$sandbox" ]; then
+              sudo chown root:root "$sandbox"
+              sudo chmod 4755 "$sandbox"
+            fi
+          done
+
       - name: Typecheck, build & test
         shell: bash # stops at the first failing command, unlike PowerShell
         run: |

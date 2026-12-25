@@ -133,6 +133,11 @@ function main() {
     // installs from the .zip also opens without a network check.
     const submission = path.join(tempDir, "submission.zip");
     run("ditto", ["-c", "-k", "--keepParent", appPath, submission]);
+    // Check what Apple will unpack, which can differ from the app on this disk.
+    const unpacked = path.join(tempDir, "unpacked");
+    run("ditto", ["-x", "-k", submission, unpacked]);
+    run("codesign", ["--verify", "--deep", "--strict", path.join(unpacked, `${MAC_APP_NAME}.app`)]);
+    fs.rmSync(unpacked, { recursive: true, force: true });
     notarize(submission, tempDir);
     run("xcrun", ["stapler", "staple", appPath]);
     run("spctl", ["--assess", "--type", "execute", "--verbose=2", appPath]);
