@@ -52,6 +52,9 @@ jobs:
 
       - name: Assemble Vibecode Studio IDE (${{ matrix.platform }})
         run: npm run distro:assemble -- --platform ${{ matrix.platform }}
+        env:
+          # Runners share IP addresses, and GitHub's API soon refuses requests without a token.
+          GITHUB_TOKEN: ${{ github.token }}
 
       - name: Upload assembled IDE bundle
         uses: actions/upload-artifact@v4

@@ -1,8 +1,8 @@
 # Hướng dẫn sử dụng Vibecode Studio
 
-Tài liệu này dành cho người dùng bản Desktop. Giao diện app đang là tiếng Anh, nên tên nút trong bài được giữ nguyên để bạn dễ tìm.
+Tài liệu này dành cho người dùng bản Desktop. Phần Vibecode trong app dùng tiếng Việt. Menu chung của trình soạn thảo (File, Edit...) vẫn là tiếng Anh, nên bài giữ nguyên tên để bạn dễ tìm.
 
-> Ảnh trong bài chụp từ app thật trên Windows, với dự án mẫu `quan-ca-phe`, tài khoản mẫu `demo@example.com` và câu trả lời AI mẫu. Câu trả lời bạn nhận được sẽ khác.
+> Ảnh trong bài chụp từ app thật trên Windows, với dự án mẫu `quan-ca-phe`, tài khoản mẫu `demo@example.com` và câu trả lời AI mẫu. Câu trả lời bạn nhận được sẽ khác. Một số ảnh chụp từ bản cũ hơn, nên màu sắc và vài nút có thể khác app của bạn.
 
 ## Mục lục
 
@@ -31,7 +31,7 @@ Tài liệu này dành cho người dùng bản Desktop. Giao diện app đang l
 1. Mở app, chọn **File > Open Folder** và mở thư mục dự án.
 2. Bấm biểu tượng nhánh cây ở cột bên trái, hoặc nhấn `Ctrl+Alt+I`.
 3. Vào tab **Cài đặt** và chọn AI: nhập API key, dùng gói Claude / ChatGPT / Google sẵn có, hoặc dùng Ollama trên máy ([mục 4](#4-chọn-ai-để-dùng)).
-4. Về tab **Agent**, gõ yêu cầu rồi nhấn `Enter`.
+4. Về tab **Trợ lý**, gõ yêu cầu rồi nhấn `Enter`.
 5. Xem thay đổi bằng **Xem khác biệt**, ưng thì bấm **✓ Áp dụng**.
 
 Không cần đăng nhập tài khoản T4VN để dùng AI.
@@ -106,11 +106,11 @@ Vibecode Studio không thu phí.
 ![Phần Dùng API key của bạn trong tab Cài đặt](images/huong-dan/cai-dat-api-key.png)
 
 1. Vào **Cài đặt**, kéo xuống **Dùng API key của bạn**.
-2. Chọn **Nhà cung cấp AI** và **Tên model**, rồi bấm **Lưu**. Có API key thì app hiện các model mà key đó dùng được.
+2. Chọn **Nhà cung cấp AI** và **Tên model**, rồi bấm **Lưu**. Có API key thì app hiện các model mà key đó dùng được. Model chưa có trong danh sách thì chọn **Nhập tên khác…** để tự gõ.
 3. Bấm **Nhập API key**, chọn nhà cung cấp và dán key vào ô hiện ra.
 4. Bấm **Thử kết nối** để kiểm tra.
 
-Muốn đổi nhanh, bấm tên AI ngay dưới ô chat. Bảng chọn gồm model của mọi tài khoản và API key đang dùng được.
+Muốn đổi nhanh, bấm tên AI ngay dưới ô chat. Bảng chọn gồm model của mọi tài khoản và API key đang dùng được. AI chưa kết nối sẽ không hiện.
 
 ![Chọn nhà cung cấp để lưu key](images/huong-dan/nhap-api-key.png)
 
@@ -134,7 +134,7 @@ Mỗi CLI tự giữ phiên đăng nhập. Vibecode không đọc và không lư
 
 1. Cài Ollama, tải một model và để Ollama chạy.
 2. Chọn **Nhà cung cấp AI** là **Ollama hoặc máy chủ riêng**.
-3. Điền **Tên model** đúng tên model, ví dụ `qwen2.5-coder`.
+3. Ở **Tên model**, chọn model trong danh sách, hoặc chọn **Nhập tên khác…** rồi gõ đúng tên, ví dụ `qwen2.5-coder`.
 4. Giữ địa chỉ mặc định `http://localhost:11434/v1/chat/completions`.
 5. Bấm **Lưu**, rồi **Thử kết nối**.
 
@@ -152,11 +152,11 @@ Dùng Chat để hỏi, giải thích hoặc sửa việc nhỏ.
 2. Đặt nút chế độ ở **Chat**, gõ yêu cầu rồi nhấn `Enter`. Nhấn `Shift+Enter` để xuống dòng.
 3. Nếu AI đề xuất sửa file, khung **Thay đổi đề xuất** hiện ra.
 
-![Câu trả lời kèm khung Proposed edit](images/huong-dan/chat-tra-loi.png)
+![Câu trả lời kèm khung Thay đổi đề xuất](images/huong-dan/chat-tra-loi.png)
 
 4. Bấm **Xem khác biệt** để so sánh: đỏ là phần bị bỏ, xanh là phần thêm vào.
 
-![Raw Diff mở trong vùng soạn thảo](images/huong-dan/xem-diff.png)
+![Bản so sánh thay đổi mở trong vùng soạn thảo](images/huong-dan/xem-diff.png)
 
 5. Bấm **✓ Áp dụng** cho từng file, hoặc **Áp dụng tất cả** nếu có nhiều file. Muốn quay lại thì nhấn `Ctrl+Z` trong file đó.
 
@@ -184,7 +184,7 @@ Các agent làm trong một bản sao tạm. Dự án thật giữ nguyên cho t
 - **Thêm vai trò riêng cho đội:** chọn chuyên gia có sẵn hoặc bấm **Tạo vai trò mới**. Mỗi vai có AI, lúc làm việc (trước khi lập kế hoạch, sau khi viết code, cùng lúc rà soát), quyền chỉ đọc hoặc được sửa, và viết hướng dẫn cho vai đó.
 - **Kiểu công việc:** chọn trọng tâm của đội, theo bảng dưới.
 
-| Template | Dùng khi | Đội chú ý thêm |
+| Kiểu | Dùng khi | Đội chú ý thêm |
 |---|---|---|
 | **Thông thường** | Việc thông thường | Không thêm gì |
 | **Sửa lỗi** | Sửa lỗi | Tìm nguyên nhân gốc, sửa ít nhất có thể |

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Trạng thái | Đã làm giai đoạn 1 đến 4. **Chưa chạy với tài khoản, API key hay Ollama thật**, mới chỉ với CLI và máy chủ giả |
+| Trạng thái | Đã làm giai đoạn 1 đến 4. Với tài khoản thật mới thử lấy danh sách model của Claude Code và Antigravity. **Chưa chạy Chat hay Team với tài khoản, API key hay Ollama thật**, mới chỉ với CLI và máy chủ giả |
 | Ngày | 2026-12-24 |
 | Phạm vi | `packages/vscode-extension` (bản Desktop). Bản Web không đổi |
 
@@ -52,6 +52,7 @@ File mới, tất cả trong `packages/vscode-extension/src/agents/`:
 | `types.ts` | Kiểu dữ liệu chung | Không |
 | `cli-process.ts` | Chạy tiến trình, đọc JSONL, timeout, dừng | Không |
 | `cli-locator.ts` | Tìm file chạy, đọc phiên bản, trạng thái đăng nhập | Không |
+| `models.ts` | Lấy danh sách model của từng CLI và API key, không gọi AI | Không |
 | `backends.ts` | Tạo tham số và dịch sự kiện của ba CLI | Không |
 | `api-backend.ts` | Cho API key và Ollama làm các vai, qua `relay.ts` | Không |
 | `workspace-copy.ts` | Bản sao tạm, tính diff, dọn dẹp | Không |
@@ -105,16 +106,16 @@ Cờ của Claude Code lấy từ `--help` của bản 2.1.355. Cờ của Codex
 
 ## 6. Cài đặt và đăng nhập
 
-Thêm thẻ **"Gói đăng ký của bạn"** trong tab Settings, mỗi CLI một dòng:
+Thẻ **Dùng gói bạn đang có** trong tab **Cài đặt**, mỗi CLI một dòng:
 
 | Trạng thái | Hiển thị | Nút |
 |---|---|---|
-| Chưa cài | "Chưa cài" | **Cài đặt** |
+| Chưa cài | "Chưa cài" | **Cài** |
 | Chưa đăng nhập | Phiên bản | **Đăng nhập** |
 | Sẵn sàng | Phiên bản, "Đã đăng nhập" | **Kiểm tra** |
 | Bản quá cũ | Phiên bản hiện tại và tối thiểu | **Cập nhật** |
 
-1. Bấm **Cài đặt**: app hiện nguồn tải và nguyên văn lệnh. Người dùng đồng ý thì lệnh chạy trong Terminal để họ thấy toàn bộ quá trình.
+1. Bấm **Cài**: app hiện nguồn tải và nguyên văn lệnh. Người dùng đồng ý thì lệnh chạy trong Terminal để họ thấy toàn bộ quá trình.
 2. Bấm **Đăng nhập**: app chạy lệnh đăng nhập của CLI trong Terminal, CLI tự mở trình duyệt.
 3. App kiểm tra lại trạng thái khi Terminal đóng hoặc người dùng bấm **Kiểm tra**.
 
@@ -132,7 +133,7 @@ Chỉ ghi tên CLI dạng văn bản, ví dụ "Chạy bằng Claude Code". Khô
 
 ## 7. Chat với một agent
 
-Người dùng chọn CLI trong ô model và chat như hiện nay. Mặc định agent **chỉ đọc**: nó tự tìm file cần xem rồi trả về các khối `<vibe-file>`. Cách này dùng lại phần xem diff và Apply sẵn có, đồng thời chạy được khi thư mục chưa có git.
+Người dùng chọn AI và model bằng nút dưới ô chat, hoặc ở **AI trả lời** trong Cài đặt. Cả hai chỉ liệt kê AI đã kết nối. Mặc định agent **chỉ đọc**: nó tự tìm file cần xem rồi trả về các khối `<vibe-file>`. Cách này dùng lại phần xem diff và Apply sẵn có, đồng thời chạy được khi thư mục chưa có git.
 
 System prompt cho CLI ngắn hơn prompt hiện tại, vì CLI tự đọc được dự án. App chỉ gửi persona, file đang mở, lỗi hiện có và định dạng đầu ra.
 
@@ -193,7 +194,7 @@ Model qua API không tự mở được file, nên app làm thay:
 - Lỗi key, hết hạn mức hoặc không kết nối được thì app hỏi người dùng chọn agent khác, như với CLI.
 - Ollama lặng lẽ bỏ phần đầu của yêu cầu khi vượt mức context (mặc định 4.096 token trên máy có dưới 24 GB VRAM). App đọc mức đang dùng từ `/api/ps` và báo lỗi nếu yêu cầu dài hơn. Nên đặt `OLLAMA_CONTEXT_LENGTH` từ 32.000 trở lên.
 
-Đặt model riêng bằng `vibecode.agents.models`, ví dụ `{ "api-custom": "qwen2.5-coder:7b" }`. Nếu không đặt, provider đang chọn trong Settings dùng model ở đó, các provider khác dùng model mặc định.
+Mỗi vai chọn AI và model trong cùng một ô ở Cài đặt (lưu vào `vibecode.agents.roleModels`). Model chung của từng AI nằm ở `vibecode.agents.models`, ví dụ `{ "api-custom": "qwen2.5-coder:7b" }`. Nếu không đặt, provider đang chọn trong Settings dùng model ở đó, các provider khác dùng model mặc định.
 
 ### Bản sao tạm và Apply
 
