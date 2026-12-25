@@ -3,6 +3,7 @@
   "nameLong": "Vibecode Studio",
   "applicationName": "vibecode",
   "dataFolderName": ".vibecode",
+  "sharedDataFolderName": ".vibecode-shared",
   "win32MutexName": "vibecodestudio",
   "win32DirName": "Vibecode Studio",
   "win32NameVersion": "Vibecode Studio",

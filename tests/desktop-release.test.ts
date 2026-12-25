@@ -77,6 +77,12 @@ test("Desktop app updates from the Vibecode feed under its own Windows app ID", 
   }
 });
 
+test("The app keeps its data apart from VSCodium", () => {
+  const product = JSON.parse(fs.readFileSync(path.join(desktopDir, "product.overrides.json"), "utf8"));
+  assert.equal(product.dataFolderName, ".vibecode");
+  assert.equal(product.sharedDataFolderName, ".vibecode-shared");
+});
+
 test("The Linux package has its own name, so it can live next to VSCodium", () => {
   const product = JSON.parse(fs.readFileSync(path.join(desktopDir, "product.overrides.json"), "utf8"));
   const files: Record<string, string> = debFiles({ ...product, version: "1.143.172320042" }, 900_000);
