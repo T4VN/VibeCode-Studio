@@ -89,7 +89,7 @@ export class Browser {
     output.on("data", (chunk: string) => this.#receive(chunk));
   }
 
-  static async launch(browser: BrowserInfo): Promise<Browser> {
+  static async launch(browser: BrowserInfo, signal: AbortSignal): Promise<Browser> {
     const profile = await fs.promises.mkdtemp(path.join(os.tmpdir(), "vibecode-ui-"));
     const child = spawn(
       browser.path,
@@ -117,13 +117,19 @@ export class Browser {
       },
     );
     const started = new Browser(child, profile);
+    const stop = (): void => killTree(child);
+    signal.addEventListener("abort", stop, { once: true });
     try {
-      await started.send("Browser.getVersion", {}, undefined, 20_000);
+      signal.throwIfAborted();
+      // The first start can take over 20 seconds on a slow computer.
+      await started.send("Browser.getVersion", {}, undefined, 60_000);
       await started.send("Browser.setDownloadBehavior", { behavior: "deny" });
       return started;
     } catch (err) {
       await started.close();
       throw err;
+    } finally {
+      signal.removeEventListener("abort", stop);
     }
   }
 

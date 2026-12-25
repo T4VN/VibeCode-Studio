@@ -322,7 +322,7 @@ export async function runUiCheck(req: UiCheckRequest): Promise<UiCheckReport> {
             command: req.site.command, dir: req.dir, signal, startMs: limits.startMs, maxMs: limits.totalMs + 10_000,
           });
     signal.throwIfAborted();
-    browser = await Browser.launch(found);
+    browser = await Browser.launch(found, signal);
     const { origin } = site;
     const folders = [req.dir, req.dir.replaceAll("\\", "/")].map((d) => d + (d.includes("\\") ? path.sep : "/"));
     const tidy = (text: string): string =>

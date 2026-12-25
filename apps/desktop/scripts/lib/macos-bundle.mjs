@@ -48,7 +48,7 @@ export function rebrandMacApp(outDir, { version, iconPath }) {
   const appPath = path.join(outDir, `${MAC_APP_NAME}.app`);
   fs.renameSync(path.join(outDir, `${UPSTREAM_NAME}.app`), appPath);
   const contents = path.join(appPath, "Contents");
-  // VSCodium's notarization ticket, stapled after it was signed. Apple rejects our signature if it stays.
+  // VSCodium's notarization ticket, stapled after it was signed. It does not belong to our signature.
   fs.rmSync(path.join(contents, "CodeResources"), { force: true });
 
   const mainPlist = path.join(contents, "Info.plist");

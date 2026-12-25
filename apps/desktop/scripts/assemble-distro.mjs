@@ -160,7 +160,13 @@ function readZipEntries(zipBuf) {
   return { entries, executables };
 }
 
-function extractVsixExtensionFolder(vsixPath, destExtensionDir, isBuiltin = false) {
+/**
+ * Metadata that a Mac adds to zip files. macOS folds it away when it packs the app again, and then the
+ * app's signature no longer matches its files.
+ */
+const isMacMetadata = (entryPath) => /(^|\/)(__MACOSX\/|\._)/.test(entryPath);
+
+export function extractVsixExtensionFolder(vsixPath, destExtensionDir, isBuiltin = false) {
   const buf = fs.readFileSync(vsixPath);
   const { entries, executables } = readZipEntries(buf);
   const required = isBuiltin
@@ -180,7 +186,7 @@ function extractVsixExtensionFolder(vsixPath, destExtensionDir, isBuiltin = fals
   }
 
   for (const [entryPath, data] of entries.entries()) {
-    if (!entryPath.startsWith("extension/")) continue;
+    if (!entryPath.startsWith("extension/") || isMacMetadata(entryPath)) continue;
     const rel = entryPath.slice("extension/".length);
     if (!rel || rel.includes("..")) continue;
     const outPath = path.join(destExtensionDir, rel);

@@ -13,7 +13,7 @@ const release = await load("lib/release.mjs");
 const macos = await load("lib/macos-bundle.mjs");
 const { debFiles } = await load("package-linux.mjs");
 const { writeUpdateFeed } = await load("release-feed.mjs");
-const { applyWorkbenchLook, rebrandDefaultThemes, rebrandInitialThemeSplash, renameInMessages } = await load("assemble-distro.mjs");
+const { applyWorkbenchLook, extractVsixExtensionFolder, rebrandDefaultThemes, rebrandInitialThemeSplash, renameInMessages } = await load("assemble-distro.mjs");
 
 function tempDir(t: { after: (fn: () => void) => void }): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-release-test-"));
@@ -204,6 +204,47 @@ test("macOS rebrand renames the bundle, executables and helpers consistently", (
   const cli = fs.readFileSync(path.join(contents, "Resources", "app", "bin", "vibecode"), "utf8");
   assert.match(cli, /MacOS\/Vibecode"/);
   assert.doesNotMatch(cli, /codium/i);
+});
+
+/** A zip file without compression. */
+function zip(files: Record<string, string>): Buffer {
+  const locals: Buffer[] = [];
+  const central: Buffer[] = [];
+  let offset = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const [nameBuf, data] = [Buffer.from(name), Buffer.from(text)];
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(nameBuf.length, 26);
+    const entry = Buffer.alloc(46);
+    entry.writeUInt32LE(0x02014b50, 0);
+    entry.writeUInt32LE(data.length, 20);
+    entry.writeUInt16LE(nameBuf.length, 28);
+    entry.writeUInt32LE(offset, 42);
+    locals.push(local, nameBuf, data);
+    central.push(entry, nameBuf);
+    offset += local.length + nameBuf.length + data.length;
+  }
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(central.length / 2, 10);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, ...central, end]);
+}
+
+test("Mac metadata in an extension is left out, because it breaks the signature of the app", (t) => {
+  const dir = tempDir(t);
+  const vsix = path.join(dir, "a.vsix");
+  write(vsix, zip({
+    "extension/package.json": "{}",
+    "extension/.debugger/tool": "x",
+    "extension/.debugger/__MACOSX/tool/._tool": "junk",
+    "extension/lib/._index.js": "junk",
+    "extension/lib/a._b.js": "x",
+  }));
+  extractVsixExtensionFolder(vsix, path.join(dir, "out"));
+  const files = fs.readdirSync(path.join(dir, "out"), { recursive: true, withFileTypes: true });
+  assert.deepEqual(files.filter((f) => f.isFile()).map((f) => f.name).sort(), ["a._b.js", "package.json", "tool"]);
 });
 
 test("macOS signing covers nested code first and gives each part its own entitlements", (t) => {
