@@ -8,9 +8,9 @@ export interface TeamTemplate {
 }
 
 export const TEAM_TEMPLATES = {
-  standard: { label: "Standard", focus: {} },
+  standard: { label: "Thông thường", focus: {} },
   bugfix: {
-    label: "Bug fix",
+    label: "Sửa lỗi",
     focus: {
       planner:
         "This is a bug fix. Find the cause in the code first and name it in the summary. Plan the smallest change that removes the cause, and a test that fails without it if the project has tests.",
@@ -20,7 +20,7 @@ export const TEAM_TEMPLATES = {
     },
   },
   ui: {
-    label: "Web interface",
+    label: "Giao diện web",
     focus: {
       planner: "This is interface work. Reuse the project's existing components and styles. Cover small screens.",
       coder:
@@ -30,7 +30,7 @@ export const TEAM_TEMPLATES = {
     },
   },
   security: {
-    label: "Security",
+    label: "Bảo mật",
     focus: {
       planner:
         "This is security work. Follow untrusted input to where it is used and name each weakness in the summary.",
@@ -40,7 +40,7 @@ export const TEAM_TEMPLATES = {
     },
   },
   tests: {
-    label: "Tests",
+    label: "Viết test",
     focus: {
       planner: "The task is to add tests. List the behaviours and edge cases to cover. Use the project's test tools.",
       coder:

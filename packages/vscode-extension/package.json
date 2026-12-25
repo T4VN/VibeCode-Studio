@@ -36,6 +36,16 @@
           "id": "vibecode-activity",
           "title": "Vibecode AI",
           "icon": "media/activity-icon.svg"
+        },
+        {
+          "id": "vibecode-n8n-activity",
+          "title": "Tự động hóa n8n",
+          "icon": "media/n8n-icon.svg"
+        },
+        {
+          "id": "vibecode-cron-activity",
+          "title": "Lịch chạy tự động",
+          "icon": "media/cron-icon.svg"
         }
       ]
     },
@@ -44,100 +54,118 @@
         {
           "type": "webview",
           "id": "vibecode.sidebarView",
-          "name": "Vibecode Assistant"
+          "name": "Trợ lý"
+        }
+      ],
+      "vibecode-n8n-activity": [
+        {
+          "type": "webview",
+          "id": "vibecode.n8nView",
+          "name": "Quy trình"
+        }
+      ],
+      "vibecode-cron-activity": [
+        {
+          "type": "webview",
+          "id": "vibecode.cronView",
+          "name": "Cloudflare Cron"
         }
       ]
     },
     "commands": [
       {
+        "command": "vibecode.startOnboarding",
+        "title": "Vibecode: Màn hình chào mừng và thiết lập"
+      },
+      {
         "command": "vibecode.login",
-        "title": "Vibecode: Sign In with T4VN Account"
+        "title": "Vibecode: Đăng nhập T4VN"
       },
       {
         "command": "vibecode.logout",
-        "title": "Vibecode: Sign Out"
+        "title": "Vibecode: Đăng xuất"
       },
       {
         "command": "vibecode.configureApiKey",
-        "title": "Vibecode: Configure AI API Key (BYOK)",
+        "title": "Vibecode: Nhập API key",
         "icon": "$(key)"
       },
       {
         "command": "vibecode.wipeApiKeys",
-        "title": "Vibecode: Wipe All Stored API Keys"
+        "title": "Vibecode: Xóa mọi API key đã lưu"
       },
       {
         "command": "vibecode.toggleTeachMode",
-        "title": "Vibecode: Toggle Dev / Teach Persona",
+        "title": "Vibecode: Đổi giữa Dev và Teach",
         "icon": "$(mortar-board)"
       },
       {
         "command": "vibecode.openMemory",
-        "title": "Vibecode: Open Project Memory"
+        "title": "Vibecode: Mở ghi chú dự án"
       },
       {
         "command": "vibecode.checkWebsite",
-        "title": "Vibecode: Check Website (Vietnam Law & SEO)"
+        "title": "Vibecode: Kiểm tra website (luật Việt Nam và SEO)"
       },
       {
         "command": "vibecode.addSchedule",
-        "title": "Vibecode: Schedule an Autopilot Run"
+        "title": "Vibecode: Đặt lịch chạy Autopilot"
       },
       {
         "command": "vibecode.giveFeedback",
-        "title": "Vibecode: Give Feedback"
+        "title": "Vibecode: Gửi góp ý"
       },
       {
         "command": "vibecode.explainSelection",
-        "title": "Vibecode: Explain Selected Code"
+        "title": "Vibecode: Giải thích code đang chọn"
       },
       {
         "command": "vibecode.fixDiagnostics",
-        "title": "Vibecode: Fix Diagnostics with AI"
+        "title": "Vibecode: Nhờ AI sửa lỗi"
       },
       {
         "command": "vibecode.generateTests",
-        "title": "Vibecode: Generate Unit Tests"
+        "title": "Vibecode: Viết unit test"
       },
       {
         "command": "vibecode.autoConfigureDebug",
-        "title": "Vibecode: Auto-Configure F5 Debug & Tasks"
+        "title": "Vibecode: Thiết lập debug (F5)"
       },
       {
         "command": "vibecode.startDebugging",
-        "title": "Vibecode: Start Debugging (F5)"
+        "title": "Vibecode: Chạy debug (F5)"
       },
       {
         "command": "vibecode.livePreview",
-        "title": "Vibecode: Live Preview"
+        "title": "Vibecode: Xem thử website"
       },
       {
         "command": "vibecode.cfDev",
-        "title": "Vibecode: Run Cloudflare Dev (cf dev)"
+        "title": "Vibecode: Chạy thử với Cloudflare (cf dev)"
       },
       {
         "command": "vibecode.cfDeploy",
-        "title": "Vibecode: Deploy to Cloudflare (cf deploy)"
+        "title": "Vibecode: Đưa lên Cloudflare (cf deploy)"
       },
       {
         "command": "vibecode.scaffoldCfVicode",
-        "title": "Vibecode: Scaffold CF-ViCode Starter"
+        "title": "Vibecode: Tạo khung dự án Cloudflare"
       },
       {
-        "command": "vibecode.newKiroSpec",
-        "title": "Vibecode: New Kiro Spec (.vibecode/specs)"
+        "command": "vibecode.newSpec",
+        "title": "Vibecode: Tạo đặc tả mới (.vibecode/specs)"
       },
       {
         "command": "vibecode.installExtensionPack",
-        "title": "Vibecode: Install Recommended Extension Pack"
+        "title": "Vibecode: Cài gói extension gợi ý"
       },
       {
         "command": "vibecode.testConnection",
-        "title": "Vibecode: Test AI Provider Connection"
+        "title": "Vibecode: Kiểm tra kết nối AI"
       },
       {
         "command": "vibecode.generateCommitMessage",
-        "title": "Vibecode: Generate AI Git Commit Message",
+        "title": "Vibecode: Nhờ AI viết lời commit",
         "icon": "$(sparkle)"
       }
     ],
@@ -201,18 +229,18 @@
           ],
           "default": "gemini",
           "scope": "application",
-          "description": "Zero-Backend BYOK AI provider."
+          "description": "Nhà cung cấp AI dùng với API key của bạn."
         },
         "vibecode.model": {
           "type": "string",
           "default": "gemini-3.5-flash-lite",
-          "description": "Model ID for the selected AI provider."
+          "description": "Tên model của nhà cung cấp AI đang chọn."
         },
         "vibecode.customBaseUrl": {
           "type": "string",
           "default": "http://localhost:11434/v1/chat/completions",
           "scope": "application",
-          "description": "OpenAI-compatible endpoint URL (e.g., Ollama / LM Studio) when provider is custom."
+          "description": "Địa chỉ máy chủ tương thích OpenAI (như Ollama, LM Studio) khi nhà cung cấp là custom."
         },
         "vibecode.persona": {
           "type": "string",
@@ -221,7 +249,7 @@
             "teach"
           ],
           "default": "dev",
-          "description": "AI assistant persona: dev (concise production diffs) or teach (step-by-step pedagogy)."
+          "description": "Cách AI trả lời: dev (gọn) hoặc teach (giải thích từng bước)."
         },
         "vibecode.engine": {
           "type": "string",
@@ -233,7 +261,7 @@
           ],
           "default": "api",
           "scope": "application",
-          "description": "What runs your prompts: an API key (BYOK), or an official CLI signed in with your own subscription."
+          "description": "AI xử lý yêu cầu của bạn: qua API key, hoặc qua CLI chính thức đăng nhập bằng gói của bạn."
         },
         "vibecode.agents.planner": {
           "type": "string",
@@ -249,7 +277,7 @@
           ],
           "default": "",
           "scope": "application",
-          "description": "Who plans in Team mode: a CLI, or an API key / Ollama (api-...). Empty uses vibecode.engine."
+          "description": "AI lập kế hoạch trong chế độ Team: một CLI, hoặc API key / Ollama (api-...). Để trống thì dùng vibecode.engine."
         },
         "vibecode.agents.coder": {
           "type": "string",
@@ -265,7 +293,13 @@
           ],
           "default": "",
           "scope": "application",
-          "description": "Who writes code in Team mode: a CLI, or an API key / Ollama (api-...). Empty uses vibecode.engine."
+          "description": "AI viết code trong chế độ Team: một CLI, hoặc API key / Ollama (api-...). Để trống thì dùng vibecode.engine."
+        },
+        "vibecode.agents.secondaryCoder": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "description": "AI viết code thứ hai, dùng khi làm song song và kiểm tra chéo (ví dụ Codex cùng Antigravity). Để trống thì dùng AI viết code chính."
         },
         "vibecode.agents.reviewer": {
           "type": "string",
@@ -281,7 +315,13 @@
           ],
           "default": "",
           "scope": "application",
-          "description": "Who reviews in Team mode: a CLI, or an API key / Ollama (api-...). Empty uses vibecode.engine."
+          "description": "AI rà soát trong chế độ Team: một CLI, hoặc API key / Ollama (api-...). Để trống thì dùng vibecode.engine."
+        },
+        "vibecode.agents.roleModels": {
+          "type": "object",
+          "default": {},
+          "scope": "application",
+          "description": "Model riêng cho từng vai trò, không bắt buộc. Ví dụ { \"planner\": \"opus\", \"reviewer\": \"opus\" }."
         },
         "vibecode.agents.models": {
           "type": "object",
@@ -290,13 +330,37 @@
             "type": "string"
           },
           "scope": "application",
-          "description": "Model per agent, for example { \"claude-code\": \"opus\", \"api-custom\": \"qwen2.5-coder:7b\" }. Without an entry the agent uses its default."
+          "description": "Model cho từng AI, ví dụ { \"claude-code\": \"opus\", \"api-custom\": \"qwen2.5-coder:7b\" }. AI không có trong danh sách sẽ dùng model mặc định."
         },
         "vibecode.agents.parallelCoders": {
           "type": "boolean",
           "default": true,
           "scope": "application",
-          "description": "Team mode: use two coders at the same time when the plan splits into parts that share no file."
+          "description": "Chế độ Team: cho hai AI viết code cùng lúc khi kế hoạch tách được thành các phần không chung tệp."
+        },
+        "vibecode.agents.crossAudit": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Khi có hai AI viết code khác nhau, chúng kiểm tra chéo thay đổi của nhau trước bước rà soát cuối."
+        },
+        "vibecode.agents.decisionGate": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Trước khi lập kế hoạch, tìm phần code dùng lại được và cảnh báo nếu yêu cầu xung đột với code hiện tại."
+        },
+        "vibecode.agents.uiCheck": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "Sau khi Team hoặc Autopilot làm xong, mở thử web bằng trình duyệt ẩn và báo lỗi trang. Bạn vẫn duyệt trước mỗi lượt. AI không tự sửa các lỗi này."
+        },
+        "vibecode.agents.browserPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Đường dẫn đầy đủ tới Edge, Chrome hoặc Chromium cho UI Check. Để trống thì app tự tìm."
         },
         "vibecode.agents.template": {
           "type": "string",
@@ -309,7 +373,7 @@
           ],
           "default": "standard",
           "scope": "application",
-          "description": "Team mode: what the planner, coder and reviewer pay special attention to."
+          "description": "Chế độ Team: điều mà cả đội cần chú ý nhất."
         },
         "vibecode.agents.fallback": {
           "type": "array",
@@ -328,25 +392,49 @@
           "uniqueItems": true,
           "default": [],
           "scope": "application",
-          "description": "Agents that take over, in this order and without asking, when another one reaches its limit or cannot start. They see your project too. Empty means you are asked."
+          "description": "Các AI làm thay theo thứ tự này, không hỏi lại, khi AI khác hết hạn mức hoặc không chạy được. Chúng cũng xem được dự án của bạn. Để trống thì app sẽ hỏi bạn."
         },
         "vibecode.agents.claudeCodePath": {
           "type": "string",
           "default": "",
           "scope": "machine",
-          "description": "Full path of the Claude Code program, if it is not found automatically."
+          "description": "Đường dẫn đầy đủ tới Claude Code, nếu app không tự tìm thấy."
         },
         "vibecode.agents.codexPath": {
           "type": "string",
           "default": "",
           "scope": "machine",
-          "description": "Full path of the Codex program, if it is not found automatically."
+          "description": "Đường dẫn đầy đủ tới Codex, nếu app không tự tìm thấy."
         },
         "vibecode.agents.antigravityPath": {
           "type": "string",
           "default": "",
           "scope": "machine",
-          "description": "Full path of the Antigravity CLI (agy), if it is not found automatically."
+          "description": "Đường dẫn đầy đủ tới Antigravity CLI (agy), nếu app không tự tìm thấy."
+        },
+        "vibecode.agents.customRoles": {
+          "type": "array",
+          "default": [],
+          "scope": "application",
+          "description": "Các vai trò riêng (có sẵn hoặc bạn tự tạo) thêm vào Team và Autopilot."
+        },
+        "vibecode.n8n.baseUrl": {
+          "type": "string",
+          "default": "http://localhost:5678",
+          "scope": "application",
+          "description": "Địa chỉ n8n trên máy (http://localhost:5678) hoặc từ xa (https://...)."
+        },
+        "vibecode.deploy.provider": {
+          "type": "string",
+          "enum": [
+            "cloudflare",
+            "vercel",
+            "netlify",
+            "github-pages"
+          ],
+          "default": "cloudflare",
+          "scope": "workspace",
+          "description": "Nơi đăng web mặc định: Cloudflare, Vercel, Netlify hoặc GitHub Pages."
         },
         "vibecode.siteRules": {
           "type": "string",
@@ -358,21 +446,21 @@
             "game"
           ],
           "enumDescriptions": [
-            "Off",
-            "Company site, portfolio or blog",
-            "Online shop",
-            "AI tool",
-            "Online game"
+            "Tắt",
+            "Trang công ty, portfolio hoặc blog",
+            "Cửa hàng trực tuyến",
+            "Công cụ AI",
+            "Trò chơi trực tuyến"
           ],
           "default": "",
           "scope": "window",
-          "description": "Website rules for Vietnam law and SEO that every agent follows in this project. Empty turns them off. This is not legal advice."
+          "description": "Quy tắc website theo luật Việt Nam và SEO mà mọi AI phải theo trong dự án này. Để trống là tắt. Đây không phải tư vấn pháp lý."
         },
         "vibecode.accountOrigin": {
           "type": "string",
           "default": "https://account.t4vn.com",
           "scope": "application",
-          "description": "T4VN OIDC Identity Provider origin."
+          "description": "Địa chỉ máy chủ đăng nhập T4VN."
         }
       }
     },
@@ -393,29 +481,29 @@
     "walkthroughs": [
       {
         "id": "vibecode.welcome",
-        "title": "Vibecode Studio - AI Coding & Cloud IDE",
-        "description": "Get started with Zero-Backend BYOK AI, Kiro Specs, F5 Auto-Debug, and 1-Click Cloudflare Deploy.",
+        "title": "Bắt đầu với Vibecode Studio",
+        "description": "Kết nối AI, viết đặc tả, debug bằng F5 và đăng web.",
         "steps": [
           {
             "id": "vibecode.step.byok",
-            "title": "Sign In & Configure BYOK AI Key",
-            "description": "Authenticate via T4VN SSO and store your Gemini, OpenAI, Claude, or Ollama config in the OS Keychain.",
+            "title": "Đăng nhập và nhập API key",
+            "description": "Đăng nhập T4VN và lưu cấu hình Gemini, OpenAI, Claude hoặc Ollama.",
             "media": {
               "markdown": "media/walkthrough/01-byok-ai.md"
             }
           },
           {
             "id": "vibecode.step.specs",
-            "title": "Plan with Kiro Specs & Press F5 to Debug",
-            "description": "Generate structured specs and auto-configure .vscode/launch.json and tasks.json for any stack.",
+            "title": "Viết đặc tả và nhấn F5 để debug",
+            "description": "Tạo đặc tả và để Vibecode tự thiết lập debug cho dự án.",
             "media": {
-              "markdown": "media/walkthrough/02-kiro-specs-debug.md"
+              "markdown": "media/walkthrough/02-vibecode-specs-debug.md"
             }
           },
           {
             "id": "vibecode.step.deploy",
-            "title": "Live Preview & Deploy to Cloudflare",
-            "description": "Preview locally and deploy full-stack Workers + D1 + R2 apps with cf deploy.",
+            "title": "Xem thử và đưa lên Cloudflare",
+            "description": "Xem thử trên máy rồi đưa lên mạng bằng cf deploy.",
             "media": {
               "markdown": "media/walkthrough/03-cloudflare-deploy.md"
             }

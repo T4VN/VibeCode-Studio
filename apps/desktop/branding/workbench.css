@@ -1,0 +1,110 @@
+/*
+ * Vibecode's look for the whole app. The build adds this file to the end of the workbench's own style sheet.
+ * It builds on the editor's "Modern UI" layout, which the build turns on, and only changes shapes and spacing.
+ * Colours belong in default-settings.json, so that they follow the theme. High contrast themes are left alone.
+ */
+
+/* Panes are rounded cards on a tinted window. */
+.monaco-workbench.modern-ui.floating-panels:is(.vs, .vs-dark) {
+  --vb-card-radius: 14px;
+  --vb-control-radius: 8px;
+}
+.modern-ui.floating-panels:is(.vs, .vs-dark) :is(.part.editor, .part.panel, .part.auxiliarybar) {
+  border-radius: var(--vb-card-radius) !important;
+}
+.modern-ui.floating-panels:is(.vs, .vs-dark) .part.activitybar.left {
+  border-radius: var(--vb-card-radius) 0 0 var(--vb-card-radius) !important;
+}
+.modern-ui.floating-panels:is(.vs, .vs-dark):not(.nosidebar) .part.sidebar.left {
+  border-radius: 0 var(--vb-card-radius) var(--vb-card-radius) 0 !important;
+}
+.modern-ui.floating-panels:is(.vs, .vs-dark).nosidebar .part.activitybar.left {
+  border-radius: var(--vb-card-radius) !important;
+}
+
+/* The icon rail. The open view's icon sits on a tab that runs into the side bar. */
+.modern-ui:is(.vs, .vs-dark) .part.activitybar > .content .action-item:not(.checked) .action-label.codicon {
+  color: var(--vscode-modernActivityBar-activeForeground) !important;
+}
+.modern-ui:is(.vs, .vs-dark) .part.activitybar > .content .action-item:not(.checked) .action-label.uri-icon {
+  background-color: var(--vscode-modernActivityBar-activeForeground) !important;
+}
+.modern-ui:is(.vs, .vs-dark) .part.activitybar > .content .badge .badge-content {
+  color: var(--vscode-modernActivityBar-background) !important;
+  background-color: var(--vscode-modernActivityBar-activeForeground) !important;
+}
+.modern-ui.floating-panels:is(.vs, .vs-dark):not(.nosidebar)
+  .part.activitybar.left > .content > .composite-bar .action-item.checked .active-item-indicator {
+  inset: 0 -4px 0 0 !important;
+  width: auto !important;
+  height: auto !important;
+  border-radius: 18px 0 0 18px !important;
+  overflow: visible !important;
+}
+.modern-ui.floating-panels:is(.vs, .vs-dark):not(.nosidebar)
+  .part.activitybar.left > .content > .composite-bar .action-item.checked .active-item-indicator::before,
+.modern-ui.floating-panels:is(.vs, .vs-dark):not(.nosidebar)
+  .part.activitybar.left > .content > .composite-bar .action-item.checked .active-item-indicator::after {
+  content: "" !important;
+  position: absolute;
+  left: auto !important;
+  right: 0 !important;
+  width: 10px !important;
+  height: 10px !important;
+  border: 0 !important;
+  pointer-events: none;
+}
+.modern-ui.floating-panels:is(.vs, .vs-dark):not(.nosidebar)
+  .part.activitybar.left > .content > .composite-bar .action-item.checked .active-item-indicator::before {
+  top: -10px !important;
+  background: radial-gradient(circle at 0 0, transparent 9.5px, var(--vscode-modernActivityBarItem-activeBackground) 10px);
+}
+.modern-ui.floating-panels:is(.vs, .vs-dark):not(.nosidebar)
+  .part.activitybar.left > .content > .composite-bar .action-item.checked .active-item-indicator::after {
+  top: auto !important;
+  bottom: -10px !important;
+  background: radial-gradient(circle at 0 100%, transparent 9.5px, var(--vscode-modernActivityBarItem-activeBackground) 10px);
+}
+
+.modern-ui.floating-panels:is(.vs, .vs-dark) .part.activitybar.left {
+  border-right-width: 0 !important;
+}
+.modern-ui.floating-panels:is(.vs, .vs-dark) .part.activitybar.left > .content > .composite-bar {
+  margin-top: 10px;
+}
+
+/* Editor tabs: round at the top, and the open one runs into the page below without a line across it. */
+.modern-ui.modern-ui-connected-editor-tabs:is(.vs, .vs-dark) .part.editor .tabs-container > .tab > :is(.tab-fill, .tab-connected-edge) {
+  border-radius: 12px 12px 0 0 !important;
+}
+.modern-ui.modern-ui-connected-editor-tabs:is(.vs, .vs-dark) .part.editor .tabs-container > .tab:not(.active) > .tab-fill {
+  border-radius: 10px !important;
+}
+.modern-ui.modern-ui-connected-editor-tabs:is(.vs, .vs-dark) .part.editor .tabs-container > .tab.active:not(.dirty-border-top) > .tab-connected-edge {
+  border-color: transparent !important;
+  background-image: none !important;
+}
+.modern-ui.modern-ui-connected-editor-tabs:is(.vs, .vs-dark) .part.editor .tabs-container > .tab.active:not(.dirty-border-top) > .tab-border-top-container {
+  display: none !important;
+}
+
+/* The strip behind the editor tabs takes the theme's colour instead of a mixed grey. */
+.modern-ui.floating-panels:is(.vs, .vs-dark) {
+  --modern-ui-connected-tab-strip-background: var(--vscode-editorGroupHeader-tabsBackground) !important;
+}
+
+/* Controls. */
+.modern-ui:is(.vs, .vs-dark) :is(.monaco-button, .monaco-inputbox, .monaco-select-box, .suggest-input-container) {
+  border-radius: var(--vb-control-radius) !important;
+}
+.modern-ui:is(.vs, .vs-dark) :is(.sidebar, .auxiliarybar) .monaco-button {
+  min-height: 30px;
+}
+
+/* The Welcome page. News from the upstream project says nothing about this app, so its empty box is hidden too. */
+.gettingStartedContainer .announcements {
+  display: none !important;
+}
+.modern-ui:is(.vs, .vs-dark) .gettingStartedContainer .getting-started-category {
+  border-radius: var(--vb-card-radius) !important;
+}

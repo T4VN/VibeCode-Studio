@@ -16,6 +16,9 @@ const SECRET_PATTERNS: readonly SecretPattern[] = [
   { name: "Private Key Block", regex: /-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----/g },
 ];
 
+/** The same patterns for `grep -E`, for checks that run without the app. */
+export const SECRET_GREP_PATTERN = SECRET_PATTERNS.map((p) => p.regex.source.replaceAll("(?:", "(")).join("|");
+
 /**
  * Scans deployment files for accidentally embedded API keys or private keys.
  * Returns a list of human-readable violation strings; empty array means clean.
@@ -27,7 +30,7 @@ export function scanFilesForLeakedSecrets(files: readonly DeployFile[]): string[
     for (const pattern of SECRET_PATTERNS) {
       pattern.regex.lastIndex = 0;
       if (pattern.regex.test(file.content)) {
-        findings.push(`${file.path}: detected ${pattern.name}`);
+        findings.push(`${file.path}: có ${pattern.name}`);
       }
     }
   }

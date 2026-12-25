@@ -11,9 +11,9 @@ import {
 const CONTACT_PAGES = { vi: "https://t4vn.com/vi/contact/", en: "https://t4vn.com/contact/" } as const;
 
 const PROBLEMS: Readonly<Record<Exclude<SendResult, "sent" | "not-accepted">, string>> = {
-  "bad-email": "This email address is not valid.",
-  busy: "Too many messages in a short time. Please try again later.",
-  failed: "Could not send it. Check your connection and try again.",
+  "bad-email": "Địa chỉ email không đúng.",
+  busy: "Bạn gửi quá nhiều lần. Hãy thử lại sau.",
+  failed: "Chưa gửi được. Hãy kiểm tra mạng rồi thử lại.",
 };
 
 /** Shows the form in an editor tab, so that it keeps what was typed. */
@@ -32,7 +32,7 @@ export class FeedbackForm implements vscode.Disposable {
       this.#panel.reveal();
       return;
     }
-    const panel = vscode.window.createWebviewPanel("vibecode.feedback", "Give Feedback", vscode.ViewColumn.Active, {
+    const panel = vscode.window.createWebviewPanel("vibecode.feedback", "Gửi góp ý", vscode.ViewColumn.Active, {
       enableScripts: true,
       retainContextWhenHidden: true,
       localResourceRoots: [],
@@ -53,19 +53,19 @@ export class FeedbackForm implements vscode.Disposable {
   /** What to tell the user, or null when the form is done. Closing the form cancels it. */
   async #submit(msg: Record<string, unknown>, isOpen: () => boolean): Promise<string | null> {
     const feedback = readFeedback(msg);
-    if (!feedback) return "Please answer the first three questions.";
+    if (!feedback) return "Hãy trả lời ba câu đầu tiên.";
     const message = formatFeedback(feedback, this.#app);
     const lang = vscode.env.language.startsWith("vi") ? "vi" : "en";
 
     if (!this.#auth.getAccessToken()) {
       const answer = await vscode.window.showInformationMessage(
-        "Sign in to T4VN to send feedback from here, or use the contact page in your browser.",
-        "Sign In",
-        "Open Contact Page",
+        "Đăng nhập T4VN để gửi góp ý ngay tại đây, hoặc dùng trang liên hệ trên trình duyệt.",
+        "Đăng nhập",
+        "Mở trang liên hệ",
       );
       if (!isOpen()) return null;
-      if (answer === "Open Contact Page") return this.#openContactPage(message, lang);
-      if (answer !== "Sign In") return "Not sent.";
+      if (answer === "Mở trang liên hệ") return this.#openContactPage(message, lang);
+      if (answer !== "Đăng nhập") return "Chưa gửi.";
       try {
         await this.#auth.login();
       } catch (err) {
@@ -74,7 +74,7 @@ export class FeedbackForm implements vscode.Disposable {
       if (!isOpen()) return null;
     }
     const token = this.#auth.getAccessToken();
-    if (!token) return "Not sent. Please sign in again.";
+    if (!token) return "Chưa gửi. Hãy đăng nhập lại.";
 
     const result = await sendFeedback({
       origin: this.#auth.getAccountOrigin(),
@@ -84,21 +84,21 @@ export class FeedbackForm implements vscode.Disposable {
       lang,
     });
     if (result === "sent") {
-      void vscode.window.showInformationMessage("Thank you! Your feedback was sent.");
+      void vscode.window.showInformationMessage("Cảm ơn bạn! Góp ý đã được gửi.");
       return null;
     }
     if (result !== "not-accepted") return PROBLEMS[result];
     const answer = await vscode.window.showWarningMessage(
-      "T4VN did not accept feedback from the app. Send it on the contact page instead? Your text is copied to the clipboard.",
-      "Open Contact Page",
+      "T4VN chưa nhận góp ý từ app. Gửi qua trang liên hệ? Nội dung sẽ được chép sẵn cho bạn.",
+      "Mở trang liên hệ",
     );
-    return answer && isOpen() ? this.#openContactPage(message, lang) : "Not sent.";
+    return answer && isOpen() ? this.#openContactPage(message, lang) : "Chưa gửi.";
   }
 
   async #openContactPage(message: string, lang: "vi" | "en"): Promise<string> {
     await vscode.env.clipboard.writeText(message);
     await vscode.env.openExternal(vscode.Uri.parse(CONTACT_PAGES[lang]));
-    return "Your text is copied. Paste it into the message on the contact page and send it there.";
+    return "Đã chép nội dung. Hãy dán vào trang liên hệ rồi gửi.";
   }
 
   dispose(): void {

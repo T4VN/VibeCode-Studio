@@ -1,28 +1,73 @@
 import {
+  DEPLOY_PROVIDERS,
+  DEPLOY_PROVIDER_IDS,
+  type DeployProviderId,
+} from "@vibecode/deployers";
+import {
   DEFAULT_AI_MODELS,
-  SITE_CATEGORIES,
+  SITE_CATEGORY_NAMES,
   type AiProviderId,
   type IdePersona,
   type SiteCategory,
   type VirtualFile,
 } from "@vibecode/studio-ui";
-import type { AgentSettings } from "./agents/agent-controller.ts";
+import type { AgentSettings, CliDailyUsage } from "./agents/agent-controller.ts";
 import { CLI_INFO, type CliStatus } from "./agents/cli-locator.ts";
+import { CUSTOM_ROLE_STAGE_LABELS, PRESET_CUSTOM_ROLES } from "./agents/custom-roles.ts";
+import { autoModelLabel, type AgentModel } from "./agents/models.ts";
 import type { Schedule } from "./agents/schedule.ts";
 import { TEAM_TEMPLATES } from "./agents/team-templates.ts";
-import { API_AGENT_IDS, API_AGENT_LABELS, CLI_AGENT_IDS } from "./agents/types.ts";
+import {
+  API_AGENT_IDS,
+  API_AGENT_LABELS,
+  CLI_AGENT_IDS,
+  isAgentId,
+  isCliAgentId,
+  type AgentId,
+  type ApiAgentId,
+  type CliAgentId,
+} from "./agents/types.ts";
 import type { FileChange } from "./agents/workspace-copy.ts";
+import type { OnboardingViewState } from "./onboarding.ts";
 import {
   escapeHtml,
   renderFileTypeBadge,
   renderRichChatMarkdown,
   svgIcon,
+  PAGE_COLORS_CSS,
 } from "./webview-ui-kit.ts";
 
 /** One agent answers, a team works on one request, or the team works on alone for a while. */
 export type RunMode = "chat" | "team" | "autopilot";
 
-const RUN_MODE_LABELS: Readonly<Record<RunMode, string>> = { chat: "Chat", team: "Team", autopilot: "Autopilot" };
+interface MenuChoice {
+  readonly value: string;
+  readonly label: string;
+  readonly hint: string;
+}
+
+const RUN_MODE_CHOICES: readonly (MenuChoice & { readonly value: RunMode })[] = [
+  { value: "chat", label: "Chat", hint: "Một AI trả lời câu hỏi của bạn." },
+  { value: "team", label: "Team", hint: "Nhiều AI cùng lập kế hoạch, viết code và rà soát. Tốn nhiều hạn mức hoặc tiền API hơn." },
+  { value: "autopilot", label: "Autopilot", hint: "Cả đội tự làm một mục tiêu dài cho tới khi hết giờ bạn chọn." },
+];
+
+const PERSONA_CHOICES: readonly (MenuChoice & { readonly value: IdePersona })[] = [
+  { value: "dev", label: "Vibe", hint: "Trả lời gọn, đi thẳng vào việc." },
+  { value: "teach", label: "Teach", hint: "Giải thích từng bước, hợp với người mới học." },
+];
+
+/** A button that opens its choices above it. Choosing one posts `action` with the value. */
+function renderMenu(action: string, icon: string, name: string, choices: readonly MenuChoice[], current: string): string {
+  const id = `vb-menu-${action}`;
+  const items = choices
+    .map(
+      ({ value, label, hint }) =>
+        `<button type="button" class="vb-menu-item" role="menuitemradio" aria-checked="${value === current}" data-action="${action}" data-value="${value}"><span class="vb-menu-check">${value === current ? svgIcon("check", 13) : ""}</span><span><b>${label}</b><small>${hint}</small></span></button>`,
+    )
+    .join("");
+  return `<button type="button" class="vb-mode-btn" popovertarget="${id}" aria-haspopup="menu" title="${name}">${icon}<span>${choices.find((c) => c.value === current)?.label ?? ""} ▾</span></button><div id="${id}" class="vb-menu" role="menu" aria-label="${name}" popover>${items}</div>`;
+}
 
 export type SidebarTabId = "vibe" | "spec" | "deploy" | "settings";
 
@@ -32,6 +77,7 @@ export interface SidebarChatMessage {
   readonly files?: readonly VirtualFile[];
   /** Result of a Team run. These are applied with conflict checks and can be undone. */
   readonly changes?: readonly FileChange[];
+  readonly action?: "openFolder";
 }
 
 export interface SidebarEcosystemRow {
@@ -57,101 +103,421 @@ export interface SidebarWebviewState {
   readonly isBusy: boolean;
   readonly strixOptIn?: boolean;
   readonly agentSettings: AgentSettings;
+  /** What the accounts and API keys offer. No entry: not known. */
+  readonly agentModels: Readonly<Partial<Record<AgentId, readonly AgentModel[]>>>;
   readonly cliStatuses: readonly CliStatus[];
+  readonly cliUsage?: Readonly<Record<CliAgentId, CliDailyUsage>>;
   readonly runMode: RunMode;
   readonly schedules: readonly Schedule[];
   readonly progress: readonly string[];
   readonly awaitingPlan: boolean;
+  readonly hasWorkspaceFolder: boolean;
   readonly undoableMessages: readonly number[];
   /** Kind of website the Vietnam law and SEO rules are on for, or null. */
   readonly siteRules: SiteCategory | null;
+  readonly deployProvider: DeployProviderId;
+  readonly onboarding?: OnboardingViewState;
+}
+
+function renderOnboardingGuide(state: SidebarWebviewState): string {
+  const ob = state.onboarding;
+  if (!ob?.visible) return "";
+
+  const activeStep = Math.max(0, Math.min(3, Math.trunc(ob.activeStep)));
+  const stepItems = [
+    { label: "1. Kết nối AI", done: ob.aiReady },
+    { label: "2. Mở thư mục", done: ob.folderReady },
+    { label: "3. Tạo web/app", done: ob.promptTried },
+    { label: "4. Xem & Đưa lên mạng", done: false },
+  ] as const;
+  const doneCount = stepItems.filter((s) => s.done).length;
+  const progressPct = Math.max(8, Math.round((doneCount / 4) * 100));
+
+  const pillsHtml = stepItems
+    .map(
+      (item, idx) =>
+        `<button type="button" class="vb-onboard-pill ${activeStep === idx ? "active" : ""} ${item.done ? "done" : ""}" data-action="setOnboardingStep" data-step="${idx}">
+          <span>${escapeHtml(item.label)}</span>
+          ${item.done ? '<span class="vb-onboard-check">✓</span>' : ""}
+        </button>`,
+    )
+    .join("");
+
+  let bodyHtml = "";
+  if (activeStep === 0) {
+    bodyHtml = `<div class="vb-onboard-step-title">
+        <span>Bước 1: Kết nối trợ lý AI</span>
+        ${
+          ob.aiReady
+            ? '<span class="vb-pill vb-pill-ok">✓ Đã kết nối AI sẵn sàng!</span>'
+            : '<span class="vb-pill vb-pill-warn">Chưa kết nối AI</span>'
+        }
+      </div>
+      <div class="vb-hero-sub">Bạn có thể đăng nhập tài khoản Claude / ChatGPT / Google có sẵn (bấm Cài rồi Đăng nhập bên dưới), hoặc dùng API Key miễn phí.</div>
+      <div class="vb-onboard-actions">
+        ${
+          state.activeTab !== "settings"
+            ? '<button type="button" class="vb-btn-sm vb-btn-primary" data-action="onboardingGoSettings">Mở phần Kết nối AI →</button><button type="button" class="vb-btn-sm" data-action="setOnboardingStep" data-step="1">Sang Bước 2 →</button>'
+            : '<button type="button" class="vb-btn-sm vb-btn-primary" data-action="configureKey">Nhập API Key nhanh</button><button type="button" class="vb-btn-sm" data-action="setOnboardingStep" data-step="1">Sang Bước 2 →</button>'
+        }
+      </div>`;
+  } else if (activeStep === 1) {
+    bodyHtml = `<div class="vb-onboard-step-title">
+        <span>Bước 2: Chọn thư mục lưu dự án</span>
+        ${
+          ob.folderReady
+            ? '<span class="vb-pill vb-pill-ok">✓ Đã mở thư mục dự án!</span>'
+            : '<span class="vb-pill vb-pill-warn">Chưa chọn thư mục</span>'
+        }
+      </div>
+      <div class="vb-hero-sub">Mỗi trang web hoặc công cụ sẽ nằm trong 1 thư mục trên máy tính của bạn. Bạn có thể tạo một thư mục trống mới rồi chọn nó.</div>
+      <div class="vb-onboard-actions">
+        <button type="button" class="vb-btn-sm vb-btn-primary" data-action="openFolder">Chọn / Tạo Thư mục</button>
+        <button type="button" class="vb-btn-sm" data-action="setOnboardingStep" data-step="2">Sang Bước 3 →</button>
+      </div>`;
+  } else if (activeStep === 2) {
+    bodyHtml = `<div class="vb-onboard-step-title">
+        <span>Bước 3: Ra lệnh bằng tiếng Việt tự nhiên</span>
+        ${ob.promptTried ? '<span class="vb-pill vb-pill-ok">✓ Đã thử gửi lệnh!</span>' : ""}
+      </div>
+      <div class="vb-hero-sub">Chỉ cần gõ yêu cầu bằng tiếng Việt vào ô chat dưới cùng (hoặc bấm thử mẫu bên dưới). Khi AI làm xong, bấm nút ✓ Áp dụng để lưu vào thư mục.</div>
+      <div class="vb-onboard-actions">
+        <button type="button" class="vb-btn-sm vb-btn-primary" data-quick-prompt="Tạo trang web giới thiệu cá nhân hiện đại (HTML, CSS, JS thuần, có giao diện Sáng/Tối, đẹp trên cả điện thoại và máy tính).">Thử tạo Website Profile cá nhân</button>
+        <button type="button" class="vb-btn-sm" data-action="setOnboardingStep" data-step="3">Sang Bước 4 →</button>
+      </div>`;
+  } else {
+    bodyHtml = `<div class="vb-onboard-step-title">
+        <span>Bước 4: Xem thử kết quả &amp; Đưa lên mạng miễn phí</span>
+      </div>
+      <div class="vb-hero-sub">Bấm Xem thử để mở trang web vừa tạo trên trình duyệt, hoặc đưa lên mạng miễn phí (Cloudflare, Vercel, Netlify). Ngoài ra 2 nút bên trái giúp bạn tạo quy trình tự động n8n &amp; chạy lịch 24/7.</div>
+      <div class="vb-onboard-actions">
+        <button type="button" class="vb-btn-sm vb-btn-primary" data-action="livePreview">Xem thử trên trình duyệt</button>
+        <button type="button" class="vb-btn-sm" data-action="onboardingGoDeploy">Mở mục Đưa lên mạng</button>
+        <button type="button" class="vb-btn-sm" data-action="dismissOnboarding">Hoàn tất hướng dẫn ✓</button>
+      </div>`;
+  }
+
+  return `<div class="vb-onboard-card">
+      <div class="vb-onboard-head">
+        <span class="vb-onboard-title">
+          <span style="color:var(--vb-accent-text);display:inline-flex;">${svgIcon("graduation", 14)}</span>
+          <span>Hướng dẫn nhanh cho người mới (${doneCount}/4)</span>
+        </span>
+        <button type="button" class="vb-btn-sm" data-action="dismissOnboarding">Ẩn hướng dẫn</button>
+      </div>
+      <div class="vb-onboard-bar">
+        <div class="vb-onboard-fill" style="width:${progressPct}%;"></div>
+      </div>
+      <div class="vb-onboard-steps">${pillsHtml}</div>
+      <div class="vb-onboard-body">${bodyHtml}</div>
+    </div>`;
+}
+
+export function formatTokens(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return "0";
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
+  return String(Math.trunc(tokens));
+}
+
+/** JSON that cannot end the script it is written into. */
+const scriptJson = (value: unknown): string => JSON.stringify(value).replaceAll("<", "\\u003c");
+
+function modelBadge({ agentSettings: { engine, models }, provider, model, agentModels }: SidebarWebviewState): string {
+  if (engine === "api") return `${provider} · ${model}`;
+  const id = models[engine];
+  const name = id && (agentModels[engine]?.find((m) => m.id === id)?.name ?? id);
+  return [CLI_INFO[engine].label, name].filter(Boolean).join(" · ");
+}
+
+type Choice = readonly [value: string, label: string];
+
+const apiProviderOf = (id: ApiAgentId): AiProviderId => id.slice("api-".length) as AiProviderId;
+const agentName = (id: AgentId): string => (isCliAgentId(id) ? CLI_INFO[id].label : API_AGENT_LABELS[id]);
+
+/** Signed in, or with an API key that is saved. A local server counts once it has answered with its models. */
+function isConnected(id: AgentId, state: SidebarWebviewState): boolean {
+  if (state.agentModels[id]?.length) return true;
+  return isCliAgentId(id)
+    ? state.cliStatuses.some((s) => s.id === id && Boolean(s.path) && s.auth === "signed-in")
+    : state.configuredProviders.includes(apiProviderOf(id));
+}
+
+/** What was chosen before stays visible, with the reason why it is not offered to others. */
+function missingNote(id: AgentId, state: SidebarWebviewState): string {
+  const checking = isCliAgentId(id) && !state.cliStatuses.some((s) => s.id === id);
+  if (checking) return "";
+  return isConnected(id, state) ? " (không có trong danh sách)" : " (chưa kết nối)";
+}
+
+const modelOfApi = (id: ApiAgentId, state: SidebarWebviewState): string =>
+  state.agentSettings.models[id] ||
+  (apiProviderOf(id) === state.provider ? state.model : DEFAULT_AI_MODELS[apiProviderOf(id)]);
+
+/** One list with every model of every connected AI. A value is "agent|model", without a model the AI decides. */
+function modelChoices(state: SidebarWebviewState, current: AgentId | null, currentModel: string, forChat: boolean): { selected: string; groups: Choice[][] } {
+  const groups = [...CLI_AGENT_IDS, ...API_AGENT_IDS].filter((id) => isConnected(id, state)).map((id): Choice[] => {
+    const models = state.agentModels[id];
+    const named = (models ?? []).map((m): Choice => [`${id}|${m.id}`, `${agentName(id)} · ${m.name}`]);
+    if (!isCliAgentId(id)) return named.length ? named : [[`${id}|${modelOfApi(id, state)}`, `${agentName(id)} · ${modelOfApi(id, state)}`]];
+    const chatModel = forChat ? "" : state.agentSettings.models[id];
+    const auto = chatModel
+      ? `${agentName(id)} · Như ô chat (${models?.find((m) => m.id === chatModel)?.name ?? chatModel})`
+      : autoModelLabel(agentName(id), models);
+    return [[`${id}|`, auto], ...named];
+  });
+  if (!current) return { selected: "", groups };
+  const model = currentModel || (isCliAgentId(current) ? "" : modelOfApi(current, state));
+  const selected = `${current}|${model}`;
+  if (!groups.flat().some(([value]) => value === selected)) {
+    groups.unshift([[selected, [agentName(current), model].filter(Boolean).join(" · ") + missingNote(current, state)]]);
+  }
+  return { selected, groups };
 }
 
 function renderAgentSettings(state: SidebarWebviewState): string {
-  const { engine, roles, parallelCoders, template, fallback } = state.agentSettings;
-  const clis = CLI_AGENT_IDS.map((id) => [id, CLI_INFO[id].label] as const);
-  const apis = API_AGENT_IDS.map((id) => [id, API_AGENT_LABELS[id]] as const);
+  const {
+    engine,
+    roles,
+    secondaryCoder,
+    roleModels,
+    parallelCoders,
+    crossAudit,
+    decisionGate,
+    uiCheck,
+    template,
+    fallback,
+    customRoles,
+  } = state.agentSettings;
+  const agentLabel = (id: AgentId | "") => (id ? agentName(id) : "Giống AI trả lời");
+  /** Agents without a model of their own: they use the one of the chat. */
+  const connectedAgents = (...alsoShow: string[]): Choice[] =>
+    [...CLI_AGENT_IDS, ...API_AGENT_IDS]
+      .filter((id) => isConnected(id, state) || alsoShow.includes(id))
+      .map((id) => {
+        const model = isCliAgentId(id) ? state.agentSettings.models[id] : modelOfApi(id, state);
+        const name = state.agentModels[id]?.find((m) => m.id === model)?.name ?? model;
+        return [id, [agentName(id), name].filter(Boolean).join(" · ") + (isConnected(id, state) ? "" : missingNote(id, state))];
+      });
   const options = (selected: string, choices: readonly (readonly [string, string])[]) =>
     choices
       .map(
         ([value, label]) =>
-          `<option value="${value}" ${value === selected ? "selected" : ""}>${escapeHtml(label)}</option>`,
+          `<option value="${escapeHtml(value)}" ${value === selected ? "selected" : ""}>${escapeHtml(label)}</option>`,
       )
       .join("");
   const rows = CLI_AGENT_IDS.map((id) => {
     const status = state.cliStatuses.find((s) => s.id === id);
+    const usage = state.cliUsage?.[id];
     const button = (action: string, label: string, primary = false) =>
       `<button type="button" class="vb-btn-sm ${primary ? "vb-btn-primary" : ""}" data-action="${action}" data-cli="${id}">${label}</button>`;
+    const ver = status?.version ?? "Không rõ phiên bản";
+    const signedIn = Boolean(status?.path) && status?.auth === "signed-in";
     const detail = !status
-      ? "Checking…"
+      ? "Đang kiểm tra…"
       : !status.path
-        ? "Not installed"
-        : `${status.version ?? "Unknown version"} · ${
-            status.auth === "signed-in"
-              ? "Signed in"
-              : status.auth === "signed-out"
-                ? "Not signed in"
-                : "Sign-in unknown"
-          }`;
+        ? "Chưa cài"
+        : status.auth === "signed-in"
+          ? status.account
+            ? `${ver} · Đã đăng nhập: ${status.account}`
+            : `${ver} · Đã đăng nhập`
+          : status.auth === "signed-out"
+            ? `${ver} · Chưa đăng nhập`
+            : `${ver} · Chưa rõ đã đăng nhập`;
+    const runs = usage?.runs ?? 0;
+    const totalTokens = (usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0);
+    const dailyText =
+      totalTokens > 0
+        ? `Hôm nay trong Vibecode: ${runs} lượt · ${formatTokens(totalTokens)} tokens`
+        : `Hôm nay trong Vibecode: ${runs} lượt`;
+    const usageLine = signedIn
+      ? [status?.quotaSummary, dailyText].filter(Boolean).join(" · ")
+      : "";
+    const quotaWarning =
+      signedIn && usage?.lastQuotaError
+        ? `⚠ Lần gần nhất báo hết lượt: ${usage.lastQuotaError}`
+        : "";
+    const planPill =
+      signedIn && status?.plan
+        ? `<span class="vb-pill vb-pill-warn">${escapeHtml(status.plan)}</span>`
+        : "";
     const actions = !status
       ? ""
       : !status.path
-        ? button("cliInstall", "Install", true) + button("cliCheck", "Check")
-        : (status.auth === "signed-in" ? "" : button("cliLogin", "Sign In", true)) +
-          button("cliInstall", "Update") +
-          button("cliCheck", "Check");
-    return `<div class="vb-eco-row">
-        <div style="min-width:0;">
-          <div class="vb-eco-name">${escapeHtml(CLI_INFO[id].label)}</div>
-          <div class="vb-eco-id">${escapeHtml(detail)}</div>
+        ? button("cliInstall", "Cài", true) + button("cliCheck", "Kiểm tra")
+        : signedIn
+          ? button("cliUsage", "Mức dùng") +
+            button("cliLogin", "Đổi tài khoản") +
+            button("cliInstall", "Cập nhật") +
+            button("cliCheck", "Kiểm tra")
+          : button("cliLogin", "Đăng nhập", true) +
+            button("cliInstall", "Cập nhật") +
+            button("cliCheck", "Kiểm tra");
+    return `<div class="vb-eco-row" style="flex-direction:column;align-items:stretch;gap:6px;">
+        <div style="min-width:0;display:flex;flex-direction:column;gap:2px;">
+          <div class="vb-eco-name" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span>${escapeHtml(CLI_INFO[id].label)}</span>
+            ${planPill}
+          </div>
+          <div class="vb-eco-id" style="line-height:1.4;">${escapeHtml(detail)}</div>
+          ${usageLine ? `<div class="vb-eco-id" style="line-height:1.4;">${escapeHtml(usageLine)}</div>` : ""}
+          ${quotaWarning ? `<div class="vb-eco-id" style="color:var(--vb-danger);line-height:1.4;">${escapeHtml(quotaWarning)}</div>` : ""}
         </div>
-        <div class="vb-file-actions">${actions}</div>
+        ${actions ? `<div class="vb-file-actions" style="flex-wrap:wrap;">${actions}</div>` : ""}
       </div>`;
   }).join("");
-  const roleSelect = (role: "planner" | "coder" | "reviewer", label: string) =>
-    `<div><label for="vb-role-${role}">${label}</label><select id="vb-role-${role}">${options(roles[role], [["", "Same as above"], ...clis, ...apis])}</select></div>`;
+  const engineAgent: AgentId = engine === "api" ? `api-${state.provider}` : engine;
+  const anyConnected = [...CLI_AGENT_IDS, ...API_AGENT_IDS].some((id) => isConnected(id, state));
+  const modelSelect = (id: string, agent: AgentId | null, model: string, forChat: boolean, sameAs?: string): string => {
+    const { selected, groups } = modelChoices(state, agent, model, forChat);
+    const all = sameAs ? [[["", sameAs] as const], ...groups] : groups;
+    return `<select id="${id}">${all.map((group) => options(selected, group)).join("<hr>")}</select>`;
+  };
+  const roleSelect = (role: "planner" | "coder" | "reviewer", label: string) => {
+    const model = roleModels[role] ?? "";
+    return `<div><label for="vb-role-${role}">${label}</label>${modelSelect(`vb-role-${role}`, roles[role] || (model ? engineAgent : null), model, false, "Giống AI trả lời")}</div>`;
+  };
   return `<div class="vb-card">
-      <div class="vb-card-title">Your Subscriptions (Official CLIs)</div>
-      <div class="vb-hero-sub">Use your own Claude, ChatGPT or Google plan. Each CLI signs in by itself, and Vibecode never sees your token.</div>
+      <div class="vb-card-title">Dùng gói bạn đang có</div>
+      <div class="vb-hero-sub">Dùng gói Claude, ChatGPT hoặc Google sẵn có. Vibecode không đọc token đăng nhập của bạn.</div>
       ${rows}
       <div>
-        <label for="vb-engine">Run prompts with</label>
-        <select id="vb-engine">${options(engine, [["api", "API key (BYOK, below)"], ...clis])}</select>
+        <label for="vb-engine">AI trả lời</label>
+        ${modelSelect("vb-engine", engineAgent, engine === "api" ? state.model : (state.agentSettings.models[engine] ?? ""), true)}
+        ${anyConnected ? "" : `<div class="vb-hero-sub">Chưa có AI nào kết nối. Hãy đăng nhập ở trên, hoặc nhập API key ở cuối trang.</div>`}
       </div>
-      ${roleSelect("planner", "Team: Planner")}
-      ${roleSelect("coder", "Team: Coder")}
-      ${roleSelect("reviewer", "Team: Reviewer")}
+      <div class="vb-card-title">Đội AI (chế độ Team và Autopilot)</div>
+      <div class="vb-hero-sub">Chọn một đội dựng sẵn, hoặc tự phân vai bên dưới.</div>
+      <button type="button" class="vb-btn" data-action="presetOpusDualAudit">${svgIcon("sparkle", 13)}<span>Opus quản lý, Antigravity và Codex viết code</span></button>
+      <button type="button" class="vb-btn" data-action="presetClaudeAgyTeam">${svgIcon("sparkle", 13)}<span>Claude quản lý, Antigravity viết code</span></button>
+      <details class="vb-more" data-keep="team">
+        <summary>Tự phân vai và quy tắc của đội</summary>
+      ${roleSelect("planner", "Lập kế hoạch")}
+      ${roleSelect("coder", "Viết code")}
       <div>
-        <label for="vb-parallel">Team: Two coders at once</label>
-        <select id="vb-parallel">${options(parallelCoders ? "on" : "off", [["on", "When the plan allows it"], ["off", "Never"]])}</select>
+        <label for="vb-role-secondary-coder">Người viết code thứ hai</label>
+        ${modelSelect("vb-role-secondary-coder", secondaryCoder || (roleModels.secondaryCoder ? roles.coder || engineAgent : null), roleModels.secondaryCoder ?? "", false, "Giống người viết code chính")}
+      </div>
+      ${roleSelect("reviewer", "Rà soát")}
+      <div>
+        <label for="vb-parallel">Cho hai người viết code cùng lúc</label>
+        <select id="vb-parallel">${options(parallelCoders ? "on" : "off", [["on", "Khi kế hoạch cho phép"], ["off", "Không"]])}</select>
       </div>
       <div>
-        <label for="vb-template">Team: Template</label>
+        <label for="vb-decision-gate">Kiểm tra xung đột trước khi viết</label>
+        <select id="vb-decision-gate">${options(decisionGate ? "on" : "off", [["on", "Bật: tìm xung đột và dùng lại code có sẵn"], ["off", "Tắt"]])}</select>
+      </div>
+      <div>
+        <label for="vb-cross-audit">Hai người viết code kiểm tra chéo</label>
+        <select id="vb-cross-audit">${options(crossAudit ? "on" : "off", [["on", "Bật"], ["off", "Tắt"]])}</select>
+      </div>
+      <div>
+        <label for="vb-ui-check">UI Check: mở thử web khi làm xong</label>
+        <select id="vb-ui-check">${options(uiCheck ? "on" : "off", [["off", "Tắt"], ["on", "Bật: báo lỗi trang bằng trình duyệt ẩn"]])}</select>
+      </div>
+      <div>
+        <label for="vb-template">Kiểu công việc</label>
         <select id="vb-template">${options(template, Object.entries(TEAM_TEMPLATES).map(([id, t]) => [id, t.label]))}</select>
       </div>
+      </details>
+      <details class="vb-more" data-keep="custom-roles">
+        <summary>Thêm vai trò riêng cho đội</summary>
+        <div class="vb-hero-sub">Thêm chuyên gia có sẵn hoặc tự tạo vai mới.</div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px;">
+          ${PRESET_CUSTOM_ROLES.map((p) => {
+            const added = customRoles.some((r) => r.id === p.id);
+            return `<button type="button" class="vb-btn-sm ${added ? "vb-btn-primary" : ""}" data-action="addPresetRole" data-preset="${escapeHtml(p.id)}">${added ? "✓" : "+"} ${escapeHtml(p.name)}</button>`;
+          }).join("")}
+        </div>
+        ${customRoles
+          .map(
+            (r, idx) => `<div class="vb-eco-row" style="align-items:flex-start;flex-direction:column;gap:5px;opacity:${r.enabled ? "1" : "0.6"};">
+              <div style="display:flex;align-items:center;justify-content:space-between;width:100%;gap:6px;">
+                <div style="min-width:0;">
+                  <div class="vb-eco-name">${escapeHtml(r.name)}${r.enabled ? "" : " (đang tắt)"}</div>
+                  <div class="vb-eco-id">${escapeHtml(CUSTOM_ROLE_STAGE_LABELS[r.stage])} · ${r.access === "edit" ? "Được sửa tệp" : "Chỉ đọc"} · ${escapeHtml(agentLabel(r.agent))}</div>
+                </div>
+                <div class="vb-file-actions" style="flex-shrink:0;">
+                  <button type="button" class="vb-btn-sm" data-action="toggleCustomRole" data-role-id="${escapeHtml(r.id)}">${r.enabled ? "Tắt" : "Bật"}</button>
+                  <button type="button" class="vb-btn-sm" data-action="moveCustomRole" data-role-id="${escapeHtml(r.id)}" data-dir="up" ${idx === 0 ? "disabled" : ""}>↑</button>
+                  <button type="button" class="vb-btn-sm" data-action="moveCustomRole" data-role-id="${escapeHtml(r.id)}" data-dir="down" ${idx === customRoles.length - 1 ? "disabled" : ""}>↓</button>
+                  <button type="button" class="vb-btn-sm" data-edit-role="${escapeHtml(r.id)}">Sửa</button>
+                  <button type="button" class="vb-btn-sm" data-action="removeCustomRole" data-role-id="${escapeHtml(r.id)}">✕</button>
+                </div>
+              </div>
+              ${r.instructions ? `<div class="vb-eco-id" style="white-space:normal;line-height:1.35;">${escapeHtml(r.instructions.slice(0, 140))}${r.instructions.length > 140 ? "…" : ""}</div>` : ""}
+            </div>`,
+          )
+          .join("")}
+        <button type="button" class="vb-btn" id="vb-open-custom-role">${svgIcon("plus", 13)}<span>Tạo vai trò mới</span></button>
+        <div id="vb-custom-role-form" hidden style="border:1px solid var(--vb-accent-border);border-radius:8px;padding:8px;background:var(--vb-surface-soft);display:flex;flex-direction:column;gap:6px;">
+          <input type="hidden" id="vb-cr-id" value="" />
+          <div>
+            <label for="vb-cr-name">Tên vai trò</label>
+            <input id="vb-cr-name" placeholder="Ví dụ: Người viết nội dung" />
+          </div>
+          <div>
+            <label for="vb-cr-agent">AI dùng cho vai này</label>
+            <select id="vb-cr-agent">${options("", [["", "Giống AI trả lời"], ...connectedAgents(...customRoles.map((r) => r.agent))])}</select>
+          </div>
+          <div>
+            <label for="vb-cr-stage">Khi nào làm việc</label>
+            <select id="vb-cr-stage">
+              <option value="before-plan">Trước khi lập kế hoạch</option>
+              <option value="after-code">Sau khi viết code</option>
+              <option value="review" selected>Cùng lúc rà soát</option>
+            </select>
+          </div>
+          <div>
+            <label for="vb-cr-access">Quyền</label>
+            <select id="vb-cr-access">
+              <option value="read">Chỉ đọc</option>
+              <option value="edit">Được sửa tệp (chỉ sau khi viết code)</option>
+            </select>
+          </div>
+          <div>
+            <label for="vb-cr-instructions">Hướng dẫn</label>
+            <textarea id="vb-cr-instructions" rows="3" placeholder="Vai này cần chú ý điều gì?" style="width:100%;padding:6px 8px;border-radius:7px;border:1px solid var(--vb-border-strong);background:var(--vb-field);color:var(--vb-bright);font-family:inherit;font-size:13px;resize:vertical;"></textarea>
+          </div>
+          <div class="vb-grid-2">
+            <button type="button" class="vb-btn vb-btn-primary" id="vb-cr-save">Lưu vai trò</button>
+            <button type="button" class="vb-btn" id="vb-cr-cancel">Hủy</button>
+          </div>
+        </div>
+      </details>
+      <details class="vb-more" data-keep="fallback">
+        <summary>AI dự phòng khi hết lượt</summary>
       ${[0, 1]
         .map(
           (i) => `<div>
-        <label for="vb-fallback-${i}">${i === 0 ? "When an agent reaches its limit, use" : "Then"}</label>
-        <select id="vb-fallback-${i}">${options(fallback[i] ?? "", [["", i === 0 ? "Nobody, ask me" : "Nobody"], ...clis, ...apis])}</select>
+        <label for="vb-fallback-${i}">${i === 0 ? "Khi AI hết lượt thì dùng" : "Sau đó dùng"}</label>
+        <select id="vb-fallback-${i}">${options(fallback[i] ?? "", [["", i === 0 ? "Không ai, hỏi tôi" : "Không ai"], ...connectedAgents(fallback[i] ?? "")])}</select>
       </div>`,
         )
         .join("")}
-      <div class="vb-hero-sub">A backup agent sees your project too, and starts without asking.</div>
-      <div class="vb-hero-sub">Roles with an API key are billed to that key, with up to 5 requests per agent call.</div>
-      <button type="button" class="vb-btn vb-btn-primary" data-action="saveAgents">Save Agents</button>
+      <div class="vb-hero-sub">AI dự phòng cũng xem được dự án và tự bắt đầu mà không hỏi lại.</div>
+      </details>
+      <div class="vb-hero-sub">Vai dùng API key sẽ tính phí vào key đó, tối đa 5 yêu cầu mỗi lượt gọi.</div>
+      <button type="button" class="vb-btn vb-btn-primary" data-action="saveAgents">Lưu lựa chọn AI</button>
     </div>`;
 }
 
+const DEPLOY_NOTES: Readonly<Record<DeployProviderId, string>> = {
+  cloudflare: "Miễn phí: web, cơ sở dữ liệu, lưu tệp và lịch chạy tự động.",
+  vercel: "Miễn phí cho dự án cá nhân. Lịch chạy mỗi ngày một lần.",
+  netlify: "Gói miễn phí có giới hạn băng thông, kèm hàm chạy theo lịch.",
+  "github-pages": "Miễn phí cho web tĩnh. Lịch chạy bằng GitHub Actions.",
+};
+
 const REPEAT_LABELS: Readonly<Record<Schedule["repeat"], string>> = {
-  once: "Once",
-  daily: "Every day",
-  weekdays: "Monday to Friday",
-  weekly: "Every week",
+  once: "Một lần",
+  daily: "Mỗi ngày",
+  weekdays: "Thứ Hai đến thứ Sáu",
+  weekly: "Mỗi tuần",
 };
 
 function renderProjectCard(schedules: readonly Schedule[], siteRules: SiteCategory | null): string {
-  const siteOptions = Object.entries(SITE_CATEGORIES)
+  const siteOptions = Object.entries(SITE_CATEGORY_NAMES)
     .map(([id, label]) => `<option value="${id}" ${id === siteRules ? "selected" : ""}>${escapeHtml(label)}</option>`)
     .join("");
   const rows = schedules
@@ -159,25 +525,25 @@ function renderProjectCard(schedules: readonly Schedule[], siteRules: SiteCatego
       (s) => `<div class="vb-eco-row">
         <div style="min-width:0;">
           <div class="vb-eco-name">${escapeHtml(s.goal)}</div>
-          <div class="vb-eco-id">${REPEAT_LABELS[s.repeat]} · next ${escapeHtml(new Date(s.nextRun).toLocaleString())} · up to ${s.budgetMinutes} min</div>
+          <div class="vb-eco-id">${REPEAT_LABELS[s.repeat]} · lần tới ${escapeHtml(new Date(s.nextRun).toLocaleString("vi"))} · tối đa ${s.budgetMinutes} phút</div>
         </div>
-        <button type="button" class="vb-btn-sm" data-action="removeSchedule" data-schedule="${escapeHtml(s.id)}">Delete</button>
+        <button type="button" class="vb-btn-sm" data-action="removeSchedule" data-schedule="${escapeHtml(s.id)}">Xóa</button>
       </div>`,
     )
     .join("");
   return `<div class="vb-card">
-      <div class="vb-card-title">This Project</div>
-      <div class="vb-hero-sub">Every agent gets the notes in <code>.vibecode/memory.md</code>. Add one with <code>/remember …</code> in the chat.</div>
-      <button type="button" class="vb-btn" data-action="openMemory">Open Project Memory</button>
+      <div class="vb-card-title">Dự án này</div>
+      <div class="vb-hero-sub">Ghi chú mà mọi AI đều đọc. Thêm nhanh bằng <code>/remember …</code> trong ô chat.</div>
+      <button type="button" class="vb-btn" data-action="openMemory">Mở ghi chú dự án</button>
       <div>
-        <label for="site-rules">Website rules: Vietnam law and SEO</label>
-        <select id="site-rules"><option value="">Off</option>${siteOptions}</select>
+        <label for="site-rules">Quy tắc website: luật Việt Nam và SEO</label>
+        <select id="site-rules"><option value="">Tắt</option>${siteOptions}</select>
       </div>
-      <div class="vb-hero-sub">When on, every agent follows them for web pages. Saved in <code>.vscode/settings.json</code>. The check uses no AI and is not legal advice.</div>
-      <button type="button" class="vb-btn" data-action="checkWebsite">Check Website</button>
-      <div class="vb-hero-sub">Scheduled Autopilot runs only start while Vibecode is open with this project. You apply the result yourself.</div>
+      <div class="vb-hero-sub">Khi bật, AI làm theo các quy tắc này. Việc kiểm tra không gọi AI và không thay cho tư vấn pháp lý.</div>
+      <button type="button" class="vb-btn" data-action="checkWebsite">Kiểm tra website</button>
+      <div class="vb-hero-sub">Lịch Autopilot chỉ chạy khi Vibecode đang mở dự án này. Bạn tự bấm áp dụng kết quả.</div>
       ${rows}
-      <button type="button" class="vb-btn" data-action="addSchedule">Schedule a Run</button>
+      <button type="button" class="vb-btn" data-action="addSchedule">Đặt lịch chạy</button>
     </div>`;
 }
 
@@ -199,8 +565,8 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       ? `${firstUserMsg.slice(0, 30)}…`
       : firstUserMsg
     : state.activeTab === "spec"
-      ? "Kiro Spec Planner"
-      : "Vibecode Agent";
+      ? "Viết đặc tả"
+      : "Trợ lý Vibecode";
 
   const chatHtml = state.messages
     .map((msg, msgIdx) => {
@@ -216,14 +582,14 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         fileCount > 0
           ? `<div class="vb-edit-card">
               <div class="vb-edit-head">
-                <span style="display:inline-flex;align-items:center;gap:5px;font-weight:600;color:#f4f4f5;">
+                <span style="display:inline-flex;align-items:center;gap:5px;font-weight:600;color:var(--vb-bright);">
                   ${svgIcon("sparkle", 12)}
-                  <span>Proposed edit (${fileCount} file${fileCount > 1 ? "s" : ""})</span>
+                  <span>Thay đổi đề xuất (${fileCount} tệp)</span>
                 </span>
                 ${
                   fileCount > 1
-                    ? `<button type="button" class="vb-btn-sm vb-btn-primary" data-action="applyAll" data-msg="${msgIdx}">Apply All (${fileCount})</button>`
-                    : `<span class="vb-accent-tag">Ready</span>`
+                    ? `<button type="button" class="vb-btn-sm vb-btn-primary" data-action="applyAll" data-msg="${msgIdx}">Áp dụng tất cả (${fileCount})</button>`
+                    : `<span class="vb-accent-tag">Sẵn sàng</span>`
                 }
               </div>
               <div class="vb-edit-body">
@@ -236,15 +602,15 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
                         ${f.tag ? `<span class="vb-eco-id">${f.tag}</span>` : ""}
                       </div>
                       <div class="vb-file-actions">
-                        <button type="button" class="vb-btn-sm" data-action="diffFile" data-msg="${msgIdx}" data-file="${fileIdx}">Raw Diff</button>
-                        ${f.canApply ? `<button type="button" class="vb-btn-sm vb-btn-primary" data-action="applyFile" data-msg="${msgIdx}" data-file="${fileIdx}">✓ Apply</button>` : ""}
+                        <button type="button" class="vb-btn-sm" data-action="diffFile" data-msg="${msgIdx}" data-file="${fileIdx}">Xem khác biệt</button>
+                        ${f.canApply ? `<button type="button" class="vb-btn-sm vb-btn-primary" data-action="applyFile" data-msg="${msgIdx}" data-file="${fileIdx}">✓ Áp dụng</button>` : ""}
                       </div>
                     </div>`,
                   )
                   .join("")}
                 ${
                   state.undoableMessages.includes(msgIdx)
-                    ? `<button type="button" class="vb-btn-sm" data-action="undoChanges" data-msg="${msgIdx}">Undo This Apply</button>`
+                    ? `<button type="button" class="vb-btn-sm" data-action="undoChanges" data-msg="${msgIdx}">Hoàn tác</button>`
                     : ""
                 }
               </div>
@@ -260,11 +626,18 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         ${editCardHtml}
         <div class="vb-msg-body">${bodyHtml}</div>
         ${
+          msg.action === "openFolder"
+            ? `<div class="vb-file-actions" style="margin-top:6px;">
+                <button type="button" class="vb-btn-sm vb-btn-primary" data-action="openFolder">${svgIcon("folder", 12)}<span>Mở thư mục</span></button>
+              </div>`
+            : ""
+        }
+        ${
           state.awaitingPlan && msgIdx === state.messages.length - 1
             ? `<div class="vb-file-actions">
-                <button type="button" class="vb-btn-sm vb-btn-primary" data-action="planApprove">Approve Plan</button>
-                <button type="button" class="vb-btn-sm" data-action="planRevise">Request Changes</button>
-                <button type="button" class="vb-btn-sm" data-action="planCancel">Cancel</button>
+                <button type="button" class="vb-btn-sm vb-btn-primary" data-action="planApprove">Duyệt kế hoạch</button>
+                <button type="button" class="vb-btn-sm" data-action="planRevise">Yêu cầu sửa</button>
+                <button type="button" class="vb-btn-sm" data-action="planCancel">Hủy</button>
               </div>`
             : ""
         }
@@ -272,30 +645,25 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     })
     .join("");
 
-  const heroWelcome = `<div class="vb-steps-card">
-      <div class="vb-step done"><span class="vb-step-dot ok">✓</span><span>Workspace synced (${escapeHtml(state.gitSummary)})</span></div>
-      <div class="vb-step done"><span class="vb-step-dot ok">✓</span><span>Diagnostics tracked (${state.diagnosticCount} diagnostic(s))</span></div>
-      <div class="vb-step"><span class="vb-step-dot">○</span><span>Ready for ${state.persona === "teach" ? "Teach Mode" : "Vibe / Dev"} prompts</span></div>
-    </div>
-    <div class="vb-hero">
-      <div class="vb-hero-title">Vibecode AI Agent</div>
+  const heroWelcome = `<div class="vb-hero">
+      <div class="vb-hero-title">Bạn muốn làm gì?</div>
       <div class="vb-hero-sub">${
         state.persona === "teach"
-          ? "Teach Mode: step-by-step explanations and guided code reviews."
-          : "Zero-Backend BYOK: fast diffs, F5 debug configs, and Cloudflare deploys."
+          ? "Đang ở chế độ Teach: AI giải thích từng bước."
+          : "Mô tả bằng tiếng Việt vào ô bên dưới, hoặc chọn một việc."
       }</div>
       <div class="vb-quick-list">
-        <button type="button" class="vb-quick-card" data-quick-prompt="Explain and review the active file line-by-line.">
+        <button type="button" class="vb-quick-card" data-quick-prompt="Giải thích và nhận xét tệp đang mở.">
           ${svgIcon("code", 13)}
-          <span>Explain &amp; Review Active File</span>
+          <span>Giải thích tệp đang mở</span>
         </button>
-        <button type="button" class="vb-quick-card" data-quick-prompt="Fix all current workspace diagnostics cleanly.">
+        <button type="button" class="vb-quick-card" data-quick-prompt="Sửa mọi lỗi đang được báo trong dự án.">
           ${svgIcon("bug", 13)}
-          <span>Fix Workspace Diagnostics</span>
+          <span>Sửa lỗi trong dự án</span>
         </button>
-        <button type="button" class="vb-quick-card" data-quick-prompt="Generate comprehensive unit tests for the active file.">
+        <button type="button" class="vb-quick-card" data-quick-prompt="Viết unit test đầy đủ cho tệp đang mở.">
           ${svgIcon("check", 13)}
-          <span>Generate Unit Tests</span>
+          <span>Viết test cho tệp đang mở</span>
         </button>
       </div>
     </div>`;
@@ -309,39 +677,35 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         </div>
         ${
           ext.installed
-            ? `<span class="vb-pill vb-pill-ok">Installed</span>`
-            : `<button type="button" class="vb-pill vb-pill-warn vb-pill-action" data-action="installSingleExt" data-ext-id="${escapeHtml(ext.id)}">Install</button>`
+            ? `<span class="vb-pill vb-pill-ok">Đã cài</span>`
+            : `<button type="button" class="vb-pill vb-pill-warn vb-pill-action" data-action="installSingleExt" data-ext-id="${escapeHtml(ext.id)}">Cài</button>`
         }
       </div>`,
     )
     .join("");
 
   const isChatTab = state.activeTab === "vibe" || state.activeTab === "spec";
+  const deploySpec = DEPLOY_PROVIDERS[state.deployProvider] ?? DEPLOY_PROVIDERS.cloudflare;
+  const noFolderBanner = !state.hasWorkspaceFolder
+    ? `<div class="vb-card" style="border-color:var(--vb-accent-border);background:var(--vb-accent-soft);">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <div style="min-width:0;">
+            <div class="vb-eco-name">Chưa mở dự án</div>
+            <div class="vb-eco-id">Mở thư mục để AI đọc và sửa được tệp.</div>
+          </div>
+          <button type="button" class="vb-btn-sm vb-btn-primary" data-action="openFolder" style="flex-shrink:0;">${svgIcon("folder", 12)}<span>Mở thư mục</span></button>
+        </div>
+      </div>`
+    : "";
   const nonce = crypto.randomUUID().replaceAll("-", "");
 
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="vi">
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src data: https:;" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <style>
-    :root {
-      color-scheme: light dark;
-      --vb-bg: var(--vscode-sideBar-background, #1c1c1f);
-      --vb-surface: #26262b;
-      --vb-surface-soft: #212126;
-      --vb-border: rgba(255, 255, 255, 0.085);
-      --vb-border-strong: rgba(255, 255, 255, 0.14);
-      --vb-accent: #6d55e8;
-      --vb-accent-hover: #5e47db;
-      --vb-accent-text: #a394ff;
-      --vb-accent-border: rgba(163, 148, 255, 0.42);
-      --vb-text: var(--vscode-foreground, #d4d4d8);
-      --vb-bright: #f4f4f5;
-      --vb-muted: var(--vscode-descriptionForeground, #8e8e93);
-      --vb-ok: #3fb950;
-    }
+  <style>${PAGE_COLORS_CSS}
     * { box-sizing: border-box; }
     ::-webkit-scrollbar { width: 6px; height: 6px; }
     ::-webkit-scrollbar-track { background: transparent; }
@@ -372,7 +736,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       align-items: center;
       gap: 6px;
       font-weight: 500;
-      font-size: 12.5px;
+      font-size: 13px;
       color: var(--vb-bright);
       min-width: 0;
     }
@@ -393,32 +757,35 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       align-items: center;
       justify-content: center;
     }
-    .vb-icon-btn:hover { background: rgba(255,255,255,0.06); color: var(--vb-bright); }
+    .vb-icon-btn:hover { background: var(--vb-hover); color: var(--vb-bright); }
     .vb-tabs {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      display: flex;
+      gap: 2px;
+      padding: 8px 6px;
       border-bottom: 1px solid var(--vb-border);
-      background: var(--vb-bg);
     }
     .vb-tab {
-      padding: 7px 4px;
+      flex: 1 1 auto;
+      min-width: 0;
+      padding: 6px 4px;
       background: transparent;
       border: 0;
-      border-bottom: 2px solid transparent;
+      border-radius: 999px;
       color: var(--vb-muted);
       cursor: pointer;
-      font-size: 11px;
+      font-family: inherit;
+      font-size: 12px;
       font-weight: 500;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 4px;
     }
-    .vb-tab:hover { color: var(--vb-bright); }
-    .vb-tab.active {
-      color: var(--vb-bright);
-      border-bottom-color: var(--vb-accent-text);
-    }
+    .vb-tab:hover { background: var(--vb-hover); color: var(--vb-bright); }
+    .vb-tab.active { background: var(--vb-accent); color: #ffffff; }
+    .vb-more { border-top: 1px solid var(--vb-border); padding-top: 8px; }
+    .vb-more > summary { cursor: pointer; font-size: 13px; color: var(--vb-accent-text); }
+    .vb-more[open] > * + * { margin-top: 8px; }
     .vb-content {
       flex: 1;
       overflow-y: auto;
@@ -429,22 +796,22 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     }
     .vb-steps-card {
       padding: 9px 11px;
-      border-radius: 10px;
+      border-radius: 14px;
       background: var(--vb-surface-soft);
       border: 1px solid var(--vb-border);
       display: flex;
       flex-direction: column;
       gap: 5px;
-      font-size: 11.5px;
+      font-size: 12.5px;
       color: var(--vb-muted);
     }
     .vb-step { display: flex; align-items: center; gap: 7px; }
     .vb-step.done { color: var(--vb-text); }
-    .vb-step-dot { font-size: 11px; color: var(--vb-muted); }
+    .vb-step-dot { font-size: 12px; color: var(--vb-muted); }
     .vb-step-dot.ok { color: var(--vb-ok); font-weight: 700; }
     .vb-hero {
       padding: 12px;
-      border-radius: 11px;
+      border-radius: 14px;
       background: var(--vb-surface-soft);
       border: 1px solid var(--vb-border);
       display: flex;
@@ -452,7 +819,8 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       gap: 7px;
     }
     .vb-hero-title { font-weight: 600; font-size: 13px; color: var(--vb-bright); }
-    .vb-hero-sub { font-size: 11.5px; color: var(--vb-muted); line-height: 1.48; }
+    .vb-hero-sub { font-size: 12.5px; color: var(--vb-muted); line-height: 1.48; }
+    .vb-hero-sub code { color: var(--vb-accent-text); font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; }
     .vb-quick-list { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
     .vb-quick-card {
       display: flex;
@@ -464,11 +832,11 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       background: var(--vb-surface);
       color: var(--vb-text);
       cursor: pointer;
-      font-size: 12px;
+      font-size: 13px;
       text-align: left;
     }
     .vb-quick-card:hover { border-color: var(--vb-accent-border); color: var(--vb-bright); }
-    .vb-msg { font-size: 12.5px; line-height: 1.55; }
+    .vb-msg { font-size: 13px; line-height: 1.55; }
     .vb-msg-user {
       align-self: flex-end;
       max-width: 88%;
@@ -484,7 +852,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       gap: 9px;
     }
     .vb-edit-card {
-      border-radius: 10px;
+      border-radius: 14px;
       border: 1px solid var(--vb-accent-border);
       background: var(--vb-surface-soft);
       overflow: hidden;
@@ -495,17 +863,17 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       align-items: center;
       justify-content: space-between;
       gap: 6px;
-      font-size: 11.5px;
-      background: rgba(163, 148, 255, 0.08);
+      font-size: 12.5px;
+      background: var(--vb-accent-soft);
       border-bottom: 1px solid var(--vb-border);
     }
     .vb-accent-tag {
-      font-size: 10px;
+      font-size: 12px;
       font-weight: 600;
       padding: 1px 7px;
       border-radius: 999px;
-      background: rgba(163, 148, 255, 0.16);
-      color: #a394ff;
+      background: var(--vb-accent-strong);
+      color: var(--vb-accent-text);
     }
     .vb-edit-body {
       padding: 7px 9px;
@@ -513,32 +881,32 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       flex-direction: column;
       gap: 6px;
     }
-    .vb-plain-body { white-space: pre-wrap; word-break: break-word; line-height: 1.5; font-size: 12px; }
-    .vb-md-p { margin: 0 0 6px; line-height: 1.52; font-size: 12.2px; }
+    .vb-plain-body { white-space: pre-wrap; word-break: break-word; line-height: 1.5; font-size: 13px; }
+    .vb-md-p { margin: 0 0 6px; line-height: 1.52; font-size: 13px; }
     .vb-md-p:last-child { margin-bottom: 0; }
-    .vb-md-h, .vb-md-h4 { margin: 6px 0 4px; font-size: 12.5px; font-weight: 600; color: var(--vb-bright); }
-    .vb-md-list { margin: 4px 0 6px; padding-left: 16px; font-size: 12px; line-height: 1.5; }
+    .vb-md-h, .vb-md-h4 { margin: 6px 0 4px; font-size: 13px; font-weight: 600; color: var(--vb-bright); }
+    .vb-md-list { margin: 4px 0 6px; padding-left: 16px; font-size: 13px; line-height: 1.5; }
     .vb-md-inline, .vb-inline-code {
       padding: 1px 5px;
       border-radius: 4px;
       background: var(--vb-surface);
-      color: #a394ff;
+      color: var(--vb-accent-text);
       font-family: var(--vscode-editor-font-family, monospace);
-      font-size: 11px;
+      font-size: 12px;
     }
     .vb-md-codeblock {
       margin: 6px 0;
       border-radius: 8px;
       overflow: hidden;
       border: 1px solid var(--vb-border);
-      background: #141416;
+      background: var(--vb-code);
     }
     .vb-md-codehead {
       padding: 4px 8px;
-      font-size: 10px;
+      font-size: 12px;
       text-transform: uppercase;
       color: var(--vb-muted);
-      background: rgba(255,255,255,0.03);
+      background: var(--vb-hover);
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -548,7 +916,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       border: 0;
       color: var(--vb-accent-text);
       cursor: pointer;
-      font-size: 10px;
+      font-size: 12px;
       font-weight: 600;
     }
     .vb-md-codeblock pre {
@@ -556,31 +924,33 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       padding: 8px;
       overflow-x: auto;
       font-family: var(--vscode-editor-font-family, monospace);
-      font-size: 11px;
+      font-size: 12px;
       line-height: 1.45;
     }
     .vb-file-card {
       padding: 6px 8px;
       border-radius: 7px;
-      background: rgba(0, 0, 0, 0.2);
+      background: var(--vb-field);
       border-left: 3px solid var(--vb-ok);
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 6px;
     }
-    .vb-file-info { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    /* In a narrow panel the buttons go below, so that the file name stays readable. */
+    .vb-file-info { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 170px; }
     .vb-file-badge, .vb-ftype {
-      font-size: 9px;
+      font-size: 11px;
       font-weight: 600;
       padding: 1px 5px;
       border-radius: 4px;
-      border: 1px solid rgba(255,255,255,0.14);
+      border: 1px solid var(--vb-border-strong);
       flex-shrink: 0;
     }
     .vb-file-path {
       font-family: var(--vscode-editor-font-family, monospace);
-      font-size: 11px;
+      font-size: 12px;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -592,7 +962,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       background: var(--vb-surface);
       color: var(--vb-text);
       cursor: pointer;
-      font-size: 12px;
+      font-size: 13px;
       padding: 7px 10px;
       display: inline-flex;
       align-items: center;
@@ -600,17 +970,17 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       gap: 6px;
     }
     .vb-btn:hover, .vb-btn-sm:hover { border-color: var(--vb-border-strong); color: var(--vb-bright); }
-    .vb-btn-sm { padding: 3px 8px; font-size: 11px; }
+    .vb-btn-sm { padding: 3px 8px; font-size: 12px; }
     .vb-btn-primary {
       background: var(--vb-accent);
       border-color: var(--vb-accent);
       color: #ffffff;
       font-weight: 600;
     }
-    .vb-btn-primary:hover { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); }
+    .vb-btn-primary:hover { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); color: #ffffff; }
     .vb-card {
       padding: 10px;
-      border-radius: 10px;
+      border-radius: 14px;
       background: var(--vb-surface-soft);
       border: 1px solid var(--vb-border);
       display: flex;
@@ -618,7 +988,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       gap: 8px;
     }
     .vb-card-title {
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 600;
       color: var(--vb-muted);
     }
@@ -628,22 +998,22 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       align-items: center;
       justify-content: space-between;
       padding: 7px 9px;
-      border-radius: 8px;
+      border-radius: 12px;
       background: var(--vb-surface-soft);
       border: 1px solid var(--vb-border);
       gap: 8px;
     }
-    .vb-eco-name { font-size: 12px; font-weight: 600; color: var(--vb-bright); }
-    .vb-eco-id { font-size: 10px; color: var(--vb-muted); }
+    .vb-eco-name { font-size: 13px; font-weight: 600; color: var(--vb-bright); }
+    .vb-eco-id { font-size: 12px; color: var(--vb-muted); }
     .vb-pill {
-      font-size: 10px;
+      font-size: 12px;
       padding: 2px 7px;
       border-radius: 999px;
       font-weight: 600;
       flex-shrink: 0;
     }
-    .vb-pill-ok { background: rgba(63,185,80,0.16); color: #3fb950; }
-    .vb-pill-warn { background: rgba(163, 148, 255, 0.16); color: #a394ff; }
+    .vb-pill-ok { background: var(--vb-ok-soft); color: var(--vb-ok); }
+    .vb-pill-warn { background: var(--vb-accent-strong); color: var(--vb-accent-text); }
     .vb-pill-action { border: 0; cursor: pointer; }
     .vb-composer-wrap { padding: 4px 10px 10px; }
     .vb-composer {
@@ -654,7 +1024,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       display: flex;
       flex-direction: column;
       gap: 7px;
-      box-shadow: 0 8px 24px rgba(0,0,0,0.22);
+      box-shadow: 0 8px 24px var(--vb-shadow);
     }
     .vb-composer:focus-within { border-color: var(--vb-accent-border); }
     .vb-ctx-row { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -664,10 +1034,10 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       gap: 4px;
       padding: 2px 7px;
       border-radius: 6px;
-      font-size: 10.5px;
+      font-size: 12px;
       color: var(--vb-muted);
       border: 1px solid var(--vb-border);
-      background: rgba(255,255,255,0.03);
+      background: var(--vb-hover);
       max-width: 100%;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -681,7 +1051,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       background: transparent;
       color: var(--vb-bright);
       font-family: inherit;
-      font-size: 12.5px;
+      font-size: 13px;
       line-height: 1.46;
     }
     .vb-composer-foot {
@@ -689,28 +1059,54 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       align-items: center;
       justify-content: space-between;
       gap: 6px;
+      flex-wrap: wrap;
     }
-    .vb-model-badge {
-      font-size: 11px;
-      color: var(--vb-muted);
-      padding: 2px 6px;
-      border-radius: 5px;
-    }
-    .vb-model-badge, .vb-mode-btn { white-space: nowrap; }
+    .vb-mode-btn { white-space: nowrap; }
+    .vb-model-badge { min-width: 0; }
+    .vb-model-badge span { overflow: hidden; text-overflow: ellipsis; }
     .vb-mode-btn {
       border: 0;
       border-radius: 6px;
       background: transparent;
       color: var(--vb-muted);
       cursor: pointer;
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 500;
       padding: 3px 6px;
       display: inline-flex;
       align-items: center;
       gap: 4px;
     }
-    .vb-mode-btn:hover { background: rgba(255,255,255,0.06); color: var(--vb-bright); }
+    .vb-menu {
+      position: fixed;
+      inset: auto;
+      margin: 0;
+      width: min(280px, calc(100vw - 16px));
+      padding: 4px;
+      border: 1px solid var(--vb-border);
+      border-radius: 10px;
+      background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
+      color: var(--vb-bright);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+    .vb-menu-item {
+      display: flex;
+      gap: 6px;
+      width: 100%;
+      padding: 8px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+    .vb-menu-item:hover, .vb-menu-item:focus-visible { background: var(--vb-hover); outline: none; }
+    .vb-menu-item b { display: block; font-size: 13px; font-weight: 600; }
+    .vb-menu-item small { display: block; margin-top: 2px; font-size: 12px; line-height: 1.4; color: var(--vb-muted); }
+    .vb-menu-check { flex: 0 0 14px; padding-top: 2px; color: var(--vb-accent-text); }
+    .vb-mode-btn:hover { background: var(--vb-hover); color: var(--vb-bright); }
     .vb-send-btn {
       width: 26px;
       height: 26px;
@@ -729,13 +1125,106 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       padding: 6px 8px;
       border-radius: 7px;
       border: 1px solid var(--vb-border-strong);
-      background: #161618;
+      background: var(--vb-field);
       color: var(--vb-bright);
       font-family: inherit;
-      font-size: 12px;
+      font-size: 13px;
     }
     [hidden] { display: none !important; }
-    label { font-size: 11px; color: var(--vb-muted); display: block; margin-bottom: 3px; }
+    label { font-size: 12px; color: var(--vb-muted); display: block; margin-bottom: 3px; }
+    .vb-onboard-card {
+      padding: 11px;
+      border-radius: 14px;
+      background: var(--vb-accent-soft);
+      border: 1px solid var(--vb-accent-border);
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .vb-onboard-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .vb-onboard-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--vb-bright);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .vb-onboard-bar {
+      height: 5px;
+      border-radius: 999px;
+      background: var(--vb-border-strong);
+      overflow: hidden;
+    }
+    .vb-onboard-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--vb-accent);
+      transition: width 0.2s ease;
+    }
+    .vb-onboard-steps {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 5px;
+    }
+    .vb-onboard-pill {
+      padding: 5px 7px;
+      border-radius: 7px;
+      border: 1px solid var(--vb-border);
+      background: var(--vb-surface-soft);
+      color: var(--vb-muted);
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 500;
+      text-align: left;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+    }
+    .vb-onboard-pill:hover {
+      border-color: var(--vb-border-strong);
+      color: var(--vb-bright);
+    }
+    .vb-onboard-pill.active {
+      border-color: var(--vb-accent-border);
+      background: var(--vb-accent-strong);
+      color: var(--vb-bright);
+      font-weight: 600;
+    }
+    .vb-onboard-pill.done .vb-onboard-check {
+      color: var(--vb-ok);
+      font-weight: 700;
+    }
+    .vb-onboard-body {
+      padding: 9px 10px;
+      border-radius: 8px;
+      background: var(--vb-surface-soft);
+      border: 1px solid var(--vb-border);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .vb-onboard-step-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--vb-bright);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .vb-onboard-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
   </style>
 </head>
 <body>
@@ -747,104 +1236,125 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     <div style="display:flex;align-items:center;gap:4px;">
       ${
         isChatTab
-          ? `<button type="button" class="vb-icon-btn" data-action="clearChat" title="New Chat">${svgIcon("plus", 14)}</button>`
+          ? `<button type="button" class="vb-icon-btn" data-action="clearChat" title="Cuộc trò chuyện mới">${svgIcon("plus", 14)}</button>`
           : ""
       }
+      <button type="button" class="vb-icon-btn" data-action="openOnboarding" title="Mở lại hướng dẫn ban đầu">${svgIcon("help", 14)}</button>
     </div>
   </div>
 
   <div class="vb-tabs">
-    ${tabBtn("vibe", "sparkle", "Agent")}
-    ${tabBtn("spec", "layers", "Specs")}
-    ${tabBtn("deploy", "play", "Deploy")}
-    ${tabBtn("settings", "settings", "Settings")}
+    ${tabBtn("vibe", "sparkle", "Trợ lý")}
+    ${tabBtn("spec", "layers", "Đặc tả")}
+    ${tabBtn("deploy", "play", "Đăng web")}
+    ${tabBtn("settings", "settings", "Cài đặt")}
   </div>
 
   <div class="vb-content vb-chat-stream">
+    ${renderOnboardingGuide(state)}
     ${
       isChatTab
-        ? `${
+        ? `${noFolderBanner}
+          ${
             state.activeTab === "spec"
-              ? `<button type="button" class="vb-btn" data-action="newKiroSpec">${svgIcon("plus", 14)}<span>Create Kiro Spec (.vibecode/specs)</span></button>`
+              ? `<button type="button" class="vb-btn" data-action="newSpec">${svgIcon("plus", 14)}<span>Tạo đặc tả mới</span></button>`
               : ""
           }
           ${hasConversation ? chatHtml : `${heroWelcome}${chatHtml}`}
           <div class="vb-steps-card" id="vb-progress" ${state.progress.length > 0 && !state.awaitingPlan ? "" : "hidden"}>${state.progress.map((line) => `<div class="vb-step">${escapeHtml(line)}</div>`).join("")}</div>`
         : state.activeTab === "deploy"
           ? `<div class="vb-card">
-              <div class="vb-card-title">Debugging &amp; Git</div>
-              <div class="vb-grid-2">
-                <button type="button" class="vb-btn vb-btn-primary" data-action="autoDebug">${svgIcon("bug", 14)}<span>Auto-Configure F5</span></button>
-                <button type="button" class="vb-btn" data-action="startDebug">${svgIcon("play", 14)}<span>Start F5</span></button>
+              <div class="vb-card-title">Đưa web lên mạng</div>
+              <div>
+                <label for="vb-deploy-provider">Nền tảng</label>
+                <select id="vb-deploy-provider">
+                  ${DEPLOY_PROVIDER_IDS.map(
+                    (id) =>
+                      `<option value="${id}" ${id === deploySpec.id ? "selected" : ""}>${escapeHtml(DEPLOY_PROVIDERS[id].label)}</option>`,
+                  ).join("")}
+                </select>
               </div>
-              <button type="button" class="vb-btn" data-action="generateCommitMessage">${svgIcon("git", 14)}<span>AI Git Commit</span></button>
+              <div class="vb-hero-sub">
+                <code>${escapeHtml(deploySpec.domainHint)}</code> · Cấu hình: <code>${escapeHtml(deploySpec.configHint)}</code>
+                <br />${escapeHtml(DEPLOY_NOTES[deploySpec.id])}
+              </div>
+              <div class="vb-grid-2">
+                <button type="button" class="vb-btn" data-action="deployLogin">${svgIcon("key", 14)}<span>Đăng nhập</span></button>
+                <button type="button" class="vb-btn" data-action="deployInitConfig">${svgIcon("plus", 14)}<span>Tạo cấu hình</span></button>
+                <button type="button" class="vb-btn" data-action="deployDev">${svgIcon("play", 14)}<span>Chạy trên máy</span></button>
+                <button type="button" class="vb-btn vb-btn-primary" data-action="deployProd">${svgIcon("cloud", 14)}<span>Đưa lên mạng</span></button>
+              </div>
+              <div class="vb-grid-2">
+                <button type="button" class="vb-btn" data-action="livePreview">${svgIcon("globe", 14)}<span>Xem thử</span></button>
+                <button type="button" class="vb-btn" data-action="scaffoldCf">${svgIcon("layers", 14)}<span>Tạo khung dự án</span></button>
+              </div>
             </div>
             <div class="vb-card">
-              <div class="vb-card-title">Cloudflare &amp; Web</div>
+              <div class="vb-card-title">Chạy thử và Git</div>
               <div class="vb-grid-2">
-                <button type="button" class="vb-btn" data-action="livePreview">${svgIcon("globe", 14)}<span>Live Preview</span></button>
-                <button type="button" class="vb-btn" data-action="cfDev">${svgIcon("cloud", 14)}<span>cf dev</span></button>
-                <button type="button" class="vb-btn vb-btn-primary" data-action="cfDeploy">${svgIcon("cloud", 14)}<span>cf deploy</span></button>
-                <button type="button" class="vb-btn" data-action="scaffoldCf">${svgIcon("layers", 14)}<span>Scaffold CF-ViCode</span></button>
+                <button type="button" class="vb-btn vb-btn-primary" data-action="autoDebug">${svgIcon("bug", 14)}<span>Thiết lập F5</span></button>
+                <button type="button" class="vb-btn" data-action="startDebug">${svgIcon("play", 14)}<span>Chạy (F5)</span></button>
               </div>
+              <button type="button" class="vb-btn" data-action="generateCommitMessage">${svgIcon("git", 14)}<span>Viết lời commit bằng AI</span></button>
             </div>
             <div class="vb-card">
-              <div class="vb-card-title">Strix Security (Opt-In · 0 Token Default)</div>
+              <div class="vb-card-title">Kiểm tra bảo mật</div>
               <div class="vb-grid-2">
-                <button type="button" class="vb-btn" data-action="strixLocalSast">${svgIcon("check", 14)}<span>Local SAST (0 Token)</span></button>
-                <button type="button" class="vb-btn vb-btn-primary" data-action="strixCliScan">${svgIcon("bug", 14)}<span>Run Strix CLI</span></button>
+                <button type="button" class="vb-btn" data-action="strixLocalSast">${svgIcon("check", 14)}<span>Quét nhanh, không AI</span></button>
+                <button type="button" class="vb-btn vb-btn-primary" data-action="strixCliScan">${svgIcon("bug", 14)}<span>Quét sâu bằng Strix</span></button>
               </div>
             </div>
             <div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px;">
-              <span class="vb-card-title">VS Code Ecosystem</span>
-              <button type="button" class="vb-btn-sm" data-action="installPack">Install Missing</button>
+              <span class="vb-card-title">Extension gợi ý</span>
+              <button type="button" class="vb-btn-sm" data-action="installPack">Cài phần còn thiếu</button>
             </div>
             ${ecoRows}`
           : `<div class="vb-card">
-              <div class="vb-card-title">T4VN Account (account.t4vn.com)</div>
+              <div class="vb-card-title">Tài khoản T4VN</div>
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                <span style="font-size:12px;">${escapeHtml(state.userLabel ?? "Not signed in")}</span>
-                <button type="button" class="vb-btn-sm vb-btn-primary" data-action="${state.userLabel ? "logout" : "login"}">${state.userLabel ? "Sign Out" : "Sign In (T4VN)"}</button>
+                <span style="font-size:13px;">${escapeHtml(state.userLabel ?? "Chưa đăng nhập")}</span>
+                <button type="button" class="vb-btn-sm vb-btn-primary" data-action="${state.userLabel ? "logout" : "login"}">${state.userLabel ? "Đăng xuất" : "Đăng nhập"}</button>
               </div>
-              <button type="button" class="vb-btn" data-action="giveFeedback">Give Feedback</button>
+              <button type="button" class="vb-btn" data-action="giveFeedback">Gửi góp ý</button>
             </div>
             ${renderAgentSettings(state)}
             ${renderProjectCard(state.schedules, state.siteRules)}
             <div class="vb-card">
-              <div class="vb-card-title">Zero-Backend BYOK AI</div>
+              <div class="vb-card-title">Dùng API key của bạn</div>
               <div>
-                <label for="vb-provider">AI Provider</label>
+                <label for="vb-provider">Nhà cung cấp AI</label>
                 <select id="vb-provider">
                   <option value="gemini" ${state.provider === "gemini" ? "selected" : ""}>Google Gemini</option>
                   <option value="openai" ${state.provider === "openai" ? "selected" : ""}>OpenAI</option>
                   <option value="claude" ${state.provider === "claude" ? "selected" : ""}>Anthropic Claude</option>
-                  <option value="custom" ${state.provider === "custom" ? "selected" : ""}>Custom / Ollama</option>
+                  <option value="custom" ${state.provider === "custom" ? "selected" : ""}>Ollama hoặc máy chủ riêng</option>
                 </select>
               </div>
               <div>
-                <label for="vb-model">Model ID</label>
-                <input id="vb-model" value="${escapeHtml(state.model)}" />
+                <label for="vb-model">Tên model</label>
+                <select id="vb-model" data-model="${escapeHtml(state.model)}"></select>
+                <input id="vb-other-model" aria-label="Tên model khác" placeholder="Tên model, rồi nhấn Enter" maxlength="80" hidden />
               </div>
               <div>
-                <label for="vb-baseurl">Custom / Ollama URL</label>
+                <label for="vb-baseurl">Địa chỉ Ollama hoặc máy chủ riêng</label>
                 <input id="vb-baseurl" value="${escapeHtml(state.customBaseUrl)}" />
               </div>
               <div class="vb-grid-2">
-                <button type="button" class="vb-btn vb-btn-primary" data-action="saveSettings">Save Settings</button>
-                <button type="button" class="vb-btn" data-action="configureKey">${svgIcon("key", 14)}<span>Set API Key</span></button>
+                <button type="button" class="vb-btn vb-btn-primary" data-action="saveSettings">Lưu</button>
+                <button type="button" class="vb-btn" data-action="configureKey">${svgIcon("key", 14)}<span>Nhập API key</span></button>
               </div>
               <div class="vb-grid-2">
-                <button type="button" class="vb-btn" data-action="testConnection">${svgIcon("refresh", 14)}<span>Test Connection</span></button>
-                <button type="button" class="vb-btn" data-action="wipeKeys">Wipe Keys</button>
+                <button type="button" class="vb-btn" data-action="testConnection">${svgIcon("refresh", 14)}<span>Thử kết nối</span></button>
+                <button type="button" class="vb-btn" data-action="wipeKeys">Xóa mọi key</button>
               </div>
               <div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;">
-                <span style="font-size:11px;color:var(--vb-muted);">OS Keychain:</span>
+                <span style="font-size:12px;color:var(--vb-muted);">Đã lưu key:</span>
                 ${
                   state.configuredProviders.length > 0
                     ? state.configuredProviders
                         .map((p) => `<span class="vb-pill vb-pill-ok">${escapeHtml(p)}</span>`)
                         .join("")
-                    : '<span class="vb-pill vb-pill-warn">none</span>'
+                    : '<span class="vb-pill vb-pill-warn">chưa có</span>'
                 }
               </div>
             </div>`
@@ -856,32 +1366,25 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       ? `<div class="vb-composer-wrap">
           <form class="vb-composer" id="vb-chat-form">
             <div class="vb-ctx-row">
-              <span class="vb-ctx-pill">${svgIcon("code", 11)} ${escapeHtml(state.activeFilePath ?? "no file")}</span>
+              <span class="vb-ctx-pill">${svgIcon("code", 11)} ${escapeHtml(state.activeFilePath ?? "chưa mở tệp")}</span>
               <span class="vb-ctx-pill">${svgIcon("git", 11)} ${escapeHtml(state.gitSummary)}</span>
-              <span class="vb-ctx-pill">${svgIcon("alert", 11)} ${state.diagnosticCount} diagnostic(s)</span>
-              <button type="button" class="vb-ctx-pill" data-action="toggleStrixOptIn" title="Enable Strix White-Box Security mode only when checked (0 extra tokens when unchecked)" style="cursor:pointer;${state.strixOptIn ? "border-color:var(--vb-accent-border);color:var(--vb-bright);background:rgba(163, 148, 255, 0.16);" : ""}">${state.strixOptIn ? "☑" : "☐"} Strix Scan</button>
+              <span class="vb-ctx-pill">${svgIcon("alert", 11)} ${state.diagnosticCount} lỗi, cảnh báo</span>
+              <button type="button" class="vb-ctx-pill" data-action="toggleStrixOptIn" title="Thêm bước kiểm tra bảo mật vào câu trả lời. Khi bật sẽ tốn thêm token." style="cursor:pointer;${state.strixOptIn ? "border-color:var(--vb-accent-border);color:var(--vb-bright);background:var(--vb-accent-strong);" : ""}">${state.strixOptIn ? "☑" : "☐"} Strix Scan</button>
             </div>
-            <textarea id="vb-prompt" rows="2" placeholder="${state.activeTab === "spec" ? "Describe feature spec (requirements -> design -> tasks)..." : "Ask anything, @ to mention, / for actions..."}"></textarea>
+            <textarea id="vb-prompt" rows="2" placeholder="${state.activeTab === "spec" ? "Mô tả tính năng, AI sẽ viết yêu cầu, thiết kế và việc cần làm" : "Bạn muốn làm gì?"}"></textarea>
             <div class="vb-composer-foot">
-              <span class="vb-model-badge">${
-                state.agentSettings.engine === "api"
-                  ? `${escapeHtml(state.provider)} · ${escapeHtml(state.model)}`
-                  : escapeHtml(CLI_INFO[state.agentSettings.engine].label)
-              }</span>
-              <div style="display:flex;align-items:center;gap:4px;">
+              <button type="button" class="vb-mode-btn vb-model-badge" data-action="pickModel" title="Đổi AI và model"><span>${escapeHtml(modelBadge(state))} ▾</span></button>
+              <div style="display:flex;align-items:center;gap:4px;margin-left:auto;">
                 ${
                   state.activeTab === "vibe"
-                    ? `<button type="button" class="vb-mode-btn" data-action="switchRunMode" title="Chat: one agent answers. Team: planner, coder and reviewer work together and use more of your plan's limit or API credit. Autopilot: the team works on a long goal without asking, until the time you choose is over.">${svgIcon("layers", 12)}<span>${RUN_MODE_LABELS[state.runMode]} ▾</span></button>`
+                    ? renderMenu("setRunMode", svgIcon("layers", 12), "Cách làm việc", RUN_MODE_CHOICES, state.runMode)
                     : ""
                 }
-                <button type="button" class="vb-mode-btn" data-action="togglePersona" title="Switch Vibe (Dev) / Teach Mode">
-                  ${svgIcon(state.persona === "teach" ? "graduation" : "sparkle", 12)}
-                  <span>${state.persona === "teach" ? "Teach ▾" : "Vibe ▾"}</span>
-                </button>
+                ${renderMenu("setPersona", svgIcon(state.persona === "teach" ? "graduation" : "sparkle", 12), "Cách trả lời", PERSONA_CHOICES, state.persona)}
                 ${
                   state.isBusy
-                    ? `<button type="button" class="vb-btn-sm" data-action="stopGeneration" title="Stop generation" style="border-color:rgba(248,81,73,0.45);color:#f85149;">${svgIcon("stop", 12)}<span>Stop</span></button>`
-                    : `<button type="submit" class="vb-send-btn" title="Send">${svgIcon("arrowUp", 14)}</button>`
+                    ? `<button type="button" class="vb-btn-sm" data-action="stopGeneration" title="Dừng" style="border-color:rgba(248,81,73,0.45);color:var(--vb-danger);">${svgIcon("stop", 12)}<span>Dừng</span></button>`
+                    : `<button type="submit" class="vb-send-btn" title="Gửi">${svgIcon("arrowUp", 14)}</button>`
                 }
               </div>
             </div>
@@ -897,18 +1400,166 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       const saved = () => vscode?.getState() || {};
       const save = (patch) => vscode?.setState({ ...saved(), ...patch });
 
+      // Folded parts stay the way they were left when the page is rebuilt.
+      document.querySelectorAll("details[data-keep]").forEach((el) => {
+        el.open = Boolean(saved().open?.[el.dataset.keep]);
+        el.addEventListener("toggle", () => save({ open: { ...saved().open, [el.dataset.keep]: el.open } }));
+      });
+
       // The page is rebuilt when a background check ends, so settings that are not saved yet are kept.
-      const settings = document.querySelectorAll('[id^="vb-"]:is(select, input)');
+      const settings = [...document.querySelectorAll('[id^="vb-"]:is(select, input)')].filter(
+        (el) => !el.id.startsWith("vb-cr-") && !["vb-deploy-provider", "vb-other-model"].includes(el.id),
+      );
       settings.forEach((el) => {
         const value = saved().settings?.[el.id];
-        if (value !== undefined) el.value = value;
+        // An AI can have been disconnected since then.
+        if (value === undefined || (el.tagName === "SELECT" && ![...el.options].some((o) => o.value === value))) return;
+        el.value = value;
       });
       const keepSettings = () =>
-        save({ settings: Object.fromEntries([...settings].map((el) => [el.id, el.value])) });
+        save({ settings: Object.fromEntries(settings.map((el) => [el.id, el.value])) });
       const forgetSettings = (ids) => {
         const kept = Object.entries(saved().settings || {}).filter(([id]) => !ids.includes(id));
         save({ settings: Object.fromEntries(kept) });
       };
+
+      // The models of the API key belong to the provider that is chosen above them.
+      const modelLists = ${scriptJson(Object.fromEntries(API_AGENT_IDS.map((id) => [apiProviderOf(id), state.agentModels[id]])))};
+      const providerDefaults = ${scriptJson(DEFAULT_AI_MODELS)};
+      const providerEl = document.getElementById("vb-provider");
+      const modelEl = document.getElementById("vb-model");
+      const otherEl = document.getElementById("vb-other-model");
+      const OTHER = "|other";
+      const fillModels = (value) => {
+        const known = modelLists[providerEl.value] || [];
+        const listed = known.some((m) => m.id === value);
+        modelEl.replaceChildren(
+          ...(listed ? [] : [new Option(value, value)]),
+          ...known.map((m) => new Option(m.name, m.id)),
+          new Option("Nhập tên khác…", OTHER),
+        );
+        modelEl.value = value;
+        modelEl.dataset.model = value;
+      };
+      if (modelEl) {
+        fillModels(saved().settings?.["vb-model"] ?? modelEl.dataset.model);
+        providerEl.addEventListener("change", () => fillModels(providerDefaults[providerEl.value]));
+        modelEl.addEventListener("change", () => {
+          const other = modelEl.value === OTHER;
+          otherEl.hidden = !other;
+          if (!other) {
+            modelEl.dataset.model = modelEl.value;
+            return;
+          }
+          modelEl.value = modelEl.dataset.model;
+          otherEl.value = "";
+          otherEl.focus();
+        });
+        otherEl.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") otherEl.blur();
+        });
+        otherEl.addEventListener("blur", () => {
+          const name = otherEl.value.trim();
+          otherEl.hidden = true;
+          if (!name) return;
+          fillModels(name);
+          keepSettings();
+        });
+      }
+
+      const customRolesData = ${scriptJson(state.agentSettings.customRoles)};
+      const crForm = document.getElementById("vb-custom-role-form");
+      const crId = document.getElementById("vb-cr-id");
+      const crName = document.getElementById("vb-cr-name");
+      const crAgent = document.getElementById("vb-cr-agent");
+      const crStage = document.getElementById("vb-cr-stage");
+      const crAccess = document.getElementById("vb-cr-access");
+      const crInstructions = document.getElementById("vb-cr-instructions");
+      const syncCrAccess = () => {
+        if (!crStage || !crAccess) return;
+        const canEdit = crStage.value === "after-code";
+        if (!canEdit) crAccess.value = "read";
+        crAccess.disabled = !canEdit;
+      };
+      const openCrForm = (role) => {
+        if (!crForm) return;
+        crId.value = role?.id || "";
+        crName.value = role?.name || "";
+        crAgent.value = role?.agent || "";
+        crStage.value = role?.stage || "review";
+        crAccess.value = role?.stage === "after-code" && role?.access === "edit" ? "edit" : "read";
+        crInstructions.value = role?.instructions || "";
+        syncCrAccess();
+        crForm.hidden = false;
+      };
+      const readCrForm = () => ({
+        id: crId?.value || "",
+        name: crName?.value || "",
+        agent: crAgent?.value || "",
+        stage: crStage?.value || "review",
+        access: crAccess?.value || "read",
+        instructions: crInstructions?.value || "",
+      });
+      const startCrForm = (role) => {
+        openCrForm(role);
+        crName?.focus();
+        save({ roleDraft: readCrForm() });
+      };
+      // A role that is still being written survives when the page is rebuilt.
+      if (saved().roleDraft) openCrForm(saved().roleDraft);
+      crStage?.addEventListener("change", syncCrAccess);
+      ["input", "change"].forEach((name) =>
+        crForm?.addEventListener(name, () => save({ roleDraft: readCrForm() })),
+      );
+      document.getElementById("vb-open-custom-role")?.addEventListener("click", () => startCrForm(null));
+      document.getElementById("vb-cr-cancel")?.addEventListener("click", () => {
+        if (crForm) crForm.hidden = true;
+        save({ roleDraft: null });
+      });
+      document.querySelectorAll("[data-edit-role]").forEach((el) => {
+        el.addEventListener("click", () => {
+          const found = customRolesData.find((r) => r.id === el.dataset.editRole);
+          if (found) startCrForm(found);
+        });
+      });
+      document.getElementById("vb-cr-save")?.addEventListener("click", () => {
+        const name = crName?.value?.trim() || "";
+        if (!name) {
+          crName?.focus();
+          return;
+        }
+        save({ roleDraft: null });
+        post({
+          type: "saveCustomRole",
+          role: {
+            id: crId?.value || "",
+            name,
+            agent: crAgent?.value || "",
+            stage: crStage?.value || "review",
+            access: crStage?.value === "after-code" ? crAccess?.value || "read" : "read",
+            instructions: crInstructions?.value?.trim() || "",
+            enabled: true,
+          },
+        });
+      });
+
+      document.querySelectorAll(".vb-menu").forEach((menu) => {
+        const items = [...menu.querySelectorAll(".vb-menu-item")];
+        menu.addEventListener("toggle", (e) => {
+          if (e.newState !== "open") return;
+          const button = document.querySelector('[popovertarget="' + menu.id + '"]').getBoundingClientRect();
+          menu.style.left = Math.max(8, Math.min(button.left, innerWidth - menu.offsetWidth - 8)) + "px";
+          menu.style.top = Math.max(8, button.top - menu.offsetHeight - 6) + "px";
+          (items.find((i) => i.ariaChecked === "true") || items[0]).focus();
+        });
+        menu.addEventListener("keydown", (e) => {
+          const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+          if (!step) return;
+          e.preventDefault();
+          items[(items.indexOf(document.activeElement) + step + items.length) % items.length].focus();
+        });
+        menu.addEventListener("click", () => menu.hidePopover());
+      });
 
       document.querySelectorAll("[data-tab]").forEach((el) => {
         el.addEventListener("click", () => {
@@ -931,17 +1582,35 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           }
           if (action === "saveAgents") {
             const value = (id) => document.getElementById(id)?.value;
+            const picked = (id, name) => {
+              const [agent, model = ""] = (value(id) || "").split("|");
+              return { [name]: agent, [name + "Model"]: model };
+            };
             post({
               type: "saveAgents",
-              engine: value("vb-engine"),
-              planner: value("vb-role-planner"),
-              coder: value("vb-role-coder"),
-              reviewer: value("vb-role-reviewer"),
+              ...picked("vb-engine", "engine"),
+              ...picked("vb-role-planner", "planner"),
+              ...picked("vb-role-coder", "coder"),
+              ...picked("vb-role-secondary-coder", "secondaryCoder"),
+              ...picked("vb-role-reviewer", "reviewer"),
+              uiCheck: value("vb-ui-check") === "on",
               parallel: value("vb-parallel") === "on",
+              crossAudit: value("vb-cross-audit") !== "off",
+              decisionGate: value("vb-decision-gate") !== "off",
               template: value("vb-template"),
               fallback: [value("vb-fallback-0"), value("vb-fallback-1")].filter(Boolean),
             });
             forgetSettings([...settings].map((s) => s.id).filter((id) => !["vb-provider", "vb-model", "vb-baseurl"].includes(id)));
+            return;
+          }
+          if (action === "presetOpusDualAudit") {
+            forgetSettings([...settings].map((s) => s.id).filter((id) => !["vb-provider", "vb-model", "vb-baseurl"].includes(id)));
+            post({ type: "presetOpusDualAudit" });
+            return;
+          }
+          if (action === "presetClaudeAgyTeam") {
+            forgetSettings([...settings].map((s) => s.id).filter((id) => !["vb-provider", "vb-model", "vb-baseurl"].includes(id)));
+            post({ type: "presetClaudeAgyTeam" });
             return;
           }
           post({
@@ -949,12 +1618,18 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
             cli: el.dataset.cli,
             extId: el.dataset.extId,
             schedule: el.dataset.schedule,
+            preset: el.dataset.preset,
+            value: el.dataset.value,
+            roleId: el.dataset.roleId,
+            dir: el.dataset.dir,
+            step: el.dataset.step !== undefined ? Number(el.dataset.step) : undefined,
             msgIndex: el.dataset.msg !== undefined ? Number(el.dataset.msg) : undefined,
             fileIndex: el.dataset.file !== undefined ? Number(el.dataset.file) : undefined,
           });
         });
       });
       document.getElementById("site-rules")?.addEventListener("change", (e) => post({ type: "saveSiteRules", value: e.target.value }));
+      document.getElementById("vb-deploy-provider")?.addEventListener("change", (e) => post({ type: "setDeployProvider", provider: e.target.value }));
       document.querySelectorAll("[data-quick-prompt]").forEach((el) => {
         el.addEventListener("click", () => {
           const prompt = el.dataset.quickPrompt;
@@ -969,21 +1644,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         });
       });
 
-      const providerDefaults = ${JSON.stringify(DEFAULT_AI_MODELS)};
-      const oldDefaults = ["gemini-2.5-flash", "gpt-4.1-mini", "claude-sonnet-4-5"];
-      const defaultModelSet = new Set([...Object.values(providerDefaults), ...oldDefaults]);
-      const providerEl = document.getElementById("vb-provider");
-      const modelEl = document.getElementById("vb-model");
-      if (providerEl && modelEl) {
-        providerEl.addEventListener("change", () => {
-          const nextDefault = providerDefaults[providerEl.value];
-          const cur = (modelEl.value || "").trim();
-          if (nextDefault && (!cur || defaultModelSet.has(cur))) {
-            modelEl.value = nextDefault;
-          }
-        });
-      }
-      // After the listener above, which can change the model too.
+      // After the listeners above, which can change the models too.
       settings.forEach((el) => {
         el.addEventListener("change", keepSettings);
         el.addEventListener("input", keepSettings);

@@ -63,7 +63,7 @@ function assertWritable(rel: string): void {
     /[<>:"|?*\u0000-\u001f]/.test(rel) ||
     segments.some((s) => !s || /^\.+$/.test(s) || /[. ]$/.test(s) || /^(\.git|node_modules)$/i.test(s)) ||
     isSecretFile(rel);
-  if (unsafe) throw new ApiAgentError(`The model tried to write to a location that is not allowed: ${rel}`);
+  if (unsafe) throw new ApiAgentError(`Model định ghi vào nơi không được phép: ${rel}`);
 }
 
 /** Small models often wrap the content in a Markdown fence. */
@@ -88,7 +88,7 @@ function parseEdits(text: string): FileEdits {
   });
   // A leftover tag means an unfinished block, or content that itself contains the tag.
   if (/<\/?vibe-file\b/.test(rest)) {
-    throw new ApiAgentError("The model's answer has an incomplete file, so nothing was written.");
+    throw new ApiAgentError("Câu trả lời có tệp chưa hoàn chỉnh nên app không ghi gì.");
   }
   const deletes = [...rest.matchAll(DELETE_TAG)].map((m) => cleanPath(m[1]));
   return { writes, deletes, prose: rest.replace(DELETE_TAG, "").trim() };
@@ -112,7 +112,7 @@ function applyEdits(cwd: string, edits: FileEdits): string[] {
     for (const segment of rel.split("/")) {
       current = path.join(current, segment);
       if (fs.lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) {
-        throw new ApiAgentError(`The model tried to write through a link: ${rel}`);
+        throw new ApiAgentError(`Model định ghi qua một liên kết: ${rel}`);
       }
     }
   }
@@ -231,8 +231,8 @@ async function assertOllamaContext(
   const needed = Math.ceil(chars / 4);
   if (typeof context === "number" && context > 0 && needed > context) {
     throw new ApiAgentError(
-      `Ollama is set to ${context} tokens of context for ${model}, but this step needs about ${needed}. ` +
-        "Raise the context length in Ollama's settings (or OLLAMA_CONTEXT_LENGTH) and restart it.",
+      `Ollama đang đặt ngữ cảnh ${context} token cho ${model}, nhưng bước này cần khoảng ${needed}. ` +
+        "Hãy tăng độ dài ngữ cảnh trong cài đặt Ollama (hoặc OLLAMA_CONTEXT_LENGTH) rồi mở lại Ollama.",
     );
   }
 }
@@ -254,8 +254,8 @@ export function describeFailure(err: unknown, label: string, provider: AiProvide
   }
   return new ApiAgentError(
     provider === "custom"
-      ? `Cannot reach ${url}. Check that Ollama or your server is running.`
-      : `Cannot reach ${label}: ${message}`,
+      ? `Không kết nối được ${url}. Hãy kiểm tra Ollama hoặc máy chủ của bạn đang chạy.`
+      : `Không kết nối được ${label}: ${message}`,
     "unavailable",
   );
 }
@@ -279,7 +279,7 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
       try {
         const apiKey = await opts.getKey();
         if (!apiKey && opts.provider !== "custom") {
-          throw new ApiAgentError(`There is no API key for ${label}.`, "not-signed-in");
+          throw new ApiAgentError(`Chưa có API key cho ${label}.`, "not-signed-in");
         }
         const systemPrompt = [
           req.instructions,
@@ -289,7 +289,7 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
             ? [`Answer with only one JSON object that matches this JSON schema:\n${JSON.stringify(req.outputSchema)}`]
             : []),
         ].join("\n\n");
-        const tooLarge = () => new ApiAgentError(`This step is too large for ${label}. Try a smaller request.`);
+        const tooLarge = () => new ApiAgentError(`Bước này quá lớn với ${label}. Hãy thử yêu cầu nhỏ hơn.`);
         const fixed = systemPrompt.length + req.prompt.length;
         if (fixed > budget * 0.9) throw tooLarge();
 
@@ -319,10 +319,10 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
           const ended = finish as AiFinishReason;
           if (ended === "length") {
             throw new ApiAgentError(
-              `${label} ran out of room before finishing its answer, so nothing was written. Try a smaller request.`,
+              `${label} hết chỗ trước khi trả lời xong nên app không ghi gì. Hãy thử yêu cầu nhỏ hơn.`,
             );
           }
-          if (ended === "refused") throw new ApiAgentError(`${label} declined this request.`);
+          if (ended === "refused") throw new ApiAgentError(`${label} từ chối yêu cầu này.`);
           if (opts.provider === "custom") {
             const chars = systemPrompt.length + userPrompt.length + text.length;
             await assertOllamaContext(url, req.model, chars, fetchImpl);
@@ -344,7 +344,7 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
           const wanted = [...edits.prose.matchAll(READ_TAG)].map((m) => cleanPath(m[1]));
           if (edits.writes.size + edits.deletes.length > 0 && ended !== "stop") {
             throw new ApiAgentError(
-              `The answer of ${label} ended without saying that it was complete, so nothing was written. Try again.`,
+              `Câu trả lời của ${label} bị ngắt giữa chừng nên app không ghi gì. Hãy thử lại.`,
             );
           }
           // A file may only be replaced by a model that has seen all of it.
@@ -353,7 +353,7 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
           const hidden = touched.filter((f) => !view.has(f) && fs.existsSync(path.join(req.cwd, f)));
           if (hidden.length > 0) {
             throw new ApiAgentError(
-              `${label} tried to change ${hidden.join(", ")}, which exists but is not shown to it, so nothing was written.`,
+              `${label} định sửa ${hidden.join(", ")}, tệp có sẵn mà app không cho xem, nên app không ghi gì.`,
             );
           }
           const unseen = [...edits.writes.keys()].filter((f) => view.has(f) && !view.shows(f));
@@ -368,7 +368,7 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
           }
           if (unseen.length > 0) {
             throw new ApiAgentError(
-              `${label} tried to replace ${unseen.join(", ")} without having read it, so nothing was written.`,
+              `${label} định thay ${unseen.join(", ")} khi chưa đọc tệp, nên app không ghi gì.`,
             );
           }
 
@@ -376,7 +376,7 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
             const structured = parseStructured(undefined, text);
             if (structured !== undefined) return { ...base, status: "ok", text, structured };
             if (last || reminded) {
-              throw new ApiAgentError(`${label} did not return the requested structured answer.`);
+              throw new ApiAgentError(`${label} không trả lời đúng định dạng cần thiết.`);
             }
             reminded = true;
             note = "Your last answer was not valid JSON. Answer with only the JSON object.";
@@ -401,7 +401,7 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
             ...base,
             status: "timeout",
             text: "",
-            errorMessage: `${label} did not finish within ${Math.round(req.timeoutMs / 60_000)} minutes.`,
+            errorMessage: `${label} chưa làm xong sau ${Math.round(req.timeoutMs / 60_000)} phút.`,
           };
         }
         const failure = describeFailure(err, label, opts.provider, url);

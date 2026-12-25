@@ -145,7 +145,7 @@ function project(t: TestContext, files: Record<string, string>) {
 test("Apply: a file that changes while a question is open is not overwritten or deleted", async (t) => {
   const { root, at, change, read } = project(t, { "a.js": "a", "b.js": "b", "old.js": "old", "old2.js": "old" });
   const changes = [change("a.js", "A"), change("b.js", "B"), change("old.js", null), change("old2.js", null)];
-  answer = "Delete";
+  answer = "Xóa";
   whileAsking = () => {
     fs.writeFileSync(at("a.js"), "mine");
     fs.writeFileSync(at("old.js"), "mine");
@@ -194,7 +194,7 @@ test("Feedback: closing the form while signing in cancels sending", async (t) =>
     answer = undefined;
   });
   accountOrigin = "";
-  answer = "Sign In";
+  answer = "Đăng nhập";
   for (const closes of [true, false]) {
     const auth = new T4vnVscodeAuth();
     let token: string | null = null;

@@ -11,11 +11,19 @@ import { createApiBackend } from "./api-backend.ts";
 import { runAutopilot, type AutopilotOutcome } from "./autopilot.ts";
 import { createCliBackend } from "./backends.ts";
 import { CLI_INFO, locateCli, readCliStatus, type CliStatus } from "./cli-locator.ts";
+import { sanitizeCustomRoles, type CustomRoleConfig } from "./custom-roles.ts";
+import { autoModelLabel, listApiModels, listCliModels, type AgentModel } from "./models.ts";
 import {
+  DECISION_NAMES,
   DEFAULT_TEAM_LIMITS,
+  ROLE_NAMES,
   runTeam,
   scriptsOf,
+  type ConflictResolution,
+  type CustomTeamMember,
+  type MemberSlot,
   type PlanDecision,
+  type TeamDecision,
   type TeamMember,
   type TeamOutcome,
   type TeamPlan,
@@ -24,6 +32,9 @@ import {
 } from "./orchestrator.ts";
 import { readSiteRulesPrompt } from "../site-rules.ts";
 import { addToMemory, readMemoryPrompt } from "./project-memory.ts";
+import { findBrowser } from "./browser.ts";
+import { findSite, type SiteSource } from "./site-server.ts";
+import { runUiCheck, uiNotRun, type UiCheckReport } from "./ui-check.ts";
 import { isTeamTemplateId, TEAM_TEMPLATES, type TeamTemplateId } from "./team-templates.ts";
 import {
   API_AGENT_IDS,
@@ -32,12 +43,13 @@ import {
   isApiAgentId,
   isAgentId,
   isCliAgentId,
+  type AgentBackend,
   type AgentId,
   type AgentResult,
   type ApiAgentId,
   type CliAgentId,
 } from "./types.ts";
-import { ProjectTooLargeError, removeStaleCopies, WorkspaceCopy } from "./workspace-copy.ts";
+import { ProjectTooLargeError, removeStaleCopies, WorkspaceCopy, type FileChange } from "./workspace-copy.ts";
 
 export type AgentEngine = "api" | CliAgentId;
 
@@ -48,15 +60,69 @@ const PATH_SETTINGS: Readonly<Record<CliAgentId, string>> = {
 };
 
 const CHAT_TIMEOUT_MS = 10 * 60_000;
+const CLI_DAILY_USAGE_KEY = "vibecode.cliDailyUsage";
+
+export interface CliDailyUsage {
+  readonly day: string; // YYYY-MM-DD local date
+  readonly runs: number;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly lastQuotaError?: string;
+}
+
+function localDayString(now = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export interface RoleModelPins {
+  readonly planner?: string;
+  readonly coder?: string;
+  readonly secondaryCoder?: string;
+  readonly reviewer?: string;
+}
 
 export interface AgentSettings {
+  /** The model of each agent when a role does not name one. */
+  readonly models: Readonly<Record<string, string>>;
   readonly engine: AgentEngine;
   /** Empty = same as the engine. */
   readonly roles: Readonly<Record<TeamRole, AgentId | "">>;
+  readonly secondaryCoder: AgentId | "";
+  readonly roleModels: RoleModelPins;
   readonly parallelCoders: boolean;
+  readonly crossAudit: boolean;
+  readonly decisionGate: boolean;
+  /** Offers to open the changed site in a hidden browser after a run. */
+  readonly uiCheck: boolean;
   readonly template: TeamTemplateId;
   /** Who takes over, in this order, when an agent cannot go on. Empty = ask. */
   readonly fallback: readonly AgentId[];
+  /** Optional user-configured custom specialist roles for Team/Autopilot runs. */
+  readonly customRoles: readonly CustomRoleConfig[];
+}
+
+function sanitizeRoleModels(raw: unknown): RoleModelPins {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
+  const rec = raw as Record<string, unknown>;
+  const pin = (key: keyof RoleModelPins): string | undefined => {
+    const val = rec[key];
+    if (typeof val !== "string") return undefined;
+    const trimmed = val.trim().slice(0, 80);
+    return trimmed || undefined;
+  };
+  const planner = pin("planner");
+  const coder = pin("coder");
+  const secondaryCoder = pin("secondaryCoder");
+  const reviewer = pin("reviewer");
+  return {
+    ...(planner ? { planner } : {}),
+    ...(coder ? { coder } : {}),
+    ...(secondaryCoder ? { secondaryCoder } : {}),
+    ...(reviewer ? { reviewer } : {}),
+  };
 }
 
 export function readAgentSettings(): AgentSettings {
@@ -66,19 +132,48 @@ export function readAgentSettings(): AgentSettings {
     const value = cfg.get<string>(`agents.${name}`);
     return isAgentId(value) ? value : "";
   };
+  const secondaryRaw = cfg.get<string>("agents.secondaryCoder");
   const template = cfg.get<string>("agents.template");
   const fallback = cfg.get<unknown>("agents.fallback");
   return {
+    models: cfg.get<Record<string, string>>("agents.models") ?? {},
     engine: isCliAgentId(engine) ? engine : "api",
     roles: { planner: role("planner"), coder: role("coder"), reviewer: role("reviewer") },
+    secondaryCoder: isAgentId(secondaryRaw) ? secondaryRaw : "",
+    roleModels: sanitizeRoleModels(cfg.get<unknown>("agents.roleModels")),
     parallelCoders: cfg.get<boolean>("agents.parallelCoders") ?? true,
+    crossAudit: cfg.get<boolean>("agents.crossAudit") ?? true,
+    decisionGate: cfg.get<boolean>("agents.decisionGate") ?? true,
+    uiCheck: cfg.get<boolean>("agents.uiCheck") ?? false,
     template: isTeamTemplateId(template) ? template : "standard",
     fallback: Array.isArray(fallback) ? [...new Set(fallback.filter(isAgentId))] : [],
+    customRoles: sanitizeCustomRoles(cfg.get<unknown>("agents.customRoles")),
   };
 }
 
 function configuredPath(id: CliAgentId): string {
   return vscode.workspace.getConfiguration("vibecode").get<string>(PATH_SETTINGS[id]) ?? "";
+}
+
+/** An empty model goes back to the default of that AI. */
+export async function saveAgentModel(id: AgentId, model: string): Promise<void> {
+  const cfg = vscode.workspace.getConfiguration("vibecode");
+  const { [id]: _old, ...others } = cfg.get<Record<string, string>>("agents.models") ?? {};
+  await cfg.update("agents.models", model ? { ...others, [id]: model } : others, vscode.ConfigurationTarget.Global);
+}
+
+/** Who answers in the chat, and with which model. */
+export async function saveEngine(agent: AgentId, model: string): Promise<void> {
+  const cfg = vscode.workspace.getConfiguration("vibecode");
+  if (isCliAgentId(agent)) {
+    await saveAgentModel(agent, model);
+  } else {
+    // A model that is set for this provider elsewhere would win over the chosen one.
+    await saveAgentModel(agent, "");
+    await cfg.update("provider", providerOf(agent), vscode.ConfigurationTarget.Global);
+    if (model) await cfg.update("model", model, vscode.ConfigurationTarget.Global);
+  }
+  await cfg.update("engine", isCliAgentId(agent) ? agent : "api", vscode.ConfigurationTarget.Global);
 }
 
 const providerOf = (id: ApiAgentId): AiProviderId => id.slice("api-".length) as AiProviderId;
@@ -139,6 +234,8 @@ export interface AutopilotOptions {
   /** Commands the user approved, and the package.json scripts they had seen when doing so. */
   readonly checks: readonly string[];
   readonly approvedScripts: string;
+  /** What UI Check may open, as the user approved it. Missing in schedules saved before it existed. */
+  readonly uiCheck?: SiteSource | null;
   /** True when a schedule started it, so nothing may wait for an answer. */
   readonly unattended: boolean;
 }
@@ -148,6 +245,8 @@ export interface AutopilotRunRequest extends Omit<TeamRunRequest, "askPlan">, Au
 /** The agents of one run and what happened to them. */
 interface Crew {
   readonly ids: Record<TeamRole, AgentId>;
+  secondaryCoderId: AgentId | null;
+  readonly defaultEngine: AgentId;
   readonly failed: Set<AgentId>;
 }
 
@@ -155,7 +254,11 @@ export class AgentController {
   readonly #copiesDir: string | null;
   readonly #getKey: (provider: AiProviderId) => Promise<string | undefined>;
   readonly #onStatusChange: () => void;
+  readonly #globalState: vscode.Memento | undefined;
   readonly #statuses = new Map<CliAgentId, CliStatus>();
+  readonly #dailyUsage = new Map<CliAgentId, CliDailyUsage>();
+  readonly #models = new Map<AgentId, readonly AgentModel[]>();
+  readonly #modelRuns = new Map<AgentId, number>();
   readonly #billingAccepted = new Set<CliAgentId>();
   #chatSession: { engine: AgentId; id: string } | null = null;
 
@@ -163,11 +266,79 @@ export class AgentController {
     storageDir: string | null,
     getKey: (provider: AiProviderId) => Promise<string | undefined>,
     onStatusChange: () => void,
+    globalState?: vscode.Memento,
   ) {
     this.#getKey = getKey;
     this.#copiesDir = storageDir ? path.join(storageDir, "agent-copies") : null;
     this.#onStatusChange = onStatusChange;
+    this.#globalState = globalState;
+    this.#loadDailyUsage();
     if (this.#copiesDir) void removeStaleCopies(this.#copiesDir).catch(() => 0);
+  }
+
+  #loadDailyUsage(): void {
+    const raw = this.#globalState?.get<unknown>(CLI_DAILY_USAGE_KEY);
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return;
+    const record = raw as Record<string, unknown>;
+    const today = localDayString();
+    for (const id of CLI_AGENT_IDS) {
+      const entry = record[id];
+      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+      const e = entry as Record<string, unknown>;
+      if (e.day !== today) continue;
+      this.#dailyUsage.set(id, {
+        day: today,
+        runs: typeof e.runs === "number" && Number.isFinite(e.runs) ? Math.max(0, Math.trunc(e.runs)) : 0,
+        inputTokens:
+          typeof e.inputTokens === "number" && Number.isFinite(e.inputTokens)
+            ? Math.max(0, Math.trunc(e.inputTokens))
+            : 0,
+        outputTokens:
+          typeof e.outputTokens === "number" && Number.isFinite(e.outputTokens)
+            ? Math.max(0, Math.trunc(e.outputTokens))
+            : 0,
+        ...(typeof e.lastQuotaError === "string" && e.lastQuotaError
+          ? { lastQuotaError: e.lastQuotaError.slice(0, 140) }
+          : {}),
+      });
+    }
+  }
+
+  getDailyUsage(id: CliAgentId): CliDailyUsage {
+    const today = localDayString();
+    const current = this.#dailyUsage.get(id);
+    if (!current || current.day !== today) {
+      return { day: today, runs: 0, inputTokens: 0, outputTokens: 0 };
+    }
+    return current;
+  }
+
+  get dailyUsage(): Readonly<Record<CliAgentId, CliDailyUsage>> {
+    return {
+      "claude-code": this.getDailyUsage("claude-code"),
+      codex: this.getDailyUsage("codex"),
+      antigravity: this.getDailyUsage("antigravity"),
+    };
+  }
+
+  #recordCliRun(id: CliAgentId, result: AgentResult): void {
+    const prev = this.getDailyUsage(id);
+    const quotaHit = result.errorKind === "quota";
+    const lastQuotaError = quotaHit
+      ? (result.errorMessage ?? "Đã hết hạn mức").slice(0, 140)
+      : result.status === "ok"
+        ? undefined
+        : prev.lastQuotaError;
+    const next: CliDailyUsage = {
+      day: prev.day,
+      runs: prev.runs + 1,
+      inputTokens: prev.inputTokens + (result.usage?.inputTokens ?? 0),
+      outputTokens: prev.outputTokens + (result.usage?.outputTokens ?? 0),
+      ...(lastQuotaError ? { lastQuotaError } : {}),
+    };
+    this.#dailyUsage.set(id, next);
+    void this.#globalState?.update(CLI_DAILY_USAGE_KEY, this.dailyUsage);
+    this.#onStatusChange();
   }
 
   get statuses(): readonly CliStatus[] {
@@ -179,6 +350,83 @@ export class AgentController {
       ids.map(async (id) => this.#statuses.set(id, await readCliStatus(id, configuredPath(id)))),
     );
     this.#onStatusChange();
+    // The models depend on the account, so they are read again with it.
+    void this.refreshModels(ids);
+  }
+
+  /** The models that each signed-in account or saved API key can use. Agents without a list are left out. */
+  get models(): Readonly<Partial<Record<AgentId, readonly AgentModel[]>>> {
+    return Object.fromEntries(this.#models);
+  }
+
+  async refreshModels(ids: readonly AgentId[] = [...CLI_AGENT_IDS, ...API_AGENT_IDS]): Promise<void> {
+    const before = JSON.stringify(this.models);
+    await Promise.all(
+      ids.map(async (id) => {
+        const run = (this.#modelRuns.get(id) ?? 0) + 1;
+        this.#modelRuns.set(id, run);
+        const models = await this.#listModels(id).catch(() => null);
+        if (this.#modelRuns.get(id) !== run) return; // A newer check, maybe for another account.
+        if (models) this.#models.set(id, models);
+        else this.#models.delete(id);
+      }),
+    );
+    if (JSON.stringify(this.models) !== before) this.#onStatusChange();
+  }
+
+  async #listModels(id: AgentId): Promise<AgentModel[] | null> {
+    if (isCliAgentId(id)) {
+      return this.#statuses.get(id)?.auth === "signed-out" ? null : listCliModels(id, configuredPath(id));
+    }
+    const provider = providerOf(id);
+    const customUrl = vscode.workspace.getConfiguration("vibecode").get<string>("customBaseUrl");
+    return listApiModels(provider, await this.#getKey(provider), customUrl);
+  }
+
+  /** Lets the user choose who answers and with which model, from what their accounts and keys offer. */
+  async pickModel(): Promise<void> {
+    const cfg = vscode.workspace.getConfiguration("vibecode");
+    const { engine } = readAgentSettings();
+    const current: AgentId = engine === "api" ? apiAgentOf(cfg.get<string>("provider")) : engine;
+    const currentModel = this.#member(current).model ?? "";
+    type Item = vscode.QuickPickItem & { readonly agent?: AgentId; readonly model?: string };
+    const load = async (): Promise<Item[]> => {
+      if (this.#statuses.size === 0) await this.refreshStatuses();
+      if (this.#models.size === 0) await this.refreshModels();
+      const items: Item[] = [];
+      for (const agent of [...CLI_AGENT_IDS, ...API_AGENT_IDS]) {
+        const models = this.#models.get(agent) ?? [];
+        const ready = isCliAgentId(agent)
+          ? this.#statuses.get(agent)?.auth === "signed-in"
+          : models.length > 0 || Boolean(await this.#getKey(providerOf(agent)));
+        if (!ready) continue;
+        const fallback = isCliAgentId(agent) ? "" : DEFAULT_AI_MODELS[providerOf(agent)];
+        const choices = [
+          ...(isCliAgentId(agent) || models.length === 0 ? [{ id: fallback, name: fallback || autoModelLabel(labelOf(agent), models) }] : []),
+          ...models,
+        ];
+        items.push({ label: labelOf(agent), kind: vscode.QuickPickItemKind.Separator });
+        for (const { id: model, name } of choices) {
+          const inUse = agent === current && model === currentModel;
+          items.push({
+            label: `${inUse ? "$(check) " : ""}${name}`,
+            description: [labelOf(agent), name === model ? "" : model].filter(Boolean).join(" · "),
+            agent,
+            model,
+          });
+        }
+      }
+      return items.length ? items : [{ label: "Chưa có AI nào sẵn sàng", detail: "Đăng nhập một AI hoặc nhập API key trong tab Cài đặt." }];
+    };
+    const picked = await vscode.window.showQuickPick(load(), {
+      placeHolder: "Chọn AI và model để trả lời. Gõ để lọc.",
+      matchOnDescription: true,
+      ignoreFocusOut: true, // The first list takes a few seconds.
+    });
+    if (!picked?.agent) return;
+    const { agent, model = "" } = picked;
+    await saveEngine(agent, model);
+    this.#onStatusChange();
   }
 
   async install(id: CliAgentId): Promise<void> {
@@ -186,21 +434,24 @@ export class AgentController {
     const windows = process.platform === "win32";
     const command = windows ? info.installCommand.win32 : info.installCommand.posix;
     const answer = await vscode.window.showInformationMessage(
-      `Install or update ${info.label}?`,
+      `Cài hoặc cập nhật ${info.label}?`,
       {
         modal: true,
-        detail: `This downloads and runs the official installer in a terminal:\n\n${command}\n\n${info.label} has its own terms and needs your own account.`,
+        detail: `App sẽ tải và chạy bộ cài chính thức trong terminal:\n\n${command}\n\n${info.label} có điều khoản riêng và cần tài khoản của bạn.`,
       },
-      "Install",
+      "Cài",
     );
-    if (answer !== "Install") return;
+    if (answer !== "Cài") return;
     const terminal = vscode.window.createTerminal({
-      name: `Install ${info.label}`,
+      name: `Cài ${info.label}`,
       ...(windows ? { shellPath: "powershell.exe", shellArgs: ["-NoProfile"] } : { shellPath: "/bin/bash" }),
     });
     this.#recheckOnClose(terminal, id);
     terminal.show();
-    terminal.sendText(command, true);
+    const wrappedCommand = windows
+      ? `${command}; Write-Host ''; Write-Host 'Xong! Nhấn Enter để đóng và cập nhật Vibecode...'; Read-Host; exit`
+      : `${command}; echo ''; read -r -p 'Xong! Nhấn Enter để đóng và cập nhật Vibecode...'; exit`;
+    terminal.sendText(wrappedCommand, true);
   }
 
   async login(id: CliAgentId): Promise<void> {
@@ -212,7 +463,7 @@ export class AgentController {
     }
     // The CLI itself opens the browser and keeps the sign-in. Vibecode never sees a token.
     const terminal = vscode.window.createTerminal({
-      name: `Sign in to ${info.label}`,
+      name: `Đăng nhập ${info.label}`,
       shellPath: cliPath,
       shellArgs: [...info.loginArgs],
     });
@@ -232,11 +483,22 @@ export class AgentController {
     this.#chatSession = null;
   }
 
-  #member(id: AgentId): TeamMember {
+  #member(id: AgentId, roleModelOverride?: string): TeamMember {
     const cfg = vscode.workspace.getConfiguration("vibecode");
-    const model = cfg.get<Record<string, string>>("agents.models")?.[id]?.trim() || undefined;
+    const pinned = roleModelOverride?.trim() || undefined;
+    const model = pinned ?? (cfg.get<Record<string, string>>("agents.models")?.[id]?.trim() || undefined);
     if (isCliAgentId(id)) {
-      return { backend: createCliBackend(id, () => locateCli(id, configuredPath(id))), model };
+      // Used by Chat (#chatWith), Team, Autopilot, Custom Roles and Fallbacks so every CLI run updates daily usage once.
+      const raw = createCliBackend(id, () => locateCli(id, configuredPath(id)));
+      const backend: AgentBackend = {
+        ...raw,
+        run: async (req, onEvent) => {
+          const result = await raw.run(req, onEvent);
+          this.#recordCliRun(id, result);
+          return result;
+        },
+      };
+      return { backend, model };
     }
     const provider = providerOf(id);
     // The model in Settings belongs to the provider selected there.
@@ -271,16 +533,16 @@ export class AgentController {
     if (!isCliAgentId(id)) {
       const provider = providerOf(id);
       if (provider !== "custom" && !(await this.#getKey(provider))) {
-        throw new Error(`There is no API key for ${labelOf(id)}. Add it in Settings with Set API Key.`);
+        throw new Error(`Chưa có API key cho ${labelOf(id)}. Vào Cài đặt, bấm Nhập API key.`);
       }
       return true;
     }
     if (!locateCli(id, configuredPath(id))) {
-      throw new Error(`${labelOf(id)} is not installed. Install it in Settings.`);
+      throw new Error(`Chưa cài ${labelOf(id)}. Vào Cài đặt để cài.`);
     }
     if (unattended && this.#unconfirmedBilling(id).length > 0) {
       throw new Error(
-        `${labelOf(id)} may charge your API account (${this.#unconfirmedBilling(id).join(", ")} is set). Run it once yourself to confirm.`,
+        `${labelOf(id)} có thể tính tiền vào tài khoản API của bạn (máy đang đặt ${this.#unconfirmedBilling(id).join(", ")}). Hãy tự chạy một lần để xác nhận.`,
       );
     }
     return this.#confirmBilling(id);
@@ -296,35 +558,35 @@ export class AgentController {
     const found = this.#unconfirmedBilling(id);
     if (found.length === 0) return true;
     const answer = await vscode.window.showWarningMessage(
-      `${info.label} may charge your API account instead of using your subscription.`,
+      `${info.label} có thể tính tiền vào tài khoản API thay vì dùng gói của bạn.`,
       {
         modal: true,
-        detail: `${found.join(", ")} is set on this computer. Remove it and restart Vibecode to use only your subscription.`,
+        detail: `Máy này đang đặt ${found.join(", ")}. Nếu chỉ muốn dùng gói của bạn, hãy xóa biến đó rồi mở lại Vibecode.`,
       },
-      "Continue",
+      "Tiếp tục",
     );
-    if (answer !== "Continue") return false;
+    if (answer !== "Tiếp tục") return false;
     this.#billingAccepted.add(id);
     return true;
   }
 
   async #createCopy(root: string, signal: AbortSignal, unattended = false): Promise<WorkspaceCopy | null> {
-    if (!this.#copiesDir) throw new Error("Vibecode has no storage folder for temporary copies.");
+    if (!this.#copiesDir) throw new Error("Vibecode không có chỗ lưu bản sao tạm.");
     const options = { root, baseDir: this.#copiesDir, signal };
     try {
       return await WorkspaceCopy.create(options);
     } catch (err) {
       if (!(err instanceof ProjectTooLargeError)) throw err;
-      if (unattended) throw new Error(`${err.message} That is too large to copy without asking you. Open a subfolder instead.`);
+      if (unattended) throw new Error(`${err.message} Dự án quá lớn để sao chép khi chưa hỏi bạn. Hãy mở một thư mục con.`);
       const answer = await vscode.window.showWarningMessage(
-        "This is a large project.",
+        "Dự án này khá lớn.",
         {
           modal: true,
-          detail: `${err.message} The agents work in a temporary copy, which needs this much free disk space. To use less, cancel and open a subfolder instead.`,
+          detail: `${err.message} AI làm việc trong một bản sao tạm, nên ổ đĩa cần còn trống chừng đó. Muốn tốn ít hơn, hãy hủy rồi mở một thư mục con.`,
         },
-        "Copy Anyway",
+        "Vẫn sao chép",
       );
-      return answer === "Copy Anyway" ? WorkspaceCopy.create({ ...options, allowLarge: true }) : null;
+      return answer === "Vẫn sao chép" ? WorkspaceCopy.create({ ...options, allowLarge: true }) : null;
     }
   }
 
@@ -340,7 +602,7 @@ export class AgentController {
       const replaceable = result.status === "failed" && (result.errorKind ?? "other") !== "other";
       const next = replaceable && !req.signal.aborted ? await this.nextFallback(failed) : null;
       if (!next) return { ...result, agent: engine };
-      req.onProgress(`${labelOf(engine)} cannot go on. ${labelOf(next)} takes over`);
+      req.onProgress(`${labelOf(engine)} không chạy tiếp được. ${labelOf(next)} làm thay`);
       req.onText("");
       engine = next;
     }
@@ -388,7 +650,7 @@ export class AgentController {
 
   /** Null when the user does not want to go on. */
   async #assembleCrew(chosen: AgentEngine, unattended = false): Promise<Crew | null> {
-    const { roles } = readAgentSettings();
+    const { roles, secondaryCoder, customRoles, parallelCoders, crossAudit } = readAgentSettings();
     const engine: AgentId =
       chosen === "api"
         ? apiAgentOf(vscode.workspace.getConfiguration("vibecode").get<string>("provider"))
@@ -398,25 +660,89 @@ export class AgentController {
       coder: roles.coder || engine,
       reviewer: roles.reviewer || engine,
     };
-    for (const id of new Set(Object.values(ids))) {
+    // Not needed, and so not checked, while nothing uses a second coder.
+    const secondaryCoderId: AgentId | null = (parallelCoders || crossAudit) && secondaryCoder ? secondaryCoder : null;
+    const needed = new Set<AgentId>([
+      ...Object.values(ids),
+      ...(secondaryCoderId ? [secondaryCoderId] : []),
+      ...customRoles.filter((r) => r.enabled).map((r) => r.agent || engine),
+    ]);
+    for (const id of needed) {
       if (!(await this.#ensureReady(id, unattended))) return null;
     }
-    return { ids, failed: new Set() };
+    return { ids, secondaryCoderId, defaultEngine: engine, failed: new Set() };
   }
 
   /** What every team run has in common. */
-  #teamBasics(root: string, crew: Crew): Pick<TeamRequest, "members" | "parallel" | "focus" | "projectNotes"> {
-    const { parallelCoders, template } = readAgentSettings();
+  #teamBasics(
+    root: string,
+    crew: Crew,
+  ): Pick<
+    TeamRequest,
+    | "members"
+    | "secondaryCoder"
+    | "parallel"
+    | "crossAudit"
+    | "decisionGate"
+    | "askPages"
+    | "focus"
+    | "projectNotes"
+    | "customRoles"
+  > {
+    const { roleModels, parallelCoders, crossAudit, decisionGate, uiCheck, template, customRoles } =
+      readAgentSettings();
+    const mappedCustom: CustomTeamMember[] = customRoles
+      .filter((r) => r.enabled)
+      .map((r) => ({
+        id: r.id,
+        name: r.name,
+        stage: r.stage,
+        access: r.access,
+        instructions: r.instructions,
+        member: this.#member(r.agent || crew.defaultEngine),
+      }));
     return {
       members: {
-        planner: this.#member(crew.ids.planner),
-        coder: this.#member(crew.ids.coder),
-        reviewer: this.#member(crew.ids.reviewer),
+        planner: this.#member(crew.ids.planner, roleModels.planner),
+        coder: this.#member(crew.ids.coder, roleModels.coder),
+        reviewer: this.#member(crew.ids.reviewer, roleModels.reviewer),
       },
+      // The same agent as the first coder can still have a model of its own.
+      secondaryCoder:
+        crew.secondaryCoderId || roleModels.secondaryCoder
+          ? this.#member(crew.secondaryCoderId ?? crew.ids.coder, roleModels.secondaryCoder)
+          : undefined,
       parallel: parallelCoders,
+      crossAudit,
+      decisionGate,
+      askPages: uiCheck && findSite(root) !== null,
       focus: TEAM_TEMPLATES[template].focus,
       projectNotes: [readSiteRulesPrompt(), readMemoryPrompt(root)].filter(Boolean).join("\n\n"),
+      customRoles: mappedCustom,
     };
+  }
+
+  async #resolveConflicts(decision: TeamDecision): Promise<ConflictResolution> {
+    const extendLabel = "Giữ tương thích và mở rộng (nên chọn)";
+    const overrideLabel = "Ghi đè theo yêu cầu mới";
+    const conflictLines = decision.conflicts.map((c) => `• ${c.target}: ${c.reason}`);
+    const reuseLines = decision.reuseExisting.map((r) => `• ${r.path}: ${r.how}`);
+    const detail = [
+      `Loại việc: ${DECISION_NAMES[decision.classification]}`,
+      conflictLines.length > 0 ? `Xung đột:\n${conflictLines.join("\n")}` : "",
+      reuseLines.length > 0 ? `Phần có thể dùng lại:\n${reuseLines.join("\n")}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    const answer = await vscode.window.showWarningMessage(
+      `Yêu cầu này có ${decision.conflicts.length} xung đột với code hiện tại.`,
+      { modal: true, detail },
+      extendLabel,
+      overrideLabel,
+    );
+    if (answer === extendLabel) return "extend";
+    if (answer === overrideLabel) return "override";
+    return "cancel";
   }
 
   /** Adds what the reviewer wants remembered as one more change that the user can apply or leave. */
@@ -431,28 +757,47 @@ export class AgentController {
   async team(req: TeamRunRequest): Promise<TeamOutcome | null> {
     const crew = await this.#assembleCrew(req.engine);
     if (!crew) return null;
-    req.onProgress(`Copying the project (up to ${DEFAULT_TEAM_LIMITS.agentCalls} agent calls)`);
+    req.onProgress(`Đang sao chép dự án (tối đa ${DEFAULT_TEAM_LIMITS.agentCalls} lượt gọi AI)`);
     const copy = await this.#createCopy(req.root, req.signal);
     if (!copy) return null;
+    // What the user agreed to run, which an agent may change afterwards.
+    let approved: { site: SiteSource | null; scripts: string } = { site: null, scripts: "" };
+    let refusedScripts: string | null = null;
     try {
-      const outcome = await runTeam({
+      let outcome = await runTeam({
         ...this.#teamBasics(req.root, crew),
         prompt: req.prompt,
         copy,
         signal: req.signal,
         hooks: {
           onProgress: req.onProgress,
-          approvePlan: (plan) => this.#approvePlan(plan, copy, req.askPlan),
-          approveChangedScripts: async (commands) =>
-            (await vscode.window.showWarningMessage(
-              "The coder changed the scripts in package.json. Run the check commands anyway?",
-              { modal: true, detail: `${commands.join("\n")}\n\n${this.#describeScripts(copy)}` },
-              "Run",
-            )) === "Run",
-          replaceMember: async (role, _reason, message) =>
-            (await this.#takeOver(crew, role, req.onProgress)) ?? this.#askReplacement(crew, role, message),
+          resolveConflicts: (decision) => this.#resolveConflicts(decision),
+          approvePlan: async (plan) => {
+            const scripts = scriptsOf(copy.readCopied("package.json"));
+            const { site, ...decision } = await this.#approvePlan(plan, copy, req.askPlan);
+            approved = { site: site ?? null, scripts };
+            return decision;
+          },
+          approveChangedScripts: async (commands) => {
+            const scripts = scriptsOf(copy.readCopied("package.json"));
+            const allowed = await this.#askChangedScripts(copy, commands);
+            if (allowed) approved = { ...approved, scripts };
+            else refusedScripts = scripts;
+            return allowed;
+          },
+          replaceMember: async (role, _reason, message, slot) =>
+            (await this.#takeOver(crew, role, slot, req.onProgress)) ??
+            this.#askReplacement(crew, role, slot, message),
         },
       });
+      const { site } = approved;
+      if (site && outcome.status === "done" && outcome.changes.length > 0) {
+        const uiCheck = await this.#checkUi(copy, site, approved.scripts, outcome, req, async (command) =>
+          // Not asked twice about the same scripts.
+          refusedScripts !== scriptsOf(copy.readCopied("package.json")) && this.#askChangedScripts(copy, [command]),
+        );
+        outcome = { ...outcome, uiCheck };
+      }
       return this.#withMemory(req.root, outcome, outcome.learned);
     } finally {
       await copy.dispose();
@@ -462,7 +807,7 @@ export class AgentController {
   async autopilot(req: AutopilotRunRequest): Promise<AutopilotOutcome | null> {
     const crew = await this.#assembleCrew(req.engine, req.unattended);
     if (!crew) return null;
-    req.onProgress("Copying the project");
+    req.onProgress("Đang sao chép dự án");
     const copy = await this.#createCopy(req.root, req.signal, req.unattended);
     if (!copy) return null;
     try {
@@ -482,17 +827,25 @@ export class AgentController {
             approvedScripts: req.approvedScripts,
             hooks: {
               onProgress: req.onProgress,
+              resolveConflicts: async () => "extend",
               approvePlan: async () => ({ action: "approve", checks: req.checks }),
               // Only the user can allow commands that an agent has rewritten.
               approveChangedScripts: async () => false,
-              replaceMember: (role) => this.#takeOver(crew, role, req.onProgress),
+              replaceMember: (role, _reason, _message, slot) =>
+                this.#takeOver(crew, role, slot, req.onProgress),
             },
           }),
       });
-      return {
-        ...outcome,
-        result: outcome.result && this.#withMemory(req.root, outcome.result, outcome.learned),
-      };
+      let { result } = outcome;
+      if (result && req.uiCheck && readAgentSettings().uiCheck && result.status === "done" && result.changes.length > 0) {
+        // Only the last complete round is offered to the user, so an interrupted one is not what to look at.
+        const complete = sameChanges(result.changes, await copy.changes());
+        const uiCheck = complete
+          ? await this.#checkUi(copy, req.uiCheck, req.approvedScripts, result, req, async () => false)
+          : uiNotRun("Vòng cuối bị dừng giữa chừng.");
+        result = { ...result, uiCheck };
+      }
+      return { ...outcome, result: result && this.#withMemory(req.root, result, outcome.learned) };
     } finally {
       await copy.dispose();
     }
@@ -502,38 +855,79 @@ export class AgentController {
   async askAutopilotOptions(root: string): Promise<AutopilotOptions | null> {
     const budget = await vscode.window.showQuickPick(
       [30, 60, 120, 240].map((minutes) => ({
-        label: minutes < 60 ? `${minutes} minutes` : `${minutes / 60} hour${minutes > 60 ? "s" : ""}`,
+        label: minutes < 60 ? `${minutes} phút` : `${minutes / 60} giờ`,
         minutes,
       })),
       {
         ignoreFocusOut: true,
-        title: "Autopilot: how long may it work?",
-        placeHolder: "It approves its own plans and can use a lot of your limit or API credit. You apply the result yourself.",
+        title: "Autopilot được làm việc trong bao lâu?",
+        placeHolder: "Autopilot tự duyệt kế hoạch và có thể tốn nhiều hạn mức hoặc tiền API. Bạn tự áp dụng kết quả.",
       },
     );
     if (!budget) return null;
     // Read before the question: a script that changes while it is open was not approved.
     const approvedScripts = readScripts(root);
-    const checks = await pickChecks(root);
-    return checks && { budgetMinutes: budget.minutes, checks, approvedScripts, unattended: false };
+    const picked = await pickChecks(root);
+    return picked && {
+      budgetMinutes: budget.minutes, checks: picked.checks, uiCheck: picked.site, approvedScripts, unattended: false,
+    };
   }
 
   async #approvePlan(
     plan: TeamPlan,
     copy: WorkspaceCopy,
     askPlan: TeamRunRequest["askPlan"],
-  ): Promise<PlanDecision> {
+  ): Promise<PlanDecision & { readonly site?: SiteSource | null }> {
     const action = await askPlan(plan);
     if (action === "cancel") return { action };
     if (action === "revise") {
       const feedback = await vscode.window.showInputBox({
-        prompt: "What should change in the plan?",
+        prompt: "Bạn muốn sửa gì trong kế hoạch?",
         ignoreFocusOut: true,
       });
       return feedback?.trim() ? { action, feedback } : this.#approvePlan(plan, copy, askPlan);
     }
-    const checks = await pickChecks(copy.dir);
-    return checks ? { action, checks } : this.#approvePlan(plan, copy, askPlan);
+    const picked = await pickChecks(copy.dir);
+    return picked ? { action, ...picked } : this.#approvePlan(plan, copy, askPlan);
+  }
+
+  async #askChangedScripts(copy: WorkspaceCopy, commands: readonly string[]): Promise<boolean> {
+    const answer = await vscode.window.showWarningMessage(
+      "AI đã sửa các lệnh trong package.json. Vẫn chạy lệnh kiểm tra?",
+      { modal: true, detail: `${commands.join("\n")}\n\n${this.#describeScripts(copy)}` },
+      "Chạy",
+    );
+    return answer === "Chạy";
+  }
+
+  /** Opens the finished site. Its result is only shown to the user, no agent gets it. */
+  async #checkUi(
+    copy: WorkspaceCopy,
+    approved: SiteSource,
+    approvedScripts: string,
+    outcome: TeamOutcome,
+    run: { readonly signal: AbortSignal; readonly onProgress: (line: string) => void },
+    allowChanged: (command: string) => Promise<boolean>,
+  ): Promise<UiCheckReport> {
+    const site = findSite(copy.dir);
+    if (!site) return uiNotRun("Không còn trang nào để mở trong kết quả.");
+    if (site.kind === "dev") {
+      const same =
+        approved.kind === "dev" &&
+        approved.command === site.command &&
+        scriptsOf(copy.readCopied("package.json")) === approvedScripts;
+      if (!same && !(await allowChanged(site.command))) {
+        return uiNotRun("AI đã sửa các lệnh trong package.json và bạn chưa đồng ý chạy.");
+      }
+    }
+    return runUiCheck({
+      dir: copy.dir,
+      site,
+      pages: outcome.plan?.pages ?? [],
+      browserPath: configuredBrowserPath(),
+      signal: run.signal,
+      onProgress: run.onProgress,
+    });
   }
 
   #describeScripts(copy: WorkspaceCopy): string {
@@ -545,22 +939,32 @@ export class AgentController {
         .map(([name, script]) => `${name}: ${script}`)
         .join("\n");
     } catch {
-      return "package.json is not valid JSON now.";
+      return "package.json hiện không phải JSON hợp lệ.";
     }
   }
 
   /** The next agent of the user's fallback list, or null when there is none. */
-  async #takeOver(crew: Crew, role: TeamRole, onProgress: (line: string) => void): Promise<TeamMember | null> {
-    const from = crew.ids[role];
+  async #takeOver(
+    crew: Crew,
+    role: TeamRole,
+    slot: MemberSlot,
+    onProgress: (line: string) => void,
+  ): Promise<TeamMember | null> {
+    const from = (slot.secondary ? crew.secondaryCoderId : null) ?? crew.ids[role];
     crew.failed.add(from);
     const next = await this.nextFallback(crew.failed);
     if (!next) return null;
-    onProgress(`${labelOf(from)} cannot go on. ${labelOf(next)} takes over as ${role}`);
-    crew.ids[role] = next;
+    onProgress(`${labelOf(from)} không chạy tiếp được. ${labelOf(next)} làm thay phần ${ROLE_NAMES[role].toLowerCase()}`);
+    assignSlot(crew, role, slot, next);
     return this.#member(next);
   }
 
-  async #askReplacement(crew: Crew, role: TeamRole, message: string): Promise<TeamMember | null> {
+  async #askReplacement(
+    crew: Crew,
+    role: TeamRole,
+    slot: MemberSlot,
+    message: string,
+  ): Promise<TeamMember | null> {
     await this.refreshStatuses();
     const ready: AgentId[] = this.statuses
       .filter((s) => s.path && s.auth !== "signed-out")
@@ -572,15 +976,34 @@ export class AgentController {
       ready.map((id) => ({ label: labelOf(id), id })),
       {
         ignoreFocusOut: true,
-        title: `The ${role} could not continue: ${message.slice(0, 150)}`,
-        placeHolder: "Choose who takes over, or press Esc to stop",
+        title: `Không thể tiếp tục phần ${ROLE_NAMES[role].toLowerCase()}: ${message.slice(0, 150)}`,
+        placeHolder: `Chọn AI làm thay, hoặc nhấn Esc để ${slot.optional ? "bỏ qua bước này" : "dừng"}`,
       },
     );
     if (!picked || !(await this.#ensureReady(picked.id))) return null;
-    crew.ids[role] = picked.id;
+    assignSlot(crew, role, slot, picked.id);
     return this.#member(picked.id);
   }
 }
+
+/** Autopilot builds its team again each round, so the crew has to know who took over which place. */
+export function assignSlot(
+  crew: Pick<Crew, "ids" | "secondaryCoderId">,
+  role: TeamRole,
+  slot: MemberSlot,
+  id: AgentId,
+): void {
+  if (slot.secondary) crew.secondaryCoderId = id;
+  else crew.ids[role] = id;
+}
+
+const configuredBrowserPath = (): string =>
+  vscode.workspace.getConfiguration("vibecode").get<string>("agents.browserPath") ?? "";
+
+const sameChanges = (a: readonly FileChange[], b: readonly FileChange[]): boolean => {
+  const key = (list: readonly FileChange[]): string => JSON.stringify(list.map((c) => [c.path, c.kind, c.content]));
+  return key(a) === key(b);
+};
 
 function readPackageJson(dir: string): string | null {
   try {
@@ -592,23 +1015,47 @@ function readPackageJson(dir: string): string | null {
 
 const readScripts = (dir: string): string => scriptsOf(readPackageJson(dir));
 
+interface PickedChecks {
+  readonly checks: string[];
+  /** Set when the user wants UI Check. */
+  readonly site: SiteSource | null;
+}
+
 /** Null when the user closed the list. */
-async function pickChecks(dir: string): Promise<string[] | null> {
-  const checks = suggestChecks(dir);
-  if (checks.length === 0) return [];
+async function pickChecks(dir: string): Promise<PickedChecks | null> {
+  const site = readAgentSettings().uiCheck ? findSite(dir) : null;
+  const items: { label: string; description: string; picked: boolean; site?: SiteSource }[] = suggestChecks(
+    dir,
+    site?.kind === "dev",
+  ).map((c) => ({ label: c.command, description: c.source, picked: true }));
+  if (site) {
+    const browser = findBrowser(configuredBrowserPath());
+    items.push({
+      label: `UI Check: ${site.kind === "dev" ? site.command : "mở index.html"}`,
+      description: browser ? `mở web bằng ${browser.name} ẩn` : "chưa thấy Edge hoặc Chrome trên máy",
+      picked: browser !== null,
+      site,
+    });
+  }
+  if (items.length === 0) return { checks: [], site: null };
   const picked = await vscode.window.showQuickPick(
-    checks.map((c) => ({ label: c.command, description: c.source, picked: true })),
+    items,
     {
       canPickMany: true,
       ignoreFocusOut: true,
-      title: "Commands to check the result",
-      placeHolder: "They run on your computer, including code the agent writes. Untick what you do not want.",
+      title: "Lệnh kiểm tra kết quả",
+      placeHolder: "Các lệnh chạy trên máy bạn, gồm cả code AI vừa viết. Bỏ chọn lệnh bạn không muốn.",
     },
   );
-  return picked ? picked.map((p) => p.label) : null;
+  return picked
+    ? {
+        checks: picked.filter((p) => !p.site).map((p) => p.label),
+        site: picked.find((p) => p.site)?.site ?? null,
+      }
+    : null;
 }
 
-function suggestChecks(dir: string): { command: string; source: string }[] {
+function suggestChecks(dir: string, runsDevServer: boolean): { command: string; source: string }[] {
   const names = fs.readdirSync(dir);
   const packageJson = readPackageJson(dir) ?? "";
   const tasks = detectProjectTasks(
@@ -617,7 +1064,7 @@ function suggestChecks(dir: string): { command: string; source: string }[] {
     .filter((t) => /(^|[\s:-])(test|tests|check|typecheck|lint|vet|pytest)( \.\/\.\.\.)?$/i.test(t.command))
     .filter((t) => !/no test specified/.test(t.source))
     .map((t) => ({ command: t.command, source: t.source }));
-  if (tasks.length === 0) return [];
+  if (tasks.length === 0 && !runsDevServer) return [];
   // The copy has no node_modules, so npm-based checks need an install first.
   const installs: readonly (readonly [string, string])[] = [
     ["package-lock.json", "npm ci"],
@@ -625,7 +1072,11 @@ function suggestChecks(dir: string): { command: string; source: string }[] {
     ["yarn.lock", "yarn install --frozen-lockfile"],
   ];
   const install = installs.find(([lock]) => names.includes(lock));
-  return install && tasks.some((t) => t.command.startsWith("npm "))
-    ? [{ command: install[1], source: `${install[0]} (installs packages in the temporary copy)` }, ...tasks]
+  if (install && (runsDevServer || tasks.some((t) => t.command.startsWith("npm ")))) {
+    return [{ command: install[1], source: `${install[0]} (cài thư viện trong bản sao tạm)` }, ...tasks];
+  }
+  // Without a lock file only the dev server needs it, and a new lock file must not end up in the changes.
+  return runsDevServer
+    ? [{ command: "npm install --no-package-lock", source: "package.json (cài thư viện trong bản sao tạm)" }, ...tasks]
     : tasks;
 }

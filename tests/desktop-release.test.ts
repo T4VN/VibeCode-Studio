@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -11,6 +12,7 @@ const load = (rel: string) => import(new URL(`../apps/desktop/scripts/${rel}`, i
 const release = await load("lib/release.mjs");
 const macos = await load("lib/macos-bundle.mjs");
 const { writeUpdateFeed } = await load("release-feed.mjs");
+const { applyWorkbenchLook, rebrandDefaultThemes, rebrandInitialThemeSplash, renameInMessages } = await load("assemble-distro.mjs");
 
 function tempDir(t: { after: (fn: () => void) => void }): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-release-test-"));
@@ -44,6 +46,21 @@ test("Release versions increase with every revision and every VSCodium release",
   assert.throws(() => release.computeReleaseVersion("1.143.17232", 10_000));
   assert.throws(() => release.computeReleaseVersion("1.143.17232-insider", 1));
   assert.equal(release.toWindowsFileVersion("1.143.172320042"), "1.143.17232.42");
+});
+
+test("Build commands pass their arguments on, and a missing platform is an error", () => {
+  const run = (command: string) => {
+    const { status, stdout, stderr } = spawnSync(command, { cwd: path.resolve(desktopDir, "..", ".."), shell: true, encoding: "utf8" });
+    return { status, output: stdout + stderr };
+  };
+  const wrong = run("npm run distro:assemble -- --platform no-such-os");
+  assert.notEqual(wrong.status, 0);
+  assert.match(wrong.output, /Unsupported platform "no-such-os"/);
+  const missing = run("npm run distro:assemble");
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.output, /--platform/);
+  const fetchOne = run("npm run distro:fetch-extensions -- --pack no-such-pack");
+  assert.match(fetchOne.output, /Unknown pack "no-such-pack"/);
 });
 
 test("Desktop app updates from the Vibecode feed under its own Windows app ID", () => {
@@ -190,4 +207,205 @@ test("macOS signing covers nested code first and gives each part its own entitle
   for (const file of new Set(entitlements.values())) {
     if (file) assert.ok(fs.existsSync(path.join(desktopDir, "macos", String(file))));
   }
+});
+
+test("Default Dark Modern and Light Modern themes preload Vibecode Purple with zero #0078D4 left on overridden keys", (t) => {
+  const dir = tempDir(t);
+  const settings = JSON.parse(fs.readFileSync(path.join(desktopDir, "default-settings.json"), "utf8"));
+  const darkCustomizations: Record<string, string> = settings["workbench.colorCustomizations"]["[*Dark Modern]"];
+  const lightCustomizations: Record<string, string> = settings["workbench.colorCustomizations"]["[*Light Modern]"];
+
+  const darkThemePath = path.join(dir, "extensions", "theme-defaults", "themes", "dark_modern.json");
+  const lightThemePath = path.join(dir, "extensions", "theme-defaults", "themes", "light_modern.json");
+
+  write(
+    darkThemePath,
+    JSON.stringify({
+      $schema: "vscode://schemas/color-theme",
+      name: "Dark Modern",
+      include: "./dark_plus.json",
+      colors: {
+        "activityBar.activeBorder": "#0078D4",
+        "activityBar.background": "#181818",
+        "activityBarBadge.background": "#0078D4",
+        "button.background": "#0078D4",
+        "button.hoverBackground": "#026EC1",
+        "editor.background": "#1F1F1F",
+        "editor.foreground": "#CCCCCC",
+        "editorGutter.modifiedBackground": "#0078D4",
+        "focusBorder": "#0078D4",
+        "menu.selectionBackground": "#0078d4",
+        "panelTitle.activeBorder": "#0078D4",
+        "progressBar.background": "#0078D4",
+        "sideBar.background": "#181818",
+        "statusBar.background": "#181818",
+        "statusBar.debuggingBackground": "#0078D4",
+        "statusBar.focusBorder": "#0078D4",
+        "statusBarItem.focusBorder": "#0078D4",
+        "statusBarItem.remoteBackground": "#0078D4",
+        "tab.activeBorderTop": "#0078D4",
+        "terminal.tab.activeBorder": "#0078D4",
+        "textLink.activeForeground": "#4daafc",
+        "textLink.foreground": "#4daafc",
+        "welcomePage.progress.foreground": "#0078D4",
+      },
+    }),
+  );
+
+  write(
+    lightThemePath,
+    JSON.stringify({
+      $schema: "vscode://schemas/color-theme",
+      name: "Light Modern",
+      include: "./light_plus.json",
+      colors: {
+        "activityBar.activeBorder": "#005FB8",
+        "activityBarBadge.background": "#005FB8",
+        "button.background": "#005FB8",
+        "button.hoverBackground": "#0258A8",
+        "editor.background": "#FFFFFF",
+        "editorGutter.modifiedBackground": "#005FB8",
+        "focusBorder": "#005FB8",
+        "list.focusAndSelectionOutline": "#005FB8",
+        "menu.selectionBackground": "#005FB8",
+        "panelTitle.activeBorder": "#005FB8",
+        "progressBar.background": "#005FB8",
+        "statusBar.focusBorder": "#005FB8",
+        "statusBarItem.focusBorder": "#005FB8",
+        "statusBarItem.remoteBackground": "#005FB8",
+        "tab.activeBorderTop": "#005FB8",
+        "terminal.tab.activeBorder": "#005FB8",
+        "textLink.activeForeground": "#005FB8",
+        "textLink.foreground": "#005FB8",
+      },
+    }),
+  );
+
+  rebrandDefaultThemes(dir, settings);
+  // Idempotent across in-place hot updates.
+  rebrandDefaultThemes(dir, settings);
+
+  const darkBuf = fs.readFileSync(darkThemePath);
+  const lightBuf = fs.readFileSync(lightThemePath);
+  assert.equal(darkBuf[0], 0x7b, "dark_modern.json must start with '{' (no UTF-8 BOM)");
+  assert.equal(lightBuf[0], 0x7b, "light_modern.json must start with '{' (no UTF-8 BOM)");
+  assert.ok(darkBuf.toString("utf8").endsWith("\n"));
+  assert.ok(lightBuf.toString("utf8").endsWith("\n"));
+
+  const dark = JSON.parse(darkBuf.toString("utf8"));
+  const light = JSON.parse(lightBuf.toString("utf8"));
+
+  for (const [token, expected] of Object.entries(darkCustomizations)) {
+    assert.equal(dark.colors[token], expected, `Expected dark_modern.json token ${token} to equal ${expected}`);
+    assert.equal(String(dark.colors[token]).toLowerCase().includes("#0078d4"), false);
+  }
+  assert.equal(dark.colors["button.background"], "#6d55e8");
+  assert.equal(dark.colors["editor.background"], "#191919");
+  assert.equal(dark.colors["sideBar.background"], "#202020");
+  assert.equal(dark.colors["editor.foreground"], "#CCCCCC");
+  assert.equal(JSON.stringify(dark.colors).toLowerCase().includes("#0078d4"), false);
+
+  for (const [token, expected] of Object.entries(lightCustomizations)) {
+    assert.equal(light.colors[token], expected, `Expected light_modern.json token ${token} to equal ${expected}`);
+    assert.equal(String(light.colors[token]).toLowerCase().includes("#0078d4"), false);
+    assert.equal(String(light.colors[token]).toLowerCase().includes("#005fb8"), false);
+  }
+  assert.equal(light.colors["button.background"], "#5e47db");
+  assert.equal(light.colors["editor.background"], "#FFFFFF");
+
+  // Also verify cold-boot Electron background + synchronous workbench initial color maps & checksum updates.
+  write(
+    path.join(dir, "product.json"),
+    JSON.stringify({
+      checksums: {
+        "vs/code/electron-browser/workbench/workbench.js": "old",
+        "vs/workbench/workbench.desktop.main.js": "old",
+      },
+    }),
+  );
+  write(
+    path.join(dir, "out", "mainImpl.js"),
+    'L3="#FFFFFF",O3="#1F1F1F",N3="#000000",U3="#FFFFFF",BN="theme",HN="themeBackground",VN="windowSplash"',
+  );
+  write(
+    path.join(dir, "out", "vs", "code", "electron-browser", "workbench", "workbench.js"),
+    'a.colorScheme.dark?(s="vs-dark",p="#1E1E1E",u="#CCCCCC"):(s="vs",p="#FFFFFF",u="#000000")',
+  );
+  write(
+    path.join(dir, "out", "vs", "workbench", "workbench.desktop.main.js"),
+    '(r=>(r.COLOR_THEME_DARK="Dark 2026",r.COLOR_THEME_LIGHT="Light 2026"))(Nl||={});var pon={"actionBar.toggledBackground":"#383a49","button.background":"#0078D4","editor.background":"#1F1F1F",focusBorder:"#0078D4"},hon={"actionBar.toggledBackground":"#dddddd","button.background":"#005FB8",focusBorder:"#005FB8"};',
+  );
+
+  rebrandInitialThemeSplash(dir, settings);
+  rebrandInitialThemeSplash(dir, settings);
+
+  assert.match(fs.readFileSync(path.join(dir, "out", "mainImpl.js"), "utf8"), /O3="#191919"/);
+  const patchedBootstrap = fs.readFileSync(
+    path.join(dir, "out", "vs", "code", "electron-browser", "workbench", "workbench.js"),
+    "utf8",
+  );
+  assert.match(patchedBootstrap, /p="#191919"/);
+  const patchedWorkbench = fs.readFileSync(
+    path.join(dir, "out", "vs", "workbench", "workbench.desktop.main.js"),
+    "utf8",
+  );
+  assert.match(patchedWorkbench, /COLOR_THEME_DARK="Dark Modern",r\.COLOR_THEME_LIGHT="Light Modern"/);
+  assert.match(patchedWorkbench, /"button\.background":"#6d55e8"/);
+  assert.match(patchedWorkbench, /"editor\.background":"#191919"/);
+  assert.doesNotMatch(patchedWorkbench, /#0078d4/i);
+
+  const updatedProduct = JSON.parse(fs.readFileSync(path.join(dir, "product.json"), "utf8"));
+  const expectedChecksum = (content: string) =>
+    createHash("sha256").update(content).digest("base64").replace(/=+$/, "");
+  assert.equal(
+    updatedProduct.checksums["vs/code/electron-browser/workbench/workbench.js"],
+    expectedChecksum(patchedBootstrap),
+  );
+  assert.equal(
+    updatedProduct.checksums["vs/workbench/workbench.desktop.main.js"],
+    expectedChecksum(patchedWorkbench),
+  );
+});
+
+test("The build turns on the app's look once, keeps checksums right and names the app in its texts", (t) => {
+  const dir = tempDir(t);
+  const main = "vs/workbench/workbench.desktop.main.js";
+  const css = "vs/workbench/workbench.desktop.main.css";
+  write(path.join(dir, "product.json"), JSON.stringify({ checksums: { [main]: "old", [css]: "old" } }));
+  write(
+    path.join(dir, "out", main),
+    '"workbench.experimental.modernUI":{type:"boolean",default:!1,description:d(1,null)},"workbench.experimental.modernUIUppercaseViewHeaders":{type:"boolean",default:!1},"workbench.welcomePage.extraAnnouncements":{scope:2,type:"boolean",default:!0,tags:[]}',
+  );
+  write(path.join(dir, "out", css), ".stock{color:red}");
+  for (const name of ["nls.messages.js", "nls.messages.json"]) {
+    write(path.join(dir, "out", name), "Get started with VSCodium. VSCodium's https://github.com/VSCodium/vscodium/wiki");
+  }
+
+  applyWorkbenchLook(dir);
+  renameInMessages(dir);
+  const once = fs.readFileSync(path.join(dir, "out", css), "utf8");
+  // An in-place update runs on an app that already has the look.
+  applyWorkbenchLook(dir);
+  renameInMessages(dir);
+
+  const script = fs.readFileSync(path.join(dir, "out", main), "utf8");
+  assert.match(script, /modernUI":\{type:"boolean",default:!0/);
+  assert.match(script, /modernUIUppercaseViewHeaders":\{type:"boolean",default:!1/);
+  assert.match(script, /extraAnnouncements":\{scope:2,type:"boolean",default:!1/);
+  const styles = fs.readFileSync(path.join(dir, "out", css), "utf8");
+  assert.equal(styles, once);
+  assert.ok(styles.startsWith(".stock{color:red}"));
+  assert.match(styles, /\.part\.activitybar\.left/);
+
+  const { checksums } = JSON.parse(fs.readFileSync(path.join(dir, "product.json"), "utf8"));
+  for (const [name, content] of [[main, script], [css, styles]]) {
+    assert.equal(checksums[name], createHash("sha256").update(content).digest("base64").replace(/=+$/, ""));
+  }
+  assert.equal(
+    fs.readFileSync(path.join(dir, "out", "nls.messages.json"), "utf8"),
+    "Get started with Vibecode Studio. Vibecode Studio's https://github.com/VSCodium/vscodium/wiki",
+  );
+
+  write(path.join(dir, "out", main), "changed upstream");
+  assert.throws(() => applyWorkbenchLook(dir), /default of workbench\.experimental\.modernUI was not found/);
 });

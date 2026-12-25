@@ -126,7 +126,7 @@ test("Autopilot: every way to stop keeps the last complete round", async () => {
   const noAgent = await autopilot([round("a", "1"), round("b", "half", { status: "cancelled" })]).outcome;
   assert.equal(noAgent.stop, "agent");
   assert.equal(noAgent.result?.changes[0].content, "1");
-  assert.match(formatAutopilotOutcome(noAgent), /no backup was left[\s\S]*still running is not included/);
+  assert.match(formatAutopilotOutcome(noAgent), /không còn AI dự phòng[\s\S]*Chưa gồm vòng đang chạy dở/);
 
   const crashed = await autopilot([round("a", "1"), async () => { throw new Error("crashed"); }]).outcome;
   assert.equal(crashed.stop, "failed");
@@ -200,7 +200,7 @@ test("Autopilot: scripts that an earlier round rewrote are not taken as approved
       onProgress: () => {},
     },
   });
-  assert.match(result.checks[0].output, /Not run/);
+  assert.match(result.checks[0].output, /Chưa chạy/);
   assert.deepEqual(result.learned, ["Port is 8080"]);
 });
 

@@ -1,14 +1,38 @@
 import { runProcess } from "./cli-process.ts";
-import type { AgentBackend, AgentErrorKind, AgentResult } from "./types.ts";
+import type { CustomRoleStage } from "./custom-roles.ts";
+import type { UiCheckReport } from "./ui-check.ts";
+import type { AgentAccess, AgentBackend, AgentErrorKind, AgentResult } from "./types.ts";
 import { describeChange, pathsOverlap, type FileChange, type WorkspaceCopy } from "./workspace-copy.ts";
 
 /** The order of roles is fixed in code. Models only fill in each step. */
 
 export type TeamRole = "planner" | "coder" | "reviewer";
 
+/** Names shown to the user. The prompts keep the English ones. */
+export const ROLE_NAMES: Readonly<Record<TeamRole, string>> = {
+  planner: "Lập kế hoạch",
+  coder: "Viết code",
+  reviewer: "Rà soát",
+};
+export const DECISION_NAMES: Readonly<Record<TeamDecision["classification"], string>> = {
+  "new-feature": "tính năng mới",
+  extension: "mở rộng",
+  refactor: "chỉnh lại code",
+  bugfix: "sửa lỗi",
+};
+
 export interface TeamMember {
   readonly backend: AgentBackend;
   readonly model?: string;
+}
+
+export interface CustomTeamMember {
+  readonly id: string;
+  readonly name: string;
+  readonly stage: CustomRoleStage;
+  readonly access: AgentAccess;
+  readonly instructions: string;
+  readonly member: TeamMember;
 }
 
 export interface TeamPlan {
@@ -17,6 +41,8 @@ export interface TeamPlan {
   readonly doneWhen: readonly string[];
   /** Two lists of step indexes that two coders do at the same time, or null for one coder. */
   readonly lanes: readonly [readonly number[], readonly number[]] | null;
+  /** Pages of the site that the request touches, for UI Check. Only asked for when it can run. */
+  readonly pages: readonly string[];
 }
 
 export interface ReviewIssue {
@@ -36,12 +62,48 @@ export type PlanDecision =
   | { readonly action: "revise"; readonly feedback: string }
   | { readonly action: "cancel" };
 
+export interface DecisionReuseItem {
+  readonly path: string;
+  readonly how: string;
+}
+
+export interface DecisionConflictItem {
+  readonly target: string;
+  readonly reason: string;
+}
+
+export interface TeamDecision {
+  readonly classification: "new-feature" | "extension" | "refactor" | "bugfix";
+  readonly reuseExisting: readonly DecisionReuseItem[];
+  readonly conflicts: readonly DecisionConflictItem[];
+  readonly resolution?: "none" | "extend" | "override";
+}
+
+export type ConflictResolution = "extend" | "override" | "cancel";
+
+export interface MemberSlot {
+  /** The second coder is the one that cannot go on, not the first. */
+  readonly secondary: boolean;
+  /** The step only adds to the result, so the run goes on without it. */
+  readonly optional: boolean;
+}
+
 export interface TeamHooks {
   approvePlan(plan: TeamPlan): Promise<PlanDecision>;
+  /** Asked when the pre-plan Decision Gate detects conflicts with existing code or rules. */
+  resolveConflicts?(decision: TeamDecision): Promise<ConflictResolution>;
   /** Asked when an agent changed what an already approved command would run. */
   approveChangedScripts(commands: readonly string[]): Promise<boolean>;
-  /** Asked when an agent cannot go on (limit reached, signed out). Null ends the run. */
-  replaceMember(role: TeamRole, reason: AgentErrorKind, message: string): Promise<TeamMember | null>;
+  /**
+   * Asked when an agent cannot go on (limit reached, signed out). Null ends the run, or only skips
+   * the step when that one is optional.
+   */
+  replaceMember(
+    role: TeamRole,
+    reason: AgentErrorKind,
+    message: string,
+    slot: MemberSlot,
+  ): Promise<TeamMember | null>;
   onProgress(line: string): void;
 }
 
@@ -68,6 +130,14 @@ export interface TeamRequest {
   readonly limits?: Partial<TeamLimits>;
   /** Lets two coders work at the same time when the plan allows it. */
   readonly parallel?: boolean;
+  /** Asks the planner which pages of the site to open afterwards. */
+  readonly askPages?: boolean;
+  /** Optional second coder for parallel lane 2 and peer cross-audit (e.g. Codex alongside Antigravity). */
+  readonly secondaryCoder?: TeamMember;
+  /** When true, distinct coders audit each other's changes before/with the lead reviewer. */
+  readonly crossAudit?: boolean;
+  /** When true, runs a pre-plan Decision Gate checking conflicts with existing code & reusable modules. */
+  readonly decisionGate?: boolean;
   /** Extra guidance per role, from a team template. */
   readonly focus?: Readonly<Partial<Record<TeamRole, string>>>;
   /** Background about the project for every role. */
@@ -76,11 +146,14 @@ export interface TeamRequest {
   readonly plannerNote?: string;
   /** The package.json scripts the user saw, when the copy may already hold changes by an agent. */
   readonly approvedScripts?: string;
+  /** Optional user-defined specialist roles (presets or free-form) injected into the pipeline. */
+  readonly customRoles?: readonly CustomTeamMember[];
 }
 
 export interface TeamOutcome {
   readonly status: "done" | "cancelled";
   readonly plan: TeamPlan | null;
+  readonly decision?: TeamDecision | null;
   readonly changes: readonly FileChange[];
   readonly checks: readonly CheckResult[];
   readonly issues: readonly ReviewIssue[];
@@ -88,9 +161,48 @@ export interface TeamOutcome {
   /** Lasting facts about the project that the reviewer suggests to remember. */
   readonly learned: readonly string[];
   readonly agentCalls: number;
+  /** Extra steps that failed and were left out, in words for the user. */
+  readonly warnings?: readonly string[];
+  readonly uiCheck?: UiCheckReport;
   /** Set when a later step failed but there are already changes worth keeping. */
   readonly error?: string;
 }
+
+const DECISION_SCHEMA = {
+  type: "object",
+  properties: {
+    classification: {
+      type: "string",
+      enum: ["new-feature", "extension", "refactor", "bugfix"],
+    },
+    reuseExisting: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          path: { type: "string" },
+          how: { type: "string" },
+        },
+        required: ["path", "how"],
+        additionalProperties: false,
+      },
+    },
+    conflicts: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          target: { type: "string" },
+          reason: { type: "string" },
+        },
+        required: ["target", "reason"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["classification", "reuseExisting", "conflicts"],
+  additionalProperties: false,
+};
 
 const PLAN_SCHEMA = {
   type: "object",
@@ -114,6 +226,18 @@ const PLAN_SCHEMA = {
   required: ["summary", "steps", "doneWhen", "parallelGroups"],
   additionalProperties: false,
 };
+
+const PLAN_WITH_PAGES_SCHEMA = {
+  ...PLAN_SCHEMA,
+  properties: { ...PLAN_SCHEMA.properties, pages: { type: "array", items: { type: "string" } } },
+  required: [...PLAN_SCHEMA.required, "pages"],
+};
+
+const PAGES_NOTE =
+  "pages: the pages of the site whose look or behaviour this request changes, at most 3, as paths " +
+  'that start with "/" such as "/about". The start page "/" is always opened, so leave it out. ' +
+  "Return an empty list when no other page is affected.";
+export const MAX_PLAN_PAGES = 3;
 
 const REVIEW_SCHEMA = {
   type: "object",
@@ -161,11 +285,74 @@ const INSTRUCTIONS: Readonly<Record<TeamRole, string>> = {
     "does not show by itself. Never include secrets. Usually this list is empty.",
 };
 
+const DECISION_INSTRUCTIONS =
+  `${SHARED_RULES}\nYour role: DECISION GATE (pre-planning architect). Read the codebase and project notes, ` +
+  "then return JSON matching the decision schema. Do not edit files. " +
+  '1. classification: "new-feature", "extension", "refactor", or "bugfix". ' +
+  "2. reuseExisting: existing files, components, or helpers in the project that already solve part of this request " +
+  "so they MUST be reused/extended instead of duplicated ({ path, how }). " +
+  "3. conflicts: real architectural, behavioral, or rule conflicts between the new request and existing code or " +
+  "project memory ({ target, reason }) — return an empty list when compatible.";
+
 const asRecord = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
 const asList = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 const asStrings = (value: unknown): string[] =>
   asList(value).filter((v): v is string => typeof v === "string");
+
+function readDecision(value: unknown): TeamDecision {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("AI lập kế hoạch không trả về kết quả dùng được.");
+  }
+  const raw = asRecord(value);
+  const cls = raw.classification;
+  if (typeof cls !== "string") {
+    throw new Error("AI lập kế hoạch không trả về kết quả dùng được.");
+  }
+  const classification: TeamDecision["classification"] =
+    cls === "new-feature" || cls === "extension" || cls === "refactor" || cls === "bugfix"
+      ? cls
+      : "extension";
+  const reuseExisting: DecisionReuseItem[] = asList(raw.reuseExisting)
+    .map(asRecord)
+    .filter((item) => typeof item.path === "string" && item.path.trim().length > 0)
+    .map((item) => ({
+      path: String(item.path).trim(),
+      how: typeof item.how === "string" ? item.how.trim() : "",
+    }));
+  const conflicts: DecisionConflictItem[] = asList(raw.conflicts)
+    .map(asRecord)
+    .filter((item) => typeof item.target === "string" && item.target.trim().length > 0)
+    .map((item) => ({
+      target: String(item.target).trim(),
+      reason: typeof item.reason === "string" ? item.reason.trim() : "",
+    }));
+  return { classification, reuseExisting, conflicts };
+}
+
+function formatDecisionBlock(decision: TeamDecision): string {
+  const lines: string[] = [
+    "Decision Gate:",
+    `- Classification: ${decision.classification}`,
+  ];
+  if (decision.reuseExisting.length > 0) {
+    lines.push("- Reuse Mandate:");
+    for (const item of decision.reuseExisting) {
+      lines.push(`  - MUST reuse/extend: ${item.path} — ${item.how}; do NOT create duplicate implementations`);
+    }
+  }
+  if (decision.conflicts.length > 0) {
+    const policy =
+      decision.resolution === "override"
+        ? "Override previous behavior where needed"
+        : "Extend compatibly without breaking existing behavior";
+    lines.push(`- Conflict Resolution: ${policy}`);
+    for (const conflict of decision.conflicts) {
+      lines.push(`  - Conflict (${conflict.target}): ${conflict.reason}`);
+    }
+  }
+  return `\n\n${lines.join("\n")}`;
+}
 
 /** The planner only proposes a split. It is used when the steps really name separate files. */
 function readLanes(groups: unknown, steps: TeamPlan["steps"]): TeamPlan["lanes"] {
@@ -181,6 +368,14 @@ function readLanes(groups: unknown, steps: TeamPlan["steps"]): TeamPlan["lanes"]
   return first.some((a) => second.some((b) => pathsOverlap(a, b))) ? null : [lanes[0], lanes[1]];
 }
 
+/** Only plain paths on the site itself: "//host" and "/\\host" would lead to another one. */
+function readPages(value: unknown): string[] {
+  const paths = asStrings(value)
+    .map((p) => p.trim())
+    .filter((p) => p.length <= 200 && p !== "/" && /^\/(?![/\\])[^\s\\]*$/.test(p));
+  return [...new Set(paths)].slice(0, MAX_PLAN_PAGES);
+}
+
 function readPlan(value: unknown, parallel: boolean, mayBeEmpty: boolean): TeamPlan {
   const plan = asRecord(value);
   const steps = asList(plan.steps)
@@ -189,20 +384,21 @@ function readPlan(value: unknown, parallel: boolean, mayBeEmpty: boolean): TeamP
     .map((s) => ({ title: String(s.title), files: asStrings(s.files) }));
   const nothingLeft = mayBeEmpty && Array.isArray(plan.steps) && plan.steps.length === 0;
   if (typeof plan.summary !== "string" || (steps.length === 0 && !nothingLeft)) {
-    throw new Error("The planner did not return a usable plan.");
+    throw new Error("AI lập kế hoạch không trả về kế hoạch dùng được.");
   }
   return {
     summary: plan.summary,
     steps,
     doneWhen: asStrings(plan.doneWhen),
     lanes: parallel ? readLanes(plan.parallelGroups, steps) : null,
+    pages: readPages(plan.pages),
   };
 }
 
 function readReview(value: unknown): { summary: string; issues: ReviewIssue[]; learned: string[] } {
   const review = asRecord(value);
   if (typeof review.summary !== "string" || !Array.isArray(review.issues)) {
-    throw new Error("The reviewer did not return a usable review.");
+    throw new Error("AI rà soát không trả về kết quả dùng được.");
   }
   return {
     summary: review.summary,
@@ -235,19 +431,45 @@ export function scriptsOf(packageJson: string | null): string {
   }
 }
 
+/** What comes after the coding: at least the main reviewer still needs a call. */
+const CALLS_KEPT_FOR_REVIEW = 1;
+const NEAR_CALL_LIMIT = "đã gần hết số lượt gọi AI cho một yêu cầu";
+
 class RunCancelled extends Error {}
+class ReadOnlyViolation extends Error {}
+
+interface ParallelLaneSplit {
+  readonly lane0Paths: ReadonlySet<string>;
+  readonly lane1Paths: ReadonlySet<string>;
+}
+
+const changeToken = (c: FileChange): string => `${c.kind}:${c.binary}:${c.content ?? ""}`;
 
 export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
-  const limits = { ...DEFAULT_TEAM_LIMITS, ...req.limits };
+  const customRoles = req.customRoles ?? [];
+  const extraCalls =
+    (req.decisionGate ? 2 : 0) +
+    (req.crossAudit ? 4 : 0) +
+    customRoles.length * 2;
+  const limits = {
+    ...DEFAULT_TEAM_LIMITS,
+    ...req.limits,
+    ...(req.limits?.agentCalls === undefined && extraCalls > 0
+      ? { agentCalls: Math.min(28, DEFAULT_TEAM_LIMITS.agentCalls + extraCalls) }
+      : {}),
+  };
   const { copy, hooks, signal } = req;
   const members: Record<TeamRole, TeamMember> = { ...req.members };
+  let secondaryCoder: TeamMember | undefined = req.secondaryCoder;
   let agentCalls = 0;
   let plan: TeamPlan | null = null;
+  let decision = null as TeamDecision | null;
   let changes: readonly FileChange[] = [];
   let checks: CheckResult[] = [];
   let issues: ReviewIssue[] = [];
   let reviewSummary = "";
   let learned: string[] = [];
+  const warnings: string[] = [];
   let replacing: Promise<unknown> = Promise.resolve();
   let declined = false;
   /** While a coder works, `changes` does not have its latest edits yet. */
@@ -259,16 +481,24 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
     failed: TeamMember,
     kind: AgentErrorKind,
     message: string,
+    optional: boolean,
   ): Promise<void> => {
     const turn = replacing.then(async () => {
-      if (members[role] !== failed) return;
+      const isPrimary = members[role] === failed;
+      const isSecondary = role === "coder" && secondaryCoder === failed;
+      if (!isPrimary && !isSecondary) return;
       if (signal.aborted || declined) throw new RunCancelled();
-      const replacement = await hooks.replaceMember(role, kind, message);
+      const replacement = await hooks.replaceMember(role, kind, message, {
+        secondary: isSecondary && !isPrimary,
+        optional,
+      });
       if (!replacement) {
+        if (optional && !signal.aborted) throw new Error(message);
         declined = true;
         throw new RunCancelled();
       }
-      members[role] = replacement;
+      if (isPrimary) members[role] = replacement;
+      if (isSecondary) secondaryCoder = replacement;
     });
     replacing = turn.catch(() => {});
     return turn;
@@ -284,26 +514,37 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       cwd?: string;
       label?: string;
       signal?: AbortSignal;
+      useSecondaryCoder?: boolean;
+      accessOverride?: AgentAccess;
+      /** The run goes on without this step when its agent cannot. */
+      optional?: boolean;
+      instructions?: string;
     } = {},
   ): Promise<AgentResult> => {
     let resume = extra.resume;
-    const label = extra.label ?? role;
+    const label = extra.label ?? ROLE_NAMES[role];
     const stop = extra.signal ?? signal;
+    const access: AgentAccess = extra.accessOverride ?? (role === "coder" ? "edit" : "read");
+    const focusRole: TeamRole = role === "coder" && access === "read" ? "reviewer" : role;
     for (;;) {
       if (stop.aborted) throw new RunCancelled();
+      // Also when another agent takes over: an extra step must leave the review its call.
+      if (extra.optional && agentCalls >= limits.agentCalls - CALLS_KEPT_FOR_REVIEW) throw new Error(NEAR_CALL_LIMIT);
       if (agentCalls >= limits.agentCalls) {
-        throw new Error(`Stopped after ${agentCalls} agent calls, the limit for one request.`);
+        throw new Error(`Đã dừng sau ${agentCalls} lượt gọi AI, mức tối đa cho một yêu cầu.`);
       }
       agentCalls++;
-      const member = members[role];
+      const member = extra.useSecondaryCoder ? (secondaryCoder ?? members.coder) : members[role];
       const { backend, model } = member;
-      const before = role === "coder" ? null : fingerprint(await copy.changes());
+      const before = access === "edit" ? null : fingerprint(await copy.changes());
       hooks.onProgress(`${label} · ${backend.label}`);
       const result = await backend.run(
         {
           cwd: extra.cwd ?? copy.dir,
-          access: role === "coder" ? "edit" : "read",
-          instructions: [INSTRUCTIONS[role], req.focus?.[role], req.projectNotes].filter(Boolean).join("\n\n"),
+          access,
+          instructions: [extra.instructions ?? INSTRUCTIONS[role], req.focus?.[focusRole], req.projectNotes]
+            .filter(Boolean)
+            .join("\n\n"),
           prompt,
           model,
           resumeSessionId: resume,
@@ -319,20 +560,93 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       );
       if (result.status === "cancelled" || stop.aborted) throw new RunCancelled();
       if (before !== null && fingerprint(await copy.changes()) !== before) {
-        throw new Error(`${backend.label} edited files while it was only allowed to read. Run stopped.`);
+        throw new ReadOnlyViolation(`${backend.label} đã sửa tệp trong khi chỉ được phép đọc. Đã dừng lượt chạy.`);
       }
       if (result.status === "ok") {
         if (result.deniedTools.length > 0) {
-          hooks.onProgress(`${label} · blocked: ${result.deniedTools.join(", ")}`);
+          hooks.onProgress(`${label} · bị chặn: ${result.deniedTools.join(", ")}`);
         }
         return result;
       }
 
-      const message = result.errorMessage ?? `${backend.label} failed.`;
+      const message = result.errorMessage ?? `${backend.label} bị lỗi.`;
       const kind = result.errorKind ?? "other";
       if (kind === "other") throw new Error(message);
-      await replaceMember(role, member, kind, message);
+      await replaceMember(role, member, kind, message, extra.optional ?? false);
       resume = undefined; // Sessions belong to one agent.
+    }
+  };
+
+  const callCustomRole = async (
+    custom: CustomTeamMember,
+    prompt: string,
+    schema?: object,
+  ): Promise<AgentResult> => {
+    if (signal.aborted) throw new RunCancelled();
+    if (agentCalls >= limits.agentCalls) {
+      throw new Error(`Đã dừng sau ${agentCalls} lượt gọi AI, mức tối đa cho một yêu cầu.`);
+    }
+    agentCalls++;
+    const { backend, model } = custom.member;
+    const before = custom.access === "read" ? fingerprint(await copy.changes()) : null;
+    hooks.onProgress(`${custom.name} · ${backend.label}`);
+    const roleHeader =
+      custom.stage === "before-plan"
+        ? `${SHARED_RULES}\nYour role: ${custom.name.toUpperCase()} (pre-planning specialist). Read what you need and write a concise brief for the planner and coder. Do not edit files.`
+        : custom.stage === "after-code"
+          ? custom.access === "edit"
+            ? `${SHARED_RULES}\nYour role: ${custom.name.toUpperCase()}. Edit the files in the current folder directly to carry out your specialist pass within the approved plan. Finish with a short summary.`
+            : `${SHARED_RULES}\nYour role: ${custom.name.toUpperCase()}. Inspect the coded changes and write concise notes for the reviewer. Do not edit files.`
+          : `${SHARED_RULES}\nYour role: ${custom.name.toUpperCase()} (specialist reviewer). Do not edit files. Report only real problems in your specialty as JSON using severity "high" for serious issues and "low" for minor suggestions. Return an empty issues list when none.`;
+    const result = await backend.run(
+      {
+        cwd: copy.dir,
+        access: custom.access,
+        instructions: [roleHeader, custom.instructions, req.projectNotes].filter(Boolean).join("\n\n"),
+        prompt,
+        model,
+        outputSchema: schema,
+        timeoutMs: limits.roleTimeoutMs,
+        signal,
+      },
+      (event) => {
+        if (event.type === "tool") {
+          hooks.onProgress(`${custom.name} · ${event.name}${event.target ? ` ${event.target}` : ""}`);
+        }
+      },
+    );
+    if (result.status === "cancelled" || signal.aborted) throw new RunCancelled();
+    if (before !== null && fingerprint(await copy.changes()) !== before) {
+      throw new ReadOnlyViolation(`${backend.label} đã sửa tệp trong khi chỉ được phép đọc. Đã dừng lượt chạy.`);
+    }
+    if (result.status === "ok") {
+      if (result.deniedTools.length > 0) {
+        hooks.onProgress(`${custom.name} · bị chặn: ${result.deniedTools.join(", ")}`);
+      }
+      return result;
+    }
+    throw new Error(result.errorMessage ?? `${custom.name} (${backend.label}) bị lỗi.`);
+  };
+
+  /**
+   * Runs a step that only adds to the result. When it fails the run goes on without it and says so.
+   * A stop by the user and an agent that broke its read-only limit still end the run.
+   */
+  const tryExtraStep = async (
+    name: string,
+    work: () => Promise<void>,
+    keepCalls = CALLS_KEPT_FOR_REVIEW,
+  ): Promise<void> => {
+    try {
+      if (agentCalls >= limits.agentCalls - keepCalls) {
+        throw new Error(NEAR_CALL_LIMIT);
+      }
+      await work();
+    } catch (err) {
+      if (err instanceof RunCancelled || err instanceof ReadOnlyViolation || signal.aborted) throw err;
+      const warning = `${name}: ${err instanceof Error ? err.message : String(err)}`;
+      if (!warnings.includes(warning)) warnings.push(warning);
+      hooks.onProgress(`Bỏ qua ${warning}`);
     }
   };
 
@@ -341,20 +655,32 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
     task: string,
     current: TeamPlan,
     lanes: NonNullable<TeamPlan["lanes"]>,
-  ): Promise<void> => {
+  ): Promise<ParallelLaneSplit> => {
     const lanePrompt = (lane: number, other: string): string => {
       const describe = (index: number) =>
         lanes[index].map((i) => `${i + 1}. ${current.steps[i].title} [${current.steps[i].files.join(", ")}]`).join("\n");
       return `${task}\n\nDo ONLY these steps and only touch their files:\n${describe(lane)}\n\n${other}\n${describe(1 - lane)}`;
     };
+    const laneLabel = (lane: 0 | 1): string => {
+      const distinct = Boolean(secondaryCoder && secondaryCoder.backend.id !== members.coder.backend.id);
+      if (!distinct) return `${ROLE_NAMES.coder} ${lane + 1}`;
+      const active = lane === 0 ? members.coder : (secondaryCoder ?? members.coder);
+      return `${ROLE_NAMES.coder} ${lane + 1} (${active.backend.label})`;
+    };
+    const changedSince = (list: readonly FileChange[], base: ReadonlyMap<string, string>): Set<string> =>
+      new Set(list.filter((c) => base.get(c.path) !== changeToken(c)).map((c) => c.path));
+
+    const beforeMap = new Map((await copy.changes()).map((c) => [c.path, changeToken(c)]));
     const elsewhere = "Another coder is doing these steps right now in a separate copy. Leave them alone:";
     const fork = await copy.fork(signal);
+    let lane0Paths = new Set<string>();
     try {
       const stop = new AbortController();
-      const work = async (lane: number, cwd: string): Promise<void> => {
+      const work = async (lane: 0 | 1, cwd: string): Promise<void> => {
         await callRole("coder", lanePrompt(lane, elsewhere), {
           cwd,
-          label: `coder ${lane + 1}`,
+          label: laneLabel(lane),
+          useSecondaryCoder: lane === 1,
           signal: AbortSignal.any([signal, stop.signal]),
         });
       };
@@ -369,22 +695,32 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       const [one, two] = await Promise.allSettled([first, second]);
       if (one.status === "rejected") throw one.reason;
       if (two.status === "rejected") throw two.reason;
+      lane0Paths = changedSince(await copy.changes(), beforeMap);
+      const lane1ForkPaths = changedSince(await fork.changes(), beforeMap);
       const clashes = await copy.merge(fork);
-      if (clashes.length === 0) return;
-      hooks.onProgress(`Both coders changed ${clashes.slice(0, 3).join(", ")}. Redoing the second part`);
+      if (clashes.length === 0) {
+        const lane1Only = new Set([...lane1ForkPaths].filter((p) => !lane0Paths.has(p)));
+        return { lane0Paths, lane1Paths: lane1Only };
+      }
+      hooks.onProgress(`Hai người cùng sửa ${clashes.slice(0, 3).join(", ")}. Đang làm lại phần thứ hai`);
     } finally {
       await fork.dispose();
     }
+    const afterLane0Map = new Map((await copy.changes()).map((c) => [c.path, changeToken(c)]));
     await callRole("coder", lanePrompt(1, "These steps are already done in this folder. Build on them:"), {
-      label: "coder 2",
+      label: laneLabel(1),
+      useSecondaryCoder: true,
     });
+    const lane1RedoPaths = changedSince(await copy.changes(), afterLane0Map);
+    const lane0Remaining = new Set([...lane0Paths].filter((p) => !lane1RedoPaths.has(p)));
+    return { lane0Paths: lane0Remaining, lane1Paths: lane1RedoPaths };
   };
 
   const runChecks = async (commands: readonly string[]): Promise<CheckResult[]> => {
     const results: CheckResult[] = [];
     for (const command of commands) {
       if (signal.aborted) throw new RunCancelled();
-      hooks.onProgress(`check · ${command}`);
+      hooks.onProgress(`Kiểm tra · ${command}`);
       let output = "";
       const ended = await runProcess({
         command,
@@ -399,7 +735,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       });
       if (ended.ending === "cancelled") throw new RunCancelled();
       const passed = ended.ending === "exit" && ended.exitCode === 0;
-      const note = ended.ending === "timeout" ? "\nTimed out." : "";
+      const note = ended.ending === "timeout" ? "\nQuá thời gian." : "";
       results.push({ command, passed, output: `${output}\n${ended.stderr}${note}`.trim().slice(-6_000) });
       if (!passed) break;
     }
@@ -407,29 +743,74 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
   };
 
   const outcome = (status: TeamOutcome["status"]): TeamOutcome => ({
-    status, plan, changes, checks, issues, reviewSummary, learned, agentCalls,
+    status, plan, decision, changes, checks, issues, reviewSummary, learned, agentCalls,
+    ...(warnings.length > 0 ? { warnings } : {}),
   });
 
   try {
+    // 0a. Optional Decision Gate inspects existing reusable modules and potential conflicts before planning.
+    if (req.decisionGate) {
+      const decisionPrompt = [
+        `User request:\n${req.prompt}`,
+        ...(req.projectNotes ? [`Project notes:\n${req.projectNotes}`] : []),
+        "Inspect the codebase and project notes against this request:\n" +
+          "1. Identify existing files, components, or helpers in the project that already solve part of this request so they MUST be reused/extended instead of duplicated (`reuseExisting`).\n" +
+          "2. Identify real architectural, behavioral, or rule conflicts between the new request and existing code/memory (`conflicts` — empty array when compatible).",
+      ].join("\n\n");
+      await tryExtraStep("Kiểm tra trước khi làm", async () => {
+        const rawDecision = await callRole("planner", decisionPrompt, {
+          schema: DECISION_SCHEMA,
+          label: "Kiểm tra trước khi làm",
+          optional: true,
+          instructions: DECISION_INSTRUCTIONS,
+        });
+        const parsed = readDecision(rawDecision.structured);
+        if (parsed.conflicts.length > 0) {
+          const choice = hooks.resolveConflicts ? await hooks.resolveConflicts(parsed) : "extend";
+          if (signal.aborted || choice === "cancel") throw new RunCancelled();
+          decision = { ...parsed, resolution: choice };
+        } else {
+          decision = { ...parsed, resolution: "none" };
+        }
+      });
+    }
+    const decisionBlock = decision ? formatDecisionBlock(decision) : "";
+
+    // 0b. Optional pre-planning custom roles produce specialist briefs.
+    const preBriefs: string[] = [];
+    for (const custom of customRoles.filter((r) => r.stage === "before-plan")) {
+      const briefPrompt = [
+        `User request:\n${req.prompt}${decisionBlock}`,
+        ...(preBriefs.length ? [`Earlier specialist briefs:\n${preBriefs.join("\n\n")}`] : []),
+      ].join("\n\n");
+      await tryExtraStep(custom.name, async () => {
+        const text = (await callCustomRole(custom, briefPrompt)).text.trim();
+        if (text) preBriefs.push(`### ${custom.name}\n${text}`);
+      });
+    }
+    const briefBlock = preBriefs.length > 0 ? `\n\nSpecialist briefs:\n${preBriefs.join("\n\n")}` : "";
+
     // 1. Plan, until the user approves it.
     let approvedChecks: readonly string[] = [];
-    const request = `User request:\n${req.prompt}${req.plannerNote ? `\n\n${req.plannerNote}` : ""}`;
+    const request = `User request:\n${req.prompt}${decisionBlock}${briefBlock}${req.plannerNote ? `\n\n${req.plannerNote}` : ""}${req.askPages ? `\n\n${PAGES_NOTE}` : ""}`;
     let planPrompt = request;
     for (;;) {
-      const result = await callRole("planner", planPrompt, { schema: PLAN_SCHEMA });
+      const result = await callRole("planner", planPrompt, {
+        schema: req.askPages ? PLAN_WITH_PAGES_SCHEMA : PLAN_SCHEMA,
+      });
       const current = readPlan(result.structured, req.parallel ?? false, req.plannerNote !== undefined);
       plan = current;
       if (current.steps.length === 0) return outcome("done");
-      const decision = await hooks.approvePlan(current);
-      if (signal.aborted || decision.action === "cancel") throw new RunCancelled();
-      if (decision.action === "approve") {
-        approvedChecks = decision.checks;
+      const planChoice = await hooks.approvePlan(current);
+      if (signal.aborted || planChoice.action === "cancel") throw new RunCancelled();
+      if (planChoice.action === "approve") {
+        approvedChecks = planChoice.checks;
         break;
       }
-      planPrompt = `${request}\n\nPrevious plan:\n${formatPlan(current)}\n\nThe user wants this changed:\n${decision.feedback}`;
+      planPrompt = `${request}\n\nPrevious plan:\n${formatPlan(current)}\n\nThe user wants this changed:\n${planChoice.feedback}`;
     }
 
-    const task = `User request:\n${req.prompt}\n\nApproved plan:\n${formatPlan(plan)}`;
+    const task = `User request:\n${req.prompt}${decisionBlock}${briefBlock}\n\nApproved plan:\n${formatPlan(plan)}`;
     let approvedScripts = req.approvedScripts ?? scriptsOf(copy.readCopied("package.json"));
     let coderSession: string | undefined;
     let coderBackend: string | undefined;
@@ -438,8 +819,9 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
     // 2. Code, check and review, with a shared number of fix rounds.
     for (let fixes = 0; ; fixes++) {
       coding = true;
+      let parallelSplit: ParallelLaneSplit | null = null;
       if (fixes === 0 && plan.lanes) {
-        await codeInParallel(task, plan, plan.lanes);
+        parallelSplit = await codeInParallel(task, plan, plan.lanes);
       } else {
         const coded = await callRole(
           "coder",
@@ -453,6 +835,18 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       }
       changes = await copy.changes();
       coding = false;
+      const afterCodeNotes: string[] = [];
+      for (const custom of customRoles.filter((r) => r.stage === "after-code")) {
+        if (custom.access === "edit") coding = true;
+        const passPrompt = `${task}\n\nFiles currently changed: ${changes.map((c) => c.path).join(", ") || "(none)"}\nCarry out your specialist pass.`;
+        await tryExtraStep(custom.name, async () => {
+          const text = (await callCustomRole(custom, passPrompt)).text.trim();
+          if (custom.access !== "edit" && text) afterCodeNotes.push(`### ${custom.name}\n${text}`);
+        });
+        // Also after a failed pass: what it already edited is checked and reviewed like the rest.
+        if (custom.access === "edit") changes = await copy.changes();
+        coding = false;
+      }
       checks = [];
       issues = [];
       reviewSummary = "";
@@ -475,7 +869,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
           checks = approvedChecks.map((command) => ({
             command,
             passed: false,
-            output: "Not run: package.json scripts changed and you did not approve running them.",
+            output: "Chưa chạy: các lệnh trong package.json đã bị sửa và bạn chưa đồng ý chạy.",
           }));
         }
         const failed = checks.find((c) => !c.passed);
@@ -488,18 +882,105 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       const diff = changes.map((c) => describeChange(c, copy.originalText(c))).join("\n\n");
       // Agents with little room get a shorter diff, and can still read the files.
       const maxDiff = Math.min(100_000, Math.floor((members.reviewer.backend.maxPromptChars ?? Infinity) / 2));
+      const notesBlock = afterCodeNotes.length > 0 ? `\n\nSpecialist notes:\n${afterCodeNotes.join("\n\n")}` : "";
+      const reviewPrompt = `${task}${notesBlock}\n\nChanges${diff.length > maxDiff ? " (cut off, read the files for the rest)" : ""}:\n${diff.slice(0, maxDiff)}`;
+
+      const crossResults: { auditorLabel: string; review: ReturnType<typeof readReview> }[] = [];
+      if (req.crossAudit && secondaryCoder && secondaryCoder.backend.id !== members.coder.backend.id) {
+        const runPeerAudit = async (
+          useSecondary: boolean,
+          targetLabel: string,
+          targetChanges: readonly FileChange[],
+        ): Promise<void> => {
+          const activeAuditor = useSecondary ? (secondaryCoder ?? members.coder) : members.coder;
+          const subDiff = targetChanges.map((c) => describeChange(c, copy.originalText(c))).join("\n\n");
+          const maxSubDiff = Math.min(100_000, Math.floor((activeAuditor.backend.maxPromptChars ?? Infinity) / 2));
+          const auditPrompt =
+            `${task}${notesBlock}\n\nPeer changes authored by ${targetLabel} (${targetChanges.map((c) => c.path).join(", ")})` +
+            `${subDiff.length > maxSubDiff ? " (cut off, read the files for the rest)" : ""}:\n${subDiff.slice(0, maxSubDiff)}`;
+          const auditInstructions =
+            `${SHARED_RULES}\nYour role: PEER CROSS-AUDITOR. Another coder (${targetLabel}) wrote the changes below. ` +
+            "Do not edit files. Report only real problems as JSON. " +
+            'Use severity "high" for bugs, security problems, regressions or missing requirements, and "low" for everything else. ' +
+            "Return an empty list when there are none.";
+          const res = await callRole("coder", auditPrompt, {
+            useSecondaryCoder: useSecondary,
+            accessOverride: "read",
+            optional: true,
+            schema: REVIEW_SCHEMA,
+            label: "Kiểm tra chéo",
+            instructions: auditInstructions,
+          });
+          const finalAuditor = useSecondary ? (secondaryCoder ?? members.coder) : members.coder;
+          crossResults.push({
+            auditorLabel: finalAuditor.backend.label,
+            review: readReview(res.structured),
+          });
+        };
+
+        const audit = (...args: Parameters<typeof runPeerAudit>): Promise<void> =>
+          tryExtraStep("Kiểm tra chéo", () => runPeerAudit(...args));
+
+        if (parallelSplit !== null) {
+          const split = parallelSplit;
+          const coder1Changes = changes.filter((c) => split.lane0Paths.has(c.path) || !split.lane1Paths.has(c.path));
+          const coder2Changes = changes.filter((c) => split.lane1Paths.has(c.path));
+          if (coder1Changes.length > 0 && coder2Changes.length > 0) {
+            await audit(true, members.coder.backend.label, coder1Changes);
+            await audit(false, secondaryCoder.backend.label, coder2Changes);
+          } else if (coder1Changes.length > 0) {
+            await audit(true, members.coder.backend.label, coder1Changes);
+          } else if (coder2Changes.length > 0) {
+            await audit(false, secondaryCoder.backend.label, coder2Changes);
+          }
+        } else {
+          await audit(true, members.coder.backend.label, changes);
+        }
+      }
+
       const review = readReview(
         (
           await callRole(
             "reviewer",
-            `${task}\n\nChanges${diff.length > maxDiff ? " (cut off, read the files for the rest)" : ""}:\n${diff.slice(0, maxDiff)}`,
+            reviewPrompt,
             { schema: REVIEW_SCHEMA },
           )
         ).structured,
       );
-      ({ issues, summary: reviewSummary, learned } = review);
+      issues = review.issues;
+      reviewSummary = review.summary;
+      learned = [...new Set([...learned, ...review.learned])];
+      for (const cross of crossResults) {
+        issues = [
+          ...issues,
+          ...cross.review.issues.map((issue) => ({
+            ...issue,
+            message: `[Cross-Audit · ${cross.auditorLabel}] ${issue.message}`,
+          })),
+        ];
+        if (cross.review.summary.trim()) {
+          reviewSummary = [reviewSummary, `Kiểm tra chéo (${cross.auditorLabel}): ${cross.review.summary.trim()}`]
+            .filter(Boolean)
+            .join("\n");
+        }
+        learned = [...new Set([...learned, ...cross.review.learned])];
+      }
+      for (const custom of customRoles.filter((r) => r.stage === "review")) {
+        await tryExtraStep(custom.name, async () => {
+          const sub = readReview((await callCustomRole(custom, reviewPrompt, REVIEW_SCHEMA)).structured);
+          issues = [
+            ...issues,
+            ...sub.issues.map((issue) => ({ ...issue, message: `[${custom.name}] ${issue.message}` })),
+          ];
+          if (sub.summary.trim()) {
+            reviewSummary = [reviewSummary, `${custom.name}: ${sub.summary.trim()}`].filter(Boolean).join("\n");
+          }
+          learned = [...new Set([...learned, ...sub.learned])];
+        }, 0);
+      }
       const serious = issues.filter((i) => i.severity === "high");
-      if (serious.length === 0 || !canFix) return outcome("done");
+      // The extra reviews may have used calls since then. A fix takes one, and its review another.
+      if (serious.length === 0 || !canFix || agentCalls >= limits.agentCalls - CALLS_KEPT_FOR_REVIEW) return outcome("done");
       feedback = serious.map((i) => `- ${i.file}: ${i.message}`).join("\n");
     }
   } catch (err) {
@@ -511,6 +992,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       reviewSummary = "";
     }
     if (err instanceof RunCancelled) return outcome("cancelled");
+    if (err instanceof ReadOnlyViolation) throw err;
     if (changes.length === 0) throw err;
     return { ...outcome("done"), error: err instanceof Error ? err.message : String(err) };
   }

@@ -1,5 +1,7 @@
 /** Runs that start by themselves while the project is open. Times are the computer's local time. */
 
+import type { SiteSource } from "./site-server.ts";
+
 export type ScheduleRepeat = "once" | "daily" | "weekdays" | "weekly";
 
 export interface Schedule {
@@ -12,6 +14,8 @@ export interface Schedule {
   /** Commands the user approved, and the package.json scripts they had seen when doing so. */
   readonly checks: readonly string[];
   readonly approvedScripts: string;
+  /** What UI Check may open. Schedules saved before it existed do not have this and do not run it. */
+  readonly uiCheck?: SiteSource | null;
   readonly nextRun: number;
 }
 

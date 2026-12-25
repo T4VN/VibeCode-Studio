@@ -34,7 +34,7 @@ export class VibecodeProposedContentProvider
 function getPrimaryWorkspaceUri(): vscode.Uri {
   const folder = vscode.workspace.workspaceFolders?.[0];
   if (!folder) {
-    throw new Error("Open a workspace folder first.");
+    throw new Error("Hãy mở một thư mục trước.");
   }
   return folder.uri;
 }
@@ -81,7 +81,7 @@ export async function previewFileDiffInVscode(
   const cleanRel = sanitizeRelativeWorkspacePath(relPath);
   const targetUri = resolveSafeWorkspaceTarget(rootUri, relPath);
   if (!cleanRel || !targetUri) {
-    throw new Error(`Unsafe workspace path blocked: "${relPath}"`);
+    throw new Error(`Đã chặn đường dẫn không an toàn: "${relPath}"`);
   }
 
   let leftUri: vscode.Uri;
@@ -97,8 +97,93 @@ export async function previewFileDiffInVscode(
     "vscode.diff",
     leftUri,
     rightUri,
-    `Vibecode Diff: ${cleanRel}`,
+    `So sánh: ${cleanRel}`,
   );
+}
+
+export interface CreatedFiles {
+  readonly written: readonly string[];
+  /** Were there already and stay as they are. */
+  readonly kept: readonly string[];
+}
+
+/** Ready-made files are a start, never worth losing what the project already lists in these. */
+const NEVER_REPLACED = /(^|\/)package\.json$/;
+
+async function readIfPresent(uri: vscode.Uri): Promise<string | null> {
+  try {
+    await vscode.workspace.fs.stat(uri);
+  } catch {
+    return null;
+  }
+  try {
+    return new TextDecoder().decode(await vscode.workspace.fs.readFile(uri));
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Adds ready-made files to the project. Files that are already there are only replaced when the
+ * user says so. Null when the user cancels, and then nothing is written.
+ */
+export async function createProjectFiles(
+  files: readonly VirtualFile[],
+  whenPresent: "ask" | "keep" = "ask",
+): Promise<CreatedFiles | null> {
+  const rootUri = getPrimaryWorkspaceUri();
+  const fresh: VirtualFile[] = [];
+  const kept: string[] = [];
+  const present: VirtualFile[] = [];
+  for (const file of files) {
+    const target = resolveSafeWorkspaceTarget(rootUri, file.path);
+    if (!target) continue;
+    const current = await readIfPresent(target);
+    if (current === null) fresh.push(file);
+    else if (whenPresent === "keep" || NEVER_REPLACED.test(file.path) || current === file.content) kept.push(file.path);
+    else present.push(file);
+  }
+  if (present.length > 0) {
+    const answer = await vscode.window.showWarningMessage(
+      `${present.length} tệp đã có trong dự án.`,
+      {
+        modal: true,
+        detail: `${present.map((f) => f.path).join("\n")}\n\nGhi đè sẽ thay toàn bộ nội dung các tệp này.`,
+      },
+      "Giữ tệp cũ",
+      "Ghi đè",
+    );
+    if (answer === "Ghi đè") fresh.push(...present);
+    else if (answer === "Giữ tệp cũ") kept.push(...present.map((f) => f.path));
+    else return null;
+  }
+  if (fresh.length > 0) {
+    await applyGeneratedFilesToWorkspace(fresh);
+    // An edit alone leaves empty files on disk until the user saves, and the terminal reads the disk.
+    for (const { path } of fresh) await saveFile(resolveSafeWorkspaceTarget(rootUri, path));
+  }
+  return { written: fresh.map((f) => f.path), kept };
+}
+
+async function saveFile(uri: vscode.Uri | null): Promise<void> {
+  if (!uri) return;
+  const doc = await vscode.workspace.openTextDocument(uri).then((d) => d, () => null);
+  if (doc?.isDirty && !(await doc.save())) {
+    throw new Error(`Chưa lưu được ${vscode.workspace.asRelativePath(uri, false)}. Hãy lưu tệp này rồi thử lại.`);
+  }
+}
+
+const listPaths = (paths: readonly string[]): string =>
+  paths.length > 4 ? `${paths.slice(0, 3).join(", ")} và ${paths.length - 3} tệp khác` : paths.join(", ");
+
+/** For example "Đã ghi 2 tệp: a, b. Giữ nguyên package.json." */
+export function describeCreatedFiles({ written, kept }: CreatedFiles): string {
+  return [
+    written.length ? `Đã ghi ${written.length} tệp: ${listPaths(written)}.` : "Không ghi tệp nào.",
+    kept.length ? `Giữ nguyên ${listPaths(kept)}.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 export async function applyGeneratedFilesToWorkspace(
@@ -113,7 +198,8 @@ export async function applyGeneratedFilesToWorkspace(
     if (!targetUri) {
       continue;
     }
-    edit.createFile(targetUri, { ignoreIfExists: true, overwrite: false });
+    // With `overwrite` present, even as false, VS Code fails on an existing file instead of ignoring it.
+    edit.createFile(targetUri, { ignoreIfExists: true });
 
     let existingLen = 0;
     let endLine = 0;
@@ -140,7 +226,7 @@ export async function applyGeneratedFilesToWorkspace(
 
   const ok = await vscode.workspace.applyEdit(edit);
   if (!ok) {
-    throw new Error("VS Code WorkspaceEdit failed to apply changes.");
+    throw new Error("Không áp dụng được các thay đổi.");
   }
   return applied;
 }

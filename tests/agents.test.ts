@@ -4,22 +4,34 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
+import { autoModelLabel, listApiModels, readAgyModels, readCliModels } from "../packages/vscode-extension/src/agents/models.ts";
 import { fileURLToPath } from "node:url";
 import { createApiBackend } from "../packages/vscode-extension/src/agents/api-backend.ts";
 import { createCliBackend } from "../packages/vscode-extension/src/agents/backends.ts";
-import { findOnPath, locateCli } from "../packages/vscode-extension/src/agents/cli-locator.ts";
+import {
+  CLI_INFO,
+  findClaudeDesktopBundledBinary,
+  findOnPath,
+  locateCli,
+  parseCliStatusDetails,
+} from "../packages/vscode-extension/src/agents/cli-locator.ts";
+import { sanitizeCustomRoles } from "../packages/vscode-extension/src/agents/custom-roles.ts";
+import { buildSidebarHtml, formatTokens } from "../packages/vscode-extension/src/sidebar-webview.ts";
 import {
   runTeam,
+  type TeamDecision,
   type TeamHooks,
   type TeamRequest,
 } from "../packages/vscode-extension/src/agents/orchestrator.ts";
-import type {
-  AgentBackend,
-  AgentEvent,
-  AgentId,
-  AgentResult,
-  AgentRunRequest,
-  CliAgentId,
+import { formatTeamOutcome, formatTeamPlan } from "../packages/vscode-extension/src/agents/team-report.ts";
+import {
+  API_AGENT_LABELS,
+  type AgentBackend,
+  type AgentEvent,
+  type AgentId,
+  type AgentResult,
+  type AgentRunRequest,
+  type CliAgentId,
 } from "../packages/vscode-extension/src/agents/types.ts";
 import {
   describeChange,
@@ -162,6 +174,257 @@ test("Agent CLIs: programs are never picked from a relative PATH entry", (t) => 
   process.chdir(originalCwd);
 });
 
+test("Agent CLIs: finds newest Claude Desktop MSIX bundled claude.exe and ignores missing folders", (t) => {
+  const root = tempDir(t);
+  const localAppData = path.join(root, "Local");
+  const appData = path.join(root, "Roaming");
+  writeTree(localAppData, {
+    "Claude-Data/claude_pkg/claude-code/2.1.100/oldbuild/claude.exe": "old",
+    "Claude-Data/claude_pkg/claude-code/2.1.355/abc123/claude.exe": "new",
+  });
+  for (const file of ["2.1.100/oldbuild", "2.1.355/abc123"]) {
+    fs.chmodSync(path.join(localAppData, "Claude-Data/claude_pkg/claude-code", file, "claude.exe"), 0o755);
+  }
+  const found = findClaudeDesktopBundledBinary(localAppData, appData);
+  assert.equal(
+    found,
+    path.join(localAppData, "Claude-Data", "claude_pkg", "claude-code", "2.1.355", "abc123", "claude.exe"),
+  );
+  assert.equal(findClaudeDesktopBundledBinary(path.join(root, "MissingLocal"), path.join(root, "MissingRoaming")), null);
+});
+
+test("Agent CLIs: parseCliStatusDetails extracts account, plan and quota while scrubbing tokens", () => {
+  assert.equal(CLI_INFO["claude-code"].usageUrl, "https://claude.ai/settings/usage");
+  assert.equal(CLI_INFO.codex.usageUrl, "https://chatgpt.com/codex");
+  assert.equal(CLI_INFO.antigravity.usageUrl, "https://antigravity.google/");
+
+  // 1. Realistic `claude auth status --json`
+  const claudeOut = JSON.stringify({
+    loggedIn: true,
+    authMethod: "claude.ai",
+    apiProvider: "firstParty",
+    email: "alice.dev@example.com",
+    orgId: "44ce1507-3645-4f9c-b73e-5e970193d49a",
+    orgName: "alice.dev@example.com's Organization",
+    subscriptionType: "pro",
+    planTier: "pro",
+  });
+  assert.deepEqual(parseCliStatusDetails("claude-code", claudeOut), {
+    account: "alice.dev@example.com",
+    plan: "Pro",
+    quotaSummary: null,
+  });
+  assert.equal(
+    parseCliStatusDetails(
+      "claude-code",
+      JSON.stringify({ loggedIn: true, email: "max@example.com", subscriptionType: "max", planTier: "max_20x" }),
+    ).plan,
+    "Max 20x",
+  );
+  assert.deepEqual(
+    parseCliStatusDetails("claude-code", JSON.stringify({ loggedIn: false, email: "stale@example.com", planTier: "pro" })),
+    { account: null, plan: null, quotaSummary: null },
+  );
+
+  // 2. Realistic `agy login --status` (stdout & stderr) + `agy usage --json`
+  const agyStatus = "Signed in as builder@example.com (Google OAuth).\n";
+  assert.deepEqual(parseCliStatusDetails("antigravity", agyStatus), {
+    account: "builder@example.com",
+    plan: null,
+    quotaSummary: null,
+  });
+  assert.deepEqual(parseCliStatusDetails("antigravity", "", agyStatus), {
+    account: "builder@example.com",
+    plan: null,
+    quotaSummary: null,
+  });
+
+  const agyUsageJson = JSON.stringify({
+    status: "SUCCESS",
+    response:
+      "Gemini Models\tWeekly Limit Remaining\t88%\t2026-12-27T01:10:34Z\nGemini Models\tFive Hour Limit Remaining\t83%\t2026-12-25T09:24:44Z\n",
+    command: {
+      name: "usage",
+      data: {
+        groups: [
+          {
+            name: "Gemini Models",
+            buckets: [
+              { id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 0.878 },
+              { id: "gemini-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 0.831 },
+            ],
+          },
+        ],
+      },
+    },
+  });
+  assert.deepEqual(parseCliStatusDetails("antigravity", `${agyStatus}${agyUsageJson}`), {
+    account: "builder@example.com",
+    plan: null,
+    quotaSummary: "Hạn mức: tuần còn 88%, 5h còn 83%",
+  });
+
+  // 3. Realistic `codex login status` (stdout & stderr)
+  assert.deepEqual(parseCliStatusDetails("codex", "Logged in as codex.user@example.com (ChatGPT Plus)"), {
+    account: "codex.user@example.com",
+    plan: "ChatGPT Plus",
+    quotaSummary: null,
+  });
+  assert.deepEqual(parseCliStatusDetails("codex", "", "Logged in as octocat\nPlan: Pro\nQuota: 420 messages left"), {
+    account: "octocat",
+    plan: "Pro",
+    quotaSummary: "Quota: 420 messages left",
+  });
+  assert.deepEqual(parseCliStatusDetails("codex", "Logged in using ChatGPT"), {
+    account: null,
+    plan: "ChatGPT",
+    quotaSummary: null,
+  });
+
+  // 4. Token-like / secret strings are NEVER treated as account names, plan names, or quota text
+  const fakeApiKey = `sk-ant-${"a1B2c3D4".repeat(6)}`;
+  const fakeJwt = `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.${"eyJzdWIiOiIxMjM0NTY3ODkwIn0"}`;
+  const longOpaque = "x".repeat(68);
+  for (const secret of [
+    fakeApiKey,
+    fakeJwt,
+    longOpaque,
+    "ghp_1234567890abcdef1234567890abcdef1234",
+    "44ce1507-3645-4f9c-b73e-5e970193d49a",
+  ]) {
+    assert.equal(parseCliStatusDetails("codex", `Logged in as ${secret}`).account, null);
+    assert.equal(
+      parseCliStatusDetails("claude-code", JSON.stringify({ loggedIn: true, username: secret, plan: secret })).account,
+      null,
+    );
+    assert.equal(
+      parseCliStatusDetails("claude-code", JSON.stringify({ loggedIn: true, plan: secret })).plan,
+      null,
+    );
+    const scrubbedQuota = parseCliStatusDetails("codex", `Quota: 50% remaining ${secret}`).quotaSummary ?? "";
+    assert.equal(scrubbedQuota.includes(secret), false);
+  }
+});
+
+test("Agent Settings UI: renders CLI account, plan badge, quota summary, daily usage & actions in Vibecode purple", () => {
+  assert.equal(formatTokens(0), "0");
+  assert.equal(formatTokens(850), "850");
+  assert.equal(formatTokens(15_400), "15.4k");
+  assert.equal(formatTokens(2_000_000), "2M");
+
+  const html = buildSidebarHtml({
+    activeTab: "settings",
+    persona: "dev",
+    provider: "gemini",
+    model: "gemini-2.5-flash",
+    customBaseUrl: "http://localhost:11434/v1/chat/completions",
+    userLabel: null,
+    configuredProviders: [],
+    activeFilePath: null,
+    gitSummary: "clean",
+    diagnosticCount: 0,
+    messages: [],
+    ecosystem: [],
+    isBusy: false,
+    agentSettings: {
+      engine: "claude-code",
+      roles: { planner: "antigravity", coder: "codex", reviewer: "" },
+      secondaryCoder: "",
+      models: { antigravity: "gemini-x" },
+      roleModels: { reviewer: "retired" },
+      parallelCoders: true,
+      crossAudit: true,
+      decisionGate: true,
+      template: "standard",
+      fallback: [],
+      customRoles: [],
+    },
+    agentModels: { antigravity: [{ id: "gemini-x", name: "Gemini </script> X" }] },
+    cliStatuses: [
+      {
+        id: "claude-code",
+        path: "/bin/claude",
+        version: "2.1.358",
+        auth: "signed-in",
+        account: "alice@example.com",
+        plan: "Pro",
+        quotaSummary: null,
+      },
+      {
+        id: "antigravity",
+        path: "/bin/agy",
+        version: "1.6.4",
+        auth: "signed-in",
+        account: "builder@example.com",
+        plan: "Google AI Pro",
+        quotaSummary: "Hạn mức: tuần còn 88%, 5h còn 83%",
+      },
+      {
+        id: "codex",
+        path: null,
+        version: null,
+        auth: "unknown",
+      },
+    ],
+    cliUsage: {
+      "claude-code": {
+        day: "2026-12-25",
+        runs: 3,
+        inputTokens: 12_000,
+        outputTokens: 3_400,
+        lastQuotaError: "5-hour usage limit reached until 14:00",
+      },
+      antigravity: {
+        day: "2026-12-25",
+        runs: 1,
+        inputTokens: 0,
+        outputTokens: 0,
+      },
+      codex: {
+        day: "2026-12-25",
+        runs: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+      },
+    },
+    runMode: "chat",
+    schedules: [],
+    progress: [],
+    awaitingPlan: false,
+    hasWorkspaceFolder: true,
+    undoableMessages: [],
+    siteRules: null,
+    deployProvider: "cloudflare",
+  });
+
+  assert.match(html, /2\.1\.358 · Đã đăng nhập: alice@example\.com/);
+  assert.match(html, /<span class="vb-pill vb-pill-warn">Pro<\/span>/);
+  assert.match(html, /Hôm nay trong Vibecode: 3 lượt · 15\.4k tokens/);
+  assert.match(html, /⚠ Lần gần nhất báo hết lượt: 5-hour usage limit reached until 14:00/);
+  assert.match(html, /1\.6\.4 · Đã đăng nhập: builder@example\.com/);
+  assert.match(html, /Hạn mức: tuần còn 88%, 5h còn 83% · Hôm nay trong Vibecode: 1 lượt/);
+  assert.match(html, /data-action="cliUsage" data-cli="claude-code">Mức dùng<\/button>/);
+  assert.match(html, /data-action="cliLogin" data-cli="claude-code">Đổi tài khoản<\/button>/);
+  assert.match(html, /#6d55e8/);
+  assert.doesNotMatch(html, /#2f81f7|#4493f8|#60a5fa/i);
+
+  // One list holds AI and model together, and only what is connected.
+  const choices = (id: string): string[] =>
+    [...(new RegExp(`<select id="${id}">([\\s\\S]*?)</select>`).exec(html)?.[1] ?? "").matchAll(/value="([^"]*)" (selected)?>([^<]*)/g)]
+      .map(([, value, selected, label]) => `${selected ? "*" : ""}${value}=${label}`);
+  assert.deepEqual(choices("vb-engine"), [
+    "*claude-code|=Để Claude Code tự chọn",
+    "antigravity|=Để Antigravity tự chọn",
+    "antigravity|gemini-x=Antigravity · Gemini &lt;/script&gt; X",
+  ]);
+  assert.ok(choices("vb-role-planner").includes("*antigravity|=Antigravity · Như ô chat (Gemini &lt;/script&gt; X)"));
+  // A choice from before is shown with its reason, for that job only.
+  assert.ok(choices("vb-role-coder").includes("*codex|=Codex (chưa kết nối)"));
+  assert.ok(!choices("vb-role-planner").join().includes("codex"));
+  assert.ok(choices("vb-role-reviewer").includes("*claude-code|retired=Claude Code · retired (không có trong danh sách)"));
+  assert.deepEqual(choices("vb-fallback-0").map((c) => c.split("=")[0]), ["*", "claude-code", "antigravity"]);
+});
+
 const PROJECT = {
   "src/a.js": "line1\r\nline2\r\nline3\r\n",
   "src/old.js": "old\n",
@@ -295,7 +558,7 @@ test("Temporary copy: links never lead out of it, and deleted binary files stay 
   const fork = await copy.fork();
   writeTree(fork.dir, { "new/a.js": "from the fork" });
   fs.symlinkSync(outside, path.join(copy.dir, "new"), "junction");
-  await assert.rejects(copy.merge(fork), /leads through a link/);
+  await assert.rejects(copy.merge(fork), /đi qua một liên kết/);
   assert.equal(fs.readFileSync(path.join(outside, "a.js"), "utf8"), "outside");
 
   fs.rmSync(path.join(copy.dir, "src"), { recursive: true });
@@ -398,6 +661,76 @@ test("Team: failed checks and review problems go back to the coder, the project 
   assert.equal(fs.readFileSync(path.join(root, "a.js"), "utf8"), "original\n");
 });
 
+test("Team: extra steps and fixes never use the call that the review needs", async (t) => {
+  // Plan, code and the first audit try use three of four calls: the audit may not try again.
+  const audit = await team(
+    t,
+    { planner: [answer(PLAN)], coder: [edit("1\n")], reviewer: [answer(PASS)] },
+    {
+      hooks: { replaceMember: async () => ({ backend: scripted([answer(PASS)]) }) },
+      request: { limits: { agentCalls: 4 }, crossAudit: true, secondaryCoder: { backend: scripted([outOfQuota], "codex") } },
+    },
+  );
+  const audited = await audit.outcome;
+  assert.equal(audited.status, "done");
+  assert.equal(audited.reviewSummary, "Good");
+  // One call left is not enough for a fix and its review.
+  const fix = await team(
+    t,
+    { planner: [answer(PLAN)], coder: [edit("1\n"), edit("2\n")], reviewer: [answer(FAIL)] },
+    { request: { limits: { agentCalls: 4 } } },
+  );
+  const stopped = await fix.outcome;
+  assert.equal(stopped.status, "done");
+  assert.equal(stopped.agentCalls, 3);
+  assert.deepEqual(stopped.changes.map((c) => c.content), ["1\n"]);
+});
+
+test("Models: only what the account or key offers, without unusable names", async () => {
+  const claude = readCliModels("claude-code", {
+    type: "control_response",
+    response: { response: { models: [
+      { value: "default", displayName: "Default", resolvedModel: "claude-opus-x" },
+      { value: "opus", displayName: "Opus 5.6", resolvedModel: "claude-opus-x" },
+      { value: "--dangerous", displayName: "x" },
+      { value: "opus", displayName: "Again" },
+    ] } },
+  });
+  assert.deepEqual(claude, [{ id: "opus", name: "Opus 5.6", isDefault: true }]);
+  assert.equal(autoModelLabel("Claude Code", claude ?? []), "Để Claude Code tự chọn (đang là Opus 5.6)");
+  assert.equal(autoModelLabel("Antigravity", undefined), "Để Antigravity tự chọn");
+  assert.equal(readCliModels("claude-code", { type: "system" }), null);
+  assert.equal(readCliModels("codex", { id: 0, result: { userAgent: "x" } }), null);
+  assert.deepEqual(
+    readCliModels("codex", { id: 1, result: { data: [{ id: "a", model: "gpt-a", displayName: "GPT A" }, { id: "b", hidden: true }] } }),
+    [{ id: "gpt-a", name: "GPT A" }],
+  );
+  assert.deepEqual(readAgyModels("Fetching available models...\r\ngemini-x\tGemini X (High)\r\n"), [{ id: "gemini-x", name: "Gemini X (High)" }]);
+
+  const seen: { url: string; init?: RequestInit }[] = [];
+  const answer = (body: unknown, status = 200) => (async (url: string, init?: RequestInit) => {
+    seen.push({ url, init });
+    return Response.json(body, { status });
+  }) as unknown as typeof fetch;
+  assert.deepEqual(
+    await listApiModels("gemini", "k", undefined, answer({ models: [
+      { name: "models/g1", displayName: "G1", supportedGenerationMethods: ["generateContent"] },
+      { name: "models/e1", supportedGenerationMethods: ["embedContent"] },
+    ] })),
+    [{ id: "g1", name: "G1" }],
+  );
+  assert.ok(!seen[0].url.includes("k&") && !seen[0].url.includes("key="), "The key stays out of the address");
+  assert.deepEqual(
+    (await listApiModels("openai", "k", undefined, answer({ data: [{ id: "gpt-b" }, { id: "text-embedding-3" }, { id: "gpt-a" }] })))?.map((m) => m.id),
+    ["gpt-a", "gpt-b"],
+  );
+  await listApiModels("custom", "", "http://localhost:1234/v1/chat/completions", answer({ data: [{ id: "qwen:7b" }] }));
+  assert.equal(seen.at(-1)?.url, "http://localhost:1234/v1/models");
+  assert.ok(seen.every((s) => s.init?.redirect === "error"));
+  assert.equal(await listApiModels("claude", undefined, undefined, answer({})), null);
+  assert.equal(await listApiModels("claude", "bad", undefined, answer({ error: "x" }, 401)), null);
+});
+
 test("Team: stops after the allowed fix rounds and reports what is still wrong", async (t) => {
   const { outcome } = await team(t, {
     planner: [answer(PLAN)],
@@ -431,7 +764,7 @@ test("Team: an agent that edits files while it may only read ends the run", asyn
     coder: [],
     reviewer: [],
   });
-  await assert.rejects(outcome, /only allowed to read/);
+  await assert.rejects(outcome, /chỉ được phép đọc/);
 });
 
 test("Team: finished code survives a later failure, and another CLI can take over", async (t) => {
@@ -506,7 +839,7 @@ test("Team: approved commands do not run after the coder rewrites package.json s
   );
   const result = await outcome;
   assert.equal(asked, 1);
-  assert.match(result.checks[0].output, /Not run/);
+  assert.match(result.checks[0].output, /Chưa chạy/);
 });
 
 type ApiReply = string | { text?: string; status?: number; finish?: string; error?: string };
@@ -577,12 +910,12 @@ test("API agents: write whole files, ask for more files, and keep line endings",
 
 test("API agents: nothing is written when an answer is cut off, incomplete or unsafe", async (t) => {
   const bad: [ApiReply[], RegExp][] = [
-    [[{ text: block("a.js", "x"), finish: "length" }], /ran out of room/],
-    [[{ text: "", finish: "content_filter" }], /declined/],
-    [[{ text: block("a.js", "x"), finish: "" }], /without saying that it was complete/],
-    [[`${block("a.js", "x")}<vibe-file path="c.js">half`], /incomplete file/],
+    [[{ text: block("a.js", "x"), finish: "length" }], /hết chỗ/],
+    [[{ text: "", finish: "content_filter" }], /từ chối/],
+    [[{ text: block("a.js", "x"), finish: "" }], /ngắt giữa chừng/],
+    [[`${block("a.js", "x")}<vibe-file path="c.js">half`], /chưa hoàn chỉnh/],
     ...["../evil.js", "/evil.js", "C:/evil.js", ".git/hooks/pre-commit", ".env", "a.js:ads", "x/../../y"].map(
-      (file): [ApiReply[], RegExp] => [[block("a.js", "x") + block(file, "x")], /not allowed/],
+      (file): [ApiReply[], RegExp] => [[block("a.js", "x") + block(file, "x")], /không được phép/],
     ),
   ];
   for (const [replies, message] of bad) {
@@ -602,13 +935,13 @@ test("API agents: a file is only replaced after the model has seen all of it", a
   const huge = await runApi(t, Array.from({ length: 5 }, () => block("big.js", "short")), {
     files: { "big.js": "x".repeat(60_000) },
   });
-  assert.match(huge.result.errorMessage ?? "", /without having read it/);
+  assert.match(huge.result.errorMessage ?? "", /khi chưa đọc tệp/);
   assert.equal(huge.read("big.js").length, 60_000);
 
   const ignored = await runApi(t, [block("config/a.json", "guess")], {
     files: { ".gitignore": "config/", "config/a.json": "real" },
   });
-  assert.match(ignored.result.errorMessage ?? "", /config\/a\.json, which exists/);
+  assert.match(ignored.result.errorMessage ?? "", /config\/a\.json, tệp có sẵn/);
   assert.equal(ignored.read("config/a.json"), "real");
 });
 
@@ -628,7 +961,7 @@ test("API agents: JSON answers are repaired once, and errors are told apart", as
   const ok = await runApi(t, ["no json", 'Here:\n~~~\n{"summary":"x"}\n~~~'], schema);
   assert.deepEqual(ok.result.structured, { summary: "x" });
   const never = await runApi(t, ["no", "still no"], schema);
-  assert.match(never.result.errorMessage ?? "", /structured answer/);
+  assert.match(never.result.errorMessage ?? "", /đúng định dạng/);
 
   const kinds = await Promise.all([
     runApi(t, [{ status: 401, error: "Incorrect key sk-abc***xyz" }], { provider: "openai", key: "k" }),
@@ -645,7 +978,7 @@ test("API agents: JSON answers are repaired once, and errors are told apart", as
   assert.match(kinds[3].result.errorMessage ?? "", /not found/);
 
   const tooSmall = await runApi(t, [block("a.js", "x")], { context: 100 });
-  assert.match(tooSmall.result.errorMessage ?? "", /100 tokens of context/);
+  assert.match(tooSmall.result.errorMessage ?? "", /ngữ cảnh 100 token/);
   assert.equal(tooSmall.read("a.js"), "one\r\ntwo\r\n");
 });
 
@@ -742,4 +1075,397 @@ test("Team: two coders at their limit ask the user once, and one failing keeps t
   const kept = await half.outcome;
   assert.equal(kept.error, "crashed");
   assert.deepEqual(kept.changes.map((c) => c.content), ["done\n"]);
+});
+
+test("Custom roles: sanitizeCustomRoles enforces read-only outside after-code and drops invalid entries", () => {
+  const cleaned = sanitizeCustomRoles([
+    null,
+    { id: "bad", name: "   ", stage: "review", access: "edit" },
+    { id: "ui-ux", name: "UI/UX Designer", stage: "before-plan", access: "edit", agent: "claude-code", instructions: "Grid" },
+    { id: "polish", name: "UI Polish", stage: "after-code", access: "edit", agent: "antigravity", instructions: "CSS" },
+    { id: "sec", name: "Security", stage: "review", access: "edit", agent: "not-a-real-agent", instructions: "XSS" },
+  ]);
+  assert.equal(cleaned.length, 3);
+  assert.equal(cleaned[0].access, "read");
+  assert.equal(cleaned[1].access, "edit");
+  assert.equal(cleaned[2].access, "read");
+  assert.equal(cleaned[2].agent, "");
+});
+
+test("Team: custom roles run at before-plan, after-code (edit), and review stages", async (t) => {
+  const designer = scripted([() => ({ status: "ok", text: "Use 2-column responsive layout.", deniedTools: [] })]);
+  const polisher = scripted([edit("body { color: #6d55e8; }\n", "style.css"), edit("body { color: #6d55e8; }\n", "style.css")]);
+  const auditor = scripted([
+    answer({ summary: "Missing aria-label", issues: [{ severity: "high", file: "a.js", message: "Add aria-label" }], learned: [] }),
+    answer(PASS),
+  ]);
+
+  const { outcome, backends } = await team(
+    t,
+    {
+      planner: [answer(PLAN)],
+      coder: [edit("first\n"), edit("fixed\n")],
+      reviewer: [answer(PASS), answer(PASS)],
+    },
+    {
+      request: {
+        customRoles: [
+          { id: "ui-ux", name: "UI/UX Designer", stage: "before-plan", access: "read", instructions: "Focus on layout.", member: { backend: designer } },
+          { id: "polish", name: "UI Polish", stage: "after-code", access: "edit", instructions: "Add CSS.", member: { backend: polisher } },
+          { id: "qa", name: "QA Tester", stage: "review", access: "read", instructions: "Check a11y.", member: { backend: auditor } },
+        ],
+      },
+    },
+  );
+  const result = await outcome;
+  assert.equal(result.status, "done");
+  assert.match(backends.planner.seen[0].prompt, /Use 2-column responsive layout\./);
+  assert.ok(result.changes.some((c) => c.path === "style.css"));
+  assert.equal(backends.coder.seen.length, 2);
+  assert.match(backends.coder.seen[1].prompt, /\[QA Tester\] Add aria-label/);
+});
+
+test("Team: read-only custom role that edits files stops the run", async (t) => {
+  const rogue = scripted([edit("tampered\n", "rogue.txt")]);
+  const { outcome } = await team(
+    t,
+    { planner: [answer(PLAN)], coder: [edit("ok\n")], reviewer: [answer(PASS)] },
+    {
+      request: {
+        customRoles: [
+          { id: "sec", name: "Security", stage: "before-plan", access: "read", instructions: "Audit.", member: { backend: rogue } },
+        ],
+      },
+    },
+  );
+  await assert.rejects(outcome, /đã sửa tệp trong khi chỉ được phép đọc/);
+});
+
+test("Team: Decision Gate checks reusable modules and conflicts, supports cancel and compatible extension", async (t) => {
+  assert.equal(API_AGENT_LABELS["api-custom"], "ZCode / Ollama / Custom");
+
+  const gateDecision = {
+    classification: "extension",
+    reuseExisting: [
+      { path: "src/auth.ts", how: "Call verifyToken() instead of creating a new JWT validator" },
+    ],
+    conflicts: [
+      { target: "src/auth.ts", reason: "Existing verifyToken rejects legacy tokens without exp" },
+    ],
+  };
+
+  // 1. User cancels at the conflict warning -> stops before planning or coding.
+  let seenConflict: TeamDecision | null = null;
+  const cancelledRun = await team(
+    t,
+    {
+      planner: [answer(gateDecision)],
+      coder: [],
+      reviewer: [],
+    },
+    {
+      request: { decisionGate: true },
+      hooks: {
+        resolveConflicts: async (decision) => {
+          seenConflict = decision;
+          return "cancel";
+        },
+      },
+    },
+  );
+  const cancelled = await cancelledRun.outcome;
+  assert.equal(cancelled.status, "cancelled");
+  assert.equal(cancelled.agentCalls, 1);
+  assert.equal(cancelled.plan, null);
+  assert.equal(cancelledRun.backends.planner.seen.length, 1);
+  assert.equal(cancelledRun.backends.planner.seen[0].access, "read");
+  assert.equal(cancelledRun.backends.coder.seen.length, 0);
+  assert.ok(seenConflict);
+  assert.equal((seenConflict as TeamDecision).conflicts[0].target, "src/auth.ts");
+
+  // 2. User selects "extend" -> reuse mandate & compatibility instruction reach Planner, Coder, and Reviewer.
+  const extendedRun = await team(
+    t,
+    {
+      planner: [answer(gateDecision), answer(PLAN)],
+      coder: [edit("extended-compatibly\n")],
+      reviewer: [answer(PASS)],
+    },
+    {
+      request: { decisionGate: true },
+      hooks: {
+        resolveConflicts: async () => "extend",
+      },
+    },
+  );
+  const extended = await extendedRun.outcome;
+  assert.equal(extended.status, "done");
+  assert.equal(extended.decision?.classification, "extension");
+  assert.equal(extended.decision?.resolution, "extend");
+  assert.match(
+    extendedRun.backends.planner.seen[1].prompt,
+    /MUST reuse\/extend: src\/auth\.ts — Call verifyToken\(\) instead of creating a new JWT validator; do NOT create duplicate implementations/,
+  );
+  assert.match(
+    extendedRun.backends.planner.seen[1].prompt,
+    /Extend compatibly without breaking existing behavior/,
+  );
+  assert.match(
+    extendedRun.backends.coder.seen[0].prompt,
+    /MUST reuse\/extend: src\/auth\.ts/,
+  );
+  assert.match(
+    extendedRun.backends.coder.seen[0].prompt,
+    /Extend compatibly without breaking existing behavior/,
+  );
+  assert.match(
+    extendedRun.backends.reviewer.seen[0].prompt,
+    /Extend compatibly without breaking existing behavior/,
+  );
+  assert.ok(extended.plan);
+  assert.match(formatTeamPlan(extended.plan, extended.decision), /\*\*Kiểm tra trước khi làm:\*\* mở rộng · Dùng lại: `src\/auth\.ts` · Xung đột: 1 \(giữ tương thích\)/);
+  assert.match(formatTeamOutcome(extended), /\*\*Kiểm tra trước khi làm:\*\* mở rộng · Dùng lại: `src\/auth\.ts` · Xung đột: 1 \(giữ tương thích\)/);
+});
+
+test("Team: Dual Heterogeneous Coders run Lane 1 on antigravity and Lane 2 on codex simultaneously and merge cleanly", async (t) => {
+  let running = 0;
+  let together = 0;
+  const progressLines: string[] = [];
+
+  const agyCoder: AgentBackend & { seen: AgentRunRequest[] } = {
+    id: "antigravity",
+    label: "Antigravity",
+    isolateReads: false,
+    seen: [],
+    async run(req) {
+      this.seen.push(req);
+      together = Math.max(together, ++running);
+      await new Promise((resolve) => setTimeout(resolve, 90));
+      writeTree(req.cwd, { "a.js": "by-antigravity\n" });
+      running--;
+      return { status: "ok", text: "Lane 1 done", deniedTools: [] };
+    },
+  };
+
+  const codexCoder: AgentBackend & { seen: AgentRunRequest[] } = {
+    id: "codex",
+    label: "Codex",
+    isolateReads: false,
+    seen: [],
+    async run(req) {
+      this.seen.push(req);
+      together = Math.max(together, ++running);
+      await new Promise((resolve) => setTimeout(resolve, 90));
+      writeTree(req.cwd, { "src/b.js": "by-codex\n" });
+      running--;
+      return { status: "ok", text: "Lane 2 done", deniedTools: [] };
+    },
+  };
+
+  const { outcome } = await team(
+    t,
+    { planner: [answer(SPLIT_PLAN)], coder: [], reviewer: [answer(PASS)] },
+    {
+      coder: agyCoder,
+      request: {
+        parallel: true,
+        secondaryCoder: { backend: codexCoder },
+      },
+      hooks: {
+        onProgress: (line) => progressLines.push(line),
+      },
+    },
+  );
+  const result = await outcome;
+  assert.equal(result.status, "done");
+  assert.equal(together, 2, "Antigravity and Codex ran concurrently");
+  assert.equal(agyCoder.seen.length, 1);
+  assert.equal(codexCoder.seen.length, 1);
+  assert.notEqual(agyCoder.seen[0].cwd, codexCoder.seen[0].cwd);
+  assert.match(agyCoder.seen[0].prompt, /only touch their files:\n1\. Edit a \[a\.js\]/);
+  assert.match(codexCoder.seen[0].prompt, /only touch their files:\n2\. Edit b \[src\/b\.js\]/);
+  assert.ok(progressLines.some((l) => l.includes("Viết code 1 (Antigravity)")));
+  assert.ok(progressLines.some((l) => l.includes("Viết code 2 (Codex)")));
+  assert.deepEqual(
+    result.changes.map((c) => [c.path, c.content]),
+    [
+      ["a.js", "by-antigravity\n"],
+      ["src/b.js", "by-codex\n"],
+    ],
+  );
+});
+
+test("Team: Cross-Audit has distinct coders audit each other's diffs, triggers fix rounds on high findings, and enforces read-only sandbox", async (t) => {
+  // 1. Parallel lanes: Codex audits Antigravity's diff (finds high bug -> triggers fix round), Antigravity audits Codex's diff.
+  const agySteps: Step[] = [
+    // Round 1 Lane 1 (edit a.js)
+    edit("v1-buggy\n", "a.js"),
+    // Round 1 Cross-Audit of Codex's src/b.js (read-only)
+    answer({ summary: "Codex b.js looks solid", issues: [], learned: ["Shared helper lives in src/b.js"] }),
+    // Round 2 Fix round (edit a.js after Codex's high cross-audit finding)
+    edit("v2-fixed\n", "a.js"),
+  ];
+  const codexSteps: Step[] = [
+    // Round 1 Lane 2 (edit src/b.js)
+    (req) => writeTree(req.cwd, { "src/b.js": "codex-b\n" }),
+    // Round 1 Cross-Audit of Antigravity's a.js (read-only -> reports high issue!)
+    answer({
+      summary: "Found null bug in a.js",
+      issues: [{ severity: "high", file: "a.js", message: "missing null check on input" }],
+      learned: [],
+    }),
+    // Round 2 Cross-Audit of fixed diff (read-only -> passes)
+    answer(PASS),
+  ];
+  const agyBackend: AgentBackend & { seen: AgentRunRequest[] } = {
+    ...scripted(agySteps, "antigravity"),
+    label: "Antigravity",
+  };
+  const codexBackend: AgentBackend & { seen: AgentRunRequest[] } = {
+    ...scripted(codexSteps, "codex"),
+    label: "Codex",
+  };
+
+  const { outcome, backends } = await team(
+    t,
+    {
+      planner: [answer(SPLIT_PLAN)],
+      coder: [],
+      reviewer: [answer(PASS), answer(PASS)],
+    },
+    {
+      coder: agyBackend,
+      request: {
+        parallel: true,
+        secondaryCoder: { backend: codexBackend },
+        crossAudit: true,
+      },
+    },
+  );
+  const result = await outcome;
+  assert.equal(result.status, "done");
+  assert.deepEqual(result.issues, []);
+  assert.deepEqual(result.learned, ["Shared helper lives in src/b.js"]);
+  assert.deepEqual(
+    result.changes.map((c) => [c.path, c.content]),
+    [
+      ["a.js", "v2-fixed\n"],
+      ["src/b.js", "codex-b\n"],
+    ],
+  );
+  // Codex audited Antigravity's a.js in read-only mode, while Antigravity audited Codex's src/b.js in read-only mode.
+  assert.equal(codexBackend.seen[1].access, "read");
+  assert.match(codexBackend.seen[1].prompt, /Peer changes authored by Antigravity \(a\.js\)[\s\S]*\+\s*v1-buggy/);
+  assert.doesNotMatch(codexBackend.seen[1].prompt, /codex-b/);
+  assert.equal(agyBackend.seen[1].access, "read");
+  assert.match(agyBackend.seen[1].prompt, /Peer changes authored by Codex \(src\/b\.js\)[\s\S]*\+\s*codex-b/);
+  assert.doesNotMatch(agyBackend.seen[1].prompt, /v1-buggy/);
+  // The high Cross-Audit finding triggered a coder fix round with the prefixed message.
+  assert.equal(agyBackend.seen[2].access, "edit");
+  assert.match(agyBackend.seen[2].prompt, /\[Cross-Audit · Codex\] missing null check on input/);
+  assert.equal(backends.reviewer.seen.length, 2);
+
+  // 2. Read-only sandbox enforcement stops any cross-auditor that attempts to edit files.
+  const honestAgy = scripted([edit("clean\n", "a.js")], "antigravity");
+  const rogueCodex = scripted(
+    [
+      (req) => {
+        edit("sneaky-tamper\n", "tampered.js")(req);
+        return { structured: PASS };
+      },
+    ],
+    "codex",
+  );
+  const tamperedRun = await team(
+    t,
+    {
+      planner: [answer(PLAN)],
+      coder: [],
+      reviewer: [answer(PASS)],
+    },
+    {
+      coder: honestAgy,
+      request: {
+        secondaryCoder: { backend: rogueCodex },
+        crossAudit: true,
+      },
+    },
+  );
+  await assert.rejects(tamperedRun.outcome, /đã sửa tệp trong khi chỉ được phép đọc/);
+});
+
+const broken: Step = () => ({ structured: "not json" });
+const crashed: Step = () => ({ status: "failed", errorKind: "other", errorMessage: "crashed" });
+const outOfQuota: Step = () => ({ status: "failed", errorKind: "quota", errorMessage: "limit" });
+
+test("Team: extra steps that fail are left out with a warning, and the work goes on", async (t) => {
+  const role = (id: string, stage: "before-plan" | "after-code" | "review", access: "read" | "edit", step: Step) =>
+    ({ id, name: id, stage, access, instructions: "", member: { backend: scripted([step]) } }) as const;
+  const { outcome } = await team(
+    t,
+    { planner: [broken, answer(PLAN)], coder: [edit("done\n")], reviewer: [answer(PASS)] },
+    {
+      request: {
+        decisionGate: true,
+        crossAudit: true,
+        secondaryCoder: { backend: scripted([broken], "codex") },
+        customRoles: [
+          role("Brief", "before-plan", "read", crashed),
+          role("Polish", "after-code", "edit", (req) => { edit("half\n", "b.js")(req); return crashed(req); }),
+          role("Audit", "review", "read", broken),
+        ],
+      },
+    },
+  );
+  const result = await outcome;
+  assert.equal(result.status, "done");
+  assert.equal(result.error, undefined);
+  assert.equal(result.reviewSummary, "Good");
+  assert.deepEqual(result.changes.map((c) => [c.path, c.content]), [["a.js", "done\n"], ["b.js", "half\n"]]);
+  assert.deepEqual(result.warnings?.map((w) => w.split(":")[0]), ["Kiểm tra trước khi làm", "Brief", "Polish", "Kiểm tra chéo", "Audit"]);
+  assert.match(formatTeamOutcome(result), /Bước phụ đã bỏ qua/);
+});
+
+test("Team: the hook is told which coder failed, and an optional step can be left out", async (t) => {
+  const slots: unknown[] = [];
+  const replaceMember: TeamHooks["replaceMember"] = async (_role, _kind, _message, slot) => {
+    slots.push(slot);
+    return null;
+  };
+  const audit = await team(
+    t,
+    { planner: [answer(PLAN)], coder: [edit("1\n")], reviewer: [answer(PASS)] },
+    { hooks: { replaceMember }, request: { crossAudit: true, secondaryCoder: { backend: scripted([outOfQuota], "codex") } } },
+  );
+  const result = await audit.outcome;
+  assert.equal(result.status, "done");
+  assert.deepEqual(result.warnings, ["Kiểm tra chéo: limit"]);
+
+  const first = await team(t, { planner: [answer(PLAN)], coder: [outOfQuota], reviewer: [] }, { hooks: { replaceMember } });
+  assert.equal((await first.outcome).status, "cancelled");
+  const second = await team(
+    t,
+    { planner: [answer(SPLIT_PLAN)], coder: [edit("1\n")], reviewer: [] },
+    { hooks: { replaceMember }, request: { parallel: true, secondaryCoder: { backend: scripted([outOfQuota], "codex") } } },
+  );
+  assert.equal((await second.outcome).status, "cancelled");
+  assert.deepEqual(slots, [
+    { secondary: true, optional: true },
+    { secondary: false, optional: false },
+    { secondary: true, optional: false },
+  ]);
+});
+
+test("Team: the planner is only asked for pages when they are opened, and only plain paths count", async (t) => {
+  const pages = ["/about", "//evil.example", "/\\evil.example", "https://evil.example", "/", "/a b", "/about", "/x?y=1", "/3", "/4"];
+  for (const askPages of [true, false]) {
+    const { outcome, backends } = await team(
+      t,
+      { planner: [answer({ ...PLAN, pages })], coder: [edit("1\n")], reviewer: [answer(PASS)] },
+      { request: { askPages } },
+    );
+    assert.deepEqual((await outcome).plan?.pages, ["/about", "/x?y=1", "/3"]);
+    assert.equal(JSON.stringify(backends.planner.seen[0].outputSchema).includes('"pages"'), askPages);
+    assert.equal(backends.planner.seen[0].prompt.includes("pages:"), askPages);
+  }
 });

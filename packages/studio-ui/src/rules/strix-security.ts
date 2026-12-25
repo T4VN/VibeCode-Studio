@@ -143,16 +143,16 @@ export function runLocalStrixSastScan(files: readonly VirtualFile[]): StrixSastR
 
   const passedChecks: string[] = [];
   if (leakedPaths.length === 0) {
-    passedChecks.push("Zero Hardcoded Secrets (CWE-798)");
+    passedChecks.push("Không có khóa bí mật trong code (CWE-798)");
   }
   if (!findings.some((f) => f.cwe === "CWE-79" || f.cwe === "CWE-95")) {
-    passedChecks.push("Zero DOM XSS / Code Eval Sinks (CWE-79 / CWE-95)");
+    passedChecks.push("Không có chỗ chèn mã nguy hiểm (CWE-79 / CWE-95)");
   }
   if (!findings.some((f) => f.cwe === "CWE-89")) {
-    passedChecks.push("Zero SQL / D1 String Interpolation (CWE-89)");
+    passedChecks.push("Không nối chuỗi vào câu lệnh SQL / D1 (CWE-89)");
   }
   if (!findings.some((f) => f.cwe === "CWE-1321")) {
-    passedChecks.push("Zero Prototype Pollution Patterns (CWE-1321)");
+    passedChecks.push("Không có dấu hiệu Prototype Pollution (CWE-1321)");
   }
 
   return { score, findings, passedChecks };
@@ -219,8 +219,8 @@ export function formatStrixSastMarkdownReport(
   workspaceLabel = "Workspace",
 ): string {
   const lines: string[] = [
-    `### Strix Security Audit - ${workspaceLabel} (${report.score}/100)`,
-    `Đã quét độc lập **${fileCount} tệp** (chế độ Strix SAST cục bộ · **0 token**):`,
+    `### Kiểm tra bảo mật: ${workspaceLabel} (${report.score}/100)`,
+    `Đã quét độc lập **${fileCount} tệp** (trên máy, không gọi AI):`,
   ];
 
   if (report.findings.length === 0) {

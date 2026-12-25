@@ -19,7 +19,9 @@ export type UiIconName =
   | "user"
   | "arrowUp"
   | "stop"
-  | "refresh";
+  | "refresh"
+  | "folder"
+  | "help";
 
 const ICON_PATHS: Record<UiIconName, string> = {
   sparkle:
@@ -47,6 +49,8 @@ const ICON_PATHS: Record<UiIconName, string> = {
   arrowUp: '<line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
   refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
+  folder: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
+  help: '<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
 };
 
 export {
@@ -59,3 +63,52 @@ export {
 export function svgIcon(name: UiIconName, size = 14): string {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
 }
+
+/** Colours of our pages, for dark themes first and then for light ones. Put it at the start of a page's style. */
+export const PAGE_COLORS_CSS = `
+    :root {
+      color-scheme: light dark;
+      --vb-bg: var(--vscode-sideBar-background, #1c1c1f);
+      --vb-surface: #26262b;
+      --vb-surface-soft: #212126;
+      --vb-field: #161618;
+      --vb-code: #141416;
+      --vb-hover: rgba(255, 255, 255, 0.06);
+      --vb-border: rgba(255, 255, 255, 0.085);
+      --vb-border-strong: rgba(255, 255, 255, 0.14);
+      --vb-accent: #6d55e8;
+      --vb-accent-hover: #5e47db;
+      --vb-accent-text: #a394ff;
+      --vb-accent-border: rgba(143, 124, 255, 0.45);
+      --vb-accent-soft: rgba(109, 85, 232, 0.12);
+      --vb-accent-strong: rgba(109, 85, 232, 0.22);
+      --vb-text: var(--vscode-foreground, #d4d4d8);
+      --vb-bright: #f4f4f5;
+      --vb-muted: var(--vscode-descriptionForeground, #8e8e93);
+      --vb-ok: #3fb950;
+      --vb-ok-soft: rgba(63, 185, 80, 0.16);
+      --vb-danger: #f85149;
+      --vb-shadow: rgba(0, 0, 0, 0.22);
+    }
+    body.vscode-light, body.vscode-high-contrast-light {
+      --vb-surface: #ffffff;
+      --vb-surface-soft: #f6f4fe;
+      --vb-field: #ffffff;
+      --vb-code: #f6f4fe;
+      --vb-hover: rgba(94, 71, 219, 0.08);
+      --vb-border: #e4dffa;
+      --vb-border-strong: #cdc5f2;
+      --vb-accent: #5e47db;
+      --vb-accent-hover: #4a35bd;
+      --vb-accent-text: #5e47db;
+      --vb-accent-border: rgba(94, 71, 219, 0.45);
+      --vb-accent-soft: rgba(94, 71, 219, 0.08);
+      --vb-accent-strong: rgba(94, 71, 219, 0.14);
+      --vb-text: #3b3b3b;
+      --vb-bright: #1f1b33;
+      --vb-muted: #66637a;
+      --vb-ok: #1a7f37;
+      --vb-ok-soft: rgba(26, 127, 55, 0.12);
+      --vb-danger: #c4291c;
+      --vb-shadow: rgba(94, 71, 219, 0.12);
+    }`;

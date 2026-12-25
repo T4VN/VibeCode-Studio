@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { DEPLOY_PROVIDERS, isDeployProviderId } from "@vibecode/deployers";
 import {
   DEFAULT_AI_MODELS,
   DEFAULT_CUSTOM_AI_URL,
@@ -23,11 +24,19 @@ import {
   apiAgentOf,
   labelOf,
   readAgentSettings,
+  saveEngine,
   type AgentEngine,
   type AutopilotOptions,
 } from "./agents/agent-controller.ts";
 import { describeFailure } from "./agents/api-backend.ts";
 import { applyChanges, undoChanges, type AppliedChanges } from "./agents/change-apply.ts";
+import { CLI_INFO } from "./agents/cli-locator.ts";
+import {
+  PRESET_CUSTOM_ROLES,
+  createCustomRoleId,
+  sanitizeCustomRoles,
+  type CustomRoleConfig,
+} from "./agents/custom-roles.ts";
 import { addToMemory, createMemory, MEMORY_PATH, readMemoryPrompt } from "./agents/project-memory.ts";
 import {
   advanceSchedule,
@@ -39,9 +48,11 @@ import {
 } from "./agents/schedule.ts";
 import { formatAutopilotOutcome, formatTeamOutcome, formatTeamPlan } from "./agents/team-report.ts";
 import { isTeamTemplateId } from "./agents/team-templates.ts";
-import { isAgentId, isCliAgentId, type AgentId } from "./agents/types.ts";
+import { API_AGENT_IDS, isAgentId, isCliAgentId, type AgentId } from "./agents/types.ts";
 import type { FileChange } from "./agents/workspace-copy.ts";
 import { registerAccountProvider } from "./account-provider.ts";
+import { VibecodeCronViewProvider } from "./automation/cron-view.ts";
+import { VibecodeN8nViewProvider } from "./automation/n8n-view.ts";
 import {
   askSiteCategory,
   checkOpenSite,
@@ -53,8 +64,15 @@ import { T4vnVscodeAuth } from "./auth.ts";
 import {
   autoConfigureVscodeDebug,
   collectWorkspaceFileInventory,
+  getConfiguredDeployProvider,
+  initDeployConfigForProvider,
+  runDeployProviderDev,
+  runDeployProviderLogin,
+  confirmDeploy,
+  runDeployProviderProd,
   runInVibecodeTerminal,
   scaffoldCfVicodeStarter,
+  setConfiguredDeployProvider,
 } from "./deploy-debug.ts";
 import {
   collectWorkspaceDiagnostics,
@@ -62,6 +80,8 @@ import {
 } from "./diagnostics.ts";
 import {
   applyGeneratedFilesToWorkspace,
+  createProjectFiles,
+  describeCreatedFiles,
   previewFileDiffInVscode,
   VIBECODE_PROPOSED_SCHEME,
   VibecodeProposedContentProvider,
@@ -73,6 +93,17 @@ import {
   triggerLivePreviewOrFallback,
 } from "./ecosystem-bridge.ts";
 import { FeedbackForm } from "./feedback.ts";
+import {
+  ONBOARDING_COMPLETED_KEY,
+  ONBOARDING_GUIDE_VISIBLE_KEY,
+  ONBOARDING_STEP_KEY,
+  ONBOARDING_TRACK_KEY,
+  OnboardingPanel,
+  clampOnboardingStep,
+  computeRecommendedOnboardingStep,
+  type OnboardingTrack,
+  type OnboardingViewState,
+} from "./onboarding.ts";
 import { VscodeSecretKeyStore } from "./secrets.ts";
 import {
   buildSidebarHtml,
@@ -83,7 +114,6 @@ import {
 
 const SCHEDULES_KEY = "vibecode.schedules";
 const SCHEDULE_TICK_MS = 30_000;
-const NEXT_MODE: Readonly<Record<RunMode, RunMode>> = { chat: "team", team: "autopilot", autopilot: "chat" };
 
 function getConfig() {
   const cfg = vscode.workspace.getConfiguration("vibecode");
@@ -92,6 +122,7 @@ function getConfig() {
     model: cfg.get<string>("model") || DEFAULT_AI_MODELS.gemini,
     customBaseUrl: cfg.get<string>("customBaseUrl") || DEFAULT_CUSTOM_AI_URL,
     persona: (cfg.get<IdePersona>("persona") || "dev") as IdePersona,
+    deployProvider: getConfiguredDeployProvider(),
   };
 }
 
@@ -112,15 +143,26 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   readonly #proposedProvider: VibecodeProposedContentProvider;
   readonly #agents: AgentController;
   readonly #workspaceState: vscode.Memento | undefined;
+  readonly #globalState: vscode.Memento | undefined;
+  readonly #openOnboarding: () => void;
+  #userPickedOnboardingStep: number | null = null;
+  #keepStepOnNextRefresh = false;
+  #prevAiReady = false;
+  #prevFolderReady = false;
+  #prevPromptTried = false;
 
   constructor(
+    context: vscode.ExtensionContext,
     auth: T4vnVscodeAuth,
     secrets: VscodeSecretKeyStore,
     proposedProvider: VibecodeProposedContentProvider,
     storageDir: string | null,
     workspaceState: vscode.Memento | undefined,
+    openOnboarding: () => void,
   ) {
     this.#workspaceState = workspaceState;
+    this.#globalState = context.globalState;
+    this.#openOnboarding = openOnboarding;
     this.#auth = auth;
     this.#secrets = secrets;
     this.#proposedProvider = proposedProvider;
@@ -128,7 +170,13 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       storageDir,
       (provider) => secrets.getKey(provider),
       () => void this.refresh(),
+      context.globalState,
     );
+  }
+
+  beginOnboardingAtStep(step = 0): void {
+    this.#userPickedOnboardingStep = clampOnboardingStep(step);
+    this.#keepStepOnNextRefresh = true;
   }
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
@@ -154,6 +202,47 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     const diagnostics = collectWorkspaceDiagnostics(20);
     const configuredProviders = await this.#secrets.getConfiguredProviders();
     const ecosystem = inspectInstalledEcosystem();
+    const hasWorkspaceFolder = Boolean(vscode.workspace.workspaceFolders?.length);
+    const aiReady =
+      configuredProviders.length > 0 ||
+      this.#agents.statuses.some((s) => Boolean(s.path) && s.auth === "signed-in");
+    const folderReady = hasWorkspaceFolder;
+    const promptTried = this.#messages.some((m) => m.role === "user");
+
+    if (this.#keepStepOnNextRefresh) {
+      this.#keepStepOnNextRefresh = false;
+    } else if (
+      (!this.#prevAiReady && aiReady) ||
+      (!this.#prevFolderReady && folderReady) ||
+      (!this.#prevPromptTried && promptTried)
+    ) {
+      this.#userPickedOnboardingStep = null;
+    }
+    this.#prevAiReady = aiReady;
+    this.#prevFolderReady = folderReady;
+    this.#prevPromptTried = promptTried;
+
+    const recommendedStep = computeRecommendedOnboardingStep({
+      aiReady,
+      folderReady,
+      promptTried,
+    });
+    const activeOnboardingStep =
+      this.#userPickedOnboardingStep !== null ? this.#userPickedOnboardingStep : recommendedStep;
+    const savedStep = this.#globalState?.get<number>(ONBOARDING_STEP_KEY);
+    if (savedStep !== activeOnboardingStep) {
+      void this.#globalState?.update(ONBOARDING_STEP_KEY, activeOnboardingStep);
+    }
+    const rawTrack = this.#globalState?.get<string>(ONBOARDING_TRACK_KEY);
+    const onboardingTrack: OnboardingTrack = rawTrack === "pro" ? "pro" : "beginner";
+    const onboarding: OnboardingViewState = {
+      visible: Boolean(this.#globalState?.get<boolean>(ONBOARDING_GUIDE_VISIBLE_KEY)),
+      track: onboardingTrack,
+      activeStep: activeOnboardingStep,
+      aiReady,
+      folderReady,
+      promptTried,
+    };
 
     this.#view.webview.html = buildSidebarHtml({
       activeTab: this.#activeTab,
@@ -172,13 +261,28 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       strixOptIn: this.#strixOptIn,
       agentSettings: readAgentSettings(),
       cliStatuses: this.#agents.statuses,
+      agentModels: this.#agents.models,
+      cliUsage: this.#agents.dailyUsage,
       runMode: this.#runMode,
       schedules: this.#schedules,
       progress: this.#progress,
       awaitingPlan: this.#resolvePlan !== null,
+      hasWorkspaceFolder,
       siteRules: readSiteRules(),
+      deployProvider: cfg.deployProvider,
       undoableMessages: this.#messages.flatMap((m, i) => (this.#undoByMessage.has(m) ? [i] : [])),
+      onboarding,
     });
+  }
+
+  #refreshAgents(): void {
+    void this.#agents.refreshStatuses();
+    void this.refreshApiModels();
+  }
+
+  /** After a key or an address has changed. */
+  refreshApiModels(): Promise<void> {
+    return this.#agents.refreshModels(API_AGENT_IDS);
   }
 
   #showProgress(line: string): void {
@@ -205,9 +309,9 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
 
   #agentRoot(): string {
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-    if (!root) throw new Error("Open a folder first.");
+    if (!root) throw new Error("Hãy mở một thư mục trước.");
     if (vscode.workspace.isTrusted === false) {
-      throw new Error("Trust this folder before running agents in it.");
+      throw new Error("Hãy xác nhận tin cậy thư mục này trước khi cho AI chạy.");
     }
     return root;
   }
@@ -230,7 +334,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     this.#messages.push(
       outcome
         ? { role: "assistant", text: formatTeamOutcome(outcome), changes: outcome.changes }
-        : { role: "system", text: "Run cancelled." },
+        : { role: "system", text: "Đã hủy lượt chạy." },
     );
   }
 
@@ -250,7 +354,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       onProgress: (line) => this.#showProgress(line),
     });
     if (!outcome) {
-      this.#messages.push({ role: "system", text: "Run cancelled." });
+      this.#messages.push({ role: "system", text: "Đã hủy lượt chạy." });
       return;
     }
     this.#messages.push({
@@ -260,8 +364,8 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     });
     void vscode.window.showInformationMessage(
       outcome.result?.changes.length
-        ? `Autopilot stopped. ${outcome.result.changes.length} changed file(s) are waiting in the chat for you to apply.`
-        : "Autopilot stopped without changes. The chat says why.",
+        ? `Autopilot đã dừng. Có ${outcome.result.changes.length} tệp thay đổi đang chờ bạn áp dụng trong khung chat.`
+        : "Autopilot đã dừng và không thay đổi gì. Lý do có trong khung chat.",
     );
   }
 
@@ -276,25 +380,25 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
 
   async addSchedule(): Promise<void> {
     const root = this.#agentRoot();
-    if (!this.#workspaceState) throw new Error("Vibecode cannot store schedules for this folder.");
+    if (!this.#workspaceState) throw new Error("Không lưu được lịch cho thư mục này.");
     const ask = { ignoreFocusOut: true };
     const goal = (
-      await vscode.window.showInputBox({ ...ask, title: "Scheduled run: goal", prompt: "What should Autopilot work on?" })
+      await vscode.window.showInputBox({ ...ask, title: "Đặt lịch: mục tiêu", prompt: "Autopilot cần làm việc gì?" })
     )?.trim();
     if (!goal) return;
     const repeats: { label: string; repeat: ScheduleRepeat }[] = [
-      { label: "Once", repeat: "once" },
-      { label: "Every day", repeat: "daily" },
-      { label: "Monday to Friday", repeat: "weekdays" },
-      { label: "Every week, on the day of the first run", repeat: "weekly" },
+      { label: "Một lần", repeat: "once" },
+      { label: "Mỗi ngày", repeat: "daily" },
+      { label: "Thứ Hai đến thứ Sáu", repeat: "weekdays" },
+      { label: "Mỗi tuần, vào ngày của lần chạy đầu", repeat: "weekly" },
     ];
-    const picked = await vscode.window.showQuickPick(repeats, { ...ask, title: "Scheduled run: how often?" });
+    const picked = await vscode.window.showQuickPick(repeats, { ...ask, title: "Đặt lịch: bao lâu một lần?" });
     if (!picked) return;
     const text = await vscode.window.showInputBox({
       ...ask,
-      title: "Scheduled run: time",
-      prompt: "The next time the clock shows this, for example 21:30. Vibecode must be open with this project.",
-      validateInput: (value) => (parseTime(value) ? undefined : "Use 24-hour time, for example 21:30"),
+      title: "Đặt lịch: giờ chạy",
+      prompt: "Chạy vào lần tới đồng hồ chỉ giờ này, ví dụ 21:30. Vibecode phải đang mở dự án này.",
+      validateInput: (value) => (parseTime(value) ? undefined : "Nhập giờ theo dạng 24 giờ, ví dụ 21:30"),
     });
     const time = parseTime(text ?? "");
     if (!time) return;
@@ -308,11 +412,12 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       budgetMinutes: options.budgetMinutes,
       checks: options.checks,
       approvedScripts: options.approvedScripts,
+      uiCheck: options.uiCheck,
       nextRun: nextRunAfter(when, Date.now()),
     };
     await this.#saveSchedules([...this.#schedules, schedule]);
     void vscode.window.showInformationMessage(
-      `Scheduled for ${new Date(schedule.nextRun).toLocaleString()}. Keep Vibecode open with this project and the computer awake.`,
+      `Đã đặt lịch lúc ${new Date(schedule.nextRun).toLocaleString("vi")}. Hãy để Vibecode mở dự án này và không cho máy ngủ.`,
     );
   }
 
@@ -325,13 +430,13 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       const advance = () => this.#saveSchedules(advanceSchedule(this.#schedules, schedule.id, now));
       if (state === "missed") {
         await advance();
-        const text = `A scheduled run was skipped, because Vibecode was closed or busy at ${new Date(schedule.nextRun).toLocaleString()}: ${schedule.goal}`;
+        const text = `Đã bỏ qua một lịch vì Vibecode đóng hoặc đang bận lúc ${new Date(schedule.nextRun).toLocaleString("vi")}: ${schedule.goal}`;
         this.#messages.push({ role: "system", text });
         void vscode.window.showWarningMessage(text);
         await this.refresh();
         continue;
       }
-      void vscode.window.showInformationMessage(`Scheduled run started: ${schedule.goal}`);
+      void vscode.window.showInformationMessage(`Lịch bắt đầu chạy: ${schedule.goal}`);
       // Nothing may wait between the busy check above and #run, or two runs could start.
       await this.#run(schedule.goal, async (signal) => {
         // Stored before the work, so that a crash cannot start it twice.
@@ -340,6 +445,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
           budgetMinutes: schedule.budgetMinutes,
           checks: schedule.checks,
           approvedScripts: schedule.approvedScripts,
+          uiCheck: schedule.uiCheck ?? null,
           unattended: true,
         };
         await this.#runAutopilotPrompt(readAgentSettings().engine, schedule.goal, options, signal);
@@ -359,7 +465,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
 
   /** Shows what the check found. The user decides whether an agent may fix it. */
   async checkWebsite(): Promise<void> {
-    if (!vscode.workspace.workspaceFolders?.length) throw new Error("Open a folder first.");
+    if (!vscode.workspace.workspaceFolders?.length) throw new Error("Hãy mở một thư mục trước.");
     const category = readSiteRules() ?? (await askSiteCategory());
     if (!category) return;
     const report = await checkOpenSite(category);
@@ -370,10 +476,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     await this.refresh();
     if (report.findings.length === 0) return;
     const answer = await vscode.window.showInformationMessage(
-      `The website check found ${report.findings.length} thing(s) to improve.`,
-      "Fix with AI",
+      `Có ${report.findings.length} điểm cần cải thiện trên website.`,
+      "Nhờ AI sửa",
     );
-    if (answer !== "Fix with AI" || this.#refuseWhileBusy()) return;
+    if (answer !== "Nhờ AI sửa" || this.#refuseWhileBusy()) return;
     this.#activeTab = "vibe";
     const prompt = buildSiteFixPrompt(report);
     const { engine } = readAgentSettings();
@@ -388,15 +494,15 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     const root = this.#agentRoot();
     const change = addToMemory(root, [note]);
     if (!change) {
-      this.#messages.push({ role: "system", text: "The project memory already says this." });
+      this.#messages.push({ role: "system", text: "Ghi chú dự án đã có ý này." });
       return;
     }
     const { applied } = await applyChanges(root, [change]);
     this.#messages.push({
       role: "system",
       text: applied.length
-        ? `Added to ${MEMORY_PATH}. Every agent gets it from now on.`
-        : `Not saved. Save ${MEMORY_PATH} if it has unsaved changes, and try again.`,
+        ? `Đã thêm vào ${MEMORY_PATH}. Từ giờ mọi AI đều đọc ghi chú này.`
+        : `Chưa lưu được. Nếu ${MEMORY_PATH} đang sửa dở, hãy lưu tệp rồi thử lại.`,
     });
   }
 
@@ -449,17 +555,17 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       },
     });
     if (!result || result.status === "cancelled") {
-      this.#messages.push({ role: "system", text: "Generation stopped." });
+      this.#messages.push({ role: "system", text: "Đã dừng trả lời." });
       return;
     }
     if (result.status !== "ok") {
       const hint =
         result.errorKind === "not-signed-in" || result.errorKind === "not-installed"
-          ? " Open Settings to install it or sign in."
+          ? " Vào Cài đặt để cài hoặc đăng nhập."
           : result.errorKind === "unsupported-version"
-            ? " Update it in Settings."
+            ? " Vào Cài đặt để cập nhật."
             : "";
-      throw new Error(`${labelOf(result.agent)}: ${result.errorMessage ?? "failed"}${hint}`);
+      throw new Error(`${labelOf(result.agent)}: ${result.errorMessage ?? "không chạy được"}${hint}`);
     }
     this.#messages.push({
       role: "assistant",
@@ -470,30 +576,30 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
 
   async #applyTeamChanges(msg: SidebarChatMessage, selected: readonly FileChange[]): Promise<void> {
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-    if (!root) throw new Error("Open a folder first.");
+    if (!root) throw new Error("Hãy mở một thư mục trước.");
     const result = await applyChanges(root, selected);
     if (result.undo.length > 0) {
       this.#undoByMessage.set(msg, [...(this.#undoByMessage.get(msg) ?? []), ...result.undo]);
     }
     if (result.conflicts.length > 0) {
       void vscode.window.showWarningMessage(
-        `Not applied, because you changed them in the meantime or they already exist: ${result.conflicts.join(", ")}. Use Raw Diff to merge by hand.`,
+        `Chưa áp dụng vì bạn vừa sửa hoặc tệp đã có sẵn: ${result.conflicts.join(", ")}. Hãy bấm Xem khác biệt để tự gộp.`,
       );
     }
     if (result.unsaved.length > 0) {
       void vscode.window.showWarningMessage(
-        `Changed in the editor but not saved: ${result.unsaved.join(", ")}. Save them yourself.`,
+        `Đã sửa nhưng chưa lưu: ${result.unsaved.join(", ")}. Bạn hãy tự lưu các tệp này.`,
       );
     }
     if (result.applied.length > 0) {
-      void vscode.window.showInformationMessage(`Applied ${result.applied.length} file(s).`);
+      void vscode.window.showInformationMessage(`Đã áp dụng ${result.applied.length} tệp.`);
     }
     await this.refresh();
   }
 
   #refuseWhileBusy(): boolean {
     if (this.#isBusy) {
-      void vscode.window.showWarningMessage("Vibecode is still working. Stop the current run first.");
+      void vscode.window.showWarningMessage("Vibecode đang làm việc. Hãy dừng lượt đang chạy trước.");
     }
     return this.#isBusy;
   }
@@ -518,11 +624,17 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       await work(signal);
     } catch (err) {
       const text = signal.aborted
-        ? "Generation stopped."
+        ? "Đã dừng trả lời."
         : err instanceof Error
           ? err.message
           : String(err);
-      this.#messages.push({ role: "system", text });
+      const needsFolder =
+        !signal.aborted &&
+        err instanceof Error &&
+        err.message === "Hãy mở một thư mục trước.";
+      this.#messages.push(
+        needsFolder ? { role: "system", text, action: "openFolder" } : { role: "system", text },
+      );
     } finally {
       this.#abortController = null;
       this.#progress = [];
@@ -571,7 +683,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     if (mode === "autopilot") {
       const options = await this.#agents.askAutopilotOptions(this.#agentRoot());
       if (!options || signal.aborted) {
-        this.#messages.push({ role: "system", text: "Run cancelled." });
+        this.#messages.push({ role: "system", text: "Đã hủy lượt chạy." });
         return;
       }
       return this.#runAutopilotPrompt(engine, prompt, options, signal);
@@ -587,14 +699,14 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         const report = runLocalStrixSastScan(scanned);
         this.#messages.push({
           role: "assistant",
-          text: `${formatStrixSastMarkdownReport(report, scanned.length, folderName)}\n\n> *Tip:* Configure a BYOK API key in **Settings** for deep AI White-Box remediation, or click **Run Strix CLI** in the **Deploy** tab to run dynamic Docker pentesting.`,
+          text: `${formatStrixSastMarkdownReport(report, scanned.length, folderName)}\n\n> Để AI phân tích và sửa giúp, hãy nhập API key trong **Cài đặt**. Để quét sâu bằng Docker, bấm **Quét sâu bằng Strix** trong tab **Đăng web**.`,
         });
         return;
       }
       const next = await this.#agents.nextFallback(new Set([apiAgent]));
       if (next) return this.#runAgentPrompt(next, prompt, "", signal, [apiAgent]);
       throw new Error(
-        `No API key configured for "${cfg.provider}". Run "Vibecode: Configure AI API Key (BYOK)" first.`,
+        `Chưa có API key cho "${cfg.provider}". Vào Cài đặt, bấm Nhập API key.`,
       );
     }
 
@@ -680,7 +792,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       if (!next) throw err;
       this.#messages.pop();
       await this.refresh();
-      this.#showProgress(`${labelOf(apiAgent)} cannot go on. ${labelOf(next)} takes over`);
+      this.#showProgress(`${labelOf(apiAgent)} không chạy tiếp được. ${labelOf(next)} làm thay`);
       return this.#runAgentPrompt(next, prompt, await securityContext(), signal, [apiAgent]);
     }
 
@@ -693,7 +805,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     if (cutOff) {
       this.#messages.push({
         role: "system",
-        text: "The answer was cut off at the model's output limit. A file that was not finished is not offered for applying.",
+        text: "Câu trả lời bị cắt vì vượt giới hạn của model. Tệp chưa viết xong sẽ không có nút áp dụng.",
       });
     }
   }
@@ -716,11 +828,12 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       case "switchTab": {
         this.#activeTab = (msg.tab as SidebarTabId) || "vibe";
         await this.refresh();
-        if (this.#activeTab === "settings") void this.#agents.refreshStatuses();
+        if (this.#activeTab === "settings") this.#refreshAgents();
         break;
       }
-      case "switchRunMode": {
-        this.#runMode = NEXT_MODE[this.#runMode];
+      case "setRunMode": {
+        if (msg.value !== "chat" && msg.value !== "team" && msg.value !== "autopilot") break;
+        this.#runMode = msg.value;
         await this.refresh();
         break;
       }
@@ -741,15 +854,21 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         if (left.length > 0) {
           this.#undoByMessage.set(target, left);
           void vscode.window.showWarningMessage(
-            `Not restored, because these paths now lead out of the project: ${left.map((e) => e.path).join(", ")}. You can try again later.`,
+            `Chưa khôi phục vì các đường dẫn này giờ trỏ ra ngoài dự án: ${left.map((e) => e.path).join(", ")}. Bạn có thể thử lại sau.`,
           );
         } else {
           this.#undoByMessage.delete(target);
         }
         if (left.length < entries.length) {
-          void vscode.window.showInformationMessage(`Restored ${entries.length - left.length} file(s).`);
+          void vscode.window.showInformationMessage(`Đã khôi phục ${entries.length - left.length} tệp.`);
         }
         await this.refresh();
+        break;
+      }
+      case "cliUsage": {
+        if (isCliAgentId(msg.cli)) {
+          await vscode.env.openExternal(vscode.Uri.parse(CLI_INFO[msg.cli].usageUrl));
+        }
         break;
       }
       case "cliInstall":
@@ -761,21 +880,193 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         else await this.#agents.refreshStatuses([msg.cli]);
         break;
       }
+      case "pickModel": {
+        await this.#agents.pickModel();
+        break;
+      }
       case "saveAgents": {
         const cfg = vscode.workspace.getConfiguration("vibecode");
         const role = (value: unknown) => (isAgentId(value) ? value : "");
+        const model = (value: unknown) => (typeof value === "string" ? value.trim().slice(0, 80) : "");
+        // An empty field removes the pin. A field the page did not send keeps it.
+        const roleModels = Object.fromEntries(
+          Object.entries({
+            ...readAgentSettings().roleModels,
+            ...(msg.plannerModel === undefined ? {} : { planner: model(msg.plannerModel) }),
+            ...(msg.coderModel === undefined ? {} : { coder: model(msg.coderModel) }),
+            ...(msg.secondaryCoderModel === undefined ? {} : { secondaryCoder: model(msg.secondaryCoderModel) }),
+            ...(msg.reviewerModel === undefined ? {} : { reviewer: model(msg.reviewerModel) }),
+          }).filter(([, value]) => value),
+        );
+        if (isAgentId(msg.engine)) await saveEngine(msg.engine, model(msg.engineModel));
         for (const [key, value] of [
-          ["engine", isCliAgentId(msg.engine) ? msg.engine : "api"],
           ["agents.planner", role(msg.planner)],
           ["agents.coder", role(msg.coder)],
+          ["agents.secondaryCoder", role(msg.secondaryCoder)],
           ["agents.reviewer", role(msg.reviewer)],
+          ["agents.roleModels", roleModels],
           ["agents.parallelCoders", msg.parallel !== false],
+          ["agents.crossAudit", msg.crossAudit !== false],
+          ["agents.decisionGate", msg.decisionGate !== false],
+          ["agents.uiCheck", msg.uiCheck === true],
           ["agents.template", isTeamTemplateId(msg.template) ? msg.template : "standard"],
           ["agents.fallback", Array.isArray(msg.fallback) ? [...new Set(msg.fallback.filter(isAgentId))] : []],
         ] as const) {
           await cfg.update(key, value, vscode.ConfigurationTarget.Global);
         }
-        void vscode.window.showInformationMessage("Agent settings saved.");
+        void vscode.window.showInformationMessage("Đã lưu lựa chọn AI.");
+        await this.refresh();
+        break;
+      }
+      case "presetOpusDualAudit": {
+        const cfg = vscode.workspace.getConfiguration("vibecode");
+        for (const [key, value] of [
+          ["engine", "antigravity"],
+          ["agents.planner", "claude-code"],
+          ["agents.coder", "antigravity"],
+          ["agents.secondaryCoder", "codex"],
+          ["agents.reviewer", "claude-code"],
+          ["agents.roleModels", { planner: "opus", reviewer: "opus" }],
+          ["agents.parallelCoders", true],
+          ["agents.crossAudit", true],
+          ["agents.decisionGate", true],
+        ] as const) {
+          await cfg.update(key, value, vscode.ConfigurationTarget.Global);
+        }
+        this.#runMode = "team";
+        await this.#agents.refreshStatuses(["claude-code", "antigravity", "codex"]);
+        const byId = new Map(this.#agents.statuses.map((s) => [s.id, s]));
+        const missing: string[] = [];
+        for (const [id, label] of [
+          ["claude-code", "Claude Code"],
+          ["antigravity", "Antigravity"],
+          ["codex", "Codex"],
+        ] as const) {
+          const st = byId.get(id);
+          if (!st?.path) missing.push(`${label} (bấm Cài)`);
+          else if (st.auth !== "signed-in") missing.push(`${label} (bấm Đăng nhập)`);
+        }
+        if (missing.length === 0) {
+          void vscode.window.showInformationMessage(
+            "Đội đã sẵn sàng: Opus quản lý, Antigravity và Codex viết code.",
+          );
+        } else {
+          void vscode.window.showInformationMessage(
+            `Đã lưu đội Opus, Antigravity và Codex. Việc còn lại trong Cài đặt: ${missing.join(", ")}.`,
+          );
+        }
+        await this.refresh();
+        break;
+      }
+      case "presetClaudeAgyTeam": {
+        const cfg = vscode.workspace.getConfiguration("vibecode");
+        for (const [key, value] of [
+          ["engine", "antigravity"],
+          ["agents.planner", "claude-code"],
+          ["agents.coder", "antigravity"],
+          // Left over from the other team, these would bring a second coder and its models back.
+          ["agents.secondaryCoder", ""],
+          ["agents.reviewer", "claude-code"],
+          ["agents.roleModels", {}],
+          ["agents.template", "ui"],
+        ] as const) {
+          await cfg.update(key, value, vscode.ConfigurationTarget.Global);
+        }
+        this.#runMode = "team";
+        await this.#agents.refreshStatuses(["claude-code", "antigravity"]);
+        const byId = new Map(this.#agents.statuses.map((s) => [s.id, s]));
+        const missing: string[] = [];
+        for (const [id, label] of [
+          ["claude-code", "Claude Code"],
+          ["antigravity", "Antigravity"],
+        ] as const) {
+          const st = byId.get(id);
+          if (!st?.path) missing.push(`${label} (bấm Cài)`);
+          else if (st.auth !== "signed-in") missing.push(`${label} (bấm Đăng nhập)`);
+        }
+        if (missing.length === 0) {
+          void vscode.window.showInformationMessage(
+            "Đội đã sẵn sàng: Claude quản lý, Antigravity viết code.",
+          );
+        } else {
+          void vscode.window.showInformationMessage(
+            `Đã lưu đội Claude và Antigravity. Việc còn lại trong Cài đặt: ${missing.join(", ")}.`,
+          );
+        }
+        await this.refresh();
+        break;
+      }
+      case "addPresetRole": {
+        const preset = PRESET_CUSTOM_ROLES.find((p) => p.id === msg.preset);
+        if (!preset) break;
+        const cfg = vscode.workspace.getConfiguration("vibecode");
+        const current = sanitizeCustomRoles(cfg.get<unknown>("agents.customRoles"));
+        const existingIdx = current.findIndex((r) => r.id === preset.id);
+        const next: CustomRoleConfig[] =
+          existingIdx >= 0
+            ? current.map((r, i) => (i === existingIdx ? { ...r, enabled: true } : r))
+            : [...current, { ...preset }];
+        await cfg.update("agents.customRoles", sanitizeCustomRoles(next), vscode.ConfigurationTarget.Global);
+        await this.refresh();
+        break;
+      }
+      case "saveCustomRole": {
+        const rawRole = typeof msg.role === "object" && msg.role !== null ? (msg.role as Record<string, unknown>) : null;
+        if (!rawRole) break;
+        const cfg = vscode.workspace.getConfiguration("vibecode");
+        const current = sanitizeCustomRoles(cfg.get<unknown>("agents.customRoles"));
+        const existingId = typeof rawRole.id === "string" ? rawRole.id.trim() : "";
+        const existingIdx = existingId ? current.findIndex((r) => r.id === existingId) : -1;
+        const parsed = sanitizeCustomRoles([
+          {
+            ...rawRole,
+            id:
+              existingIdx >= 0
+                ? current[existingIdx].id
+                : createCustomRoleId(String(rawRole.name ?? ""), new Set(current.map((r) => r.id))),
+            enabled: existingIdx >= 0 ? current[existingIdx].enabled : rawRole.enabled !== false,
+          },
+        ]);
+        if (parsed.length === 0) break;
+        const updated =
+          existingIdx >= 0
+            ? current.map((r, i) => (i === existingIdx ? parsed[0] : r))
+            : [...current, parsed[0]];
+        await cfg.update("agents.customRoles", sanitizeCustomRoles(updated), vscode.ConfigurationTarget.Global);
+        await this.refresh();
+        break;
+      }
+      case "toggleCustomRole": {
+        const roleId = typeof msg.roleId === "string" ? msg.roleId : "";
+        if (!roleId) break;
+        const cfg = vscode.workspace.getConfiguration("vibecode");
+        const current = sanitizeCustomRoles(cfg.get<unknown>("agents.customRoles"));
+        const updated = current.map((r) => (r.id === roleId ? { ...r, enabled: !r.enabled } : r));
+        await cfg.update("agents.customRoles", updated, vscode.ConfigurationTarget.Global);
+        await this.refresh();
+        break;
+      }
+      case "moveCustomRole": {
+        const roleId = typeof msg.roleId === "string" ? msg.roleId : "";
+        const dir = msg.dir === "up" ? -1 : msg.dir === "down" ? 1 : 0;
+        if (!roleId || dir === 0) break;
+        const cfg = vscode.workspace.getConfiguration("vibecode");
+        const current = [...sanitizeCustomRoles(cfg.get<unknown>("agents.customRoles"))];
+        const idx = current.findIndex((r) => r.id === roleId);
+        const targetIdx = idx + dir;
+        if (idx < 0 || targetIdx < 0 || targetIdx >= current.length) break;
+        [current[idx], current[targetIdx]] = [current[targetIdx], current[idx]];
+        await cfg.update("agents.customRoles", current, vscode.ConfigurationTarget.Global);
+        await this.refresh();
+        break;
+      }
+      case "removeCustomRole": {
+        const roleId = typeof msg.roleId === "string" ? msg.roleId : "";
+        if (!roleId) break;
+        const cfg = vscode.workspace.getConfiguration("vibecode");
+        const current = sanitizeCustomRoles(cfg.get<unknown>("agents.customRoles"));
+        const updated = current.filter((r) => r.id !== roleId);
+        await cfg.update("agents.customRoles", updated, vscode.ConfigurationTarget.Global);
         await this.refresh();
         break;
       }
@@ -794,8 +1085,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         await this.#saveSchedules(this.#schedules.filter((s) => s.id !== msg.schedule));
         break;
       }
-      case "togglePersona": {
-        await vscode.commands.executeCommand("vibecode.toggleTeachMode");
+      case "setPersona": {
+        if (msg.value !== "dev" && msg.value !== "teach") break;
+        await vscode.workspace.getConfiguration("vibecode").update("persona", msg.value, vscode.ConfigurationTarget.Global);
+        await this.refresh();
         break;
       }
       case "toggleStrixOptIn": {
@@ -825,8 +1118,8 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         const report = runLocalStrixSastScan(scannedFiles);
         const summary =
           report.findings.length === 0
-            ? `Strix Local SAST (0 Tokens): ${report.score}/100 - No static vulnerabilities found across ${scannedFiles.length} file(s).`
-            : `Strix Local SAST (0 Tokens): ${report.score}/100 (${report.findings.length} finding(s)):\n` +
+            ? `Quét bảo mật nhanh: ${report.score}/100. Không thấy lỗi nào trong ${scannedFiles.length} tệp.`
+            : `Quét bảo mật nhanh: ${report.score}/100, có ${report.findings.length} điểm cần xem:\n` +
               report.findings
                 .slice(0, 15)
                 .map((f) => `- [${f.severity.toUpperCase()} ${f.cwe}] ${f.file}:${f.line} - ${f.message}`)
@@ -840,10 +1133,44 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         runInVibecodeTerminal("Vibecode Strix Security", buildStrixCliCommand());
         break;
       }
+      case "openOnboarding": {
+        this.#openOnboarding();
+        break;
+      }
+      case "dismissOnboarding": {
+        await this.#globalState?.update(ONBOARDING_GUIDE_VISIBLE_KEY, false);
+        await this.refresh();
+        break;
+      }
+      case "setOnboardingStep": {
+        const nextStep = clampOnboardingStep(Number(msg.step));
+        this.beginOnboardingAtStep(nextStep);
+        await this.#globalState?.update(ONBOARDING_STEP_KEY, nextStep);
+        await this.#globalState?.update(ONBOARDING_GUIDE_VISIBLE_KEY, true);
+        await this.refresh();
+        break;
+      }
+      case "onboardingGoSettings": {
+        this.#activeTab = "settings";
+        this.beginOnboardingAtStep(0);
+        await this.#globalState?.update(ONBOARDING_STEP_KEY, 0);
+        await this.refresh();
+        this.#refreshAgents();
+        break;
+      }
+      case "onboardingGoDeploy": {
+        this.#activeTab = "deploy";
+        this.beginOnboardingAtStep(3);
+        await this.#globalState?.update(ONBOARDING_STEP_KEY, 3);
+        await this.refresh();
+        break;
+      }
       case "sendPrompt": {
         const prompt = String(msg.prompt || "").trim();
         if (prompt) {
-          await this.runPrompt(prompt);
+          const tabOverride =
+            this.#activeTab !== "vibe" && this.#activeTab !== "spec" ? "vibe" : undefined;
+          await this.runPrompt(prompt, tabOverride);
         }
         break;
       }
@@ -853,6 +1180,18 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       }
       case "stopGeneration": {
         this.stopGeneration();
+        break;
+      }
+      case "openFolder": {
+        const picked = await vscode.window.showOpenDialog({
+          canSelectFiles: false,
+          canSelectFolders: true,
+          canSelectMany: false,
+          openLabel: "Mở thư mục",
+        });
+        if (picked?.[0]) {
+          await vscode.commands.executeCommand("vscode.openFolder", picked[0], false);
+        }
         break;
       }
       case "testConnection": {
@@ -887,7 +1226,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         const file = target?.files?.[fIdx];
         if (file) {
           await applyGeneratedFilesToWorkspace([file]);
-          void vscode.window.showInformationMessage(`Applied ${file.path} (Ctrl+Z to undo).`);
+          void vscode.window.showInformationMessage(`Đã áp dụng ${file.path}. Nhấn Ctrl+Z để hoàn tác.`);
         }
         break;
       }
@@ -902,7 +1241,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         if (files && files.length > 0) {
           const count = await applyGeneratedFilesToWorkspace(files);
           void vscode.window.showInformationMessage(
-            `Applied ${count} file(s) to workspace (Ctrl+Z to undo).`,
+            `Đã áp dụng ${count} tệp. Nhấn Ctrl+Z để hoàn tác.`,
           );
         }
         break;
@@ -919,6 +1258,47 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         await vscode.commands.executeCommand("vibecode.livePreview");
         break;
       }
+      case "setDeployProvider": {
+        if (isDeployProviderId(msg.provider)) {
+          await setConfiguredDeployProvider(msg.provider);
+          await this.refresh();
+        }
+        break;
+      }
+      case "deployLogin": {
+        const provider = isDeployProviderId(msg.provider)
+          ? msg.provider
+          : getConfiguredDeployProvider();
+        runDeployProviderLogin(provider);
+        break;
+      }
+      case "deployInitConfig": {
+        const provider = isDeployProviderId(msg.provider)
+          ? msg.provider
+          : getConfiguredDeployProvider();
+        const spec = DEPLOY_PROVIDERS[provider];
+        const result = await initDeployConfigForProvider(provider);
+        if (!result) break;
+        const install = result.missing.length ? ` Hãy cài thêm: npm install -D ${result.missing.join(" ")}` : "";
+        void vscode.window.showInformationMessage(
+          `Cấu hình ${spec.label}: ${describeCreatedFiles(result)}${install}`,
+        );
+        break;
+      }
+      case "deployDev": {
+        const provider = isDeployProviderId(msg.provider)
+          ? msg.provider
+          : getConfiguredDeployProvider();
+        runDeployProviderDev(provider);
+        break;
+      }
+      case "deployProd": {
+        const provider = isDeployProviderId(msg.provider)
+          ? msg.provider
+          : getConfiguredDeployProvider();
+        await runDeployProviderProd(provider);
+        break;
+      }
       case "cfDev": {
         await vscode.commands.executeCommand("vibecode.cfDev");
         break;
@@ -931,8 +1311,8 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         await vscode.commands.executeCommand("vibecode.scaffoldCfVicode");
         break;
       }
-      case "newKiroSpec": {
-        await vscode.commands.executeCommand("vibecode.newKiroSpec");
+      case "newSpec": {
+        await vscode.commands.executeCommand("vibecode.newSpec");
         break;
       }
       case "installPack": {
@@ -977,8 +1357,9 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
             vscode.ConfigurationTarget.Global,
           );
         }
-        void vscode.window.showInformationMessage("Vibecode AI settings saved.");
+        void vscode.window.showInformationMessage("Đã lưu cài đặt AI.");
         await this.refresh();
+        void this.refreshApiModels();
         break;
       }
     }
@@ -989,14 +1370,6 @@ export function activate(context: vscode.ExtensionContext): void {
   const auth = new T4vnVscodeAuth();
   const secrets = new VscodeSecretKeyStore(context.secrets);
   const proposedProvider = new VibecodeProposedContentProvider();
-  const sidebarProvider = new VibecodeSidebarProvider(
-    auth,
-    secrets,
-    proposedProvider,
-    context.globalStorageUri?.fsPath ?? null,
-    context.workspaceState,
-  );
-
   const personaBar = vscode.window.createStatusBarItem(
     vscode.StatusBarAlignment.Right,
     91,
@@ -1005,15 +1378,44 @@ export function activate(context: vscode.ExtensionContext): void {
   const updatePersonaBar = () => {
     const { persona } = getConfig();
     personaBar.text = persona === "teach" ? "$(mortar-board) Vibecode: Teach" : "$(zap) Vibecode: Dev";
-    personaBar.tooltip = "Click to toggle Dev / Teach AI persona";
+    personaBar.tooltip = "Bấm để đổi giữa Dev (trả lời gọn) và Teach (giải thích từng bước)";
   };
   updatePersonaBar();
   personaBar.show();
+
+  const onboardingPanel = new OnboardingPanel(context);
+  let sidebarProvider: VibecodeSidebarProvider;
+  const openOnboarding = () => {
+    onboardingPanel.open((track) => {
+      if (track === "beginner") {
+        sidebarProvider.beginOnboardingAtStep(0);
+      }
+      updatePersonaBar();
+      void sidebarProvider.refresh();
+    });
+  };
+
+  sidebarProvider = new VibecodeSidebarProvider(
+    context,
+    auth,
+    secrets,
+    proposedProvider,
+    context.globalStorageUri?.fsPath ?? null,
+    context.workspaceState,
+    openOnboarding,
+  );
+  const runPromptInMainSidebar = async (prompt: string) => {
+    await vscode.commands.executeCommand("vibecode.sidebarView.focus");
+    await sidebarProvider.runPrompt(prompt, "vibe");
+  };
+  const n8nViewProvider = new VibecodeN8nViewProvider(secrets, runPromptInMainSidebar);
+  const cronViewProvider = new VibecodeCronViewProvider(runPromptInMainSidebar);
 
   context.subscriptions.push(
     auth,
     proposedProvider,
     personaBar,
+    onboardingPanel,
     vscode.window.registerUriHandler(auth),
     registerAccountProvider(auth),
     vscode.workspace.registerTextDocumentContentProvider(
@@ -1026,6 +1428,8 @@ export function activate(context: vscode.ExtensionContext): void {
       { providedCodeActionKinds: VibecodeCodeActionProvider.providedCodeActionKinds },
     ),
     vscode.window.registerWebviewViewProvider("vibecode.sidebarView", sidebarProvider),
+    vscode.window.registerWebviewViewProvider("vibecode.n8nView", n8nViewProvider),
+    vscode.window.registerWebviewViewProvider("vibecode.cronView", cronViewProvider),
     auth.onDidChangeSession(() => {
       void sidebarProvider.refresh();
     }),
@@ -1039,16 +1443,33 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     }),
   );
+  if (typeof vscode.workspace.onDidChangeWorkspaceFolders === "function") {
+    context.subscriptions.push(
+      vscode.workspace.onDidChangeWorkspaceFolders(() => {
+        void sidebarProvider.refresh();
+        void n8nViewProvider.refresh();
+        void cronViewProvider.refresh();
+      }),
+    );
+  }
 
   const reg = (cmd: string, handler: (...args: unknown[]) => unknown) => {
     context.subscriptions.push(vscode.commands.registerCommand(cmd, handler));
   };
 
+  reg("vibecode.startOnboarding", () => {
+    try {
+      openOnboarding();
+    } catch (err) {
+      void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
+    }
+  });
+
   reg("vibecode.login", async () => {
     try {
       const session = await auth.login();
       void vscode.window.showInformationMessage(
-        `Signed in to T4VN as ${session.email || session.name || session.sub}.`,
+        `Đã đăng nhập T4VN: ${session.email || session.name || session.sub}.`,
       );
     } catch (err) {
       void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
@@ -1069,30 +1490,32 @@ export function activate(context: vscode.ExtensionContext): void {
 
   reg("vibecode.logout", () => {
     auth.logout();
-    void vscode.window.showInformationMessage("Signed out of T4VN Account.");
+    void vscode.window.showInformationMessage("Đã đăng xuất tài khoản T4VN.");
   });
 
   reg("vibecode.configureApiKey", async () => {
     const provider = await vscode.window.showQuickPick(
       ["gemini", "openai", "claude", "custom"],
-      { placeHolder: "Select AI provider to store key in OS Keychain" },
+      { placeHolder: "Chọn nhà cung cấp AI để lưu key" },
     );
     if (!provider) return;
     const key = await vscode.window.showInputBox({
-      prompt: `Enter API key for ${provider} (stored in VS Code SecretStorage / OS Keychain)`,
+      prompt: `Nhập API key cho ${provider}. Key được lưu trong kho khóa của hệ điều hành.`,
       password: true,
       ignoreFocusOut: true,
     });
     if (key === undefined) return;
     await secrets.setKey(provider as AiProviderId, key);
-    void vscode.window.showInformationMessage(`Saved ${provider} API key in OS Keychain.`);
+    void vscode.window.showInformationMessage(`Đã lưu API key cho ${provider}.`);
     await sidebarProvider.refresh();
+    void sidebarProvider.refreshApiModels();
   });
 
   reg("vibecode.wipeApiKeys", async () => {
     await secrets.wipeAllKeys();
-    void vscode.window.showInformationMessage("All Vibecode BYOK API keys wiped from OS Keychain.");
+    void vscode.window.showInformationMessage("Đã xóa mọi API key đã lưu.");
     await sidebarProvider.refresh();
+    void sidebarProvider.refreshApiModels();
   });
 
   reg("vibecode.toggleTeachMode", async () => {
@@ -1103,7 +1526,7 @@ export function activate(context: vscode.ExtensionContext): void {
     updatePersonaBar();
     await sidebarProvider.refresh();
     void vscode.window.showInformationMessage(
-      `Vibecode persona switched to ${next === "teach" ? "Teach Mode (pedagogical)" : "Dev Mode (concise diffs)"}.`,
+      `${next === "teach" ? "Đã chuyển sang Teach: AI giải thích từng bước." : "Đã chuyển sang Dev: AI trả lời gọn."}`,
     );
   });
 
@@ -1111,12 +1534,12 @@ export function activate(context: vscode.ExtensionContext): void {
     const editor = vscode.window.activeTextEditor;
     const selection = editor?.document.getText(editor.selection).trim();
     if (!selection) {
-      void vscode.window.showWarningMessage("Select some code first to explain.");
+      void vscode.window.showWarningMessage("Hãy bôi đen đoạn code cần giải thích trước.");
       return;
     }
     await vscode.commands.executeCommand("vibecode.sidebarView.focus");
     await sidebarProvider.runPrompt(
-      `Explain this selected code clearly:\n\`\`\`\n${selection}\n\`\`\``,
+      `Giải thích rõ đoạn code này:\n\`\`\`\n${selection}\n\`\`\``,
       "vibe",
     );
   });
@@ -1129,8 +1552,8 @@ export function activate(context: vscode.ExtensionContext): void {
     await vscode.commands.executeCommand("vibecode.sidebarView.focus");
     await sidebarProvider.runPrompt(
       summary
-        ? `Fix these workspace diagnostics:\n${summary}`
-        : "Review the active file for any bugs or improvements.",
+        ? `Sửa các lỗi sau trong dự án:\n${summary}`
+        : "Tìm lỗi và điểm cần cải thiện trong tệp đang mở.",
       "vibe",
     );
   });
@@ -1139,10 +1562,10 @@ export function activate(context: vscode.ExtensionContext): void {
     const editor = vscode.window.activeTextEditor;
     const relPath = editor
       ? vscode.workspace.asRelativePath(editor.document.uri, false)
-      : "active file";
+      : "tệp đang mở";
     await vscode.commands.executeCommand("vibecode.sidebarView.focus");
     await sidebarProvider.runPrompt(
-      `Generate comprehensive unit tests for ${relPath}.`,
+      `Viết unit test đầy đủ cho ${relPath}.`,
       "vibe",
     );
   });
@@ -1150,8 +1573,9 @@ export function activate(context: vscode.ExtensionContext): void {
   reg("vibecode.autoConfigureDebug", async () => {
     try {
       const result = await autoConfigureVscodeDebug(false);
+      if (!result) return;
       void vscode.window.showInformationMessage(
-        `Configured .vscode/launch.json & tasks.json for ${result.detectedStack}. Press F5 to debug!`,
+        `Đã thiết lập debug cho ${result.detectedStack}. Nhấn F5 để chạy.`,
       );
     } catch (err) {
       void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
@@ -1175,8 +1599,9 @@ export function activate(context: vscode.ExtensionContext): void {
     runInVibecodeTerminal("Vibecode cf dev", "cf dev");
   });
 
-  reg("vibecode.cfDeploy", () => {
-    runInVibecodeTerminal("Vibecode cf deploy", "cf deploy");
+  reg("vibecode.cfDeploy", async () => {
+    if (!(await confirmDeploy(DEPLOY_PROVIDERS.cloudflare.label))) return;
+    runInVibecodeTerminal("Vibecode cf deploy", "cf deploy", { cwd: vscode.workspace.workspaceFolders?.[0]?.uri });
   });
 
   reg("vibecode.runStrixCli", () => {
@@ -1185,18 +1610,16 @@ export function activate(context: vscode.ExtensionContext): void {
 
   reg("vibecode.scaffoldCfVicode", async () => {
     try {
-      const count = await scaffoldCfVicodeStarter();
-      void vscode.window.showInformationMessage(
-        `Scaffolded ${count} CF-ViCode starter file(s) into workspace.`,
-      );
+      const result = await scaffoldCfVicodeStarter();
+      if (result) void vscode.window.showInformationMessage(`Khung dự án: ${describeCreatedFiles(result)}`);
     } catch (err) {
       void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
     }
   });
 
-  reg("vibecode.newKiroSpec", async () => {
+  reg("vibecode.newSpec", async () => {
     try {
-      await applyGeneratedFilesToWorkspace([
+      const result = await createProjectFiles([
         {
           path: ".vibecode/specs/requirements.md",
           content: "# Requirements\n\n- Define user stories and acceptance criteria.\n",
@@ -1210,7 +1633,7 @@ export function activate(context: vscode.ExtensionContext): void {
           content: "# Tasks\n\n- [ ] Implement core module\n- [ ] Add unit tests\n",
         },
       ]);
-      void vscode.window.showInformationMessage("Created .vibecode/specs/{requirements,design,tasks}.md");
+      if (result) void vscode.window.showInformationMessage(`Đặc tả: ${describeCreatedFiles(result)}`);
     } catch (err) {
       void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
     }
@@ -1219,19 +1642,19 @@ export function activate(context: vscode.ExtensionContext): void {
   reg("vibecode.installExtensionPack", async () => {
     const pack = await vscode.window.showQuickPick(
       [
-        { label: "All Curated Packs", value: "all" },
-        { label: "Debug & Git Pack (GitLens, Error Lens, ESLint, Prettier)", value: "debug-git" },
-        { label: "Deploy & Cloud Pack (Live Server, REST Client, YAML)", value: "deploy-cloud" },
-        { label: "Teach & Languages Pack (Python, Rust, C/C++, C#)", value: "teach-lang" },
+        { label: "Tất cả các gói", value: "all" },
+        { label: "Debug và Git (GitLens, Error Lens, ESLint, Prettier)", value: "debug-git" },
+        { label: "Đăng web (Live Server, REST Client, YAML)", value: "deploy-cloud" },
+        { label: "Ngôn ngữ lập trình (Python, Rust, C/C++, C#)", value: "teach-lang" },
       ],
-      { placeHolder: "Choose VS Code extension pack to install" },
+      { placeHolder: "Chọn gói extension cần cài" },
     );
     if (!pack) return;
     const installed = await installExtensionOrPack(pack.value);
     void vscode.window.showInformationMessage(
       installed.length > 0
-        ? `Triggered installation for ${installed.length} extension(s).`
-        : "All extensions in this pack are already installed!",
+        ? `Đang cài ${installed.length} extension.`
+        : "Các extension trong gói này đã được cài.",
     );
   });
 
@@ -1266,7 +1689,7 @@ export function activate(context: vscode.ExtensionContext): void {
       | undefined;
     const repo = api?.repositories?.[0];
     if (!repo) {
-      void vscode.window.showInformationMessage("No active Git repository found.");
+      void vscode.window.showInformationMessage("Dự án này chưa dùng Git.");
       return;
     }
 
@@ -1278,7 +1701,7 @@ export function activate(context: vscode.ExtensionContext): void {
       ),
     );
     if (changedPaths.length === 0) {
-      void vscode.window.showInformationMessage("Working tree is clean - no changes to commit.");
+      void vscode.window.showInformationMessage("Không có thay đổi nào để commit.");
       return;
     }
 
@@ -1312,15 +1735,18 @@ export function activate(context: vscode.ExtensionContext): void {
     if (repo.inputBox) {
       repo.inputBox.value = commitMsg;
     }
-    void vscode.window.showInformationMessage(`Commit message ready: ${commitMsg}`);
+    void vscode.window.showInformationMessage(`Đã viết lời commit: ${commitMsg}`);
   });
 
-  // Focus Vibecode AI sidebar on first launch just like Kiro IDE
+  // Focus Vibecode AI sidebar on first launch, then offer Beginner/Pro setup
   void (async () => {
     try {
       if (!context.globalState?.get<boolean>("vibecode.firstLaunchFocused")) {
         await context.globalState?.update("vibecode.firstLaunchFocused", true);
         await vscode.commands.executeCommand("vibecode.sidebarView.focus");
+      }
+      if (!context.globalState?.get<boolean>(ONBOARDING_COMPLETED_KEY)) {
+        openOnboarding();
       }
     } catch {
       // Safe no-op in mock/headless environments

@@ -1,0 +1,287 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import test, { type TestContext } from "node:test";
+import { pathToFileURL } from "node:url";
+import {
+  CLOUDFLARE_CRON_TEMPLATES,
+  buildCustomCronPrompt,
+  extractCrons,
+} from "../packages/vscode-extension/src/automation/cron-templates.ts";
+import {
+  buildN8nGeneratorPrompt,
+  listN8nWorkflows,
+  pushN8nWorkflow,
+  readN8nKey,
+  serializeN8nKey,
+  setN8nWorkflowActive,
+  validateN8nBaseUrl,
+  validateN8nWorkflowJson,
+} from "../packages/vscode-extension/src/automation/n8n-client.ts";
+import {
+  buildN8nDockerRunCommand,
+  buildN8nDockerStopCommand,
+  buildN8nGlobalInstallCommand,
+  buildN8nStartCommand,
+  buildN8nStartEnv,
+  buildNodeInstallCommand,
+  checkN8nServerHealth,
+  detectN8nLocalEnv,
+  hostPortOf,
+  isDataInVolume,
+  isExposedPortBinding,
+  isNodeVersionSupportedForN8n,
+  parseNodeMajorMinor,
+  portOfUrl,
+} from "../packages/vscode-extension/src/automation/n8n-runtime.ts";
+
+test("validateN8nBaseUrl allows localhost http and remote https, rejects remote http and bad schemes", () => {
+  assert.deepEqual(validateN8nBaseUrl("http://localhost:5678/"), {
+    ok: true,
+    url: "http://localhost:5678",
+  });
+  assert.deepEqual(validateN8nBaseUrl("http://127.0.0.1:5678"), {
+    ok: true,
+    url: "http://127.0.0.1:5678",
+  });
+  assert.deepEqual(validateN8nBaseUrl("https://n8n.t4vn.com/"), {
+    ok: true,
+    url: "https://n8n.t4vn.com",
+  });
+  assert.equal(validateN8nBaseUrl("http://n8n.example.com").ok, false);
+  assert.equal(validateN8nBaseUrl("javascript:alert(1)").ok, false);
+});
+
+test("validateN8nWorkflowJson validates nodes and connections", () => {
+  assert.equal(validateN8nWorkflowJson("{not json").ok, false);
+  assert.equal(validateN8nWorkflowJson('{"name":"x"}').ok, false);
+  const valid = validateN8nWorkflowJson(
+    JSON.stringify({ name: "Gold Price", nodes: [{ id: "1", type: "n8n-nodes-base.scheduleTrigger" }], connections: {} }),
+  );
+  assert.equal(valid.ok, true);
+  if (valid.ok) {
+    assert.equal(valid.payload.name, "Gold Price");
+    assert.equal(valid.payload.nodes.length, 1);
+  }
+});
+
+test("n8n REST helpers send X-N8N-API-KEY and parse workflow responses", async () => {
+  const calls: Array<{ url: string; method: string; key: string | null }> = [];
+  const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    calls.push({ url, method: init?.method ?? "GET", key: headers["X-N8N-API-KEY"] ?? null });
+    if (url.endsWith("/api/v1/workflows?limit=25")) {
+      return Response.json({ data: [{ id: "w1", name: "Daily Blog", active: true }] });
+    }
+    if (url.endsWith("/api/v1/workflows")) {
+      return Response.json({ id: "w2", name: "Gold Tracker", active: false });
+    }
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+
+  const list = await listN8nWorkflows("http://localhost:5678", "n8n-test-key", mockFetch);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].name, "Daily Blog");
+
+  const pushed = await pushN8nWorkflow(
+    "http://localhost:5678",
+    "n8n-test-key",
+    { name: "Gold Tracker", nodes: [], connections: {}, settings: {} },
+    mockFetch,
+  );
+  assert.equal(pushed.id, "w2");
+
+  await setN8nWorkflowActive("http://localhost:5678", "n8n-test-key", "w2", true, mockFetch);
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every((c) => c.key === "n8n-test-key"));
+  assert.match(calls[2].url, /\/api\/v1\/workflows\/w2\/activate$/);
+});
+
+test("n8n: the API key only goes to the address it was saved for", async () => {
+  const stored = serializeN8nKey({ url: "https://n8n.example.com", apiKey: "k1" });
+  assert.equal(readN8nKey(stored, "https://n8n.example.com"), "k1");
+  assert.equal(readN8nKey(stored, "https://other.example.com"), null);
+  assert.equal(readN8nKey("key-from-an-older-version", "https://n8n.example.com"), null);
+  assert.equal(readN8nKey(undefined, "https://n8n.example.com"), null);
+
+  assert.equal(validateN8nBaseUrl("https://n8n.example.com/?a=1").ok, false);
+  assert.equal(validateN8nBaseUrl("http://localhost:5678/#x").ok, false);
+
+  const modes: unknown[] = [];
+  const redirecting = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+    modes.push(init?.redirect);
+    return new Response(null, { status: 302, headers: { location: "https://other.example.com/" } });
+  }) as typeof fetch;
+  await assert.rejects(listN8nWorkflows("https://n8n.example.com", "k1", redirecting), /chuyển hướng/);
+  assert.deepEqual(modes, ["manual"]);
+});
+
+test("n8n on this computer: own port, only reachable from here, container data is checked", () => {
+  const env = buildN8nStartEnv(5680, null);
+  assert.deepEqual(env, { N8N_LISTEN_ADDRESS: "127.0.0.1", N8N_PORT: "5680" });
+  assert.ok(buildN8nStartEnv(5678, path.join("tools", "n8n")).PATH.startsWith(`tools${path.delimiter}`));
+  assert.equal(portOfUrl("http://localhost:5680"), 5680);
+  assert.equal(portOfUrl("http://localhost"), 80);
+  assert.match(buildN8nDockerRunCommand("linux", true, 5680), / -p 127\.0\.0\.1:5680:5678 /);
+  assert.equal(hostPortOf('{"5678/tcp":[{"HostIp":"127.0.0.1","HostPort":"5680"}]}'), 5680);
+  assert.equal(hostPortOf("null"), null);
+  const mount = (type: string, name: string) => JSON.stringify([{ Type: type, Name: name, Destination: "/home/node/.n8n" }]);
+  assert.equal(isDataInVolume(mount("volume", "vibecode_n8n_data")), true);
+  assert.equal(isDataInVolume(mount("volume", "other")), false);
+  assert.equal(isDataInVolume(mount("bind", "")), false);
+  assert.equal(isDataInVolume("[]"), false);
+});
+
+const NEWS_ID = "news-digest-d1";
+const FEED = { items: [{ url: "https://news.example.com/1", title: "One" }] };
+
+/** Runs the worker of a template, without its types. */
+async function loadTemplate(t: TestContext, id: string): Promise<Record<string, any>> {
+  const files = CLOUDFLARE_CRON_TEMPLATES.find((x) => x.id === id)!.files;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vb-cron-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const f of files.filter((x) => x.path.endsWith(".ts") && x.path.includes("/src/"))) {
+    fs.writeFileSync(path.join(dir, path.basename(f.path)), stripTypeScriptTypes(f.content).replaceAll('.js"', '.ts"'));
+  }
+  fs.writeFileSync(path.join(dir, "package.json"), '{"type":"module"}');
+  const main = fs.readdirSync(dir).find((f) => f.endsWith(".ts") && f !== "index.ts") ?? "index.ts";
+  return import(pathToFileURL(path.join(dir, main)).href) as Promise<Record<string, any>>;
+}
+
+test("News template: a message that was refused is sent again, in the form the service wants", async (t) => {
+  const { runNewsDigestCron, buildNotification } = await loadTemplate(t, NEWS_ID);
+  assert.deepEqual(buildNotification("https://discord.com/api/webhooks/1/x", "hi"), { content: "hi" });
+  assert.deepEqual(buildNotification("https://api.telegram.org/bot1/sendMessage?chat_id=7", "hi"), { chat_id: "7", text: "hi" });
+  assert.deepEqual(buildNotification("https://hooks.slack.com/x", "hi"), { text: "hi" });
+
+  const db = new DatabaseSync(":memory:");
+  const files = CLOUDFLARE_CRON_TEMPLATES.find((x) => x.id === NEWS_ID)!.files;
+  db.exec(files.find((f) => f.path.endsWith(".sql"))!.content);
+  const prepare = (sql: string) => {
+    let args: any[] = [];
+    const statement = {
+      bind: (...values: any[]) => { args = values; return statement; },
+      run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...args).changes) } }),
+      all: async () => ({ results: db.prepare(sql).all(...args) }),
+    };
+    return statement;
+  };
+  const DB = { prepare, batch: async (list: { run(): Promise<unknown> }[]) => { for (const s of list) await s.run(); } };
+  const env = { DB, NEWS_FEED_URL: "https://feed.example.com/", NOTIFY_WEBHOOK_URL: "https://discord.com/api/webhooks/1/x" };
+  const sent: string[] = [];
+  let status = 500;
+  t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    if (!String(url).includes("discord")) return Response.json(FEED);
+    sent.push(String(init?.body));
+    return new Response(null, { status });
+  });
+  await assert.rejects(runNewsDigestCron(env), /Notification HTTP 500/);
+  status = 204;
+  await runNewsDigestCron(env);
+  await runNewsDigestCron(env);
+  assert.equal(sent.length, 2, "Sent again once, and not a third time");
+  assert.equal(sent[0], sent[1]);
+  assert.match(sent[1], /"content":"- One: https:\/\/news\.example\.com\/1/);
+});
+
+test("Cloudflare Cron templates and wrangler parser work cleanly without hardcoded secrets", () => {
+  assert.equal(CLOUDFLARE_CRON_TEMPLATES.length, 3);
+  for (const tpl of CLOUDFLARE_CRON_TEMPLATES) {
+    assert.ok(tpl.files.length >= 2);
+    for (const f of tpl.files) {
+      assert.doesNotMatch(f.path, /\.\./);
+    }
+  }
+  assert.deepEqual(extractCrons('[triggers]\ncrons = ["0 */1 * * *", "0 1 * * *"]\n'), [
+    "0 */1 * * *",
+    "0 1 * * *",
+  ]);
+  assert.deepEqual(extractCrons('{"triggers":{"crons":["*/15 * * * *"]}}'), [
+    "*/15 * * * *",
+  ]);
+  assert.match(buildN8nGeneratorPrompt("Giá vàng"), /\.n8n\.json/);
+  assert.deepEqual(extractCrons('triggers: [\n  // triggers.scheduled({ schedule: "9 9 * * *" }),\n  triggers.scheduled({ schedule: "0 1 * * MON" }),\n],'), ["0 1 * * MON"]);
+  assert.deepEqual(extractCrons("triggers: { crons: ['5 4 * * *'] }"), ["5 4 * * *"]);
+  for (const template of CLOUDFLARE_CRON_TEMPLATES) {
+    const file = (name: string) => template.files.find((f) => f.path.endsWith(name))?.content ?? "";
+    assert.match(file("src/index.ts"), /export default \{\s*async scheduled\(/, template.id);
+    assert.deepEqual(extractCrons(file("cloudflare.config.ts")), [template.schedule]);
+    assert.match(file("README.md"), /cf deploy --secrets-file \.env/);
+    assert.doesNotMatch(template.files.map((f) => f.content).join(), /wrangler/);
+  }
+  assert.match(buildCustomCronPrompt("0 * * * *", "Fetch rates"), /0 \* \* \* \*/);
+});
+
+test("n8n local runtime helpers: Node version support, cross-platform install/start/Docker commands & health probe", async () => {
+  assert.deepEqual(parseNodeMajorMinor("v22.14.0"), { major: 22, minor: 14 });
+  assert.deepEqual(parseNodeMajorMinor("18.17.0\n"), { major: 18, minor: 17 });
+  assert.equal(parseNodeMajorMinor("not-a-version"), null);
+
+  assert.equal(isNodeVersionSupportedForN8n("v16.20.0"), false);
+  assert.equal(isNodeVersionSupportedForN8n("v18.16.0"), false);
+  assert.equal(isNodeVersionSupportedForN8n("v22.14.0"), false);
+  assert.equal(isNodeVersionSupportedForN8n("v24.0.0"), true);
+  assert.equal(isNodeVersionSupportedForN8n("invalid"), false);
+
+  const winNode = buildNodeInstallCommand("win32");
+  assert.equal(
+    winNode.command,
+    "winget install -e --id OpenJS.NodeJS.LTS --accept-package-agreements --accept-source-agreements",
+  );
+  assert.equal(winNode.fallbackUrl, "https://nodejs.org/");
+
+  const macNode = buildNodeInstallCommand("darwin");
+  assert.equal(macNode.command, "brew install node");
+  assert.equal(macNode.fallbackUrl, "https://nodejs.org/");
+
+  const linuxNode = buildNodeInstallCommand("linux");
+  assert.match(linuxNode.command, /nodesource\.com\/setup_24\.x/);
+  assert.equal(linuxNode.fallbackUrl, "https://nodejs.org/");
+
+  assert.equal(buildN8nGlobalInstallCommand(), "npm install -g n8n");
+  assert.equal(buildN8nStartCommand(true), "n8n start");
+  assert.equal(buildN8nStartCommand(false), "npx --yes n8n");
+
+  const defaultDockerCmd = buildN8nDockerRunCommand();
+  assert.match(defaultDockerCmd, /docker\.n8n\.io\/n8nio\/n8n/);
+  assert.match(defaultDockerCmd, /vibecode_n8n_data:\/home\/node\/\.n8n/);
+  for (const platform of ["win32", "linux"] as const) {
+    assert.match(buildN8nDockerRunCommand(platform), / -p 127\.0\.0\.1:5678:5678 /);
+    assert.match(buildN8nDockerRunCommand(platform, true), /^docker rm -f vibecode-n8n; docker run -d .*vibecode_n8n_data/);
+  }
+  assert.equal(isExposedPortBinding('{"5678/tcp":[{"HostIp":"","HostPort":"5678"}]}'), true);
+  assert.equal(isExposedPortBinding('{"5678/tcp":[{"HostIp":"0.0.0.0","HostPort":"5678"}]}'), true);
+  assert.equal(isExposedPortBinding('{"5678/tcp":[{"HostIp":"127.0.0.1","HostPort":"5678"}]}'), false);
+  assert.equal(isExposedPortBinding("Error: no such object"), false);
+  assert.match(buildN8nDockerRunCommand("win32"), /\$LASTEXITCODE/);
+  assert.match(buildN8nDockerRunCommand("linux"), /\|\| docker run -d/);
+  assert.match(buildN8nDockerRunCommand("darwin"), /\|\| docker run -d/);
+  assert.equal(buildN8nDockerStopCommand(), "docker stop vibecode-n8n");
+
+  const healthy = await checkN8nServerHealth(
+    "http://localhost:5678",
+    (async (url: RequestInfo | URL) => {
+      assert.equal(String(url), "http://localhost:5678/healthz");
+      return new Response("ok", { status: 200 });
+    }) as typeof fetch,
+  );
+  assert.equal(healthy, true);
+
+  const unhealthy = await checkN8nServerHealth(
+    "http://localhost:5678",
+    (async () => new Response("err", { status: 503 })) as typeof fetch,
+  );
+  assert.equal(unhealthy, false);
+
+  const envStatus = await detectN8nLocalEnv(
+    "http://localhost:5678",
+    (async () => new Response("ok", { status: 200 })) as typeof fetch,
+  );
+  assert.equal(envStatus.serverRunning, true);
+  assert.equal(typeof envStatus.nodeSupported, "boolean");
+  assert.equal(typeof envStatus.dockerAvailable, "boolean");
+});

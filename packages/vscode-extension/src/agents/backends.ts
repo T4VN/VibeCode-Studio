@@ -277,7 +277,7 @@ export function createCliBackend(
           text: "",
           deniedTools: [],
           errorKind: "not-installed",
-          errorMessage: `${label} is not installed.`,
+          errorMessage: `Chưa cài ${label}.`,
         };
       }
 
@@ -315,7 +315,7 @@ export function createCliBackend(
             status: ended.ending,
             errorMessage:
               ended.ending === "timeout"
-                ? `${label} did not finish within ${Math.round(req.timeoutMs / 60_000)} minutes.`
+                ? `${label} chưa làm xong sau ${Math.round(req.timeoutMs / 60_000)} phút.`
                 : undefined,
           };
         }
@@ -331,18 +331,18 @@ export function createCliBackend(
           const detail = ended.stderr.trim().slice(-1_500);
           return ended.exitCode === 0
             ? fail(
-                `${label} ended without reporting a result. Try updating it.`,
+                `${label} kết thúc mà không trả kết quả. Hãy thử cập nhật.`,
                 "unsupported-version",
               )
-            : fail(detail || `${label} stopped with exit code ${ended.exitCode}.`);
+            : fail(detail || `${label} dừng với mã lỗi ${ended.exitCode}.`);
         }
         if (!outcome.ok) {
-          return fail(outcome.error || `${label} reported an error.`, outcome.errorKind);
+          return fail(outcome.error || `${label} báo lỗi.`, outcome.errorKind);
         }
         if (!req.outputSchema) return { ...base, status: "ok" };
         const structured = parseStructured(outcome.structured, outcome.text);
         return structured === undefined
-          ? fail(`${label} did not return the requested structured answer.`)
+          ? fail(`${label} không trả lời đúng định dạng cần thiết.`)
           : { ...base, status: "ok", structured };
       } finally {
         if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });

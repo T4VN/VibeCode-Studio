@@ -480,7 +480,7 @@ export function buildIdeSystemPrompt(opts: IdeSystemPromptOptions): string {
 
   const modeInstruction =
     opts.mode === "spec"
-      ? "Kiro Spec-Driven Mode: Structure clear Requirements -> Design -> Implementation Tasks in `.vibecode/specs/` (requirements.md, design.md, tasks.md) and break work into verifiable steps."
+      ? "Vibecode Spec-Driven Mode: Structure clear Requirements -> Design -> Implementation Tasks in `.vibecode/specs/` (requirements.md, design.md, tasks.md) and break work into verifiable steps."
       : "Vibe Coding Mode: Provide direct, accurate code edits across any language or framework present in the workspace.";
 
   const activeSnippet = opts.activeFile
@@ -508,7 +508,7 @@ export function buildIdeSystemPrompt(opts: IdeSystemPromptOptions): string {
     ? `\nRecent Terminal Output:\n\`\`\`\n${opts.lastTerminalOutput.slice(-2500)}\n\`\`\``
     : "";
 
-  return `You are Vibecode Studio's Senior Software Engineering & Kiro AI Assistant.
+  return `You are Vibecode Studio's Senior Software Engineering AI Assistant.
 Workspace: ${opts.workspaceName}
 ${personaInstruction}
 ${modeInstruction}

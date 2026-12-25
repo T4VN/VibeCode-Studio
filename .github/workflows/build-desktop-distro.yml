@@ -60,4 +60,5 @@ jobs:
         with:
           name: vibecode-studio-ide-${{ matrix.platform }}
           path: apps/desktop/out-distro/${{ matrix.platform }}
+          if-no-files-found: error
           retention-days: 14

@@ -8,6 +8,25 @@ const KINDS = ["General feedback", "Bug report", "Feature request"] as const;
 const FEATURES = ["Vibecode Studio", "Chat", "Team and Autopilot", "Specs", "Debug and deploy", "Installation and updates", "Other"] as const;
 const SATISFACTION = ["Very dissatisfied", "Dissatisfied", "Neutral", "Satisfied", "Very satisfied"] as const;
 
+/** What the form shows. T4VN receives the English answers above. */
+const NAMES: Readonly<Record<(typeof KINDS)[number] | (typeof FEATURES)[number] | (typeof SATISFACTION)[number], string>> = {
+  "General feedback": "Góp ý chung",
+  "Bug report": "Báo lỗi",
+  "Feature request": "Đề xuất tính năng",
+  "Vibecode Studio": "Vibecode Studio",
+  Chat: "Chat",
+  "Team and Autopilot": "Team và Autopilot",
+  Specs: "Đặc tả",
+  "Debug and deploy": "Debug và đăng web",
+  "Installation and updates": "Cài đặt và cập nhật",
+  Other: "Khác",
+  "Very dissatisfied": "Rất không hài lòng",
+  Dissatisfied: "Không hài lòng",
+  Neutral: "Bình thường",
+  Satisfied: "Hài lòng",
+  "Very satisfied": "Rất hài lòng",
+};
+
 export interface Feedback {
   readonly kind: string;
   readonly feature: string;
@@ -69,15 +88,15 @@ export async function sendFeedback(
 
 export function buildFeedbackHtml(app: string): string {
   const nonce = randomBytes(16).toString("base64");
-  const select = (id: string, label: string, choices: readonly string[]) =>
+  const select = (id: string, label: string, choices: readonly (keyof typeof NAMES)[]) =>
     `<label for="${id}">${label}</label>
-    <select id="${id}">${choices.map((c) => `<option>${escapeHtml(c)}</option>`).join("")}</select>`;
+    <select id="${id}">${choices.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(NAMES[c])}</option>`).join("")}</select>`;
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="vi">
 <head>
 <meta charset="UTF-8" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';" />
-<title>Give Feedback</title>
+<title>Gửi góp ý</title>
 <style nonce="${nonce}">
   body { max-width: 560px; margin: 0 auto; padding: 24px 16px; font-family: var(--vscode-font-family); font-size: 13px; color: var(--vscode-foreground); }
   h1 { font-size: 20px; margin: 0 0 16px; }
@@ -99,23 +118,23 @@ export function buildFeedbackHtml(app: string): string {
 </style>
 </head>
 <body>
-<h1>Give Feedback</h1>
+<h1>Gửi góp ý</h1>
 <form id="form">
-  ${select("kind", "What kind of feedback?", KINDS)}
-  ${select("feature", "Which part is it about?", FEATURES)}
+  ${select("kind", "Bạn muốn gửi gì?", KINDS)}
+  ${select("feature", "Về phần nào?", FEATURES)}
   <fieldset>
-    <legend>How satisfied are you?</legend>
-    <div class="levels">${SATISFACTION.map((s) => `<label><input type="radio" name="satisfaction" value="${s}" required />${s}</label>`).join("")}</div>
+    <legend>Bạn hài lòng đến đâu?</legend>
+    <div class="levels">${SATISFACTION.map((s) => `<label><input type="radio" name="satisfaction" value="${s}" required />${NAMES[s]}</label>`).join("")}</div>
   </fieldset>
-  <label for="text">Your feedback (optional)</label>
+  <label for="text">Nội dung (không bắt buộc)</label>
   <textarea id="text" maxlength="${MAX_TEXT}"></textarea>
-  <label for="email">Email for a reply (optional)</label>
+  <label for="email">Email để nhận trả lời (không bắt buộc)</label>
   <input id="email" type="email" maxlength="200" />
-  <p class="note">Sent to T4VN with your T4VN account name, and &ldquo;${escapeHtml(app)}&rdquo;. Your code, chat and files are not included. Do not write passwords or keys here.</p>
+  <p class="note">Góp ý được gửi tới T4VN kèm tên tài khoản T4VN của bạn và &ldquo;${escapeHtml(app)}&rdquo;. Code, đoạn chat và tệp của bạn không được gửi kèm. Đừng ghi mật khẩu hoặc key vào đây.</p>
   <p id="status" role="status"></p>
   <div class="actions">
-    <button type="button" id="cancel">Cancel</button>
-    <button type="submit" id="submit">Submit Feedback</button>
+    <button type="button" id="cancel">Hủy</button>
+    <button type="submit" id="submit">Gửi</button>
   </div>
 </form>
 <script nonce="${nonce}">
@@ -125,7 +144,7 @@ export function buildFeedbackHtml(app: string): string {
   byId("form").addEventListener("submit", (e) => {
     e.preventDefault();
     byId("submit").disabled = true;
-    byId("status").textContent = "Sending…";
+    byId("status").textContent = "Đang gửi…";
     vscode.postMessage({
       type: "submit",
       kind: byId("kind").value,
