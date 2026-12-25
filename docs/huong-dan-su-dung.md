@@ -47,7 +47,8 @@ Bản cài đặt sẽ nằm ở [GitHub Releases](https://github.com/T4VN/VibeC
 | Windows x64 | `Vibecode-Studio-Setup-x64-<version>.exe` | Có, cài khi bạn thoát app |
 | Windows x64, không cần cài | `Vibecode-Studio-win32-x64-<version>.zip` | Chỉ báo có bản mới |
 | macOS Apple Silicon | `Vibecode-Studio-macOS-arm64-<version>.dmg` | Có |
-| macOS Intel | `Vibecode-Studio-macOS-x64-<version>.dmg` | Có |
+
+Bản macOS chỉ chạy trên máy có chip Apple (M1 trở lên), không chạy trên Mac chip Intel.
 
 Bản Windows chưa ký số, nên SmartScreen có thể cảnh báo. Chỉ mở file tải từ đúng trang Releases ở trên. Linux chưa có bản phát hành và chưa tự cập nhật.
 

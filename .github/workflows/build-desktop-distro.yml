@@ -21,8 +21,6 @@ jobs:
             platform: win32-x64
           - os: macos-latest
             platform: darwin-arm64
-          - os: macos-latest
-            platform: darwin-x64
           - os: ubuntu-latest
             platform: linux-x64
 
