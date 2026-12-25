@@ -28,7 +28,6 @@ export function buildWindowsInstaller({ appDir, outDir }) {
   fs.symlinkSync(path.resolve(appDir), shortAppDir, "junction");
   try {
     // `target` tells the updater that this copy was installed by setup, so it can update itself.
-    // The portable .zip has no target and only links to the download.
     const productJson = path.join(tempDir, "product.json");
     fs.writeFileSync(productJson, JSON.stringify({ ...product, target: "user" }, null, 2));
 
@@ -67,17 +66,7 @@ function main() {
   if (process.platform !== "win32") throw new Error("The Windows installer can only be built on Windows.");
   const appDir = path.join(DESKTOP_DIR, "out-distro", "win32-x64");
   const outDir = path.join(DESKTOP_DIR, "out-distro", "release");
-  const setup = buildWindowsInstaller({ appDir, outDir });
-
-  const { version } = JSON.parse(
-    fs.readFileSync(path.join(appDir, "resources", "app", "product.json"), "utf8"),
-  );
-  const zip = path.join(outDir, assetNames.windowsZip(version));
-  fs.rmSync(zip, { force: true });
-  execFileSync(path.join(process.env.SystemRoot, "System32", "tar.exe"), ["-a", "-cf", zip, "-C", appDir, "."], {
-    stdio: "inherit",
-  });
-  console.log(`Packaged ${setup}\nPackaged ${zip}`);
+  console.log(`Packaged ${buildWindowsInstaller({ appDir, outDir })}`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

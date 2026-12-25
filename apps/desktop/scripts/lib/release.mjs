@@ -42,7 +42,7 @@ export const releaseTag = (version) => `desktop-v${version}`;
 
 export const assetNames = {
   windowsSetup: (version) => `Vibecode-Studio-Setup-x64-${version}.exe`,
-  windowsZip: (version) => `Vibecode-Studio-win32-x64-${version}.zip`,
+  linuxDeb: (version) => `Vibecode-Studio-linux-x64-${version}.deb`,
   macDmg: (arch, version) => `Vibecode-Studio-macOS-${arch}-${version}.dmg`,
   macZip: (arch, version) => `Vibecode-Studio-darwin-${arch}-${version}.zip`,
 };
@@ -51,7 +51,6 @@ export const assetNames = {
 export function feedEntries(version) {
   return [
     { feed: "win32/x64/user", asset: assetNames.windowsSetup(version) },
-    { feed: "win32/x64/archive", asset: assetNames.windowsZip(version) },
     { feed: "darwin/arm64", asset: assetNames.macZip("arm64", version) },
     { feed: "darwin/x64", asset: assetNames.macZip("x64", version) },
   ];

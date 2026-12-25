@@ -32,7 +32,7 @@ vibecode-studio/
         ├── product.overrides.json     # MIT VSCodium branding, Open VSX gallery, telemetry stripped
         ├── extensions-manifest.json   # Built-in t4vn.vibecode-ai + Open VSX packs
         ├── default-settings.json      # Dev & Teach defaults; the build applies its workbench colours to the app
-        └── scripts/                   # assemble-distro, fetch-openvsx, package-windows, package-macos & release-feed
+        └── scripts/                   # assemble-distro, fetch-openvsx, package-windows, package-macos, package-linux & release-feed
 ```
 
 ---
@@ -45,7 +45,7 @@ vibecode-studio/
   - **App look:** the build turns on the editor's Modern UI and adds `apps/desktop/branding/workbench.css` (shapes and spacing) to its style sheet. Colours go in `default-settings.json`, for both the dark and the light theme. Our own pages take theirs from `PAGE_COLORS_CSS` in `webview-ui-kit.ts`: never hard-code a colour there, or it becomes unreadable in the other theme.
   - **Panel texts, command names, setting descriptions, dialogs, notifications and error messages** are in Vietnamese (prompts for the AI stay in English): short, plain words, one main button per card. Keep `docs/huong-dan-su-dung.md` in step with button names.
   - **Bundled packs (`extensions-manifest.json`):** a bundled extension cannot be updated or repaired by the user. Leave out those that download their own platform package (CodeLLDB) or open a welcome page on first start (GitLens); users install them from the Deploy tab. After changing the list, open the assembled app with a new profile.
-  - **Distribution:** GitHub Releases only (no Microsoft Store / Mac App Store) via `.github/workflows/release-desktop.yml`: Windows Inno Setup `.exe`, macOS `.dmg` signed with Developer ID + notarized, for Apple silicon only (no Intel build). Linux is built in CI but not released. Apps self-update from the `desktop-updates` branch feed (`updateUrl` in `product.overrides.json`); never let it fall back to VSCodium's feed or reuse VSCodium's Windows AppIds. See `docs/desktop-release.md`.
+  - **Distribution:** GitHub Releases only (no Microsoft Store / Mac App Store) via `.github/workflows/release-desktop.yml`: Windows Inno Setup `.exe`, macOS `.dmg` signed with Developer ID + notarized, for Apple silicon only (no Intel build). Linux `.deb` for x64, without self-update. The other apps self-update from the `desktop-updates` branch feed (`updateUrl` in `product.overrides.json`); never let it fall back to VSCodium's feed or reuse VSCodium's Windows AppIds. See `docs/desktop-release.md`.
 
 ---
 

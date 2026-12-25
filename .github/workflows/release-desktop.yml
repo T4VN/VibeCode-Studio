@@ -47,6 +47,8 @@ jobs:
             platform: win32-x64
           - os: macos-latest
             platform: darwin-arm64
+          - os: ubuntu-latest
+            platform: linux-x64
     runs-on: ${{ matrix.os }}
     env:
       VSCODIUM_TAG: ${{ needs.resolve.outputs.upstream }}
@@ -94,6 +96,10 @@ jobs:
         if: runner.os == 'Windows'
         run: npm run package:windows --workspace=@vibecode/desktop
 
+      - name: Package Linux .deb
+        if: runner.os == 'Linux'
+        run: npm run package:linux --workspace=@vibecode/desktop
+
       - name: Import Developer ID certificate
         if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
         env:
@@ -136,14 +142,14 @@ jobs:
         run: echo "::warning::Apple signing secrets are not set, so ${{ matrix.platform }} is left out of this release."
 
       - name: Upload packages
-        if: runner.os == 'Windows' || env.HAS_APPLE_SIGNING == 'true'
+        if: runner.os != 'macOS' || env.HAS_APPLE_SIGNING == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.platform }}
           path: apps/desktop/out-distro/release/*
           if-no-files-found: error
           compression-level: 0
-          retention-days: 14
+          retention-days: 2
 
   publish:
     if: inputs.publish
