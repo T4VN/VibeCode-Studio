@@ -1,6 +1,6 @@
 # Hướng dẫn sử dụng Vibecode Studio
 
-Tài liệu này dành cho người dùng bản Desktop. Phần Vibecode trong app dùng tiếng Việt. Menu chung của trình soạn thảo (File, Edit...) vẫn là tiếng Anh, nên bài giữ nguyên tên để bạn dễ tìm.
+Tài liệu này dành cho người dùng bản Desktop. Phần Vibecode trong app dùng tiếng Việt. Muốn đổi sang tiếng Anh, vào **Cài đặt** và chọn **Ngôn ngữ giao diện**. Menu chung của trình soạn thảo (File, Edit...) vẫn là tiếng Anh, nên bài giữ nguyên tên để bạn dễ tìm.
 
 > Ảnh trong bài chụp từ app thật trên Windows, với dự án mẫu `quan-ca-phe`. Email trong ảnh đã đổi thành `ban@example.com`. Câu trả lời AI bạn nhận được sẽ khác.
 
