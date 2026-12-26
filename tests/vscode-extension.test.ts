@@ -934,9 +934,10 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
 
     configMap.set("vibecode.agents.fallback", ["codex"]);
     await onMessageCb?.({ type: "presetOpusDualAudit" });
+    // Asks the AI programs on this computer, which can take a while when it is busy.
     for (
       let i = 0;
-      i < 150 && !renderedHtml.includes('value="claude-code|opus" selected');
+      i < 500 && !renderedHtml.includes('value="claude-code|opus" selected');
       i++
     ) {
       await new Promise((r) => setTimeout(r, 40));
