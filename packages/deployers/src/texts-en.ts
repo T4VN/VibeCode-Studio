@@ -69,17 +69,19 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "Phần có thể dùng lại:\n{0}":
     "Can be reused:\n{0}",
   "Yêu cầu này có {0} xung đột với code hiện tại.":
-    "This request has {0} conflicts with the current code.",
+    "This request has {0} {0|conflict|conflicts} with the current code.",
   "Đang sao chép dự án (tối đa {0} lượt gọi AI)":
-    "Copying the project (at most {0} AI calls)",
+    "Copying the project (at most {0} {0|AI call|AI calls})",
   "Đang sao chép dự án":
     "Copying the project",
   "Vòng cuối bị dừng giữa chừng.":
     "The last round was stopped halfway.",
   "{0} phút":
-    "{0} minutes",
+    "{0} {0|minute|minutes}",
+  "**Xong khi:**\n\n{0}":
+    "**Done when:**\n\n{0}",
   "{0} giờ":
-    "{0} hours",
+    "{0} {0|hour|hours}",
   "Autopilot được làm việc trong bao lâu?":
     "How long may Autopilot work?",
   "Autopilot tự duyệt kế hoạch và có thể tốn nhiều hạn mức hoặc tiền API. Bạn tự áp dụng kết quả.":
@@ -151,7 +153,7 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "{0} không trả lời đúng định dạng cần thiết.":
     "{0} did not answer in the required format.",
   "{0} chưa làm xong sau {1} phút.":
-    "{0} did not finish within {1} minutes.",
+    "{0} did not finish within {1} {1|minute|minutes}.",
   "Autopilot · vòng {0}, tối đa {1}":
     "Autopilot · round {0}, at most {1}",
   "Chưa cài {0}.":
@@ -175,7 +177,7 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "Vẫn áp dụng":
     "Apply anyway",
   "Xóa {0} tệp khỏi dự án?":
-    "Delete {0} files from the project?",
+    "Delete {0} {0|file|files} from the project?",
   "Xóa":
     "Delete",
   "Giữ các tệp này":
@@ -237,7 +239,7 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "đã gần hết số lượt gọi AI cho một yêu cầu":
     "almost all AI calls for one request are used",
   "Đã dừng sau {0} lượt gọi AI, mức tối đa cho một yêu cầu.":
-    "Stopped after {0} AI calls, the limit for one request.",
+    "Stopped after {0} {0|AI call|AI calls}, the limit for one request.",
   "{0} đã sửa tệp trong khi chỉ được phép đọc. Đã dừng lượt chạy.":
     "{0} changed files while it was only allowed to read. The run was stopped.",
   "{0} · bị chặn: {1}":
@@ -267,7 +269,7 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "Lệnh {0} đã dừng trước khi mở được web.{1}":
     "The command {0} stopped before the site opened.{1}",
   "Web chưa mở được sau {0} giây.":
-    "The site did not open within {0} seconds.",
+    "The site did not open within {0} {0|second|seconds}.",
   "Dùng lại: {0}":
     "Reuses: {0}",
   "Dùng lại: không có":
@@ -291,11 +293,11 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "**UI Check:** chưa kiểm tra. {0}":
     "**UI Check:** not checked. {0}",
   "{0} trang, cỡ điện thoại và máy tính, {1}":
-    "{0} pages, phone and desktop size, {1}",
+    "{0} {0|page|pages}, phone and desktop size, {1}",
   "trình duyệt ẩn":
     "hidden browser",
   "**UI Check:** {0} lỗi cần sửa ({1}). AI chưa sửa các lỗi này.":
-    "**UI Check:** {0} errors to fix ({1}). The AI has not fixed them.",
+    "**UI Check:** {0} {0|error|errors} to fix ({1}). The AI has not fixed {0|it|them}.",
   "**UI Check:** không thấy lỗi khi mở trang ({0}). Hãy tự xem lại giao diện.":
     "**UI Check:** no errors when opening the pages ({0}). Look at the design yourself too.",
   " Chưa kiểm tra được: {0}.":
@@ -353,7 +355,7 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "**Autopilot đã dừng:** {0}.{1}":
     "**Autopilot stopped:** {0}.{1}",
   "**Đã làm trong {0} vòng:**\n\n{1}":
-    "**Done in {0} rounds:**\n\n{1}",
+    "**Done in {0} {0|round|rounds}:**\n\n{1}",
   "Không có gì thay đổi.":
     "Nothing was changed.",
   "Chưa gồm vòng đang chạy dở.":
@@ -403,7 +405,7 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "Bạn đã dừng.":
     "You stopped it.",
   "Đã hết {0} phút dành cho UI Check.":
-    "The {0} minutes for UI Check are over.",
+    "The time for UI Check ({0} {0|minute|minutes}) is over.",
   "UI Check · đang mở web trong bản sao tạm":
     "UI Check · opening the site in the temporary copy",
   "Trang đầu không tải xong.":
@@ -411,7 +413,7 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "UI Check bị lỗi: {0}":
     "UI Check failed: {0}",
   "Dự án có {0} tệp ({1} MB).":
-    "The project has {0} files ({1} MB).",
+    "The project has {0} {0|file|files} ({1} MB).",
   "Không gộp {0} vì đường dẫn đi qua một liên kết.":
     "{0} was not merged because its path goes through a link.",
   "Cài đặt vibecode.accountOrigin phải bắt đầu bằng https://.":
@@ -545,7 +547,7 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "Hãy nhập API key cho địa chỉ n8n này trước.":
     "Enter the API key for this n8n address first.",
   "Đã kết nối, có {0} quy trình.":
-    "Connected, {0} workflows.",
+    "Connected, {0} {0|workflow|workflows}.",
   "Đã lưu địa chỉ {0}.":
     "Saved the address {0}.",
   "Đã lưu địa chỉ {0}. Hãy nhập API key của địa chỉ này.":
@@ -711,7 +713,7 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "Hãy mở một thư mục trước.":
     "Open a folder first.",
   "\n...và {0} chỗ khác":
-    "\n...and {0} more places",
+    "\n...and {0} more {0|place|places}",
   "Dự án có hơn {0} tệp nên chưa quét hết.":
     "The project has more than {0} files, so not all were scanned.",
   "Chưa đọc được các tệp này (quá 5 MB hoặc bị khóa):\n{0}":
@@ -735,7 +737,7 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "So sánh: {0}":
     "Compare: {0}",
   "{0} tệp đã có trong dự án.":
-    "{0} files already exist in the project.",
+    "{0} {0|file|files} already {0|exists|exist} in the project.",
   "{0}\n\nGhi đè sẽ thay toàn bộ nội dung các tệp này.":
     "{0}\n\nOverwriting replaces the whole content of these files.",
   "Giữ tệp cũ":
@@ -745,9 +747,9 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "Chưa lưu được {0}. Hãy lưu tệp này rồi thử lại.":
     "Could not save {0}. Save this file, then try again.",
   "{0} và {1} tệp khác":
-    "{0} and {1} more files",
+    "{0} and {1} more {1|file|files}",
   "Đã ghi {0} tệp: {1}.":
-    "Wrote {0} files: {1}.",
+    "Wrote {0} {0|file|files}: {1}.",
   "Không ghi tệp nào.":
     "No file was written.",
   "Giữ nguyên {0}.":
@@ -757,7 +759,7 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "Chưa dùng Git":
     "Not using Git",
   "Nhánh {0}, {1} tệp chưa commit: {2}":
-    "Branch {0}, {1} uncommitted files: {2}",
+    "Branch {0}, {1} uncommitted {1|file|files}: {2}",
   "Nhánh {0}, không có thay đổi":
     "Branch {0}, no changes",
   "Không đọc được Git":
@@ -771,7 +773,7 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "Đã hủy lượt chạy.":
     "The run was cancelled.",
   "Autopilot đã dừng. Có {0} tệp thay đổi đang chờ bạn áp dụng trong khung chat.":
-    "Autopilot stopped. {0} changed files are waiting for you to apply in the chat.",
+    "Autopilot stopped. {0} changed {0|file is|files are} waiting for you to apply in the chat.",
   "Autopilot đã dừng và không thay đổi gì. Lý do có trong khung chat.":
     "Autopilot stopped and changed nothing. The reason is in the chat.",
   "Không lưu được lịch cho thư mục này.":
@@ -803,7 +805,7 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "Lịch bắt đầu chạy: {0}":
     "Scheduled run started: {0}",
   "Có {0} điểm cần cải thiện trên website.":
-    "{0} things to improve on the website.",
+    "{0} {0|thing|things} to improve on the website.",
   "Nhờ AI sửa":
     "Fix with AI",
   "Ghi chú dự án đã có ý này.":
@@ -829,7 +831,7 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "Đã sửa nhưng chưa lưu: {0}. Bạn hãy tự lưu các tệp này.":
     "Changed but not saved: {0}. Save these files yourself.",
   "Đã áp dụng {0} tệp.":
-    "Applied {0} files.",
+    "Applied {0} {0|file|files}.",
   "Vibecode đang làm việc. Hãy dừng lượt đang chạy trước.":
     "Vibecode is working. Stop the current run first.",
   "{0}{1}\n\n> Để AI phân tích và sửa giúp, hãy nhập API key trong **Cài đặt**. Để quét sâu bằng Docker, bấm **Quét sâu bằng Strix** trong tab **Đăng web**.":
@@ -841,7 +843,7 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "Chưa khôi phục vì các đường dẫn này giờ trỏ ra ngoài dự án: {0}. Bạn có thể thử lại sau.":
     "Not restored, because these paths now point outside the project: {0}. You can try again later.",
   "Đã khôi phục {0} tệp.":
-    "Restored {0} files.",
+    "Restored {0} {0|file|files}.",
   "Đã lưu lựa chọn AI.":
     "Saved the AI selection.",
   "{0} (bấm Cài)":
@@ -859,7 +861,7 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "Đã áp dụng {0}. Nhấn Ctrl+Z để hoàn tác.":
     "Applied {0}. Press Ctrl+Z to undo.",
   "Đã áp dụng {0} tệp. Nhấn Ctrl+Z để hoàn tác.":
-    "Applied {0} files. Press Ctrl+Z to undo.",
+    "Applied {0} {0|file|files}. Press Ctrl+Z to undo.",
   " Hãy cài thêm: npm install -D {0}":
     " Also install: npm install -D {0}",
   "Cấu hình {0}: {1}{2}":
@@ -911,7 +913,7 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "Chọn gói extension cần cài":
     "Choose the extension pack to install",
   "Đang cài {0} extension.":
-    "Installing {0} extensions.",
+    "Installing {0} {0|extension|extensions}.",
   "Các extension trong gói này đã được cài.":
     "The extensions in this pack are already installed.",
   "Dự án này chưa dùng Git.":
@@ -1039,11 +1041,11 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "Thiếu thẻ <title>.":
     "The <title> tag is missing.",
   "Thẻ <title> dài {0} ký tự. Kết quả tìm kiếm có thể cắt sau khoảng 60 ký tự.":
-    "The <title> tag has {0} characters. Search results may cut it after about 60 characters.",
+    "The <title> tag has {0} {0|character|characters}. Search results may cut it after about 60 characters.",
   "Thiếu thẻ mô tả (meta description).":
     "The meta description is missing.",
   "Thẻ mô tả dài {0} ký tự. Nên từ 70 đến 160.":
-    "The meta description has {0} characters. 70 to 160 is best.",
+    "The meta description has {0} {0|character|characters}. 70 to 160 is best.",
   "Thẻ <html> chưa có thuộc tính lang.":
     "The <html> tag has no lang attribute.",
   "Thiếu thẻ viewport nên trang không vừa màn hình điện thoại.":
@@ -1053,11 +1055,11 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "Thiếu liên kết canonical.":
     "The canonical link is missing.",
   "{0} ảnh chưa có width và height nên trang bị giật khi tải.":
-    "{0} images have no width and height, so the page jumps while loading.",
+    "{0} {0|image has|images have} no width and height, so the page jumps while loading.",
   "{0} ảnh chưa có chữ mô tả (alt).":
-    "{0} images have no description (alt).",
+    "{0} {0|image has|images have} no description (alt).",
   "{0} script trong <head> làm trang tải chậm. Hãy thêm defer hoặc async.":
-    "{0} scripts in <head> slow down loading. Add defer or async.",
+    "{0} {0|script|scripts} in <head> {0|slows|slow} down loading. Add defer or async.",
   "chính sách giá":
     "prices",
   "chính sách thanh toán":
@@ -1133,7 +1135,7 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "Không thấy phân loại độ tuổi quốc tế, ví dụ IARC, PEGI hoặc ESRB.":
     "No international age rating found, for example IARC, PEGI or ESRB.",
   "**Kiểm tra website: {0}, khách truy cập: {1}.** Đã đọc {2} trang HTML, không gọi AI.":
-    "**Website check: {0}, visitors: {1}.** Read {2} HTML pages, no AI used.",
+    "**Website check: {0}, visitors: {1}.** Read {2} {2|HTML page|HTML pages}, no AI used.",
   "luật Việt Nam ngày {0}":
     "Vietnamese law on {0}",
   "quy định quốc tế ngày {0}":
@@ -1201,11 +1203,11 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "### Kiểm tra bảo mật: {0} ({1}/100)":
     "### Security check: {0} ({1}/100)",
   "Đã quét độc lập **{0} tệp** (trên máy, không gọi AI):":
-    "Scanned **{0} files** (on this computer, no AI used):",
+    "Scanned **{0} {0|file|files}** (on this computer, no AI used):",
   "- **Kết quả:** Không phát hiện mẫu lỗ hổng tĩnh nguy hiểm nào.":
     "- **Result:** No dangerous static patterns found.",
   "Phát hiện **{0} điểm rủi ro** cần xử lý:":
-    "Found **{0} risks** to handle:",
+    "Found **{0} {0|risk|risks}** to handle:",
   "Khắc phục":
     "Fix",
   "phút":

@@ -1,6 +1,6 @@
 # Phát hành Vibecode Desktop
 
-Bản Desktop phát hành qua **GitHub Releases**, không qua Microsoft Store hay Mac App Store. Mỗi đợt phát hành dùng chung một số phiên bản thống nhất với extension `t4vn.vibecode-studio` (ví dụ `1.0.1`, `1.0.2`, `1.1.0`) và đính kèm luôn file `.vsix` cùng bộ cài các hệ điều hành.
+Bản Desktop phát hành qua **GitHub Releases**, không qua Microsoft Store hay Mac App Store. Mỗi đợt phát hành dùng chung một số phiên bản thống nhất với extension `t4vn.vibecode-studio` (ví dụ `1.0.1`, `1.0.3`, `1.1.0`) và đính kèm luôn file `.vsix` cùng bộ cài các hệ điều hành.
 
 | Nền tảng / Gói | Tệp đính kèm trên GitHub Release | Tự cập nhật |
 |---|---|---|
@@ -15,15 +15,15 @@ File `Vibecode-Studio-darwin-*.zip` dành cho bộ cập nhật tự động tr�
 
 ## Số phiên bản thống nhất (App + Extension)
 
-Vibecode Studio Desktop và extension `t4vn.vibecode-studio` **luôn dùng chung một số phiên bản `x.y.z`** khai báo trong `package.json` gốc (ví dụ `1.0.2`):
+Vibecode Studio Desktop và extension `t4vn.vibecode-studio` **luôn dùng chung một số phiên bản `x.y.z`** khai báo trong `package.json` gốc (ví dụ `1.0.3`):
 
-- **Phiên bản sản phẩm (`product.version`)**: `1.0.2` - hiển thị trong `Help -> About`, `vibecode --version`, tên file bộ cài, tag GitHub Release `desktop-v1.0.2` và `latest.json` của bộ tự cập nhật.
+- **Phiên bản sản phẩm (`product.version`)**: `1.0.3` - hiển thị trong `Help -> About`, `vibecode --version`, tên file bộ cài, tag GitHub Release `desktop-v1.0.3` và `latest.json` của bộ tự cập nhật.
 - **Phiên bản nhân Code-OSS (`product.vscodeVersion`)**: giữ nguyên theo bản VSCodium nền (ví dụ `1.143.17232`) cho bước kiểm tra `engines.vscode` và `vscode.version` API để toàn bộ extension VS Code / Open VSX cài đặt và kích hoạt bình thường.
 
-Trước mỗi đợt phát hành bản mới (ví dụ lên `1.0.2` hoặc `1.1.0`), đồng bộ phiên bản trên toàn bộ monorepo bằng một lệnh duy nhất tại thư mục gốc:
+Trước mỗi đợt phát hành bản mới (ví dụ lên `1.0.3` hoặc `1.1.0`), đồng bộ phiên bản trên toàn bộ monorepo bằng một lệnh duy nhất tại thư mục gốc:
 
 ```powershell
-npm run version:sync -- 1.0.2
+npm run version:sync -- 1.0.3
 ```
 
 Lệnh này cập nhật đồng loạt (UTF-8 không BOM) tất cả các file `package.json` trong workspace và đường dẫn `vibecode-studio-<version>.vsix` trong `apps/desktop/extensions-manifest.json`. Nếu số phiên bản đó đã phát hành rồi, `resolve-release.mjs` sẽ dừng ngay từ bước đầu và nhắc chạy `npm run version:sync -- <next>`.
@@ -53,7 +53,7 @@ Không commit các file này. Khi thiếu bất kỳ secret nào trong 5 secret 
 
 ## Quy trình phát hành
 
-1. Tăng phiên bản thống nhất (nếu phát hành bản mới): `npm run version:sync -- 1.0.2`, cập nhật `packages/vscode-extension/CHANGELOG.md`, commit và push lên `main`.
+1. Tăng phiên bản thống nhất (nếu phát hành bản mới): `npm run version:sync -- 1.0.3`, cập nhật `packages/vscode-extension/CHANGELOG.md`, commit và push lên `main`.
 2. GitHub → Actions → **Release Desktop IDE** → **Run workflow** trên `main`. Khi cả ba bản build xong, workflow tạo một **bản nháp** trong [Releases](https://github.com/T4VN/VibeCode-Studio/releases). Chỉ người có quyền ghi vào repo mới thấy.
 3. Tải bộ cài từ bản nháp và cài thử. Đây chính là file người dùng sẽ tải.
 4. Nếu ổn, mở bản nháp, sửa ghi chú nếu cần, giữ **Set as the latest release** rồi bấm **Publish release**. Nếu hỏng, xóa bản nháp.
@@ -64,7 +64,7 @@ Chạy lại workflow khi bản nháp cùng số phiên bản còn đó thì fil
 
 Đừng đổi tag của bản nháp và đừng chọn **Set as a pre-release**, vì feed sẽ không được cập nhật đúng.
 
-App hỏi feed khoảng 30 giây sau khi mở, rồi mỗi giờ một lần, và báo bản mới ngay (bản gốc VSCodium chờ 5 ngày, script đóng gói bỏ thời gian chờ này). Khi có bản mới hơn (ví dụ `1.0.2` > `1.0.1`), máy Windows và macOS đã cài `1.0.1` tự tải và cập nhật; Linux chỉ báo có bản mới.
+App hỏi feed khoảng 30 giây sau khi mở, rồi mỗi giờ một lần, và báo bản mới ngay (bản gốc VSCodium chờ 5 ngày, script đóng gói bỏ thời gian chờ này). Khi có bản mới hơn (ví dụ `1.0.3` > `1.0.1`), máy Windows và macOS đã cài `1.0.1` tự tải và cập nhật; Linux chỉ báo có bản mới.
 
 ## Feed cập nhật
 

@@ -15,7 +15,7 @@ const vsixPath = path.join(
   "packages",
   "vscode-extension",
   "build",
-  "vibecode-studio-1.0.2.vsix",
+  "vibecode-studio-1.0.3.vsix",
 );
 const staleVsixPath = path.join(
   rootDir,
@@ -1494,7 +1494,12 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     assert.equal(ext.resolveUiLanguage("vi", "en-US", "Visual Studio Code"), "vi");
     assert.equal(ext.resolveUiLanguage("en", "vi", "Vibecode Studio"), "en");
     assert.equal(ext.resolveUiLanguage("auto", "vi-VN", "Visual Studio Code"), "vi");
-    assert.equal(ext.resolveUiLanguage("auto", "en-US", "Vibecode Studio"), "vi");
+    assert.equal(ext.resolveUiLanguage("auto", "en", "Vibecode Studio", "vi-vn"), "vi");
+    assert.equal(ext.resolveUiLanguage("auto", "en", "Vibecode Studio", "en-us"), "en");
+    assert.equal(ext.resolveUiLanguage("auto", "en", "Vibecode Studio", "fr-fr"), "en");
+    assert.equal(ext.resolveUiLanguage("auto", "en", "Vibecode Studio"), "en");
+    assert.equal(ext.resolveUiLanguage("en", "en", "Vibecode Studio", "vi"), "en");
+    assert.equal(ext.resolveUiLanguage("auto", "en", "Visual Studio Code", "vi-vn"), "en");
     assert.equal(ext.resolveUiLanguage("auto", "en-US", "Visual Studio Code"), "en");
 
     await reloadedOnMsg?.({ type: "setUiLanguage", value: "en" });
@@ -1548,7 +1553,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
   }
 
   // 8. Verify .vsix packaging & Code-OSS assemble-distro --verify
-  assert.equal(existsSync(vsixPath), true, "Expected vibecode-studio-1.0.2.vsix to exist");
+  assert.equal(existsSync(vsixPath), true, "Expected vibecode-studio-1.0.3.vsix to exist");
   assert.equal(existsSync(staleVsixPath), false, "Expected stale vibecode-studio-1.0.0.vsix to be removed");
   const verifyOut = execFileSync(
     process.execPath,
@@ -1627,7 +1632,7 @@ test("VS Code Marketplace & Open VSX package compliance (package.json, optional 
   }
 
   assert.equal(pkg.name, "vibecode-studio");
-  assert.equal(pkg.version, "1.0.2");
+  assert.equal(pkg.version, "1.0.3");
   assert.equal(pkg.publisher, "t4vn");
   assert.equal(pkg.displayName, "%displayName%");
   assert.equal(nlsEn.displayName, "Vibecode Studio - AI Coding, Teach, Debug & Deploy (T4VN)");
@@ -1720,7 +1725,7 @@ test("VS Code Marketplace & Open VSX package compliance (package.json, optional 
   const manifestXml = vsixEntries.get("extension.vsixmanifest")!.toString("utf8");
   assert.match(
     manifestXml,
-    /<Identity Language="en-US" Id="vibecode-studio" Version="1\.0\.2" Publisher="t4vn"\/>/,
+    /<Identity Language="en-US" Id="vibecode-studio" Version="1\.0\.3" Publisher="t4vn"\/>/,
   );
   assert.match(
     manifestXml,

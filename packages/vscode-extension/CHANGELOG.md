@@ -2,6 +2,14 @@
 
 All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code extension are documented in this file.
 
+## [1.0.3] - 2026-12-26
+
+### Changed
+- **Automatic Interface Language:** Vibecode Studio now follows the language of the computer: Vietnamese on a Vietnamese system, English on all others. Command names follow it too. The **Interface language** setting still changes the panels and messages at any time.
+
+### Fixed
+- **English Interface:** The "Done when" part of a Team plan was still in Vietnamese. Texts with a number now use the right form, such as "1 file" instead of "1 files".
+
 ## [1.0.2] - 2026-12-26
 
 ### Added

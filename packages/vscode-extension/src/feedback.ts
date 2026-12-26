@@ -8,6 +8,7 @@ import {
   sendFeedback,
   type SendResult,
 } from "./feedback-form.ts";
+import { currentUiLanguage } from "./i18n.ts";
 
 const CONTACT_PAGES = { vi: "https://t4vn.com/vi/contact/", en: "https://t4vn.com/contact/" } as const;
 
@@ -56,7 +57,7 @@ export class FeedbackForm implements vscode.Disposable {
     const feedback = readFeedback(msg);
     if (!feedback) return tr("Hãy trả lời ba câu đầu tiên.");
     const message = formatFeedback(feedback, this.#app);
-    const lang = vscode.env.language.startsWith("vi") ? "vi" : "en";
+    const lang = currentUiLanguage();
 
     if (!this.#auth.getAccessToken()) {
       const answer = await vscode.window.showInformationMessage(

@@ -1374,11 +1374,11 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         const summary =
           report.findings.length === 0
             ? (en
-                ? `Quick security scan: ${report.score}/100. No findings in ${scannedFiles.length} files.`
+                ? `Quick security scan: ${report.score}/100. No findings in ${scannedFiles.length} ${scannedFiles.length === 1 ? "file" : "files"}.`
                 : `Quét bảo mật nhanh: ${report.score}/100. Không thấy lỗi nào trong ${scannedFiles.length} tệp.`) +
               capNotice
             : (en
-                ? `Quick security scan: ${report.score}/100, ${report.findings.length} findings:\n`
+                ? `Quick security scan: ${report.score}/100, ${report.findings.length} ${report.findings.length === 1 ? "finding" : "findings"}:\n`
                 : `Quét bảo mật nhanh: ${report.score}/100, có ${report.findings.length} điểm cần xem:\n`) +
               report.findings
                 .slice(0, 15)

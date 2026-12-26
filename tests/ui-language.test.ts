@@ -102,6 +102,15 @@ test("No page in English shows Vietnamese", async () => {
   }
 });
 
+test("A team plan in English shows no Vietnamese", async () => {
+  const { formatTeamPlan } = await ext("agents/team-report.ts");
+  vscodeState.vibecodeTestLanguage = "en";
+  const steps = [{ title: "Add the cart", files: ["app.js"] }, { title: "Style it", files: [] }];
+  const plan = formatTeamPlan({ summary: "Cart", steps, lanes: [[0], [1]], pages: ["/menu"], doneWhen: ["The total is right"] });
+  assert.match(plan, /\*\*Done when:\*\*\n\n- The total is right/);
+  assert.doesNotMatch(plan, VIETNAMESE);
+});
+
 /** The texts given to tr`...` and tr("..."), with {0} for each value. */
 function translatedTexts(source: string): string[] {
   const found: string[] = [];
@@ -160,6 +169,9 @@ test("Every text that goes through tr() has an English version with the same val
 test("tr() follows the chosen language and puts the values in place", () => {
   vscodeState.vibecodeTestLanguage = "en";
   assert.equal(tr`Đã áp dụng ${3} tệp.`, "Applied 3 files.");
+  assert.equal(tr`Đã áp dụng ${1} tệp.`, "Applied 1 file.");
+  assert.equal(tr`${1} ảnh chưa có chữ mô tả (alt).`, "1 image has no description (alt).");
+  assert.equal(tr`${0} ảnh chưa có chữ mô tả (alt).`, "0 images have no description (alt).");
   vscodeState.vibecodeTestLanguage = "vi";
   assert.equal(tr`Đã áp dụng ${3} tệp.`, "Đã áp dụng 3 tệp.");
 });

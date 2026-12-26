@@ -56,7 +56,7 @@ export function formatTeamPlan(plan: TeamPlan, decision?: TeamDecision | null): 
       : []),
     ...(plan.pages.length ? [tr`**Trang sẽ mở để kiểm tra:** /, ${plan.pages.join(", ")}`] : []),
     ...(plan.doneWhen.length
-      ? [`**Xong khi:**\n\n${plan.doneWhen.map((d) => `- ${d}`).join("\n")}`]
+      ? [tr`**Xong khi:**\n\n${plan.doneWhen.map((d) => `- ${d}`).join("\n")}`]
       : []),
   ].join("\n\n");
 }

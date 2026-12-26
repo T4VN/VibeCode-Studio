@@ -73,7 +73,7 @@ const LIST_REQUESTS = {
   codex: {
     args: ["app-server"],
     stdin: jsonLines(
-      { id: 0, method: "initialize", params: { clientInfo: { name: "vibecode", version: "1.0.2" } } },
+      { id: 0, method: "initialize", params: { clientInfo: { name: "vibecode", version: "1.0.3" } } },
       { method: "initialized" },
       { id: 1, method: "model/list", params: {} },
     ),

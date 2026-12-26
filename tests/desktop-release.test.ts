@@ -44,16 +44,16 @@ function write(file: string, content: string | Buffer): void {
   fs.writeFileSync(file, content);
 }
 
-test("Unified App + Extension version is 1.0.2 across all workspace package.json files and extensions-manifest.json", (t) => {
-  assert.equal(release.APP_VERSION, "1.0.2");
-  assert.equal(release.readAppVersion(repoRoot), "1.0.2");
+test("Unified App + Extension version is 1.0.3 across all workspace package.json files and extensions-manifest.json", (t) => {
+  assert.equal(release.APP_VERSION, "1.0.3");
+  assert.equal(release.readAppVersion(repoRoot), "1.0.3");
 
   for (const relPath of WORKSPACE_PACKAGE_JSON_PATHS as string[]) {
     const fullPath = path.join(repoRoot, relPath);
     const buf = fs.readFileSync(fullPath);
     assert.equal(buf[0], 0x7b, `${relPath} must start with '{' (no UTF-8 BOM)`);
     const pkg = JSON.parse(buf.toString("utf8"));
-    assert.equal(pkg.version, "1.0.2", `Expected ${relPath} version to be 1.0.2`);
+    assert.equal(pkg.version, "1.0.3", `Expected ${relPath} version to be 1.0.3`);
   }
 
   const manifestBuf = fs.readFileSync(path.join(repoRoot, EXTENSIONS_MANIFEST_REL_PATH));
@@ -116,7 +116,7 @@ test("Release versions use clean unified x.y.z by default and still support opti
   const versions = [
     release.computeReleaseVersion("1.0.1", 1),
     release.computeReleaseVersion("1.0.1", 42),
-    release.computeReleaseVersion("1.0.2", 1),
+    release.computeReleaseVersion("1.0.3", 1),
     release.computeReleaseVersion("1.1.0", 1),
   ];
   assert.equal(versions[1], "1.0.10042");
@@ -197,20 +197,20 @@ test("resolveRelease uses unified package.json version, pins upstream VSCodium t
   assert.doesNotMatch(workflow, /^\s*VIBECODE_REVISION:\s*\$\{\{\s*github\.run_number\s*\}\}\s*$/m);
 });
 
-test("mergeProductJson and patchVscodeEngineCompatibility preserve vscodeVersion 1.143.17232 for extensions while setting product.version 1.0.2", (t) => {
+test("mergeProductJson and patchVscodeEngineCompatibility preserve vscodeVersion 1.143.17232 for extensions while setting product.version 1.0.3", (t) => {
   const overrides = JSON.parse(fs.readFileSync(path.join(desktopDir, "product.overrides.json"), "utf8"));
   const freshMerged = mergeProductJson(
     { version: "1.143.17232", nameShort: "VSCodium", nameLong: "VSCodium", linkProtectionTrustedDomains: [] },
     overrides,
     undefined,
-    "1.0.2",
+    "1.0.3",
   );
-  assert.equal(freshMerged.version, "1.0.2");
+  assert.equal(freshMerged.version, "1.0.3");
   assert.equal(freshMerged.vscodeVersion, "1.143.17232");
 
   // In-place hot update on an already-assembled product.json preserves vscodeVersion while bumping version.
-  const hotUpdateMerged = mergeProductJson(freshMerged, overrides, undefined, { appVersion: "1.0.2" });
-  assert.equal(hotUpdateMerged.version, "1.0.2");
+  const hotUpdateMerged = mergeProductJson(freshMerged, overrides, undefined, { appVersion: "1.0.3" });
+  assert.equal(hotUpdateMerged.version, "1.0.3");
   assert.equal(hotUpdateMerged.vscodeVersion, "1.143.17232");
 
   const dir = tempDir(t);
@@ -222,7 +222,7 @@ test("mergeProductJson and patchVscodeEngineCompatibility preserve vscodeVersion
   write(
     path.join(dir, "product.json"),
     JSON.stringify({
-      version: "1.0.2",
+      version: "1.0.3",
       vscodeVersion: "1.143.17232",
       checksums: {
         [wbRel]: "old",
@@ -415,6 +415,36 @@ test("The app offers a new version at once, also on Linux where VSCodium does no
   assert.throws(() => turnOnUpdateChecks(root), /update\.mode was not found/);
 });
 
+test("Command names of the app follow the language of the computer", async (t) => {
+  const { followSystemLanguage } = await load("assemble-distro.mjs");
+  const root = tempDir(t);
+  const workbench = "vs/workbench/workbench.desktop.main.js";
+  const files = ["mainImpl.js", "vs/code/electron-utility/sharedProcess/sharedProcessMain.js", workbench, "vs/sessions/sessions.desktop.main.js"];
+  const editor =
+    "let n=JSON.parse(nls);Xm=n.userLocale,F$=n.osLocale,Zm=1;" +
+    "class S{async createExtensionScannerInput(e,t,r,o,s,a,l){let c=await o;return c}}";
+  for (const file of files) write(path.join(root, "out", file), editor);
+  write(path.join(root, "product.json"), JSON.stringify({ checksums: { [workbench]: "old" } }));
+
+  followSystemLanguage(root);
+  const { checksums } = JSON.parse(fs.readFileSync(path.join(root, "product.json"), "utf8"));
+  for (const file of files) {
+    const text = fs.readFileSync(path.join(root, "out", file), "utf8");
+    if (file === workbench) assert.equal(checksums[file], createHash("sha256").update(text).digest("base64").replace(/=+$/, ""));
+    const languageFor = (osLocale: string, type: number, language?: string) =>
+      new Function("nls", "type", "language", `let Xm,F$,Zm;${text};return new S().createExtensionScannerInput(0,!1,type,language)`)(
+        JSON.stringify({ userLocale: "en", osLocale }), type, language,
+      );
+    assert.equal(await languageFor("vi-vn", 0, "en"), "vi");
+    assert.equal(await languageFor("vi", 0, "en"), "vi");
+    assert.equal(await languageFor("en-us", 0, "en"), "en");
+    assert.equal(await languageFor("vi-vn", 1, "en"), "en", "Extensions the user installed keep the language of the editor");
+  }
+
+  write(path.join(root, "out", "mainImpl.js"), "changed upstream");
+  assert.throws(() => followSystemLanguage(root), /language of the computer was not found/);
+});
+
 test("Update feed never goes back to an older version", (t) => {
   const dir = tempDir(t);
   const feedFile = path.join(dir, "feed", "stable", "win32", "x64", "user", "latest.json");
@@ -568,7 +598,7 @@ test("Mac metadata in an extension is left out, VSIX folder names strip version/
 
   const manifest = JSON.parse(fs.readFileSync(path.join(desktopDir, "extensions-manifest.json"), "utf8"));
   assert.equal(manifest.builtin?.[0]?.id, "t4vn.vibecode-studio");
-  assert.equal(manifest.builtin?.[0]?.vsixPath, "../../packages/vscode-extension/build/vibecode-studio-1.0.2.vsix");
+  assert.equal(manifest.builtin?.[0]?.vsixPath, "../../packages/vscode-extension/build/vibecode-studio-1.0.3.vsix");
 
   write(path.join(dir, "app", "extensions", "t4vn.vibecode-legacy", "package.json"), "{}");
   write(path.join(dir, "app", "extensions", "muhammad-sammy.csharp-11.10.5", "package.json"), "{}");

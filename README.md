@@ -20,9 +20,9 @@ An AI team plans, codes and reviews in a safe copy of your project. Nothing chan
 
 </div>
 
-![Vibecode Studio after the AI team added a cart to a coffee shop site: the changed files on the left, the code on the right](docs/images/huong-dan/team-da-apply.png)
+![Vibecode Studio after the AI team added a cart to a coffee shop site: the changed files on the left, the code on the right](docs/images/en/team-applied.png)
 
-<sub>The screenshots show the Vietnamese interface. To use English, open the settings tab in the Vibecode panel (<b>Cài đặt</b>) and change <b>Ngôn ngữ giao diện</b> (interface language).</sub>
+<sub>The app is in English, or in Vietnamese on a Vietnamese computer. You can change this in the settings tab.</sub>
 
 ## Why Vibecode Studio?
 
@@ -58,7 +58,7 @@ code --install-extension t4vn.vibecode-studio
 
 You do not need a T4VN account to use AI.
 
-![A proposed fix: the AI explains the bug on the left, and the diff opens on the right](docs/images/huong-dan/xem-diff.png)
+![A proposed fix: the AI explains the bug on the left, and the diff opens on the right](docs/images/en/diff.png)
 
 ## Features
 
