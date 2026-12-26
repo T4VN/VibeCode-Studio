@@ -9,7 +9,7 @@ Bản Desktop phát hành qua **GitHub Releases**, không qua Microsoft Store ha
 | Ubuntu, Debian x64 | `Vibecode-Studio-linux-x64-<version>.deb` | Chưa |
 | VS Code / Open VSX | `vibecode-studio-<version>.vsix` | Qua Marketplace |
 
-Không có bản cho Mac chip Intel. Muốn thêm lại, thêm `macos-latest` với `darwin-x64` vào `matrix` của hai workflow.
+Không có bản cho Mac chip Intel. Muốn thêm lại, thêm `macos-latest` với `darwin-x64` vào `matrix` của workflow.
 
 File `Vibecode-Studio-darwin-*.zip` dành cho bộ cập nhật tự động trên Mac, người dùng không cần tải trực tiếp.
 
@@ -26,7 +26,7 @@ Trước mỗi đợt phát hành bản mới (ví dụ lên `1.0.2` hoặc `1.1
 npm run version:sync -- 1.0.2
 ```
 
-Lệnh này cập nhật đồng loạt (UTF-8 không BOM) tất cả các file `package.json` trong workspace và đường dẫn `vibecode-studio-<version>.vsix` trong `apps/desktop/extensions-manifest.json`. Nếu quên tăng số phiên bản mà chạy phát hành với `publish: true`, `resolve-release.mjs` sẽ dừng ngay từ bước đầu và nhắc chạy `npm run version:sync -- <next>`.
+Lệnh này cập nhật đồng loạt (UTF-8 không BOM) tất cả các file `package.json` trong workspace và đường dẫn `vibecode-studio-<version>.vsix` trong `apps/desktop/extensions-manifest.json`. Nếu số phiên bản đó đã phát hành rồi, `resolve-release.mjs` sẽ dừng ngay từ bước đầu và nhắc chạy `npm run version:sync -- <next>`.
 
 ## Chuẩn bị một lần: ký macOS
 
@@ -54,14 +54,21 @@ Không commit các file này. Khi thiếu bất kỳ secret nào trong 5 secret 
 ## Quy trình phát hành
 
 1. Tăng phiên bản thống nhất (nếu phát hành bản mới): `npm run version:sync -- 1.0.2`, cập nhật `packages/vscode-extension/CHANGELOG.md`, commit và push lên `main`.
-2. Mở GitHub -> Actions -> **Release Desktop IDE** -> **Run workflow**, để trống ô `publish` nếu muốn tải bộ cài trong mục Artifacts về cài thử trước.
-3. Chạy **Release Desktop IDE** với ô `publish` được chọn (giữ `append_run_number` ở mặc định `false` để dùng đúng phiên bản sạch `1.0.1` / `1.0.2`). Workflow tạo GitHub Release `desktop-v<version>` kèm `.exe`, `.dmg`, `.zip`, `.deb` và `.vsix`, sau đó mới cập nhật feed `desktop-updates`.
+2. GitHub → Actions → **Release Desktop IDE** → **Run workflow** trên `main`. Khi cả ba bản build xong, workflow tạo một **bản nháp** trong [Releases](https://github.com/T4VN/VibeCode-Studio/releases). Chỉ người có quyền ghi vào repo mới thấy.
+3. Tải bộ cài từ bản nháp và cài thử. Đây chính là file người dùng sẽ tải.
+4. Nếu ổn, mở bản nháp, sửa ghi chú nếu cần, giữ **Set as the latest release** rồi bấm **Publish release**. Nếu hỏng, xóa bản nháp.
+
+Sau khi bấm Publish, workflow **Offer Desktop Update** tự chạy và cập nhật feed. Nếu nó lỗi, bấm **Re-run jobs**: trang tải vẫn dùng được, chỉ app đã cài chưa thấy bản mới.
+
+Chạy lại workflow khi bản nháp cùng số phiên bản còn đó thì file trong bản nháp được thay bằng bản mới.
+
+Đừng đổi tag của bản nháp và đừng chọn **Set as a pre-release**, vì feed sẽ không được cập nhật đúng.
 
 App kiểm tra feed khoảng 30 giây sau khi mở, rồi mỗi giờ một lần. Khi có bản mới hơn (ví dụ `1.0.2` > `1.0.1`), các máy đã cài `1.0.1` tự động tải và cập nhật.
 
 ## Feed cập nhật
 
-Feed là các file `latest.json` trong branch `desktop-updates`. Workflow tự tạo branch này ở lần phát hành đầu. Repo phải ở chế độ public thì app mới đọc được.
+Feed là các file `latest.json` trong branch `desktop-updates`. Workflow tự tạo branch này ở lần phát hành đầu. Publish một bản nháp cũ không kéo feed lùi về bản cũ. Repo phải ở chế độ public thì app mới đọc được.
 
 Để ngừng đưa ra một bản lỗi, revert commit mới nhất của branch `desktop-updates`. Máy đã cập nhật không tự hạ phiên bản, nên hãy tăng số phiên bản bằng `npm run version:sync` và phát hành bản sửa.
 

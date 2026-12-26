@@ -374,6 +374,23 @@ test("Update feed lists only the platforms that were built and keeps the others"
   );
 });
 
+test("Update feed never goes back to an older version", (t) => {
+  const dir = tempDir(t);
+  const feedFile = path.join(dir, "feed", "stable", "win32", "x64", "user", "latest.json");
+  const publish = (version: string): string[] => {
+    write(path.join(dir, version, release.assetNames.windowsSetup(version)), version);
+    return writeUpdateFeed({ assetsDir: path.join(dir, version), feedDir: path.join(dir, "feed"), version, timestamp: 0 });
+  };
+  const offered = () => JSON.parse(fs.readFileSync(feedFile, "utf8")).productVersion;
+  publish("1.143.172320042");
+  assert.deepEqual(publish("1.143.172320009"), []);
+  assert.equal(offered(), "1.143.172320042");
+  // A new VSCodium version is newer, even though its last number can be smaller.
+  assert.deepEqual(publish("1.144.30043"), ["win32/x64/user"]);
+  assert.deepEqual(publish("1.144.30043"), ["win32/x64/user"]);
+  assert.equal(offered(), "1.144.30043");
+});
+
 const machO = Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01]);
 
 function createUpstreamMacApp(dir: string): void {

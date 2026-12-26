@@ -44,6 +44,12 @@ export function computeReleaseVersion(baseVersion, revision) {
   return `${major}.${minor}.${Number(patch) * (MAX_REVISION + 1) + rev}`;
 }
 
+export function isOlderVersion(version, other) {
+  const [a, b] = [version, other].map((v) => v.split(".").map(Number));
+  const at = a.findIndex((part, i) => part !== b[i]);
+  return at >= 0 && a[at] < b[at];
+}
+
 /** Windows file versions are limited to four 16-bit numbers, so split large patch revisions back out. */
 export function toWindowsFileVersion(releaseVersion) {
   const [major, minor, patch] = releaseVersion.split(".").map(Number);
