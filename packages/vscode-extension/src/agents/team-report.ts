@@ -5,7 +5,7 @@ import { DECISION_NAMES, type TeamDecision, type TeamOutcome, type TeamPlan } fr
 function formatDecisionSummary(decision: TeamDecision): string {
   const reuse =
     decision.reuseExisting.length > 0
-      ? `Dùng lại: ${decision.reuseExisting.map((r) => `\`${r.path}\``).join(", ")}`
+      ? `Dùng lại: ${[...new Set(decision.reuseExisting.map((r) => `\`${r.path}\``))].join(", ")}`
       : "Dùng lại: không có";
   const conflictStatus =
     decision.conflicts.length === 0

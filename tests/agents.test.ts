@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { setHostApp } from "../packages/vscode-extension/src/webview-ui-kit.ts";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -112,7 +113,7 @@ test("Agent CLIs: output is parsed, prompts go through stdin, read-only stays re
   assert.equal(agy.result.status, "ok");
   assert.equal(agy.result.sessionId, "c1");
   const agyRun = echoed(agy.result);
-  assert.ok(agyRun.args.includes("--mode=plan"));
+  assert.ok(!agyRun.args.some((arg) => arg.startsWith("--mode")), "Plan mode writes a plan in place of an answer");
   assert.match((JSON.parse(agyRun.stdin) as { message: { content: string } }).message.content, /lỗi/);
 
   for (const args of [read.args, edit, codexArgs, agyRun.args]) {
@@ -141,6 +142,14 @@ test("Agent CLIs: failures are told apart and never look like success", async ()
   for (const r of [signedOut.result, quota.result, codexQuota.result, silent.result, badFlag.result, missing]) {
     assert.equal(r.status, "failed");
   }
+});
+
+test("Agent CLIs: Antigravity gives only its final answer, and an empty one is an error", async () => {
+  const [steps, empty] = await Promise.all([runFake("antigravity", "agy-steps"), runFake("antigravity", "agy-empty")]);
+  assert.equal(steps.result.text, "Xem a.js.");
+  assert.ok(steps.events.some((e) => e.type === "tool" && e.target === "src/a.js"), "Shows the path inside the project");
+  assert.equal(empty.result.status, "failed");
+  assert.match(empty.result.errorMessage ?? "", /không trả lời gì/);
 });
 
 test("Agent CLIs: a hanging program is stopped on timeout and on request", async () => {
@@ -306,7 +315,9 @@ test("Agent CLIs: parseCliStatusDetails extracts account, plan and quota while s
   }
 });
 
-test("Agent Settings UI: renders CLI account, plan badge, quota summary, daily usage & actions in Vibecode Forest Emerald", () => {
+test("Agent Settings UI: renders CLI account, plan badge, quota summary, daily usage & actions in Vibecode Forest Emerald", (t) => {
+  t.after(() => setHostApp(""));
+  setHostApp("Vibecode Studio");
   assert.equal(formatTokens(0), "0");
   assert.equal(formatTokens(850), "850");
   assert.equal(formatTokens(15_400), "15.4k");
@@ -316,7 +327,7 @@ test("Agent Settings UI: renders CLI account, plan badge, quota summary, daily u
     activeTab: "settings",
     persona: "dev",
     provider: "gemini",
-    model: "gemini-2.5-flash",
+    model: "gemini-3.5-flash-lite",
     customBaseUrl: "http://localhost:11434/v1/chat/completions",
     userLabel: null,
     configuredProviders: [],

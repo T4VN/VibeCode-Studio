@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
 import { currentUiLanguage, type UiLanguage } from "./i18n.ts";
-import { PAGE_COLORS_CSS, svgIcon } from "./webview-ui-kit.ts";
+import { pageColorsCss, svgIcon } from "./webview-ui-kit.ts";
 
 export type OnboardingTrack = "beginner" | "pro";
 
@@ -79,7 +79,7 @@ export function buildOnboardingPanelHtml(
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src data:;" />
 <title>${pageTitle}</title>
-<style nonce="${nonce}">${PAGE_COLORS_CSS}
+<style nonce="${nonce}">${pageColorsCss()}
   *, *::before, *::after {
     box-sizing: border-box;
   }
@@ -269,8 +269,8 @@ export function buildOnboardingPanelHtml(
   }
   .cta-primary {
     background: var(--vb-accent);
-    border: 1px solid var(--vb-accent);
-    color: #ffffff;
+    border: 1px solid var(--vb-accent-line);
+    color: var(--vb-on-accent);
   }
   .cta-primary:hover {
     background: var(--vb-accent-hover);
@@ -284,13 +284,13 @@ export function buildOnboardingPanelHtml(
   .track-card:hover .cta-pro,
   .track-card:focus-visible .cta-pro {
     background: var(--vb-accent);
-    border-color: var(--vb-accent);
-    color: #ffffff;
+    border-color: var(--vb-accent-line);
+    color: var(--vb-on-accent);
   }
   .cta-pro:hover {
     background: var(--vb-accent-hover);
     border-color: var(--vb-accent-hover);
-    color: #ffffff;
+    color: var(--vb-on-accent);
   }
   .onboard-footer {
     margin-top: 22px;

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import Module, { createRequire } from "node:module";
+import Module, { createRequire, registerHooks } from "node:module";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { pageColorsCss, setHostApp } from "../packages/vscode-extension/src/webview-ui-kit.ts";
 import { inflateRawSync } from "node:zlib";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -24,6 +25,30 @@ const staleVsixPath = path.join(
   "vibecode-studio-1.0.0.vsix",
 );
 
+test("Pages use the editor's theme colours, and purple only in Vibecode Studio", (t) => {
+  t.after(() => setHostApp(""));
+  setHostApp("Visual Studio Code");
+  const inVsCode = pageColorsCss();
+  assert.doesNotMatch(inVsCode, /#[0-9a-f]{3,8}\b|rgba?\(/i);
+  assert.match(inVsCode, /--vb-accent: var\(--vscode-button-background\)/);
+  setHostApp("Vibecode Studio");
+  const inApp = pageColorsCss();
+  assert.match(inApp, /--vb-accent: #1d7d4f/);
+
+  // A name that only one of the two sets would leave that page without the colour.
+  const names = (css: string) => [...new Set([...css.matchAll(/(--vb-[\w-]+):/g)].map((m) => m[1]))].sort();
+  assert.deepEqual(names(inVsCode), names(inApp));
+
+  const srcDir = path.join(rootDir, "packages", "vscode-extension", "src");
+  for (const page of ["onboarding.ts", "sidebar-webview.ts", "automation/cron-view.ts", "automation/n8n-view.ts"]) {
+    const source = readFileSync(path.join(srcDir, page), "utf8");
+    assert.doesNotMatch(source, /color: ?#|rgba\((?:109|143|94), ?/, `${page} must take its colours from pageColorsCss()`);
+    for (const [, name] of source.matchAll(/var\((--vb-[\w-]+)/g)) {
+      assert.ok(names(inApp).includes(name), `${page} uses ${name}, which is not set`);
+    }
+  }
+});
+
 test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Extension Host, ecosystems, secrets, debug & .vsix", async () => {
   assert.equal(existsSync(extBundlePath), true, "Expected dist/extension.cjs to be built");
 
@@ -34,12 +59,14 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
   const secretMap = new Map<string, string>();
   const configMap = new Map<string, unknown>([
     ["vibecode.provider", "gemini"],
-    ["vibecode.model", "gemini-2.5-flash"],
+    ["vibecode.model", "gemini-3.5-flash-lite"],
     ["vibecode.customBaseUrl", "http://localhost:11434/v1/chat/completions"],
     ["vibecode.persona", "dev"],
     ["vibecode.accountOrigin", "https://account.t4vn.com"],
   ]);
 
+  let editorChanged: (() => void) | null = null;
+  const postedToSidebar: unknown[] = [];
   let registeredWebviewProvider: { resolveWebviewView: (v: unknown) => void } | null = null;
   const registeredWebviewProviders = new Map<string, { resolveWebviewView: (v: unknown) => void }>();
   const registeredWebviewOptions = new Map<string, unknown>();
@@ -343,6 +370,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
         return true;
       },
     },
+    ProgressLocation: { Notification: 15 },
     env: {
       uriScheme: "vibecode",
       appName: "Vibecode Studio",
@@ -376,6 +404,12 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       },
     },
     window: {
+      withProgress: (_options: unknown, task: (progress: unknown, token: unknown) => unknown) =>
+        task({ report() {} }, { onCancellationRequested() {} }),
+      onDidChangeActiveTextEditor: (listener: () => void) => {
+        editorChanged = listener;
+        return { dispose() {} };
+      },
       activeTextEditor: {
         document: {
           uri: MockUri.from({ scheme: "file", path: "/ws/src/index.ts" }),
@@ -635,6 +669,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
         get html() {
           return renderedHtml;
         },
+        postMessage: async (m: unknown) => postedToSidebar.push(m) > 0,
         onDidReceiveMessage: (cb: (m: unknown) => void) => {
           onMessageCb = cb;
         },
@@ -643,8 +678,11 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     await new Promise((r) => setTimeout(r, 30));
     assert.match(renderedHtml, /Nhánh main, 2 tệp chưa commit/);
     assert.match(renderedHtml, /1 lỗi, cảnh báo/);
+    assert.match(renderedHtml, /<span id="vb-file">src\/index\.ts<\/span>/);
+    editorChanged?.();
+    assert.deepEqual(postedToSidebar.at(-1), { type: "activeFile", text: "src/index.ts" }, "The file label follows the editor");
     assert.match(renderedHtml, /body\.vscode-light/, "The panel needs its own colours in light themes");
-    assert.match(renderedHtml, /\.vb-btn-primary:hover \{[^}]*color: #ffffff/);
+    assert.match(renderedHtml, /\.vb-btn-primary:hover \{[^}]*color: var\(--vb-on-accent\)/);
     assert.match(renderedHtml, /streamChunk/);
     assert.match(renderedHtml, /data-action="clearChat"/);
 
@@ -1382,6 +1420,18 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       "Serialized chat history must stay under 256 KB",
     );
 
+    // A proposed file is kept whole or not at all: applying a cut one would destroy the real file.
+    const big = { path: "big.ts", content: "z".repeat(60_000) + "END" };
+    const change = { ...big, kind: "modified", binary: false, baseHash: "h" };
+    const keep = (message: Record<string, unknown>) =>
+      ext.serializeChatHistoryForStorage([{ role: "assistant", text: "done", ...message }])[0] as Record<string, unknown>;
+    assert.deepEqual(keep({ files: [big], applied: ["big.ts"] }), { role: "assistant", text: "done", files: [big], applied: ["big.ts"] });
+    assert.deepEqual(keep({ changes: [change] }).changes, [change]);
+    assert.deepEqual(keep({ changes: [change, change] }), { role: "assistant", text: "done", filesNotSaved: true });
+    // Many small files stay together, so a Team result is never applied by halves.
+    const many = Array.from({ length: 45 }, (_, i) => ({ path: `m-${i}.ts`, content: "ok" }));
+    assert.equal((keep({ files: many }).files as unknown[]).length, 45);
+
     // Simulate window reload by re-activating with existing workspaceStateMap -> conversation restores!
     const reloadSubs: Array<{ dispose?: () => void }> = [];
     const reloadGlobal = new Map<string, unknown>([["vibecode.onboardingV2Completed", true]]);
@@ -1687,22 +1737,18 @@ test("VS Code Marketplace & Open VSX package compliance (package.json, optional 
   assert.equal("configurationDefaults" in (packedPkg.contributes ?? {}), false);
 });
 
-test("Extension webviews enforce responsive narrow-sidebar/split-pane CSS, WCAG AA contrast tokens, focus-visible rings, and aria-labels", async () => {
-  const hook = Module.registerHooks({
-    resolve(specifier, context, nextResolve) {
-      if (specifier === "vscode") {
-        return {
-          url: "data:text/javascript,export default {}; export const Uri = {}; export const env = { appName: 'Vibecode Studio', language: 'vi' }; export const workspace = { getConfiguration: () => ({ get: () => 'auto' }) }; export const window = {}; export const ViewColumn = { One: 1 }; export const ConfigurationTarget = { Global: 1, Workspace: 2 };",
-          shortCircuit: true,
-        };
-      }
-      return nextResolve(specifier, context);
-    },
+test("Extension webviews enforce responsive narrow-sidebar/split-pane CSS, WCAG AA contrast tokens, focus-visible rings, and aria-labels", async (t) => {
+  t.after(() => setHostApp(""));
+  setHostApp("Vibecode Studio");
+  const appColors = pageColorsCss();
+  // The welcome page's module also imports `vscode`, which only exists inside the editor.
+  const hooks = registerHooks({
+    resolve: (specifier, context, next) =>
+      specifier === "vscode" ? { url: "data:text/javascript,export default {}; export const env = { appName: 'Vibecode Studio', language: 'vi' }; export const workspace = { getConfiguration: () => ({ get: () => 'auto' }) };", shortCircuit: true } : next(specifier, context),
   });
-  try {
-    const { PAGE_COLORS_CSS } = await import("../packages/vscode-extension/src/webview-ui-kit.ts");
-    const { buildSidebarHtml, formatLiveStreamPreview } = await import("../packages/vscode-extension/src/sidebar-webview.ts");
-    const { buildOnboardingPanelHtml } = await import("../packages/vscode-extension/src/onboarding.ts");
+  t.after(() => hooks.deregister());
+  const { buildSidebarHtml, formatLiveStreamPreview } = await import("../packages/vscode-extension/src/sidebar-webview.ts");
+  const { buildOnboardingPanelHtml } = await import("../packages/vscode-extension/src/onboarding.ts");
 
   assert.equal(
     formatLiveStreamPreview('Mình sẽ tạo trang cho bạn:\n<vibe-file path="index.html"><h1>Hi</h1></vibe-file>\n<vibe-file path="app.js">const a = 1;', "vi"),
@@ -1717,17 +1763,17 @@ test("Extension webviews enforce responsive narrow-sidebar/split-pane CSS, WCAG 
     /<vibe-file/i,
   );
 
-  assert.match(PAGE_COLORS_CSS, /:focus-visible\s*\{[\s\S]*outline:\s*2px solid var\(--vb-focus\)/);
-  assert.match(PAGE_COLORS_CSS, /--vb-muted:\s*#a1a1aa/);
-  assert.match(PAGE_COLORS_CSS, /--vb-ok:\s*#116329/);
-  assert.match(PAGE_COLORS_CSS, /prefers-reduced-motion:\s*reduce/);
-  assert.doesNotMatch(PAGE_COLORS_CSS, /#0078d4|#2f81f7|#6d55e8|#5e47db|#a394ff|#8f7cff/i);
+  assert.match(appColors, /:focus-visible\s*\{[\s\S]*outline:\s*2px solid var\(--vb-focus\)/);
+  assert.match(appColors, /--vb-muted:\s*#a1a1aa/);
+  assert.match(appColors, /--vb-ok:\s*#116329/);
+  assert.match(appColors, /prefers-reduced-motion:\s*reduce/);
+  assert.doesNotMatch(appColors, /#0078d4|#2f81f7|#6d55e8|#5e47db|#a394ff|#8f7cff/i);
 
   const sidebarChat = buildSidebarHtml({
     activeTab: "vibe",
     persona: "dev",
     provider: "gemini",
-    model: "gemini-2.5-flash",
+    model: "gemini-3.5-flash-lite",
     customBaseUrl: "http://localhost:11434/v1/chat/completions",
     userLabel: "long.user@enterprise.t4vn.com",
     configuredProviders: [],
@@ -1792,9 +1838,6 @@ test("Extension webviews enforce responsive narrow-sidebar/split-pane CSS, WCAG 
   assert.match(onboardingEnHtml, /<title>Welcome to Vibecode Studio<\/title>/);
   assert.match(onboardingEnHtml, /Experienced · Developer/);
   assert.doesNotMatch(onboardingEnHtml, /#0078d4|#2f81f7|#6d55e8|#5e47db|#a394ff|#8f7cff/i);
-  } finally {
-    hook.deregister();
-  }
 });
 
 test("OnboardingPanel revives persisted tabs, disposes completed/duplicate zombie tabs, sets logo.svg iconPath, and closes redundant Welcome tabs safely", async () => {

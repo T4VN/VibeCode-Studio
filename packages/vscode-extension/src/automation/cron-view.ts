@@ -8,7 +8,7 @@ import {
 } from "@vibecode/deployers";
 import { confirmDeploy, runInVibecodeTerminal } from "../deploy-debug.ts";
 import { createProjectFiles, describeCreatedFiles } from "../diff-apply.ts";
-import { escapeHtml, PAGE_COLORS_CSS, svgIcon } from "../webview-ui-kit.ts";
+import { escapeHtml, pageColorsCss, svgIcon } from "../webview-ui-kit.ts";
 import {
   CLOUDFLARE_CRON_TEMPLATES,
   buildCustomCronPrompt,
@@ -26,9 +26,9 @@ interface CronProject {
 export class VibecodeCronViewProvider implements vscode.WebviewViewProvider {
   #view?: vscode.WebviewView;
   #statusMessage = "";
-  readonly #runAgentPrompt: (prompt: string) => Promise<void>;
+  readonly #runAgentPrompt: (prompt: string, shown: string) => Promise<void>;
 
-  constructor(runAgentPrompt: (prompt: string) => Promise<void>) {
+  constructor(runAgentPrompt: (prompt: string, shown: string) => Promise<void>) {
     this.#runAgentPrompt = runAgentPrompt;
   }
 
@@ -124,7 +124,7 @@ export class VibecodeCronViewProvider implements vscode.WebviewViewProvider {
       case "customizeTemplate": {
         const template = CLOUDFLARE_CRON_TEMPLATES.find((t) => t.id === msg.templateId);
         if (!template) return;
-        await this.#runAgentPrompt(template.aiPrompt);
+        await this.#runAgentPrompt(template.aiPrompt, `Chỉnh mẫu lịch: ${template.title}`);
         return;
       }
       case "buildCustomCron": {
@@ -133,7 +133,7 @@ export class VibecodeCronViewProvider implements vscode.WebviewViewProvider {
         if (!goal) return;
         const parsed = parseCronSchedule(schedule);
         if (!parsed.ok) throw new Error(parsed.error);
-        await this.#runAgentPrompt(buildCustomCronPrompt(parsed.schedule, goal));
+        await this.#runAgentPrompt(buildCustomCronPrompt(parsed.schedule, goal), `Tạo lịch chạy (${parsed.schedule}): ${goal}`);
         return;
       }
       case "exportCronForPlatform": {
@@ -197,7 +197,7 @@ export class VibecodeCronViewProvider implements vscode.WebviewViewProvider {
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <style>${PAGE_COLORS_CSS}
+  <style>${pageColorsCss()}
     * { box-sizing: border-box; }
     body { margin: 0; padding: 10px; font-family: var(--vscode-font-family, sans-serif); font-size: 13px; color: var(--vb-text); background: var(--vb-bg); display: flex; flex-direction: column; gap: 10px; }
     .vb-card { border-radius: 14px; border: 1px solid var(--vb-border); background: var(--vb-surface); padding: 10px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -209,12 +209,12 @@ export class VibecodeCronViewProvider implements vscode.WebviewViewProvider {
     .vb-grid-2 > * { min-width: 0; }
     .vb-btn { width: 100%; min-width: 0; min-height: 30px; border-radius: 7px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-bright); cursor: pointer; font-family: inherit; font-size: 13px; font-weight: 500; padding: 6px 9px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; text-align: center; }
     .vb-btn:hover { border-color: var(--vb-accent-border); }
-    .vb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent); color: #fff; }
-    .vb-btn-primary:hover { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); color: #ffffff; }
+    .vb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent-line); color: var(--vb-on-accent); }
+    .vb-btn-primary:hover { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); color: var(--vb-on-accent); }
     .vb-btn-sm { min-width: 26px; min-height: 26px; border-radius: 6px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface); color: var(--vb-text); cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 500; padding: 4px 8px; display: inline-flex; align-items: center; justify-content: center; text-align: center; }
     .vb-btn-sm:hover { border-color: var(--vb-accent-border); }
-    .vb-btn-sm.vb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent); color: #fff; }
-    .vb-btn-sm.vb-btn-primary:hover { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); color: #ffffff; }
+    .vb-btn-sm.vb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent-line); color: var(--vb-on-accent); }
+    .vb-btn-sm.vb-btn-primary:hover { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); color: var(--vb-on-accent); }
     select, input, textarea { width: 100%; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--vb-border-strong); background: var(--vb-field); color: var(--vb-bright); font-family: inherit; font-size: 13px; }
     textarea { resize: vertical; }
     label { font-size: 12px; color: var(--vb-muted); display: block; margin-bottom: 3px; }

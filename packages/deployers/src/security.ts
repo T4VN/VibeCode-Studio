@@ -1,3 +1,4 @@
+import { toSlug } from "./slug.ts";
 import type { DeployFile } from "./types.ts";
 
 interface SecretPattern {
@@ -41,11 +42,5 @@ export function scanFilesForLeakedSecrets(files: readonly DeployFile[]): string[
  * Sanitizes a project name into a valid lowercase slug for package/worker names.
  */
 export function sanitizeProjectSlug(rawName: string): string {
-  const slug = rawName
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
-  return slug || "vibecode-app";
+  return toSlug(rawName) || "vibecode-app";
 }

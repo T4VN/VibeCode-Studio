@@ -27,9 +27,9 @@ import {
 
 test("Zero-Backend BYOK SSE streaming (OpenAI, Gemini, Claude)", async () => {
   assert.deepEqual(DEFAULT_AI_MODELS, {
-    gemini: "gemini-2.5-flash",
-    openai: "gpt-4.1-mini",
-    claude: "claude-sonnet-4-20250514",
+    gemini: "gemini-3.5-flash-lite",
+    openai: "gpt-6-luna",
+    claude: "claude-sonnet-5-6",
     custom: "qwen2.5-coder:7b",
   });
   const sseStream = (chunks: string[]) =>
@@ -180,7 +180,7 @@ test("AI connection tester reports success and errors", async () => {
   const okRes = await testAiProviderConnection({
     provider: "openai",
     apiKey: "sk-test",
-    model: "gpt-4.1-mini",
+    model: "gpt-6-luna",
     fetchImpl: async () =>
       new Response('data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n', {
         status: 200,
@@ -188,7 +188,7 @@ test("AI connection tester reports success and errors", async () => {
       }),
   });
   assert.equal(okRes.ok, true);
-  assert.equal(okRes.model, "gpt-4.1-mini");
+  assert.equal(okRes.model, "gpt-6-luna");
 
   const errRes = await testAiProviderConnection({
     provider: "openai",

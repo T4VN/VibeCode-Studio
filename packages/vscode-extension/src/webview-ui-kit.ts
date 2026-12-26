@@ -64,8 +64,8 @@ export function svgIcon(name: UiIconName, size = 14): string {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
 }
 
-/** Colours of our pages, for dark themes first and then for light ones. Put it at the start of a page's style. */
-export const PAGE_COLORS_CSS = `
+/** Vibecode Studio's own green, for dark themes first and then for light ones. */
+const APP_COLORS_CSS = `
     :root {
       color-scheme: light dark;
       --vb-bg: var(--vscode-sideBar-background, #202020);
@@ -78,6 +78,8 @@ export const PAGE_COLORS_CSS = `
       --vb-border-strong: #3a4244;
       --vb-accent: #1d7d4f;
       --vb-accent-hover: #176841;
+      --vb-accent-line: var(--vb-accent);
+      --vb-on-accent: #ffffff;
       --vb-accent-text: #4cc38a;
       --vb-accent-strong: #4cc38a;
       --vb-accent-soft: rgba(29, 125, 79, 0.2);
@@ -118,7 +120,10 @@ export const PAGE_COLORS_CSS = `
       --vb-danger-border: rgba(196, 41, 28, 0.42);
       --vb-focus: #186f47;
       --vb-shadow: rgba(20, 64, 43, 0.12);
-    }
+    }`;
+
+/** The same rules for both sets of colours. */
+const SHARED_CSS = `
     :where(button, input, select, textarea, summary, [tabindex="0"]):focus-visible {
       outline: 2px solid var(--vb-focus);
       outline-offset: 2px;
@@ -129,3 +134,47 @@ export const PAGE_COLORS_CSS = `
         transition-duration: 0.01ms !important;
       }
     }`;
+
+/** In VS Code and other editors, every colour comes from the theme the user picked there. */
+const THEME_COLORS_CSS = `
+    :root {
+      color-scheme: light dark;
+      --vb-bg: var(--vscode-sideBar-background);
+      --vb-surface: var(--vscode-editorWidget-background);
+      --vb-surface-soft: color-mix(in srgb, var(--vscode-foreground) 5%, transparent);
+      --vb-field: var(--vscode-input-background);
+      --vb-code: var(--vscode-textCodeBlock-background, var(--vb-surface-soft));
+      --vb-hover: var(--vscode-toolbar-hoverBackground, var(--vb-surface-soft));
+      --vb-border: var(--vscode-contrastBorder, color-mix(in srgb, var(--vscode-foreground) 14%, transparent));
+      --vb-border-strong: var(--vscode-contrastBorder, color-mix(in srgb, var(--vscode-foreground) 26%, transparent));
+      --vb-accent: var(--vscode-button-background);
+      --vb-accent-hover: var(--vscode-button-hoverBackground, var(--vb-accent));
+      --vb-accent-line: var(--vscode-button-border, var(--vb-accent));
+      --vb-on-accent: var(--vscode-button-foreground);
+      --vb-accent-text: var(--vscode-textLink-foreground);
+      --vb-accent-border: var(--vscode-focusBorder);
+      --vb-accent-soft: color-mix(in srgb, var(--vb-accent) 12%, transparent);
+      --vb-accent-strong: var(--vscode-textLink-foreground);
+      --vb-text: var(--vscode-foreground);
+      --vb-bright: var(--vscode-foreground);
+      --vb-muted: var(--vscode-descriptionForeground);
+      --vb-ok: var(--vscode-testing-iconPassed);
+      --vb-ok-soft: color-mix(in srgb, var(--vb-ok) 16%, transparent);
+      --vb-danger: var(--vscode-errorForeground);
+      --vb-danger-soft: color-mix(in srgb, var(--vb-danger) 14%, transparent);
+      --vb-danger-border: color-mix(in srgb, var(--vb-danger) 45%, transparent);
+      --vb-focus: var(--vscode-focusBorder);
+      --vb-shadow: var(--vscode-widget-shadow, transparent);
+    }`;
+
+let inVibecodeStudio = false;
+
+/** Called once on start with `vscode.env.appName`. */
+export function setHostApp(appName: string): void {
+  inVibecodeStudio = appName === "Vibecode Studio";
+}
+
+/** The colours of our pages. Put it at the start of a page's style. */
+export function pageColorsCss(): string {
+  return (inVibecodeStudio ? APP_COLORS_CSS : THEME_COLORS_CSS) + SHARED_CSS;
+}

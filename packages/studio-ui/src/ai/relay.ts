@@ -2,9 +2,9 @@ import type { AiProviderId, VirtualFile } from "../types.ts";
 
 /** Default model per provider. Keep these on models the provider still serves. */
 export const DEFAULT_AI_MODELS: Readonly<Record<AiProviderId, string>> = {
-  gemini: "gemini-2.5-flash",
-  openai: "gpt-4.1-mini",
-  claude: "claude-sonnet-4-20250514",
+  gemini: "gemini-3.5-flash-lite",
+  openai: "gpt-6-luna",
+  claude: "claude-sonnet-5-6",
   custom: "qwen2.5-coder:7b",
 };
 
@@ -51,7 +51,7 @@ export function parseVibeFilesFromResponse(rawText: string): VirtualFile[] {
     if (!rawPath || rawPath.includes("..") || rawPath.startsWith(".git")) {
       continue;
     }
-    const content = match[2].replace(/^\r?\n/, "").replace(/\r?\n$/, "");
+    const content = match[2].replace(/^\r?\n/, "").replace(/\s+$/, "\n");
     files.push({ path: rawPath, content });
   }
 

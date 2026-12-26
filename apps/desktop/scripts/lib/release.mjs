@@ -85,6 +85,7 @@ export function feedEntries(version) {
     { feed: "win32/x64/user", asset: assetNames.windowsSetup(version) },
     { feed: "darwin/arm64", asset: assetNames.macZip("arm64", version) },
     { feed: "darwin/x64", asset: assetNames.macZip("x64", version) },
+    { feed: "linux/x64", asset: assetNames.linuxDeb(version) },
   ];
 }
 

@@ -209,7 +209,7 @@ test("mergeProductJson and patchVscodeEngineCompatibility preserve vscodeVersion
   assert.equal(freshMerged.vscodeVersion, "1.143.17232");
 
   // In-place hot update on an already-assembled product.json preserves vscodeVersion while bumping version.
-  const hotUpdateMerged = mergeProductJson(freshMerged, overrides, undefined, "1.0.2");
+  const hotUpdateMerged = mergeProductJson(freshMerged, overrides, undefined, { appVersion: "1.0.2" });
   assert.equal(hotUpdateMerged.version, "1.0.2");
   assert.equal(hotUpdateMerged.vscodeVersion, "1.143.17232");
 
@@ -372,6 +372,47 @@ test("Update feed lists only the platforms that were built and keeps the others"
   assert.throws(() =>
     writeUpdateFeed({ assetsDir: feedDir, feedDir, version, timestamp: 0 }),
   );
+});
+
+test("Linux hears about new versions, and its Update button downloads the .deb", async (t) => {
+  const dir = tempDir(t);
+  const version = "1.143.172320042";
+  const deb = release.assetNames.linuxDeb(version);
+  write(path.join(dir, "assets", deb), "package");
+  const feedDir = path.join(dir, "feed");
+  assert.deepEqual(writeUpdateFeed({ assetsDir: path.join(dir, "assets"), feedDir, version, timestamp: 0 }), ["linux/x64"]);
+  // The app asks for <quality>/<platform>/<arch> on Linux.
+  const feed = JSON.parse(fs.readFileSync(path.join(feedDir, "stable", "linux", "x64", "latest.json"), "utf8"));
+  assert.equal(feed.url, `https://github.com/T4VN/VibeCode-Studio/releases/download/desktop-v${version}/${deb}`);
+
+  const { mergeProductJson } = await load("assemble-distro.mjs");
+  const overrides = JSON.parse(fs.readFileSync(path.join(desktopDir, "product.overrides.json"), "utf8"));
+  const upstream = { downloadUrl: "https://github.com/VSCodium/vscodium/releases" };
+  assert.equal(mergeProductJson(upstream, overrides, undefined, { platform: "linux-x64" }).downloadUrl, "");
+  assert.equal(mergeProductJson(upstream, overrides, undefined, { platform: "win32-x64" }).downloadUrl, overrides.downloadUrl);
+
+  const workflow = fs.readFileSync(path.join(desktopDir, "..", "..", ".github", "workflows", "publish-update-feed.yml"), "utf8");
+  assert.ok(workflow.includes('--pattern "*-linux-*.deb"'), "The feed can only offer files that the workflow downloads");
+});
+
+test("The app offers a new version at once, also on Linux where VSCodium does not look for one", async (t) => {
+  const { turnOnUpdateChecks } = await load("assemble-distro.mjs");
+  const root = tempDir(t);
+  const workbench = "vs/workbench/workbench.desktop.main.js";
+  const files = ["mainImpl.js", workbench, "vs/sessions/sessions.desktop.main.js"];
+  const setting = (mode: string, wait: number) =>
+    `x={"update.mode":{type:"string",enum:["none","manual","start","default"],default:"${mode}",scope:1},"update.minReleaseAge":{type:"integer",default:${wait},scope:1}}`;
+  for (const file of files) write(path.join(root, "out", file), setting("none", 120));
+  write(path.join(root, "product.json"), JSON.stringify({ checksums: { [workbench]: "old" } }));
+
+  turnOnUpdateChecks(root);
+  turnOnUpdateChecks(root);
+  for (const file of files) assert.equal(fs.readFileSync(path.join(root, "out", file), "utf8"), setting("default", 0));
+  const { checksums } = JSON.parse(fs.readFileSync(path.join(root, "product.json"), "utf8"));
+  assert.equal(checksums[workbench], createHash("sha256").update(setting("default", 0)).digest("base64").replace(/=+$/, ""));
+
+  write(path.join(root, "out", "mainImpl.js"), "changed upstream");
+  assert.throws(() => turnOnUpdateChecks(root), /update\.mode was not found/);
 });
 
 test("Update feed never goes back to an older version", (t) => {

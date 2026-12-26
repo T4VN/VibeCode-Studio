@@ -27,7 +27,7 @@ jobs:
           node-version: "24"
 
       - name: Download the files that apps update from
-        run: gh release download "$TAG" --dir release-assets --pattern "*-Setup-x64-*.exe" --pattern "*-darwin-*.zip"
+        run: gh release download "$TAG" --dir release-assets --pattern "*-Setup-x64-*.exe" --pattern "*-darwin-*.zip" --pattern "*-linux-*.deb"
 
       - name: Publish update feed
         run: |

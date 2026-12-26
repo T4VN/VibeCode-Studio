@@ -6,7 +6,7 @@ Bản Desktop phát hành qua **GitHub Releases**, không qua Microsoft Store ha
 |---|---|---|
 | Windows x64 | `Vibecode-Studio-Setup-x64-<version>.exe` | Có |
 | macOS Apple Silicon | `Vibecode-Studio-macOS-arm64-<version>.dmg` | Có |
-| Ubuntu, Debian x64 | `Vibecode-Studio-linux-x64-<version>.deb` | Chưa |
+| Ubuntu, Debian x64 | `Vibecode-Studio-linux-x64-<version>.deb` | Chỉ báo có bản mới |
 | VS Code / Open VSX | `vibecode-studio-<version>.vsix` | Qua Marketplace |
 
 Không có bản cho Mac chip Intel. Muốn thêm lại, thêm `macos-latest` với `darwin-x64` vào `matrix` của workflow.
@@ -64,7 +64,7 @@ Chạy lại workflow khi bản nháp cùng số phiên bản còn đó thì fil
 
 Đừng đổi tag của bản nháp và đừng chọn **Set as a pre-release**, vì feed sẽ không được cập nhật đúng.
 
-App kiểm tra feed khoảng 30 giây sau khi mở, rồi mỗi giờ một lần. Khi có bản mới hơn (ví dụ `1.0.2` > `1.0.1`), các máy đã cài `1.0.1` tự động tải và cập nhật.
+App hỏi feed khoảng 30 giây sau khi mở, rồi mỗi giờ một lần, và báo bản mới ngay (bản gốc VSCodium chờ 5 ngày, script đóng gói bỏ thời gian chờ này). Khi có bản mới hơn (ví dụ `1.0.2` > `1.0.1`), máy Windows và macOS đã cài `1.0.1` tự tải và cập nhật; Linux chỉ báo có bản mới.
 
 ## Feed cập nhật
 
@@ -76,7 +76,7 @@ Feed là các file `latest.json` trong branch `desktop-updates`. Workflow tự t
 
 - **Windows chưa ký code.** SmartScreen có thể cảnh báo khi tải. Cần chứng chỉ ký code riêng cho Windows.
 - **Windows cập nhật khi thoát app.** App tải trước, sau đó cài khi người dùng thoát hoặc bấm khởi động lại.
-- **Linux chưa có tự cập nhật**, và chỉ có gói `.deb` cho máy x64. Người dùng tải và cài bản mới bằng tay.
+- **Linux chỉ báo có bản mới.** Nút **Update** tải file `.deb` bằng trình duyệt, người dùng tự cài. Chỉ có gói `.deb` cho máy x64.
 
 ## Build trên máy
 

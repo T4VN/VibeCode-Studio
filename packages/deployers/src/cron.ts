@@ -1,17 +1,11 @@
 import { buildCronWorkerFiles } from "./cloudflare.ts";
 import { parseCronSchedule, shortestCronGap, toCloudflareSchedule } from "./cron-schedule.ts";
 import type { DeployProviderId } from "./providers.ts";
+import { toSlug } from "./slug.ts";
 import type { DeployFile } from "./types.ts";
 
 function sanitizeCronJobSlug(rawName: string): string {
-  const slug = rawName
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
-  return slug || "scheduled-job";
+  return toSlug(rawName) || "scheduled-job";
 }
 
 function assertNeverProvider(provider: never): never {
