@@ -1,6 +1,7 @@
 export type { AiProviderId, T4vnUserSession, VirtualFile } from "./types.ts";
 
 export { renderFileTypeBadge } from "./ui/icons.ts";
+export { ENGLISH_TEXTS, setUiLanguageSource, tr, uiLanguage } from "@vibecode/deployers";
 export { escapeHtml, renderRichChatMarkdown, stripVibeFileBlocks } from "./ui/markdown.ts";
 
 export {

@@ -52,7 +52,7 @@ const mock = {
   },
   StatusBarAlignment: { Right: 2 },
   ViewColumn: { Active: -1 },
-  env: { language: "en" },
+  env: { language: "vi" },
   window: {
     showWarningMessage: async () => {
       whileAsking();

@@ -1,3 +1,4 @@
+import { tr } from "@vibecode/studio-ui";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -117,7 +118,7 @@ export async function serveStatic(dir: string): Promise<RunningSite> {
     server.listen(0, "127.0.0.1", resolve);
   });
   const address = server.address();
-  if (!address || typeof address === "string") throw new Error("Không mở được máy chủ tệp tĩnh.");
+  if (!address || typeof address === "string") throw new Error(tr("Không mở được máy chủ tệp tĩnh."));
   host = `127.0.0.1:${address.port}`;
   return {
     origin: `http://${host}`,
@@ -196,7 +197,7 @@ export async function startDevServer(opts: DevServerOptions): Promise<RunningSit
       const found = readLocalOrigins(output);
       if (ended) {
         const last = output.replace(ANSI, "").trim().split(/\r?\n/).at(-1)?.trim().slice(0, 200);
-        throw new SiteNotReady(`Lệnh ${opts.command} đã dừng trước khi mở được web.${last ? ` ${last}` : ""}`);
+        throw new SiteNotReady(tr`Lệnh ${opts.command} đã dừng trước khi mở được web.${last ? ` ${last}` : ""}`);
       }
       for (const origin of found.filter((o) => known.includes(o))) {
         if (await answers(origin)) return { origin, close };
@@ -204,7 +205,7 @@ export async function startDevServer(opts: DevServerOptions): Promise<RunningSit
       known = found;
       await new Promise((resolve) => setTimeout(resolve, 300));
     }
-    throw new SiteNotReady(`Web chưa mở được sau ${Math.round(opts.startMs / 1000)} giây.`);
+    throw new SiteNotReady(tr`Web chưa mở được sau ${Math.round(opts.startMs / 1000)} giây.`);
   } catch (err) {
     await close();
     throw err;

@@ -1,5 +1,5 @@
 import { buildCronWorkerFiles } from "@vibecode/deployers";
-import type { VirtualFile } from "@vibecode/studio-ui";
+import { tr, type VirtualFile } from "@vibecode/studio-ui";
 
 export interface CronTemplate {
   readonly id: string;
@@ -14,7 +14,7 @@ export interface CronTemplate {
 function templateReadme(title: string, name: string, secrets: readonly string[], notes: readonly string[] = []): VirtualFile {
   return {
     path: "README.md",
-    content: `# ${title}
+    content: tr`# ${tr(title)}
 
 Chạy các lệnh dưới đây trong thư mục này.
 
@@ -29,7 +29,7 @@ ${secrets.map((s) => `   ${s}=`).join("\n")}
 4. Đăng nhập Cloudflare: \`npx cf auth login\`
 5. Đưa lên mạng kèm các giá trị bí mật: \`npx cf deploy --secrets-file .env\`
 6. Tạo bảng dữ liệu, chỉ cần làm một lần. Lấy ID của database \`${name}\` bằng \`npx cf d1 list\`, rồi chạy \`npx cf d1 migrations apply <ID>\`
-${notes.map((note) => `\n${note}\n`).join("")}`,
+${notes.map((note) => `\n${tr(note)}\n`).join("")}`,
   };
 }
 
@@ -43,7 +43,8 @@ export const CLOUDFLARE_CRON_TEMPLATES: readonly CronTemplate[] = [
     description: "Mỗi giờ lấy giá vàng, nhờ AI tóm tắt xu hướng rồi lưu vào D1.",
     aiPrompt:
       "Customize the Cloudflare Worker cron in workers/gold-price-cron (src/index.ts, migrations, cloudflare.config.ts) for my gold price source and add a public /api/gold-prices endpoint. Use the cf CLI and cloudflare.config.ts, never wrangler.",
-    files: buildCronWorkerFiles({
+    get files() {
+      return buildCronWorkerFiles({
       folder: "workers/gold-price-cron",
       name: "gold-price-cron",
       schedule: "0 */1 * * *",
@@ -135,7 +136,8 @@ export default {
   },
 } satisfies ExportedHandler<GoldCronEnv>;
 `,
-    }),
+      });
+    },
   },
   {
     id: "auto-blog-r2-d1",
@@ -144,7 +146,8 @@ export default {
     description: "8:00 sáng giờ Việt Nam, AI viết bài và tạo ảnh, rồi lưu bản nháp để bạn duyệt.",
     aiPrompt:
       "Customize the Cloudflare Worker cron in workers/auto-blog-cron (src/index.ts, migrations, cloudflare.config.ts) to generate SEO blog posts and cover images into R2 + D1, then expose a blog listing page. Use the cf CLI and cloudflare.config.ts, never wrangler.",
-    files: buildCronWorkerFiles({
+    get files() {
+      return buildCronWorkerFiles({
       folder: "workers/auto-blog-cron",
       name: "auto-blog-cron",
       schedule: "0 1 * * *",
@@ -238,7 +241,8 @@ export default {
   },
 } satisfies ExportedHandler<AutoBlogEnv>;
 `,
-    }),
+      });
+    },
   },
   {
     id: "news-digest-d1",
@@ -247,7 +251,8 @@ export default {
     description: "Mỗi 3 giờ lấy tin mới, bỏ tin trùng rồi gửi qua Telegram hoặc Discord.",
     aiPrompt:
       "Customize the Cloudflare Worker cron in workers/news-digest-cron (src/index.ts, migrations, cloudflare.config.ts) for my RSS/JSON news feeds and notification webhook. Use the cf CLI and cloudflare.config.ts, never wrangler.",
-    files: buildCronWorkerFiles({
+    get files() {
+      return buildCronWorkerFiles({
       folder: "workers/news-digest-cron",
       name: "news-digest-cron",
       schedule: "0 */3 * * *",
@@ -360,7 +365,8 @@ export default {
   },
 } satisfies ExportedHandler<NewsDigestEnv>;
 `,
-    }),
+      });
+    },
   },
 ];
 

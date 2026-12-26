@@ -1,7 +1,8 @@
+import { tr, uiLanguage } from "@vibecode/studio-ui";
 import * as vscode from "vscode";
 import { runInVibecodeTerminal } from "../deploy-debug.ts";
 import type { VscodeSecretKeyStore } from "../secrets.ts";
-import { escapeHtml, PAGE_COLORS_CSS, svgIcon } from "../webview-ui-kit.ts";
+import { escapeHtml, pageColorsCss, svgIcon } from "../webview-ui-kit.ts";
 import {
   buildN8nGeneratorPrompt,
   listN8nWorkflows,
@@ -66,11 +67,11 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
   #statusMessage = "";
   #statusError = false;
   readonly #secrets: VscodeSecretKeyStore;
-  readonly #runAgentPrompt: (prompt: string) => Promise<void>;
+  readonly #runAgentPrompt: (prompt: string, shown: string) => Promise<void>;
 
   constructor(
     secrets: VscodeSecretKeyStore,
-    runAgentPrompt: (prompt: string) => Promise<void>,
+    runAgentPrompt: (prompt: string, shown: string) => Promise<void>,
   ) {
     this.#secrets = secrets;
     this.#runAgentPrompt = runAgentPrompt;
@@ -144,13 +145,13 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
         this.#envStatus = env;
         if (env.serverRunning) {
           this.#stopHealthPolling();
-          this.#statusMessage = `n8n đang chạy tại ${localUrl}.`;
+          this.#statusMessage = tr`n8n đang chạy tại ${localUrl}.`;
           this.#statusError = false;
           await this.refresh();
           void vscode.window
-            .showInformationMessage(`n8n đang chạy tại ${localUrl}.`, "Mở n8n")
+            .showInformationMessage(tr`n8n đang chạy tại ${localUrl}.`, tr("Mở n8n"))
             .then((choice) => {
-              if (choice === "Mở n8n") {
+              if (choice === tr("Mở n8n")) {
                 void vscode.env.openExternal(vscode.Uri.parse(localUrl));
               }
             });
@@ -188,8 +189,8 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
     this.#recheckOnTerminalClose(terminal);
     terminal.show();
     const wrappedCommand = windows
-      ? `${command}; Write-Host ''; Write-Host 'Xong! Nhấn Enter để đóng và cập nhật Vibecode...'; Read-Host; exit`
-      : `${command}; echo ''; read -r -p 'Xong! Nhấn Enter để đóng và cập nhật Vibecode...'; exit`;
+      ? tr`${command}; Write-Host ''; Write-Host 'Xong! Nhấn Enter để đóng và cập nhật Vibecode...'; Read-Host; exit`
+      : tr`${command}; echo ''; read -r -p 'Xong! Nhấn Enter để đóng và cập nhật Vibecode...'; exit`;
     terminal.sendText(wrappedCommand, true);
   }
 
@@ -213,7 +214,7 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
     const check = validateN8nBaseUrl(this.#getBaseUrl());
     if (listed && check.ok && check.url === listed.url && (await this.#getApiKey(check.url)) === listed.apiKey) return listed;
     this.#forgetWorkflows();
-    this.#statusMessage = "Địa chỉ hoặc API key đã đổi. Hãy tải lại danh sách quy trình.";
+    this.#statusMessage = tr("Địa chỉ hoặc API key đã đổi. Hãy tải lại danh sách quy trình.");
     this.#statusError = true;
     await this.refresh();
     return null;
@@ -232,7 +233,7 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
       if (this.#statusError) return;
       this.#statusMessage = done;
     } catch {
-      this.#statusMessage = `${done} Chưa tải lại được danh sách quy trình.`;
+      this.#statusMessage = tr`${done} Chưa tải lại được danh sách quy trình.`;
     }
     this.#statusError = false;
     await this.refresh();
@@ -265,7 +266,7 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
     }
     const apiKey = await this.#getApiKey(checkUrl.url);
     if (!apiKey) {
-      this.#statusMessage = "Hãy nhập API key cho địa chỉ n8n này trước.";
+      this.#statusMessage = tr("Hãy nhập API key cho địa chỉ n8n này trước.");
       this.#statusError = true;
       await this.refresh();
       return;
@@ -276,7 +277,7 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
     if (!now.ok || now.url !== checkUrl.url || (await this.#getApiKey(now.url)) !== apiKey) return;
     this.#workflows = workflows;
     this.#listedFrom = { url: checkUrl.url, apiKey };
-    this.#statusMessage = `Đã kết nối, có ${this.#workflows.length} quy trình.`;
+    this.#statusMessage = tr`Đã kết nối, có ${this.#workflows.length} quy trình.`;
     this.#statusError = false;
     await this.refresh();
   }
@@ -298,8 +299,8 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
           .update("n8n.baseUrl", check.url, vscode.ConfigurationTarget.Global);
         if (this.#listedFrom?.url !== check.url) this.#forgetWorkflows();
         this.#statusMessage = (await this.#getApiKey(check.url))
-          ? `Đã lưu địa chỉ ${check.url}.`
-          : `Đã lưu địa chỉ ${check.url}. Hãy nhập API key của địa chỉ này.`;
+          ? tr`Đã lưu địa chỉ ${check.url}.`
+          : tr`Đã lưu địa chỉ ${check.url}. Hãy nhập API key của địa chỉ này.`;
         this.#statusError = false;
         await this.refresh();
         void this.#refreshEnvStatus();
@@ -309,7 +310,7 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
         const checkUrl = validateN8nBaseUrl(this.#getBaseUrl());
         if (!checkUrl.ok) throw new Error(checkUrl.error);
         const key = await vscode.window.showInputBox({
-          prompt: `Nhập API key của ${checkUrl.url}. Key được lưu trong kho khóa của hệ điều hành và chỉ gửi tới địa chỉ này. Để trống để xóa.`,
+          prompt: tr`Nhập API key của ${checkUrl.url}. Key được lưu trong kho khóa của hệ điều hành và chỉ gửi tới địa chỉ này. Để trống để xóa.`,
           password: true,
           ignoreFocusOut: true,
         });
@@ -317,7 +318,7 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
         const apiKey = key.trim();
         await this.#secrets.setNamedSecret(N8N_SECRET_KEY, apiKey ? serializeN8nKey({ url: checkUrl.url, apiKey }) : "");
         this.#forgetWorkflows();
-        this.#statusMessage = key.trim() ? "Đã lưu API key." : "Đã xóa API key.";
+        this.#statusMessage = key.trim() ? tr("Đã lưu API key.") : tr("Đã xóa API key.");
         this.#statusError = false;
         await this.refresh();
         return;
@@ -334,40 +335,40 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
         return;
       }
       case "checkEnv": {
-        this.#statusMessage = "Đang kiểm tra máy của bạn…";
+        this.#statusMessage = tr("Đang kiểm tra máy của bạn…");
         this.#statusError = false;
         await this.#refreshEnvStatus();
         const env = this.#envStatus;
         this.#statusMessage = env?.serverRunning
-          ? `n8n đang chạy tại ${this.#getLocalN8nUrl()}.`
+          ? tr`n8n đang chạy tại ${this.#getLocalN8nUrl()}.`
           : env?.n8nVersion
-            ? `Máy đã cài n8n ${env.n8nVersion}.`
+            ? tr`Máy đã cài n8n ${env.n8nVersion}.`
             : env?.nodeSupported
-              ? `Máy có Node.js ${env.nodeVersion}, chưa cài n8n.`
+              ? tr`Máy có Node.js ${env.nodeVersion}, chưa cài n8n.`
               : env?.dockerAvailable
-                ? "Máy có Docker."
-                : `Máy chưa có Node.js ${MIN_N8N_NODE_MAJOR} trở lên hoặc Docker.`;
+                ? tr("Máy có Docker.")
+                : tr`Máy chưa có Node.js ${MIN_N8N_NODE_MAJOR} trở lên hoặc Docker.`;
         await this.refresh();
         return;
       }
       case "installNode": {
         const { command, fallbackUrl } = buildNodeInstallCommand(process.platform);
         const answer = await vscode.window.showInformationMessage(
-          "Cài Node.js?",
+          tr("Cài Node.js?"),
           {
             modal: true,
-            detail: `App sẽ chạy lệnh này trong terminal:\n\n${command}\n\nCài xong, nếu app chưa nhận ra Node.js thì hãy mở lại Vibecode.`,
+            detail: tr`App sẽ chạy lệnh này trong terminal:\n\n${command}\n\nCài xong, nếu app chưa nhận ra Node.js thì hãy mở lại Vibecode.`,
           },
-          "Cài",
-          "Tải từ nodejs.org",
+          tr("Cài"),
+          tr("Tải từ nodejs.org"),
         );
-        if (answer === "Tải từ nodejs.org") {
+        if (answer === tr("Tải từ nodejs.org")) {
           await vscode.env.openExternal(vscode.Uri.parse(fallbackUrl));
           return;
         }
-        if (answer !== "Cài") return;
-        this.#launchManagedSetupTerminal("Cài Node.js LTS", command);
-        this.#statusMessage = "Đang cài Node.js trong terminal…";
+        if (answer !== tr("Cài")) return;
+        this.#launchManagedSetupTerminal(tr("Cài Node.js LTS"), command);
+        this.#statusMessage = tr("Đang cài Node.js trong terminal…");
         this.#statusError = false;
         await this.refresh();
         return;
@@ -380,16 +381,16 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
       case "installN8n": {
         const command = buildN8nGlobalInstallCommand();
         const answer = await vscode.window.showInformationMessage(
-          "Cài hoặc cập nhật n8n?",
+          tr("Cài hoặc cập nhật n8n?"),
           {
             modal: true,
-            detail: `App sẽ tải bản n8n chính thức về máy bằng lệnh:\n\n${command}`,
+            detail: tr`App sẽ tải bản n8n chính thức về máy bằng lệnh:\n\n${command}`,
           },
-          "Cài",
+          tr("Cài"),
         );
-        if (answer !== "Cài") return;
+        if (answer !== tr("Cài")) return;
         this.#launchManagedSetupTerminal("Install n8n CLI", command);
-        this.#statusMessage = "Đang cài n8n trong terminal…";
+        this.#statusMessage = tr("Đang cài n8n trong terminal…");
         this.#statusError = false;
         await this.refresh();
         return;
@@ -404,7 +405,7 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
         runInVibecodeTerminal("Vibecode n8n (Local)", command, {
           env: buildN8nStartEnv(portOfUrl(this.#getLocalN8nUrl()), this.#envStatus?.n8nPath ?? null),
         });
-        this.#statusMessage = `Đang mở n8n tại ${this.#getLocalN8nUrl()}…`;
+        this.#statusMessage = tr`Đang mở n8n tại ${this.#getLocalN8nUrl()}…`;
         this.#statusError = false;
         this.#startHealthPolling();
         await this.refresh();
@@ -417,24 +418,24 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
         const recreate = env.dockerExposed || otherPort;
         if (recreate && !env.dockerDataInVolume) {
           throw new Error(
-            "Container vibecode-n8n cần tạo lại, nhưng dữ liệu của nó không nằm trong volume vibecode_n8n_data nên app không xóa. Hãy xuất quy trình ra tệp, tự xóa container rồi thử lại.",
+            tr("Container vibecode-n8n cần tạo lại, nhưng dữ liệu của nó không nằm trong volume vibecode_n8n_data nên app không xóa. Hãy xuất quy trình ra tệp, tự xóa container rồi thử lại."),
           );
         }
         const command = buildN8nDockerRunCommand(process.platform, recreate, port);
         const recreateNote = recreate
-          ? `Container cũ ${env.dockerExposed ? "cho cả mạng truy cập" : `dùng cổng ${env.dockerPort}`}, nên app sẽ xóa và tạo lại nó. Dữ liệu trong volume giữ nguyên. `
+          ? tr`Container cũ ${env.dockerExposed ? tr("cho cả mạng truy cập") : tr`dùng cổng ${env.dockerPort}`}, nên app sẽ xóa và tạo lại nó. Dữ liệu trong volume giữ nguyên. `
           : "";
         const answer = await vscode.window.showInformationMessage(
-          "Chạy n8n bằng Docker?",
+          tr("Chạy n8n bằng Docker?"),
           {
             modal: true,
-            detail: `${recreateNote}n8n sẽ chạy nền ở cổng ${port}, chỉ máy này mở được, cho tới khi bạn dừng. Dữ liệu nằm trong volume vibecode_n8n_data. Lệnh sẽ chạy:\n\n${command}`,
+            detail: tr`${recreateNote}n8n sẽ chạy nền ở cổng ${port}, chỉ máy này mở được, cho tới khi bạn dừng. Dữ liệu nằm trong volume vibecode_n8n_data. Lệnh sẽ chạy:\n\n${command}`,
           },
-          "Chạy",
+          tr("Chạy"),
         );
-        if (answer !== "Chạy") return;
+        if (answer !== tr("Chạy")) return;
         this.#launchManagedSetupTerminal("Vibecode n8n (Docker)", command);
-        this.#statusMessage = "Đang mở n8n bằng Docker…";
+        this.#statusMessage = tr("Đang mở n8n bằng Docker…");
         this.#statusError = false;
         this.#startHealthPolling();
         await this.refresh();
@@ -443,8 +444,8 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
       case "stopDockerN8n": {
         this.#stopHealthPolling();
         const command = buildN8nDockerStopCommand();
-        this.#launchManagedSetupTerminal("Dừng n8n (Docker)", command);
-        this.#statusMessage = "Đang dừng n8n trong Docker…";
+        this.#launchManagedSetupTerminal(tr("Dừng n8n (Docker)"), command);
+        this.#statusMessage = tr("Đang dừng n8n trong Docker…");
         this.#statusError = false;
         await this.refresh();
         return;
@@ -465,7 +466,7 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
           canSelectFiles: false,
           canSelectFolders: true,
           canSelectMany: false,
-          openLabel: "Mở thư mục",
+          openLabel: tr("Mở thư mục"),
         });
         if (picked?.[0]) {
           await vscode.commands.executeCommand("vscode.openFolder", picked[0], false);
@@ -475,7 +476,7 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
       case "generateWorkflow": {
         const goal = typeof msg.goal === "string" ? msg.goal.trim() : "";
         if (!goal) return;
-        await this.#runAgentPrompt(buildN8nGeneratorPrompt(goal));
+        await this.#runAgentPrompt(buildN8nGeneratorPrompt(goal), tr`Tạo quy trình n8n: ${goal}`);
         return;
       }
       case "openFile": {
@@ -497,7 +498,7 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
         }
         const apiKey = await this.#getApiKey(checkUrl.url);
         if (!apiKey) {
-          this.#statusMessage = "Hãy nhập API key cho địa chỉ n8n này trước khi đưa quy trình lên.";
+          this.#statusMessage = tr("Hãy nhập API key cho địa chỉ n8n này trước khi đưa quy trình lên.");
           this.#statusError = true;
           await this.refresh();
           return;
@@ -511,7 +512,7 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
           return;
         }
         const created = await pushN8nWorkflow(checkUrl.url, apiKey, validated.payload);
-        await this.#refreshAfterChange(`Đã đưa "${created.name}" lên n8n.`);
+        await this.#refreshAfterChange(tr`Đã đưa "${created.name}" lên n8n.`);
         return;
       }
       case "toggleWorkflow": {
@@ -522,7 +523,7 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
         if (!server) return;
         await setN8nWorkflowActive(server.url, server.apiKey, id, !active);
         this.#workflows = this.#workflows.map((w) => (w.id === id ? { ...w, active: !active } : w));
-        await this.#refreshAfterChange(active ? "Đã tắt quy trình." : "Đã bật quy trình.");
+        await this.#refreshAfterChange(active ? tr("Đã tắt quy trình.") : tr("Đã bật quy trình."));
         return;
       }
       case "openWorkflow": {
@@ -548,10 +549,10 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
       return `
       <div class="vb-setup-box">
         <div class="vb-setup-head">
-          <span class="vb-setup-title">n8n trên máy này</span>
-          <button type="button" class="vb-btn-sm" data-action="checkEnv">Kiểm tra lại</button>
+          <span class="vb-setup-title">${tr("n8n trên máy này")}</span>
+          <button type="button" class="vb-btn-sm" data-action="checkEnv">${tr("Kiểm tra lại")}</button>
         </div>
-        <div class="vb-muted">Đang kiểm tra máy của bạn…</div>
+        <div class="vb-muted">${tr("Đang kiểm tra máy của bạn…")}</div>
       </div>`;
     }
 
@@ -559,38 +560,38 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
       return `
       <div class="vb-setup-box">
         <div class="vb-setup-head">
-          <span class="vb-setup-title">n8n trên máy này</span>
-          <span class="vb-pill-running">● Đang chạy</span>
+          <span class="vb-setup-title">${tr("n8n trên máy này")}</span>
+          <span class="vb-pill-running">${tr("● Đang chạy")}</span>
         </div>
-        <div class="vb-muted">Địa chỉ: <code>${escapeHtml(hostLabel)}</code>${env.dockerContainerRunning ? " (Docker)" : ""}</div>
+        <div class="vb-muted">${tr("Địa chỉ:")} <code>${escapeHtml(hostLabel)}</code>${env.dockerContainerRunning ? " (Docker)" : ""}</div>
         ${
           env.dockerContainerRunning && env.dockerExposed
-            ? `<div class="vb-muted">⚠ Máy khác trong mạng cũng mở được n8n này. Hãy tạo lại để chỉ máy này dùng, dữ liệu vẫn giữ.</div>
-               <button type="button" class="vb-btn vb-btn-primary" data-action="startDockerN8n">${svgIcon("refresh", 13)}<span>Tạo lại cho an toàn</span></button>`
+            ? `<div class="vb-muted">${tr("⚠ Máy khác trong mạng cũng mở được n8n này. Hãy tạo lại để chỉ máy này dùng, dữ liệu vẫn giữ.")}</div>
+               <button type="button" class="vb-btn vb-btn-primary" data-action="startDockerN8n">${svgIcon("refresh", 13)}<span>${tr("Tạo lại cho an toàn")}</span></button>`
             : ""
         }
         ${
           env.dockerContainerRunning
-            ? `<button type="button" class="vb-btn" data-action="stopDockerN8n">${svgIcon("stop", 13)}<span>Dừng Docker</span></button>`
+            ? `<button type="button" class="vb-btn" data-action="stopDockerN8n">${svgIcon("stop", 13)}<span>${tr("Dừng Docker")}</span></button>`
             : ""
         }
       </div>`;
     }
 
     const dockerBtn = env.dockerAvailable
-      ? `<button type="button" class="vb-btn" data-action="startDockerN8n">${svgIcon("layers", 13)}<span>Chạy nền bằng Docker</span></button>`
+      ? `<button type="button" class="vb-btn" data-action="startDockerN8n">${svgIcon("layers", 13)}<span>${tr("Chạy nền bằng Docker")}</span></button>`
       : "";
 
     if (!env.nodeSupported && !env.dockerAvailable) {
       return `
       <div class="vb-setup-box">
         <div class="vb-setup-head">
-          <span class="vb-setup-title">n8n trên máy này</span>
-          <button type="button" class="vb-btn-sm" data-action="checkEnv">Kiểm tra lại</button>
+          <span class="vb-setup-title">${tr("n8n trên máy này")}</span>
+          <button type="button" class="vb-btn-sm" data-action="checkEnv">${tr("Kiểm tra lại")}</button>
         </div>
-        <div class="vb-muted">Cần Node.js ${MIN_N8N_NODE_MAJOR} trở lên hoặc Docker để chạy n8n.${env.nodeVersion ? ` Máy đang có ${escapeHtml(env.nodeVersion)}.` : ""}</div>
-        <button type="button" class="vb-btn vb-btn-primary" data-action="installNode">${svgIcon("plus", 13)}<span>Cài Node.js</span></button>
-        <button type="button" class="vb-btn" data-action="openNodeDownload">${svgIcon("globe", 13)}<span>Tải từ nodejs.org</span></button>
+        <div class="vb-muted">${tr("Cần Node.js")} ${MIN_N8N_NODE_MAJOR} ${tr("trở lên hoặc Docker để chạy n8n.")}${env.nodeVersion ? tr` Máy đang có ${escapeHtml(env.nodeVersion)}.` : ""}</div>
+        <button type="button" class="vb-btn vb-btn-primary" data-action="installNode">${svgIcon("plus", 13)}<span>${tr("Cài Node.js")}</span></button>
+        <button type="button" class="vb-btn" data-action="openNodeDownload">${svgIcon("globe", 13)}<span>${tr("Tải từ nodejs.org")}</span></button>
       </div>`;
     }
 
@@ -598,12 +599,12 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
       return `
       <div class="vb-setup-box">
         <div class="vb-setup-head">
-          <span class="vb-setup-title">n8n trên máy này</span>
-          <button type="button" class="vb-btn-sm" data-action="checkEnv">Kiểm tra lại</button>
+          <span class="vb-setup-title">${tr("n8n trên máy này")}</span>
+          <button type="button" class="vb-btn-sm" data-action="checkEnv">${tr("Kiểm tra lại")}</button>
         </div>
-        <div class="vb-muted">Đã có Node.js, chưa cài n8n.</div>
-        <button type="button" class="vb-btn vb-btn-primary" data-action="installN8n">${svgIcon("plus", 13)}<span>Cài n8n</span></button>
-        <button type="button" class="vb-btn" data-action="startLocalN8n">${svgIcon("play", 13)}<span>Chạy thử, không cài</span></button>
+        <div class="vb-muted">${tr("Đã có Node.js, chưa cài n8n.")}</div>
+        <button type="button" class="vb-btn vb-btn-primary" data-action="installN8n">${svgIcon("plus", 13)}<span>${tr("Cài n8n")}</span></button>
+        <button type="button" class="vb-btn" data-action="startLocalN8n">${svgIcon("play", 13)}<span>${tr("Chạy thử, không cài")}</span></button>
         ${dockerBtn}
       </div>`;
     }
@@ -612,13 +613,13 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
       return `
       <div class="vb-setup-box">
         <div class="vb-setup-head">
-          <span class="vb-setup-title">n8n trên máy này</span>
-          <button type="button" class="vb-btn-sm" data-action="checkEnv">Kiểm tra lại</button>
+          <span class="vb-setup-title">${tr("n8n trên máy này")}</span>
+          <button type="button" class="vb-btn-sm" data-action="checkEnv">${tr("Kiểm tra lại")}</button>
         </div>
-        <div class="vb-muted">Đã cài n8n ${escapeHtml(env.n8nVersion)}, chưa chạy.</div>
+        <div class="vb-muted">${tr("Đã cài n8n")} ${escapeHtml(env.n8nVersion)}${tr(", chưa chạy.")}</div>
         <div class="vb-grid-2">
-          <button type="button" class="vb-btn vb-btn-primary" data-action="startLocalN8n">${svgIcon("play", 13)}<span>Chạy n8n</span></button>
-          <button type="button" class="vb-btn" data-action="installN8n">${svgIcon("refresh", 13)}<span>Cập nhật</span></button>
+          <button type="button" class="vb-btn vb-btn-primary" data-action="startLocalN8n">${svgIcon("play", 13)}<span>${tr("Chạy n8n")}</span></button>
+          <button type="button" class="vb-btn" data-action="installN8n">${svgIcon("refresh", 13)}<span>${tr("Cập nhật")}</span></button>
         </div>
         ${dockerBtn}
       </div>`;
@@ -628,12 +629,12 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
     return `
       <div class="vb-setup-box">
         <div class="vb-setup-head">
-          <span class="vb-setup-title">n8n trên máy này</span>
-          <button type="button" class="vb-btn-sm" data-action="checkEnv">Kiểm tra lại</button>
+          <span class="vb-setup-title">${tr("n8n trên máy này")}</span>
+          <button type="button" class="vb-btn-sm" data-action="checkEnv">${tr("Kiểm tra lại")}</button>
         </div>
-        <div class="vb-muted">Đã có Docker, có thể chạy n8n ngay.</div>
+        <div class="vb-muted">${tr("Đã có Docker, có thể chạy n8n ngay.")}</div>
         ${dockerBtn}
-        <button type="button" class="vb-btn" data-action="installNode">${svgIcon("plus", 13)}<span>Cài Node.js</span></button>
+        <button type="button" class="vb-btn" data-action="installNode">${svgIcon("plus", 13)}<span>${tr("Cài Node.js")}</span></button>
       </div>`;
   }
 
@@ -652,17 +653,17 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
     const localSetupHtml = this.#buildLocalSetupBoxHtml(data.localUrl);
 
     const localFilesHtml = !data.hasFolder
-      ? `<div class="vb-muted">Mở thư mục dự án để tạo và lưu quy trình.</div>
-         <button type="button" class="vb-btn vb-btn-primary" data-action="openFolder">${svgIcon("folder", 13)}<span>Mở thư mục</span></button>`
+      ? `<div class="vb-muted">${tr("Mở thư mục dự án để tạo và lưu quy trình.")}</div>
+         <button type="button" class="vb-btn vb-btn-primary" data-action="openFolder">${svgIcon("folder", 13)}<span>${tr("Mở thư mục")}</span></button>`
       : data.localFiles.length === 0
-        ? `<div class="vb-muted">Chưa có quy trình nào.</div>`
+        ? tr("<div class=\"vb-muted\">Chưa có quy trình nào.</div>")
         : data.localFiles
             .map(
               (f) => `<div class="vb-row">
                 <span class="vb-path" title="${escapeHtml(f.label)}">${escapeHtml(f.label)}</span>
                 <div class="vb-row-actions">
-                  <button type="button" class="vb-btn-sm" data-action="openFile" data-file="${escapeHtml(f.uri.toString())}">Mở</button>
-                  <button type="button" class="vb-btn-sm vb-btn-primary" data-action="pushFile" data-file="${escapeHtml(f.uri.toString())}">Đưa lên n8n</button>
+                  <button type="button" class="vb-btn-sm" data-action="openFile" data-file="${escapeHtml(f.uri.toString())}">${tr("Mở")}</button>
+                  <button type="button" class="vb-btn-sm vb-btn-primary" data-action="pushFile" data-file="${escapeHtml(f.uri.toString())}">${tr("Đưa lên n8n")}</button>
                 </div>
               </div>`,
             )
@@ -670,29 +671,29 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
 
     const remoteHtml =
       this.#workflows.length === 0
-        ? `<div class="vb-muted">Nhập API key, rồi bấm <strong>Tải danh sách</strong>.</div>`
+        ? `<div class="vb-muted">${tr("Nhập API key, rồi bấm")} <strong>${tr("Tải danh sách")}</strong>.</div>`
         : this.#workflows
             .map(
               (w) => `<div class="vb-row">
                 <div class="vb-row-info">
                   <div class="vb-name" title="${escapeHtml(w.name)}">${escapeHtml(w.name)}</div>
-                  <div class="vb-muted">${w.active ? "Đang bật" : "Đang tắt"} · #${escapeHtml(w.id)}</div>
+                  <div class="vb-muted">${w.active ? tr("Đang bật") : tr("Đang tắt")} · #${escapeHtml(w.id)}</div>
                 </div>
                 <div class="vb-row-actions">
-                  <button type="button" class="vb-btn-sm" data-action="toggleWorkflow" data-id="${escapeHtml(w.id)}" data-active="${w.active ? "1" : "0"}">${w.active ? "Tắt" : "Bật"}</button>
-                  <button type="button" class="vb-btn-sm" data-action="openWorkflow" data-id="${escapeHtml(w.id)}">Mở</button>
+                  <button type="button" class="vb-btn-sm" data-action="toggleWorkflow" data-id="${escapeHtml(w.id)}" data-active="${w.active ? "1" : "0"}">${w.active ? tr("Tắt") : tr("Bật")}</button>
+                  <button type="button" class="vb-btn-sm" data-action="openWorkflow" data-id="${escapeHtml(w.id)}">${tr("Mở")}</button>
                 </div>
               </div>`,
             )
             .join("");
 
     return `<!DOCTYPE html>
-<html lang="vi">
+<html lang="${uiLanguage()}">
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <style>${PAGE_COLORS_CSS}
+  <style>${pageColorsCss()}
     * { box-sizing: border-box; }
     body { margin: 0; padding: 10px; font-family: var(--vscode-font-family, sans-serif); font-size: 13px; color: var(--vb-text); background: var(--vb-bg); display: flex; flex-direction: column; gap: 10px; }
     .vb-card { border-radius: 14px; border: 1px solid var(--vb-border); background: var(--vb-surface); padding: 10px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -711,12 +712,12 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
     .vb-row-actions { display: flex; flex-wrap: wrap; gap: 4px; flex-shrink: 0; margin-left: auto; }
     .vb-btn { width: 100%; min-width: 0; min-height: 30px; border-radius: 7px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-bright); cursor: pointer; font-family: inherit; font-size: 13px; font-weight: 500; padding: 6px 9px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; text-align: center; }
     .vb-btn:hover { border-color: var(--vb-accent-border); }
-    .vb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent); color: #fff; }
-    .vb-btn-primary:hover { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); color: #ffffff; }
+    .vb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent-line); color: var(--vb-on-accent); }
+    .vb-btn-primary:hover { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); color: var(--vb-on-accent); }
     .vb-btn-sm { min-width: 26px; min-height: 26px; border-radius: 6px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface); color: var(--vb-text); cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 500; padding: 4px 8px; display: inline-flex; align-items: center; justify-content: center; }
     .vb-btn-sm:hover { border-color: var(--vb-accent-border); }
-    .vb-btn-sm.vb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent); color: #fff; }
-    .vb-btn-sm.vb-btn-primary:hover { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); color: #ffffff; }
+    .vb-btn-sm.vb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent-line); color: var(--vb-on-accent); }
+    .vb-btn-sm.vb-btn-primary:hover { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); color: var(--vb-on-accent); }
     input, textarea { width: 100%; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--vb-border-strong); background: var(--vb-field); color: var(--vb-bright); font-family: inherit; font-size: 13px; }
     textarea { resize: vertical; }
     label { font-size: 12px; color: var(--vb-muted); display: block; margin-bottom: 3px; }
@@ -735,42 +736,42 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
 <body>
   ${statusBox}
   <div class="vb-card">
-    <div class="vb-title">Tạo quy trình bằng AI</div>
-    <div class="vb-muted">Mô tả việc cần tự động, hoặc chọn một mẫu. AI tạo tệp quy trình trong dự án để bạn xem trước.</div>
-    <textarea id="vb-n8n-goal" rows="2" aria-label="Việc cần tự động" placeholder="Ví dụ: có đơn hàng mới thì nhắn Telegram cho tôi"></textarea>
-    <button type="button" class="vb-btn vb-btn-primary" id="vb-n8n-gen">${svgIcon("sparkle", 13)}<span>Tạo quy trình</span></button>
+    <div class="vb-title">${tr("Tạo quy trình bằng AI")}</div>
+    <div class="vb-muted">${tr("Mô tả việc cần tự động, hoặc chọn một mẫu. AI tạo tệp quy trình trong dự án để bạn xem trước.")}</div>
+    <textarea id="vb-n8n-goal" rows="2" aria-label="${tr("Việc cần tự động")}" placeholder="${tr("Ví dụ: có đơn hàng mới thì nhắn Telegram cho tôi")}"></textarea>
+    <button type="button" class="vb-btn vb-btn-primary" id="vb-n8n-gen">${svgIcon("sparkle", 13)}<span>${tr("Tạo quy trình")}</span></button>
     <div class="vb-chips">${N8N_RECIPES.map(
-      (r) => `<button type="button" class="vb-btn-sm" data-recipe="${escapeHtml(r.goal)}">${escapeHtml(r.label)}</button>`,
+      (r) => `<button type="button" class="vb-btn-sm" data-recipe="${escapeHtml(r.goal)}">${escapeHtml(tr(r.label))}</button>`,
     ).join("")}</div>
   </div>
 
   <div class="vb-card">
-    <div class="vb-title">Quy trình trong dự án</div>
+    <div class="vb-title">${tr("Quy trình trong dự án")}</div>
     ${localFilesHtml}
   </div>
 
   <div class="vb-card">
-    <div class="vb-title">Kết nối n8n</div>
+    <div class="vb-title">${tr("Kết nối n8n")}</div>
     ${localSetupHtml}
     <div>
-      <label for="vb-n8n-url">Địa chỉ n8n</label>
+      <label for="vb-n8n-url">${tr("Địa chỉ n8n")}</label>
       <div class="vb-inline">
         <input id="vb-n8n-url" value="${escapeHtml(data.baseUrl)}" placeholder="http://localhost:5678" />
-        <button type="button" class="vb-btn-sm" data-action="saveUrl">Lưu</button>
+        <button type="button" class="vb-btn-sm" data-action="saveUrl">${tr("Lưu")}</button>
       </div>
     </div>
     <div class="vb-grid-2">
-      <button type="button" class="vb-btn" data-action="openApiKeySettings">${svgIcon("globe", 13)}<span>Lấy API key</span></button>
-      <button type="button" class="vb-btn" data-action="setApiKey">${svgIcon("key", 13)}<span>${data.hasApiKey ? "Đổi API key" : "Nhập API key"}</span></button>
+      <button type="button" class="vb-btn" data-action="openApiKeySettings">${svgIcon("globe", 13)}<span>${tr("Lấy API key")}</span></button>
+      <button type="button" class="vb-btn" data-action="setApiKey">${svgIcon("key", 13)}<span>${data.hasApiKey ? tr("Đổi API key") : tr("Nhập API key")}</span></button>
     </div>
   </div>
 
   <div class="vb-card">
-    <div class="vb-title">Quy trình trên n8n</div>
+    <div class="vb-title">${tr("Quy trình trên n8n")}</div>
     ${remoteHtml}
     <div class="vb-grid-2">
-      <button type="button" class="vb-btn" data-action="refreshWorkflows">${svgIcon("refresh", 13)}<span>Tải danh sách</span></button>
-      <button type="button" class="vb-btn" data-action="openN8nUi">${svgIcon("globe", 13)}<span>Mở n8n</span></button>
+      <button type="button" class="vb-btn" data-action="refreshWorkflows">${svgIcon("refresh", 13)}<span>${tr("Tải danh sách")}</span></button>
+      <button type="button" class="vb-btn" data-action="openN8nUi">${svgIcon("globe", 13)}<span>${tr("Mở n8n")}</span></button>
     </div>
   </div>
 

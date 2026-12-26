@@ -1,3 +1,5 @@
+import { tr } from "./texts.ts";
+
 /** Reads a cron expression the way people write it: 0 (or 7) is Sunday, times are UTC. */
 
 export type CronParseResult =
@@ -61,23 +63,23 @@ export function parseCronSchedule(text: string): CronParseResult {
   const trimmed = text.trim();
   const fields = (SHORTCUTS[trimmed.toLowerCase()] ?? trimmed).split(/[ \t]+/);
   if (trimmed.startsWith("@") && fields.length === 1) {
-    return { ok: false, error: `Không hiểu "${trimmed}". Dùng được: ${Object.keys(SHORTCUTS).join(", ")}.` };
+    return { ok: false, error: tr`Không hiểu "${trimmed}". Dùng được: ${Object.keys(SHORTCUTS).join(", ")}.` };
   }
   if (/[\r\n]/.test(trimmed) || fields.length !== FIELDS.length) {
-    return { ok: false, error: 'Lịch cần đúng 5 phần: phút, giờ, ngày, tháng, thứ. Ví dụ "0 1 * * *".' };
+    return { ok: false, error: tr("Lịch cần đúng 5 phần: phút, giờ, ngày, tháng, thứ. Ví dụ \"0 1 * * *\".") };
   }
   const normalized: string[] = [];
   for (const [i, spec] of FIELDS.entries()) {
     const field = normalizeField(fields[i], spec);
     if (field === null) {
-      return { ok: false, error: `Phần ${spec.name} "${fields[i]}" không đúng, giá trị cần từ ${spec.min} đến ${spec.max}.` };
+      return { ok: false, error: tr`Phần ${tr(spec.name)} "${fields[i]}" không đúng, giá trị cần từ ${spec.min} đến ${spec.max}.` };
     }
     normalized.push(field);
   }
   // Not every platform knows 7 as Sunday.
   if (/7/.test(normalized[4].replace(/\/\d+/g, ""))) {
     normalized[4] = expandWeekdays(normalized[4]).join(",");
-    if (!normalized[4]) return { ok: false, error: `Phần thứ "${fields[4]}" không có ngày nào. Dùng 0 cho Chủ Nhật.` };
+    if (!normalized[4]) return { ok: false, error: tr`Phần thứ "${fields[4]}" không có ngày nào. Dùng 0 cho Chủ Nhật.` };
   }
   return { ok: true, schedule: normalized.join(" ") };
 }

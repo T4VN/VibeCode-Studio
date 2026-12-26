@@ -1,3 +1,4 @@
+import { tr } from "@vibecode/studio-ui";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -41,8 +42,29 @@ interface CliAdapter {
   readonly isolateReads: boolean;
   /** `schemaFile` is set when the request has an output schema. */
   buildArgs(req: AgentRunRequest, schemaFile: string | null): string[];
-  buildStdin(prompt: string): string;
+  buildStdin(req: AgentRunRequest): string;
   handle(event: Json, transcript: Transcript, emit: (event: AgentEvent) => void): void;
+}
+
+const plainPrompt = (req: AgentRunRequest): string => `${req.instructions}\n\n${req.prompt}`;
+
+const MAX_LISTED_FILES = 300;
+
+/** Names of the files in a folder, for an agent that has no tool of its own to list them. */
+function listFiles(root: string): string {
+  const found: string[] = [];
+  const walk = (dir: string): void => {
+    for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
+      if (found.length > MAX_LISTED_FILES) return;
+      const rel = dir ? `${dir}/${entry.name}` : entry.name;
+      if (entry.isFile()) found.push(rel);
+      else if (entry.isDirectory() && entry.name !== "node_modules" && entry.name !== ".git") walk(rel);
+    }
+  };
+  walk("");
+  return found.length > MAX_LISTED_FILES
+    ? `${found.slice(0, MAX_LISTED_FILES).join("\n")}\n(and more)`
+    : found.join("\n");
 }
 
 const SECRET_READ_RULES = ["Read(**/.env)", "Read(**/.env.*)", "Read(**/*.pem)", "Read(**/*.key)"];
@@ -68,7 +90,7 @@ const claudeCode: CliAdapter = {
       ...(req.outputSchema ? ["--json-schema", JSON.stringify(req.outputSchema)] : []),
     ];
   },
-  buildStdin: (prompt) => prompt,
+  buildStdin: (req) => plainPrompt(req),
   handle(event, transcript, emit) {
     if (typeof event.session_id === "string") transcript.sessionId = event.session_id;
     if (event.type === "stream_event") {
@@ -130,7 +152,7 @@ const codex: CliAdapter = {
       "-",
     ];
   },
-  buildStdin: (prompt) => prompt,
+  buildStdin: (req) => plainPrompt(req),
   handle(event, transcript, emit) {
     const item = obj(event.item);
     switch (event.type) {
@@ -173,29 +195,64 @@ const codex: CliAdapter = {
 };
 const lastCodexMessage = new WeakMap<Transcript, string>();
 
+/** The text of the step that Antigravity is on. Earlier steps only say what it is about to read. */
+const lastAntigravityStep = new WeakMap<Transcript, { index: unknown; text: string }>();
+
+function antigravityAnswer(transcript: Transcript, response: string): string {
+  const last = lastAntigravityStep.get(transcript)?.text ?? "";
+  // A proposed file can come before the closing words, and must not get lost.
+  const complete = last.trim() && response.includes(last.trim()) && (last.includes("<vibe-file") || !response.includes("<vibe-file"));
+  // It links to files by their full path, which is the temporary copy.
+  return (complete ? last : response).replace(/\[([^\]\n]+)\]\(file:\/\/[^)\n]*\)/g, "$1");
+}
+
 const antigravity: CliAdapter = {
   isolateReads: true,
   buildArgs(req, schemaFile) {
     return [
       "--input-format", "stream-json",
       "--output-format", "stream-json",
-      `--mode=${req.access === "edit" ? "accept-edits" : "plan"}`,
+      // Not "plan" for reading: that mode writes a plan document in place of an answer.
+      ...(req.access === "edit" ? ["--mode=accept-edits"] : []),
       "--print-timeout", `${Math.ceil(req.timeoutMs / 1000)}s`,
       ...(req.model ? ["--model", req.model] : []),
       ...(req.resumeSessionId ? ["--conversation", req.resumeSessionId] : []),
       ...(schemaFile ? ["--json-schema", schemaFile] : []),
     ];
   },
-  buildStdin: (prompt) => `${JSON.stringify({ event: "user", message: { content: prompt } })}\n`,
+  buildStdin(req) {
+    // It lists files with shell commands. Those are blocked, and a blocked one ends the run without an answer.
+    const files = listFiles(req.cwd);
+    const rules = [
+      files
+        ? "Shell commands and files outside this folder are blocked, and trying one ends this task without an answer. Use only your tools for files. Do not start subagents."
+        : "Everything you need is in this message. Do not use any tool.",
+      req.access === "edit"
+        ? ""
+        : "This is a read-only task: do not edit files and do not write a plan document. Give the whole answer in your final reply.",
+      files ? `Files in this folder:\n${files}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    return `${JSON.stringify({ event: "user", message: { content: `${rules}\n\n${plainPrompt(req)}` } })}\n`;
+  },
   handle(event, transcript, emit) {
     if (event.event === "init") {
       transcript.sessionId = str(event.conversation_id) || undefined;
     } else if (event.event === "step_update") {
       const step = obj(event.step_update);
-      if (step.text_delta) emit({ type: "text", delta: str(step.text_delta) });
+      if (step.text_delta) {
+        const delta = str(step.text_delta);
+        emit({ type: "text", delta });
+        const last = lastAntigravityStep.get(transcript);
+        const sameStep = last && last.index === step.step_index;
+        if (sameStep || delta.trim()) {
+          lastAntigravityStep.set(transcript, { index: step.step_index, text: (sameStep ? last.text : "") + delta });
+        }
+      }
       const tool = obj(step.tool_info);
       const name = str(step.tool_name) || str(tool.name);
-      if (name && step.state === "ACTIVE") emit({ type: "tool", name });
+      if (name && step.state === "ACTIVE") emit({ type: "tool", name, target: str(obj(tool.parameters).Path) || undefined });
       const error = obj(tool.error);
       if (/permission|denied/i.test(`${str(error.type)} ${str(error.message)}`)) {
         transcript.denied.add(name || "tool");
@@ -211,7 +268,7 @@ const antigravity: CliAdapter = {
       const ok = result.status === "SUCCESS";
       transcript.outcome = {
         ok,
-        text: str(result.response),
+        text: antigravityAnswer(transcript, str(result.response)),
         structured: result.structured_output,
         error: ok ? undefined : str(result.error) || str(obj(result.error).message) || str(result.status),
       };
@@ -257,6 +314,12 @@ export function parseStructured(value: unknown, text: string): unknown {
   return undefined;
 }
 
+function insideFolder(folder: string, target: string): string {
+  if (!path.isAbsolute(target)) return target;
+  const relative = path.relative(folder, target);
+  return relative && !relative.startsWith("..") && !path.isAbsolute(relative) ? relative.replaceAll("\\", "/") : target;
+}
+
 export function createCliBackend(
   id: CliAgentId,
   locate: () => string | null,
@@ -277,7 +340,7 @@ export function createCliBackend(
           text: "",
           deniedTools: [],
           errorKind: "not-installed",
-          errorMessage: `Chưa cài ${label}.`,
+          errorMessage: tr`Chưa cài ${label}.`,
         };
       }
 
@@ -290,12 +353,15 @@ export function createCliBackend(
         if (schemaFile) fs.writeFileSync(schemaFile, JSON.stringify(req.outputSchema));
 
         const transcript: Transcript = { outcome: null, denied: new Set() };
-        const reader = new JsonLineReader((event) => adapter.handle(event, transcript, onEvent));
+        // The folder is often a temporary copy with a long path. Only the part inside it means something.
+        const emit = (event: AgentEvent): void =>
+          onEvent(event.type === "tool" && event.target ? { ...event, target: insideFolder(req.cwd, event.target) } : event);
+        const reader = new JsonLineReader((event) => adapter.handle(event, transcript, emit));
         const ended = await runProcess({
           command,
           args: [...leadingArgs, ...adapter.buildArgs(req, schemaFile)],
           cwd: req.cwd,
-          stdin: adapter.buildStdin(`${req.instructions}\n\n${req.prompt}`),
+          stdin: adapter.buildStdin(req),
           timeoutMs: req.timeoutMs,
           signal: req.signal,
           onStdout: (chunk) => reader.push(chunk),
@@ -315,7 +381,7 @@ export function createCliBackend(
             status: ended.ending,
             errorMessage:
               ended.ending === "timeout"
-                ? `${label} chưa làm xong sau ${Math.round(req.timeoutMs / 60_000)} phút.`
+                ? tr`${label} chưa làm xong sau ${Math.round(req.timeoutMs / 60_000)} phút.`
                 : undefined,
           };
         }
@@ -331,18 +397,22 @@ export function createCliBackend(
           const detail = ended.stderr.trim().slice(-1_500);
           return ended.exitCode === 0
             ? fail(
-                `${label} kết thúc mà không trả kết quả. Hãy thử cập nhật.`,
+                tr`${label} kết thúc mà không trả kết quả. Hãy thử cập nhật.`,
                 "unsupported-version",
               )
-            : fail(detail || `${label} dừng với mã lỗi ${ended.exitCode}.`);
+            : fail(detail || tr`${label} dừng với mã lỗi ${ended.exitCode}.`);
         }
         if (!outcome.ok) {
-          return fail(outcome.error || `${label} báo lỗi.`, outcome.errorKind);
+          return fail(outcome.error || tr`${label} báo lỗi.`, outcome.errorKind);
         }
-        if (!req.outputSchema) return { ...base, status: "ok" };
+        if (!req.outputSchema) {
+          return outcome.text.trim() || req.access === "edit"
+            ? { ...base, status: "ok" }
+            : fail(tr`${label} không trả lời gì. Hãy gửi lại, hoặc chọn AI khác.`);
+        }
         const structured = parseStructured(outcome.structured, outcome.text);
         return structured === undefined
-          ? fail(`${label} không trả lời đúng định dạng cần thiết.`)
+          ? fail(tr`${label} không trả lời đúng định dạng cần thiết.`)
           : { ...base, status: "ok", structured };
       } finally {
         if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });

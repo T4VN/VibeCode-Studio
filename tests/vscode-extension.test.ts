@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import Module, { createRequire } from "node:module";
+import Module, { createRequire, registerHooks } from "node:module";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { pageColorsCss, setHostApp } from "../packages/vscode-extension/src/webview-ui-kit.ts";
 import { inflateRawSync } from "node:zlib";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -14,8 +15,39 @@ const vsixPath = path.join(
   "packages",
   "vscode-extension",
   "build",
+  "vibecode-studio-1.0.1.vsix",
+);
+const staleVsixPath = path.join(
+  rootDir,
+  "packages",
+  "vscode-extension",
+  "build",
   "vibecode-studio-1.0.0.vsix",
 );
+
+test("Pages use the editor's theme colours, and green only in Vibecode Studio", (t) => {
+  t.after(() => setHostApp(""));
+  setHostApp("Visual Studio Code");
+  const inVsCode = pageColorsCss();
+  assert.doesNotMatch(inVsCode, /#[0-9a-f]{3,8}\b|rgba?\(/i);
+  assert.match(inVsCode, /--vb-accent: var\(--vscode-button-background\)/);
+  setHostApp("Vibecode Studio");
+  const inApp = pageColorsCss();
+  assert.match(inApp, /--vb-accent: #1d7d4f/);
+
+  // A name that only one of the two sets would leave that page without the colour.
+  const names = (css: string) => [...new Set([...css.matchAll(/(--vb-[\w-]+):/g)].map((m) => m[1]))].sort();
+  assert.deepEqual(names(inVsCode), names(inApp));
+
+  const srcDir = path.join(rootDir, "packages", "vscode-extension", "src");
+  for (const page of ["onboarding.ts", "sidebar-webview.ts", "automation/cron-view.ts", "automation/n8n-view.ts"]) {
+    const source = readFileSync(path.join(srcDir, page), "utf8");
+    assert.doesNotMatch(source, /color: ?#|rgba\((?:109|143|94), ?/, `${page} must take its colours from pageColorsCss()`);
+    for (const [, name] of source.matchAll(/var\((--vb-[\w-]+)/g)) {
+      assert.ok(names(inApp).includes(name), `${page} uses ${name}, which is not set`);
+    }
+  }
+});
 
 test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Extension Host, ecosystems, secrets, debug & .vsix", async () => {
   assert.equal(existsSync(extBundlePath), true, "Expected dist/extension.cjs to be built");
@@ -27,14 +59,17 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
   const secretMap = new Map<string, string>();
   const configMap = new Map<string, unknown>([
     ["vibecode.provider", "gemini"],
-    ["vibecode.model", "gemini-2.5-flash"],
+    ["vibecode.model", "gemini-3.5-flash-lite"],
     ["vibecode.customBaseUrl", "http://localhost:11434/v1/chat/completions"],
     ["vibecode.persona", "dev"],
     ["vibecode.accountOrigin", "https://account.t4vn.com"],
   ]);
 
+  let editorChanged: (() => void) | null = null;
+  const postedToSidebar: unknown[] = [];
   let registeredWebviewProvider: { resolveWebviewView: (v: unknown) => void } | null = null;
   const registeredWebviewProviders = new Map<string, { resolveWebviewView: (v: unknown) => void }>();
+  const registeredWebviewOptions = new Map<string, unknown>();
   let registeredCodeActionProvider: {
     provideCodeActions: (doc: unknown, range: unknown, ctx: unknown) => unknown[];
   } | null = null;
@@ -46,7 +81,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     string,
     { deserializeWebviewPanel: (panel: unknown, state?: unknown) => Promise<void> }
   >();
-  const statusItems: Array<{ text: string; command?: string }> = [];
+  const statusItems: Array<{ text: string; tooltip?: string; command?: string }> = [];
   const terminalCommands: string[] = [];
   interface MockTab {
     label: string;
@@ -253,6 +288,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
   const accountProviders: Array<{ id: string; label: string; provider: MockAccountProvider }> = [];
   const accountRequests: Array<{ id: string; options: unknown }> = [];
 
+  const configListeners: Array<(e: { affectsConfiguration: (s: string) => boolean }) => void> = [];
   const existingFiles = new Set(["/ws/main.py", "/ws/pyproject.toml", "/ws/src/index.ts"]);
   const builds: string[] = [];
   let buildExitCode = 0;
@@ -334,8 +370,11 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
         return true;
       },
     },
+    ProgressLocation: { Notification: 15 },
     env: {
       uriScheme: "vibecode",
+      appName: "Vibecode Studio",
+      language: "vi",
       openExternal: async (uri: unknown) => {
         openedUrls.push(String(uri));
         return true;
@@ -365,6 +404,12 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       },
     },
     window: {
+      withProgress: (_options: unknown, task: (progress: unknown, token: unknown) => unknown) =>
+        task({ report() {} }, { onCancellationRequested() {} }),
+      onDidChangeActiveTextEditor: (listener: () => void) => {
+        editorChanged = listener;
+        return { dispose() {} };
+      },
       activeTextEditor: {
         document: {
           uri: MockUri.from({ scheme: "file", path: "/ws/src/index.ts" }),
@@ -381,8 +426,13 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
         registeredUriHandler = h;
         return { dispose() {} };
       },
-      registerWebviewViewProvider: (id: string, provider: { resolveWebviewView: (v: unknown) => void }) => {
+      registerWebviewViewProvider: (
+        id: string,
+        provider: { resolveWebviewView: (v: unknown) => void },
+        options?: unknown,
+      ) => {
         registeredWebviewProviders.set(id, provider);
+        registeredWebviewOptions.set(id, options);
         if (id === "vibecode.sidebarView") registeredWebviewProvider = provider;
         return { dispose() {} };
       },
@@ -454,7 +504,10 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
           configMap.set(`${section}.${key}`, val);
         },
       }),
-      onDidChangeConfiguration: () => ({ dispose() {} }),
+      onDidChangeConfiguration: (cb: (e: { affectsConfiguration: (s: string) => boolean }) => void) => {
+        configListeners.push(cb);
+        return { dispose() {} };
+      },
       onDidChangeWorkspaceFolders: () => ({ dispose() {} }),
       registerTextDocumentContentProvider: (_scheme: string, p: typeof registeredContentProvider) => {
         registeredContentProvider = p;
@@ -496,13 +549,25 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       activate: (ctx: unknown) => void;
       deactivate: () => void;
       sanitizeRelativeWorkspacePath: (p: string) => string | null;
+      resolveUiLanguage: (cfg?: string, envLang?: string, appName?: string) => "vi" | "en";
+      CHAT_HISTORY_KEY: string;
+      serializeChatHistoryForStorage: (msgs: unknown[]) => unknown[];
     };
 
     const subscriptions: Array<{ dispose?: () => void }> = [];
     const globalStateMap = new Map<string, unknown>();
+    const workspaceStateMap = new Map<string, unknown>();
     ext.activate({
       subscriptions,
       extensionUri: MockUri.from({ scheme: "file", path: "/ext/vibecode-studio" }),
+      workspaceState: {
+        get: (k: string, defaultValue?: unknown) =>
+          workspaceStateMap.has(k) ? workspaceStateMap.get(k) : defaultValue,
+        update: async (k: string, v: unknown) => {
+          if (v === undefined) workspaceStateMap.delete(k);
+          else workspaceStateMap.set(k, v);
+        },
+      },
       globalState: {
         get: (k: string, defaultValue?: unknown) =>
           globalStateMap.has(k) ? globalStateMap.get(k) : defaultValue,
@@ -522,10 +587,17 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       },
     });
 
-    // 1. Verify registrations
+    // 1. Verify registrations & retainContextWhenHidden on all 3 Activity Bar webview views
     assert.ok(registeredWebviewProvider, "WebviewViewProvider must be registered");
     assert.ok(registeredWebviewProviders.has("vibecode.n8nView"), "n8nView must be registered");
     assert.ok(registeredWebviewProviders.has("vibecode.cronView"), "cronView must be registered");
+    for (const viewId of ["vibecode.sidebarView", "vibecode.n8nView", "vibecode.cronView"]) {
+      assert.deepEqual(
+        registeredWebviewOptions.get(viewId),
+        { webviewOptions: { retainContextWhenHidden: true } },
+        `Expected ${viewId} to register with retainContextWhenHidden: true`,
+      );
+    }
     assert.ok(registeredCodeActionProvider, "CodeActionProvider must be registered");
     assert.ok(registeredContentProvider, "TextDocumentContentProvider must be registered");
     assert.ok(registeredUriHandler, "UriHandler must be registered");
@@ -597,6 +669,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
         get html() {
           return renderedHtml;
         },
+        postMessage: async (m: unknown) => postedToSidebar.push(m) > 0,
         onDidReceiveMessage: (cb: (m: unknown) => void) => {
           onMessageCb = cb;
         },
@@ -605,8 +678,11 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     await new Promise((r) => setTimeout(r, 30));
     assert.match(renderedHtml, /Nhánh main, 2 tệp chưa commit/);
     assert.match(renderedHtml, /1 lỗi, cảnh báo/);
+    assert.match(renderedHtml, /<span id="vb-file">src\/index\.ts<\/span>/);
+    editorChanged?.();
+    assert.deepEqual(postedToSidebar.at(-1), { type: "activeFile", text: "src/index.ts" }, "The file label follows the editor");
     assert.match(renderedHtml, /body\.vscode-light/, "The panel needs its own colours in light themes");
-    assert.match(renderedHtml, /\.vb-btn-primary:hover \{[^}]*color: #ffffff/);
+    assert.match(renderedHtml, /\.vb-btn-primary:hover \{[^}]*color: var\(--vb-on-accent\)/);
     assert.match(renderedHtml, /streamChunk/);
     assert.match(renderedHtml, /data-action="clearChat"/);
 
@@ -1300,6 +1376,166 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     assert.ok(appliedEdits.length >= 1);
     assert.equal(debugSessions.length, 1);
 
+    // 7b. Verify vibecode.cfDev runs "npx cf dev" consistently
+    const termBeforeCfDev = terminalCommands.length;
+    await registeredCommands.get("vibecode.cfDev")!();
+    assert.equal(terminalCommands[termBeforeCfDev], "npx cf dev");
+
+    // 7c. Verify Strix SAST queries limit + 1 (31) and appends priority truncation notice when > 30 files match
+    const origFindFilesForStrix = vscodeMock.workspace.findFiles;
+    const seenFindLimits: Array<number | undefined> = [];
+    try {
+      vscodeMock.workspace.findFiles = (async (_glob: string, _excl: string, maxResults?: number) => {
+        seenFindLimits.push(maxResults);
+        return Array.from({ length: 31 }, (_, idx) =>
+          MockUri.from({
+            scheme: "file",
+            path: idx === 30 ? "/ws/src/auth-handler.ts" : `/ws/src/page-${idx}.ts`,
+          }),
+        );
+      }) as unknown as typeof origFindFilesForStrix;
+      await onMessageCb?.({ type: "strixLocalSast" });
+      await new Promise((r) => setTimeout(r, 30));
+      assert.ok(seenFindLimits.includes(31), "Expected strixLocalSast to query 30 + 1 files to detect truncation");
+      assert.match(renderedHtml, /đã quét 30 tệp ưu tiên hàng đầu/);
+    } finally {
+      vscodeMock.workspace.findFiles = origFindFilesForStrix;
+    }
+
+    // 7d. Verify workspace chat history persistence across reload + clearChat wipe + < 256 KB cap
+    assert.equal(ext.CHAT_HISTORY_KEY, "vibecode.chatHistory.v1");
+    const savedHistory = workspaceStateMap.get("vibecode.chatHistory.v1") as Array<{ role: string; text: string }> | undefined;
+    assert.ok(Array.isArray(savedHistory) && savedHistory.length >= 1, "Expected chat history to be saved in workspaceState");
+
+    // Cap & trimming check on 50 oversized messages (< 256 KB and <= 40 messages)
+    const oversizedInput = Array.from({ length: 50 }, (_, idx) => ({
+      role: idx % 2 === 0 ? "user" : "assistant",
+      text: `msg-${idx}-` + "x".repeat(12_000),
+      files: [{ path: `f-${idx}.ts`, content: "y".repeat(20_000) }],
+    }));
+    const trimmedForStorage = ext.serializeChatHistoryForStorage(oversizedInput);
+    assert.ok(trimmedForStorage.length <= 40, "Must cap saved chat messages at <= 40");
+    assert.ok(
+      Buffer.byteLength(JSON.stringify(trimmedForStorage), "utf8") < 256 * 1024,
+      "Serialized chat history must stay under 256 KB",
+    );
+
+    // A proposed file is kept whole or not at all: applying a cut one would destroy the real file.
+    const big = { path: "big.ts", content: "z".repeat(60_000) + "END" };
+    const change = { ...big, kind: "modified", binary: false, baseHash: "h" };
+    const keep = (message: Record<string, unknown>) =>
+      ext.serializeChatHistoryForStorage([{ role: "assistant", text: "done", ...message }])[0] as Record<string, unknown>;
+    assert.deepEqual(keep({ files: [big], applied: ["big.ts"] }), { role: "assistant", text: "done", files: [big], applied: ["big.ts"] });
+    assert.deepEqual(keep({ changes: [change] }).changes, [change]);
+    assert.deepEqual(keep({ changes: [change, change] }), { role: "assistant", text: "done", filesNotSaved: true });
+    // Many small files stay together, so a Team result is never applied by halves.
+    const many = Array.from({ length: 45 }, (_, i) => ({ path: `m-${i}.ts`, content: "ok" }));
+    assert.equal((keep({ files: many }).files as unknown[]).length, 45);
+
+    // Simulate window reload by re-activating with existing workspaceStateMap -> conversation restores!
+    const reloadSubs: Array<{ dispose?: () => void }> = [];
+    const reloadGlobal = new Map<string, unknown>([["vibecode.onboardingV2Completed", true]]);
+    ext.activate({
+      subscriptions: reloadSubs,
+      extensionUri: MockUri.from({ scheme: "file", path: "/ext/vibecode-studio" }),
+      workspaceState: {
+        get: (k: string, defaultValue?: unknown) =>
+          workspaceStateMap.has(k) ? workspaceStateMap.get(k) : defaultValue,
+        update: async (k: string, v: unknown) => {
+          if (v === undefined) workspaceStateMap.delete(k);
+          else workspaceStateMap.set(k, v);
+        },
+      },
+      globalState: {
+        get: (k: string, defaultValue?: unknown) =>
+          reloadGlobal.has(k) ? reloadGlobal.get(k) : defaultValue,
+        update: async (k: string, v: unknown) => {
+          if (v === undefined) reloadGlobal.delete(k);
+          else reloadGlobal.set(k, v);
+        },
+      },
+      secrets: {
+        get: async (k: string) => secretMap.get(k),
+        store: async (k: string, v: string) => {
+          secretMap.set(k, v);
+        },
+        delete: async (k: string) => {
+          secretMap.delete(k);
+        },
+      },
+    });
+    let reloadedHtml = "";
+    let reloadedOnMsg: ((m: unknown) => void) | null = null;
+    registeredWebviewProvider!.resolveWebviewView({
+      webview: {
+        options: {},
+        set html(v: string) {
+          reloadedHtml = v;
+        },
+        get html() {
+          return reloadedHtml;
+        },
+        onDidReceiveMessage: (cb: (m: unknown) => void) => {
+          reloadedOnMsg = cb;
+        },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.match(reloadedHtml, /đã quét 30 tệp ưu tiên hàng đầu/, "Reloaded sidebar must restore persisted chat thread");
+
+    // Clearing chat wipes both in-memory messages and vibecode.chatHistory.v1
+    await reloadedOnMsg?.({ type: "clearChat" });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(workspaceStateMap.get("vibecode.chatHistory.v1"), undefined);
+    assert.doesNotMatch(reloadedHtml, /đã quét 30 tệp ưu tiên hàng đầu/);
+
+    // 7e. Verify resolveUiLanguage & live English UI mode ("en" and "auto" in English VS Code)
+    assert.equal(ext.resolveUiLanguage("vi", "en-US", "Visual Studio Code"), "vi");
+    assert.equal(ext.resolveUiLanguage("en", "vi", "Vibecode Studio"), "en");
+    assert.equal(ext.resolveUiLanguage("auto", "vi-VN", "Visual Studio Code"), "vi");
+    assert.equal(ext.resolveUiLanguage("auto", "en-US", "Vibecode Studio"), "vi");
+    assert.equal(ext.resolveUiLanguage("auto", "en-US", "Visual Studio Code"), "en");
+
+    await reloadedOnMsg?.({ type: "setUiLanguage", value: "en" });
+    for (const listener of configListeners) {
+      listener({ affectsConfiguration: (s: string) => s === "vibecode" });
+    }
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(configMap.get("vibecode.uiLanguage"), "en");
+    assert.match(reloadedHtml, /<html lang="en">/);
+    assert.match(reloadedHtml, /<span>Assistant<\/span>/);
+    assert.match(reloadedHtml, /<span>Specs<\/span>/);
+    assert.match(reloadedHtml, /<span>Deploy<\/span>/);
+    assert.match(reloadedHtml, /<span>Settings<\/span>/);
+    assert.match(reloadedHtml, /What would you like to build\?/);
+    assert.ok(
+      statusItems.some((item) => item.text.includes("Sign in to T4VN")),
+      "Expected T4VN status bar item to localize to English",
+    );
+    assert.ok(
+      statusItems.some((item) => (item.tooltip ?? "").includes("Click to switch between Dev")),
+      "Expected Persona status bar tooltip to localize to English",
+    );
+
+    // Settings tab exposes #vb-ui-language selector in English mode
+    await reloadedOnMsg?.({ type: "switchTab", tab: "settings" });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.match(reloadedHtml, /id="vb-ui-language"/);
+    assert.match(reloadedHtml, /Interface language/);
+
+    // OnboardingPanel opens in English when uiLanguage is "en"
+    const panelsBeforeEnOnboard = createdWebviewPanels.length;
+    await registeredCommands.get("vibecode.startOnboarding")!();
+    const enOnboard = createdWebviewPanels[panelsBeforeEnOnboard];
+    assert.ok(enOnboard, "Expected English onboarding panel to open");
+    assert.equal(enOnboard.title, "Welcome to Vibecode Studio");
+    assert.match(enOnboard.html, /<html lang="en">/);
+    assert.match(enOnboard.html, /Beginner · New to Coding/);
+    assert.match(enOnboard.html, /Enter Developer Mode/);
+    enOnboard.panel.dispose();
+
+    for (const s of reloadSubs) s.dispose?.();
+
     // Clean up subscriptions
     void onMessageCb;
     ext.deactivate();
@@ -1311,7 +1547,8 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
   }
 
   // 8. Verify .vsix packaging & Code-OSS assemble-distro --verify
-  assert.equal(existsSync(vsixPath), true, "Expected vibecode-studio-1.0.0.vsix to exist");
+  assert.equal(existsSync(vsixPath), true, "Expected vibecode-studio-1.0.1.vsix to exist");
+  assert.equal(existsSync(staleVsixPath), false, "Expected stale vibecode-studio-1.0.0.vsix to be removed");
   const verifyOut = execFileSync(
     process.execPath,
     [path.join(rootDir, "apps", "desktop", "scripts", "assemble-distro.mjs"), "--verify"],
@@ -1368,10 +1605,31 @@ test("VS Code Marketplace & Open VSX package compliance (package.json, optional 
     "contributes.configurationDefaults must be absent for VS Code Marketplace compliance",
   );
 
-  // Required Marketplace metadata
+  // Required Marketplace metadata + bilingual NLS files (zero UTF-8 BOM, 100% key parity)
+  const nlsEnBuf = readFileSync(path.join(extDir, "package.nls.json"));
+  const nlsViBuf = readFileSync(path.join(extDir, "package.nls.vi.json"));
+  assert.notEqual(nlsEnBuf[0], 0xef, "package.nls.json must not carry a UTF-8 BOM");
+  assert.notEqual(nlsViBuf[0], 0xef, "package.nls.vi.json must not carry a UTF-8 BOM");
+  const nlsEn = JSON.parse(nlsEnBuf.toString("utf8")) as Record<string, string>;
+  const nlsVi = JSON.parse(nlsViBuf.toString("utf8")) as Record<string, string>;
+  assert.deepEqual(
+    Object.keys(nlsVi).sort(),
+    Object.keys(nlsEn).sort(),
+    "package.nls.vi.json and package.nls.json must define identical keys",
+  );
+  const pkgRawText = pkgBuf.toString("utf8");
+  const placeholderKeys = [...pkgRawText.matchAll(/"%([^"%]+)%"/g)].map((m) => m[1]);
+  assert.ok(placeholderKeys.length >= 25, "Expected package.json to localize manifest fields with %key% placeholders");
+  for (const key of placeholderKeys) {
+    assert.ok(typeof nlsEn[key] === "string" && nlsEn[key].length > 0, `Missing key "${key}" in package.nls.json`);
+    assert.ok(typeof nlsVi[key] === "string" && nlsVi[key].length > 0, `Missing key "${key}" in package.nls.vi.json`);
+  }
+
   assert.equal(pkg.name, "vibecode-studio");
+  assert.equal(pkg.version, "1.0.1");
   assert.equal(pkg.publisher, "t4vn");
-  assert.equal(pkg.displayName, "Vibecode Studio - AI Coding, Teach, Debug & Deploy (T4VN)");
+  assert.equal(pkg.displayName, "%displayName%");
+  assert.equal(nlsEn.displayName, "Vibecode Studio - AI Coding, Teach, Debug & Deploy (T4VN)");
   assert.equal(pkg.homepage, "https://vibecode.t4vn.com");
   assert.deepEqual(pkg.repository, {
     type: "git",
@@ -1443,6 +1701,8 @@ test("VS Code Marketplace & Open VSX package compliance (package.json, optional 
     "[Content_Types].xml",
     "extension.vsixmanifest",
     "extension/package.json",
+    "extension/package.nls.json",
+    "extension/package.nls.vi.json",
     "extension/README.md",
     "extension/CHANGELOG.md",
     "extension/LICENSE.txt",
@@ -1459,7 +1719,11 @@ test("VS Code Marketplace & Open VSX package compliance (package.json, optional 
   const manifestXml = vsixEntries.get("extension.vsixmanifest")!.toString("utf8");
   assert.match(
     manifestXml,
-    /<Identity Language="en-US" Id="vibecode-studio" Version="1\.0\.0" Publisher="t4vn"\/>/,
+    /<Identity Language="en-US" Id="vibecode-studio" Version="1\.0\.1" Publisher="t4vn"\/>/,
+  );
+  assert.match(
+    manifestXml,
+    /<DisplayName>Vibecode Studio - AI Coding, Teach, Debug &amp; Deploy \(T4VN\)<\/DisplayName>/,
   );
   assert.match(manifestXml, /<GalleryFlags>Public<\/GalleryFlags>/);
   assert.match(manifestXml, /<Tags>[^<]*multi-agent[^<]*<\/Tags>/);
@@ -1473,34 +1737,43 @@ test("VS Code Marketplace & Open VSX package compliance (package.json, optional 
   assert.equal("configurationDefaults" in (packedPkg.contributes ?? {}), false);
 });
 
-test("Extension webviews enforce responsive narrow-sidebar/split-pane CSS, WCAG AA contrast tokens, focus-visible rings, and aria-labels", async () => {
-  const hook = Module.registerHooks({
-    resolve(specifier, context, nextResolve) {
-      if (specifier === "vscode") {
-        return {
-          url: "data:text/javascript,export default {}; export const Uri = {}; export const workspace = {}; export const window = {}; export const ViewColumn = { One: 1 }; export const ConfigurationTarget = { Global: 1, Workspace: 2 };",
-          shortCircuit: true,
-        };
-      }
-      return nextResolve(specifier, context);
-    },
+test("Extension webviews enforce responsive narrow-sidebar/split-pane CSS, WCAG AA contrast tokens, focus-visible rings, and aria-labels", async (t) => {
+  t.after(() => setHostApp(""));
+  setHostApp("Vibecode Studio");
+  const appColors = pageColorsCss();
+  // The welcome page's module also imports `vscode`, which only exists inside the editor.
+  const hooks = registerHooks({
+    resolve: (specifier, context, next) =>
+      specifier === "vscode" ? { url: "data:text/javascript,export default {}; export const env = { appName: 'Vibecode Studio', language: 'vi' }; export const workspace = { getConfiguration: () => ({ get: () => 'auto' }) };", shortCircuit: true } : next(specifier, context),
   });
-  try {
-    const { PAGE_COLORS_CSS } = await import("../packages/vscode-extension/src/webview-ui-kit.ts");
-    const { buildSidebarHtml } = await import("../packages/vscode-extension/src/sidebar-webview.ts");
-    const { buildOnboardingPanelHtml } = await import("../packages/vscode-extension/src/onboarding.ts");
+  t.after(() => hooks.deregister());
+  const { buildSidebarHtml, formatLiveStreamPreview } = await import("../packages/vscode-extension/src/sidebar-webview.ts");
+  const { buildOnboardingPanelHtml } = await import("../packages/vscode-extension/src/onboarding.ts");
 
-  assert.match(PAGE_COLORS_CSS, /:focus-visible\s*\{[\s\S]*outline:\s*2px solid var\(--vb-focus\)/);
-  assert.match(PAGE_COLORS_CSS, /--vb-muted:\s*#a1a1aa/);
-  assert.match(PAGE_COLORS_CSS, /--vb-ok:\s*#116329/);
-  assert.match(PAGE_COLORS_CSS, /prefers-reduced-motion:\s*reduce/);
-  assert.doesNotMatch(PAGE_COLORS_CSS, /#0078d4|#2f81f7|#6d55e8|#5e47db|#a394ff|#8f7cff/i);
+  assert.equal(
+    formatLiveStreamPreview('Mình sẽ tạo trang cho bạn:\n<vibe-file path="index.html"><h1>Hi</h1></vibe-file>\n<vibe-file path="app.js">const a = 1;', "vi"),
+    "Mình sẽ tạo trang cho bạn:\n\n[Đang viết tệp: index.html...]\n\n[Đang viết tệp: app.js...]",
+  );
+  assert.equal(
+    formatLiveStreamPreview('Creating files:\n<vibe-file path="src/main.ts">export const x = 1;', "en"),
+    "Creating files:\n\n[Writing file: src/main.ts...]",
+  );
+  assert.doesNotMatch(
+    formatLiveStreamPreview('Intro\n<vibe-file path="a.ts">code</vibe-file>\n<vibe-file', "en"),
+    /<vibe-file/i,
+  );
+
+  assert.match(appColors, /:focus-visible\s*\{[\s\S]*outline:\s*2px solid var\(--vb-focus\)/);
+  assert.match(appColors, /--vb-muted:\s*#a1a1aa/);
+  assert.match(appColors, /--vb-ok:\s*#116329/);
+  assert.match(appColors, /prefers-reduced-motion:\s*reduce/);
+  assert.doesNotMatch(appColors, /#0078d4|#2f81f7|#6d55e8|#5e47db|#a394ff|#8f7cff/i);
 
   const sidebarChat = buildSidebarHtml({
     activeTab: "vibe",
     persona: "dev",
     provider: "gemini",
-    model: "gemini-2.5-flash",
+    model: "gemini-3.5-flash-lite",
     customBaseUrl: "http://localhost:11434/v1/chat/completions",
     userLabel: "long.user@enterprise.t4vn.com",
     configuredProviders: [],
@@ -1559,9 +1832,12 @@ test("Extension webviews enforce responsive narrow-sidebar/split-pane CSS, WCAG 
   assert.match(onboardingHtml, /minmax\(min\(100%, 280px\), 1fr\)/);
   assert.match(onboardingHtml, /@media \(max-width: 560px\)/);
   assert.doesNotMatch(onboardingHtml, /#0078d4|#2f81f7|#6d55e8|#5e47db|#a394ff|#8f7cff/i);
-  } finally {
-    hook.deregister();
-  }
+
+  const onboardingEnHtml = buildOnboardingPanelHtml("pro", "en");
+  assert.match(onboardingEnHtml, /<html lang="en">/);
+  assert.match(onboardingEnHtml, /<title>Welcome to Vibecode Studio<\/title>/);
+  assert.match(onboardingEnHtml, /Experienced · Developer/);
+  assert.doesNotMatch(onboardingEnHtml, /#0078d4|#2f81f7|#6d55e8|#5e47db|#a394ff|#8f7cff/i);
 });
 
 test("OnboardingPanel revives persisted tabs, disposes completed/duplicate zombie tabs, sets logo.svg iconPath, and closes redundant Welcome tabs safely", async () => {
@@ -1595,8 +1871,13 @@ test("OnboardingPanel revives persisted tabs, disposes completed/duplicate zombi
     commands: {
       executeCommand: async () => undefined,
     },
+    env: {
+      appName: "Vibecode Studio",
+      language: "vi",
+    },
     workspace: {
       getConfiguration: () => ({
+        get: () => "auto",
         update: async () => undefined,
         inspect: () => undefined,
       }),
@@ -1672,7 +1953,7 @@ test("OnboardingPanel revives persisted tabs, disposes completed/duplicate zombi
     resolve(specifier, context, nextResolve) {
       if (specifier === "vscode") {
         return {
-          url: `data:text/javascript,const m = globalThis.${mockKey}; export default m; export const Uri = m.Uri; export const ViewColumn = m.ViewColumn; export const ConfigurationTarget = m.ConfigurationTarget; export const commands = m.commands; export const workspace = m.workspace; export const window = m.window;`,
+          url: `data:text/javascript,const m = globalThis.${mockKey}; export default m; export const Uri = m.Uri; export const env = m.env; export const ViewColumn = m.ViewColumn; export const ConfigurationTarget = m.ConfigurationTarget; export const commands = m.commands; export const workspace = m.workspace; export const window = m.window;`,
           shortCircuit: true,
         };
       }

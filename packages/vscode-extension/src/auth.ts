@@ -1,7 +1,9 @@
+import { tr } from "@vibecode/studio-ui";
 import { createHash, randomBytes } from "node:crypto";
 import * as http from "node:http";
 import * as vscode from "vscode";
 import type { T4vnUserSession } from "@vibecode/studio-ui";
+import { currentUiLanguage } from "./i18n.ts";
 
 interface PendingPkceAuth {
   origin: string;
@@ -54,7 +56,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
       90,
     );
     this.#statusBar.command = "vibecode.login";
-    this.updateStatusBar();
+    this.refreshStatusBar();
     this.#statusBar.show();
   }
 
@@ -65,7 +67,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
     const url = URL.canParse(origin) ? new URL(origin) : null;
     const isLocal = url !== null && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
     if (url?.protocol !== "https:" && !(url?.protocol === "http:" && isLocal)) {
-      throw new Error("Cài đặt vibecode.accountOrigin phải bắt đầu bằng https://.");
+      throw new Error(tr("Cài đặt vibecode.accountOrigin phải bắt đầu bằng https://."));
     }
     return origin;
   }
@@ -79,15 +81,20 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
     return this.#accessToken && this.getAccountOrigin() === this.#sessionOrigin ? this.#accessToken : null;
   }
 
-  private updateStatusBar(): void {
+  refreshStatusBar(): void {
+    const en = currentUiLanguage() === "en";
     if (this.#session) {
       const label = this.#session.email || this.#session.name || this.#session.sub;
       this.#statusBar.text = `$(account) ${label}`;
-      this.#statusBar.tooltip = `Đã đăng nhập T4VN. Bấm để đăng xuất (${this.#sessionOrigin})`;
+      this.#statusBar.tooltip = en
+        ? `Signed in to T4VN. Click to sign out (${this.#sessionOrigin})`
+        : `Đã đăng nhập T4VN. Bấm để đăng xuất (${this.#sessionOrigin})`;
       this.#statusBar.command = "vibecode.logout";
     } else {
-      this.#statusBar.text = "$(sign-in) Đăng nhập T4VN";
-      this.#statusBar.tooltip = "Đăng nhập bằng tài khoản T4VN";
+      this.#statusBar.text = en ? "$(sign-in) Sign in to T4VN" : "$(sign-in) Đăng nhập T4VN";
+      this.#statusBar.tooltip = en
+        ? "Sign in with your T4VN account"
+        : "Đăng nhập bằng tài khoản T4VN";
       this.#statusBar.command = "vibecode.login";
     }
   }
@@ -124,13 +131,13 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
           const cbState = reqUrl.searchParams.get("state");
           if (!code || cbState !== pending.state) {
             res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
-            res.end("<h3>Đăng nhập không hợp lệ. Hãy quay lại Vibecode và thử lại.</h3>");
+            res.end(`<h3>${tr("Đăng nhập không hợp lệ. Hãy quay lại Vibecode và thử lại.")}</h3>`);
             return;
           }
 
           res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
           res.end(
-            "<h3>Đã đăng nhập. Bạn có thể đóng tab này và quay lại Vibecode.</h3>",
+            `<h3>${tr("Đã đăng nhập. Bạn có thể đóng tab này và quay lại Vibecode.")}</h3>`,
           );
           await this.completeCodeExchange(code, pending.verifier, pending.redirectUri);
         } catch (err) {
@@ -140,7 +147,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
 
       pending.server = server;
       pending.timer = setTimeout(() => {
-        this.failPending(new Error("Đăng nhập T4VN quá 120 giây. Hãy thử lại."));
+        this.failPending(new Error(tr("Đăng nhập T4VN quá 120 giây. Hãy thử lại.")));
       }, 120_000);
 
       server.on("error", () => {
@@ -175,7 +182,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
     const code = params.get("code");
     const state = params.get("state");
     if (!code || state !== this.#pending.state) {
-      this.failPending(new Error("Đăng nhập không hợp lệ. Hãy thử lại."));
+      this.failPending(new Error(tr("Đăng nhập không hợp lệ. Hãy thử lại.")));
       return;
     }
     await this.completeCodeExchange(code, this.#pending.verifier, this.#pending.redirectUri);
@@ -207,7 +214,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
     });
 
     if (!res.ok) {
-      throw new Error(`T4VN từ chối đăng nhập (${res.status}).`);
+      throw new Error(tr`T4VN từ chối đăng nhập (${res.status}).`);
     }
 
     const payload = (await res.json()) as {
@@ -225,7 +232,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
     };
 
     if (!payload.access_token) {
-      throw new Error("T4VN trả lời thiếu thông tin đăng nhập.");
+      throw new Error(tr("T4VN trả lời thiếu thông tin đăng nhập."));
     }
 
     const claims = decodeJwtClaims(payload.access_token);
@@ -235,7 +242,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
       (typeof claims?.sub === "string" ? claims.sub : "");
 
     if (!sub) {
-      throw new Error("Không đọc được thông tin tài khoản T4VN.");
+      throw new Error(tr("Không đọc được thông tin tài khoản T4VN."));
     }
 
     this.#accessToken = payload.access_token;
@@ -253,7 +260,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
     };
 
     this.cleanupPending();
-    this.updateStatusBar();
+    this.refreshStatusBar();
     this.#onDidChangeEmitter.fire(this.#session);
     pending.resolve(this.#session);
   }
@@ -262,7 +269,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
     this.#accessToken = null;
     this.#session = null;
     this.#sessionOrigin = null;
-    this.updateStatusBar();
+    this.refreshStatusBar();
     this.#onDidChangeEmitter.fire(null);
   }
 

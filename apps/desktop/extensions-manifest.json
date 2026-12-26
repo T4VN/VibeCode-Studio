@@ -2,7 +2,7 @@
   "builtin": [
     {
       "id": "t4vn.vibecode-studio",
-      "vsixPath": "../../packages/vscode-extension/build/vibecode-studio-1.0.0.vsix"
+      "vsixPath": "../../packages/vscode-extension/build/vibecode-studio-1.0.1.vsix"
     }
   ],
   "packs": {

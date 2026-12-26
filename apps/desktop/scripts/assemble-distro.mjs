@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 import { MAC_APP_NAME, rebrandMacApp } from "./lib/macos-bundle.mjs";
-import { computeReleaseVersion } from "./lib/release.mjs";
+import { computeReleaseVersion, readAppVersion, toWindowsFileVersion } from "./lib/release.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DESKTOP_DIR = path.resolve(__dirname, "..");
@@ -166,11 +166,18 @@ function readZipEntries(zipBuf) {
  */
 const isMacMetadata = (entryPath) => /(^|\/)(__MACOSX\/|\._)/.test(entryPath);
 
+export function vsixFilenameToExtensionDirName(file) {
+  return file.replace(/-(?:\d+\.\d+\.\d+.*|latest)\.vsix$/i, "");
+}
+
 export function cleanStaleBuiltinExtensions(appRoot, currentBuiltinId) {
   const extensionsDir = path.join(appRoot, "extensions");
   if (!fs.existsSync(extensionsDir)) return;
   for (const entry of fs.readdirSync(extensionsDir)) {
-    if (entry.startsWith("t4vn.vibecode-") && entry !== currentBuiltinId) {
+    if (
+      (entry.startsWith("t4vn.vibecode-") && entry !== currentBuiltinId) ||
+      /^[^/\\]+\.[^/\\]+-\d+\.\d+\.\d+/.test(entry)
+    ) {
       fs.rmSync(path.join(extensionsDir, entry), { recursive: true, force: true });
     }
   }
@@ -207,7 +214,13 @@ export function extractVsixExtensionFolder(vsixPath, destExtensionDir, isBuiltin
   return entries;
 }
 
-function mergeProductJson(upstreamProduct, overrides, revision) {
+export function mergeProductJson(
+  upstreamProduct,
+  overrides,
+  revision,
+  { platform = "", appVersion = readAppVersion() } = {},
+) {
+  const vscodeVersion = upstreamProduct.vscodeVersion ?? upstreamProduct.version;
   const merged = { ...upstreamProduct, ...overrides };
   merged.linkProtectionTrustedDomains = [
     ...new Set([
@@ -215,22 +228,26 @@ function mergeProductJson(upstreamProduct, overrides, revision) {
       ...overrides.linkProtectionTrustedDomains,
     ]),
   ];
-  if (merged.version) {
-    merged.version = computeReleaseVersion(merged.version, revision);
+  if (vscodeVersion) {
+    merged.vscodeVersion = vscodeVersion;
   }
+  merged.version = computeReleaseVersion(appVersion, revision);
   for (const key of ["telemetryOptInUrl", "aiConfig", "sendASmile", "reportIssueUrl"]) {
     delete merged[key];
   }
   merged.enableTelemetry = false;
+  // On Linux the Update button opens this page. Without it, the button downloads the new .deb itself.
+  if (platform.startsWith("linux-")) merged.downloadUrl = "";
   return merged;
 }
 
-function patchAppPackageJson(packageJsonPath) {
+function patchAppPackageJson(packageJsonPath, appVersion) {
   if (!fs.existsSync(packageJsonPath)) return;
   const pkg = JSON.parse(fs.readFileSync(packageJsonPath, "utf8").replace(/^\uFEFF/, ""));
   pkg.name = "Vibecode";
   pkg.productName = "Vibecode Studio";
   pkg.desktopName = "vibecode.desktop";
+  if (appVersion) pkg.version = appVersion;
   fs.writeFileSync(packageJsonPath, JSON.stringify(pkg, null, 2) + "\n", "utf8");
 }
 
@@ -244,6 +261,7 @@ function normalizeBuiltinThemeId(themeName) {
  * The app never reads default-settings.json itself. The colours reach it as defaults of the built-in extension,
  * set only here so that installing the extension in another editor does not recolour that editor.
  * The short name is what the app shows, for example in "Sign in with T4VN to use Vibecode".
+ * The app is Vietnamese while its editor runs in English, so the command names must be Vietnamese in the main file.
  */
 function applyBuiltinDefaults(extensionDir, settings) {
   const packageJsonPath = path.join(extensionDir, "package.json");
@@ -261,6 +279,7 @@ function applyBuiltinDefaults(extensionDir, settings) {
     ...(configuredTheme ? { "workbench.colorTheme": configuredTheme } : {}),
   };
   fs.writeFileSync(packageJsonPath, JSON.stringify(pkg, null, 2) + "\n", "utf8");
+  fs.copyFileSync(path.join(extensionDir, "package.nls.vi.json"), path.join(extensionDir, "package.nls.json"));
 }
 
 /**
@@ -398,8 +417,144 @@ function patchCheckedFile(appRoot, name, change) {
   const productPath = path.join(appRoot, "product.json");
   const product = JSON.parse(fs.readFileSync(productPath, "utf8").replace(/^\uFEFF/, ""));
   if (!product.checksums?.[name]) throw new Error(`product.json has no checksum for ${name}.`);
-  product.checksums[name] = crypto.createHash("sha256").update(text).digest("base64").replace(/=+$/, "");
+  product.checksums[name] = crypto.createHash("sha256").update(Buffer.from(text, "utf8")).digest("base64").replace(/=+$/, "");
   fs.writeFileSync(productPath, JSON.stringify(product, null, 2) + "\n", "utf8");
+}
+
+function patchEngineChecksInBundle(text, label, { expectDirectArgs, expectWorkbenchServices }) {
+  const productVersionObjRe =
+    /\{version:(?:this\.productService\.vscodeVersion\|\|)?this\.productService\.version,date:this\.productService\.date\}/g;
+  if (!productVersionObjRe.test(text)) {
+    throw new Error(`Could not locate IProductVersion literal in ${label}.`);
+  }
+  let out = text.replace(
+    productVersionObjRe,
+    "{version:this.productService.vscodeVersion||this.productService.version,date:this.productService.date}",
+  );
+
+  if (expectDirectArgs) {
+    const directEngineArgsRe =
+      /,(?:this\.productService\.vscodeVersion\|\|)?this\.productService\.version,this\.productService\.date\)/g;
+    if (!directEngineArgsRe.test(out)) {
+      throw new Error(`Could not locate direct isEngineValid arguments in ${label}.`);
+    }
+    out = out.replace(
+      directEngineArgsRe,
+      ",this.productService.vscodeVersion||this.productService.version,this.productService.date)",
+    );
+    out = out.replace(
+      /\(3275,null,([A-Za-z0-9_$]+),(?:this\.productService\.vscodeVersion\|\|)?this\.productService\.version\)/g,
+      "(3275,null,$1,this.productService.vscodeVersion||this.productService.version)",
+    );
+  }
+
+  const marketplaceHeadersRe =
+    /async function ([A-Za-z0-9_$]+)\(([A-Za-z0-9_$]+),([A-Za-z0-9_$]+),([A-Za-z0-9_$,]+)\)\{(?:\2=\3\.vscodeVersion\|\|\2;)?(let [A-Za-z0-9_$]+=\{"X-Market-Client-Id":`VSCode \$\{\2\}`)/;
+  if (!marketplaceHeadersRe.test(out)) {
+    throw new Error(`Could not locate marketplace client headers in ${label}.`);
+  }
+  out = out.replace(marketplaceHeadersRe, "async function $1($2,$3,$4){$2=$3.vscodeVersion||$2;$5");
+
+  if (expectWorkbenchServices) {
+    const updateVersionRe =
+      /(getProductUpdateVersion\(\)\{switch\(this\.updateService\.state\.type\)\{case"available for download":case"downloaded":case"updating":case"ready":\{let [A-Za-z0-9_$]+=this\.updateService\.state\.update\.)(?:productVersion|vscodeVersion);/;
+    if (!updateVersionRe.test(out)) {
+      throw new Error(`Could not locate ExtensionsWorkbenchService.getProductUpdateVersion in ${label}.`);
+    }
+    out = out.replace(updateVersionRe, "$1vscodeVersion;");
+
+    const initDataRe =
+      /\{commit:this\._productService\.commit,version:(?:this\._productService\.vscodeVersion\|\|)?this\._productService\.version,quality:this\._productService\.quality/g;
+    if (!initDataRe.test(out)) {
+      throw new Error(`Could not locate IExtensionHostInitData version in ${label}.`);
+    }
+    out = out.replace(
+      initDataRe,
+      "{commit:this._productService.commit,version:this._productService.vscodeVersion||this._productService.version,quality:this._productService.quality",
+    );
+  }
+
+  return out;
+}
+
+function patchExtensionHostApiVersion(text, label) {
+  const apiVerRe =
+    /return\{version:(?:\(([A-Za-z0-9_$]+)\.vscodeVersion\|\|\1\.version\)|([A-Za-z0-9_$]+)\.version)(\.replace\(\/\^\(\[0-9\]\+\\\.\[0-9\]\+\\\.\[0-5\]\)\.\*\$\/,"\$1"\),ai:)/;
+  if (!apiVerRe.test(text)) {
+    throw new Error(`Could not locate vscode.version API factory in ${label}.`);
+  }
+  return text.replace(apiVerRe, (_all, g1, g2, rest) => {
+    const ident = g1 ?? g2;
+    return `return{version:(${ident}.vscodeVersion||${ident}.version)${rest}`;
+  });
+}
+
+/**
+ * Decouples Code-OSS extension engine compatibility (`product.vscodeVersion`, e.g. `1.143.17232`)
+ * from Vibecode Studio's unified product version (`product.version`, e.g. `1.0.1`), so Help -> About,
+ * `vibecode --version`, installers, and the auto-updater report `1.0.1` while 100% of VS Code /
+ * Open VSX extensions (`engines.vscode: "^1.90.0"`) and `vscode.version` API see `1.143.17232`.
+ */
+export function patchVscodeEngineCompatibility(appRoot) {
+  for (const checkedRel of ["vs/workbench/workbench.desktop.main.js", "vs/sessions/sessions.desktop.main.js"]) {
+    if (fs.existsSync(path.join(appRoot, "out", checkedRel))) {
+      patchCheckedFile(appRoot, checkedRel, (text) =>
+        patchEngineChecksInBundle(text, checkedRel, {
+          expectDirectArgs: true,
+          expectWorkbenchServices: true,
+        }),
+      );
+    }
+  }
+
+  const extHostNodeRel = "vs/workbench/api/node/extensionHostProcess.js";
+  if (fs.existsSync(path.join(appRoot, "out", extHostNodeRel))) {
+    patchCheckedFile(appRoot, extHostNodeRel, (text) => patchExtensionHostApiVersion(text, extHostNodeRel));
+  }
+
+  const uncheckedBundles = [
+    ["mainImpl.js", { expectDirectArgs: false, expectWorkbenchServices: false }],
+    ["vs/code/node/cliProcessMain.js", { expectDirectArgs: true, expectWorkbenchServices: false }],
+    [
+      "vs/code/electron-utility/sharedProcess/sharedProcessMain.js",
+      { expectDirectArgs: true, expectWorkbenchServices: false },
+    ],
+  ];
+  for (const [rel, opts] of uncheckedBundles) {
+    const full = path.join(appRoot, "out", rel);
+    if (!fs.existsSync(full)) continue;
+    const patched = patchEngineChecksInBundle(fs.readFileSync(full, "utf8"), rel, opts);
+    fs.writeFileSync(full, patched, "utf8");
+  }
+
+  const extHostWorkerRel = "vs/workbench/api/worker/extensionHostWorkerMain.js";
+  const extHostWorkerFull = path.join(appRoot, "out", extHostWorkerRel);
+  if (fs.existsSync(extHostWorkerFull)) {
+    fs.writeFileSync(
+      extHostWorkerFull,
+      patchExtensionHostApiVersion(fs.readFileSync(extHostWorkerFull, "utf8"), extHostWorkerRel),
+      "utf8",
+    );
+  }
+}
+
+export function assertProductChecksums(appRoot) {
+  const productPath = path.join(appRoot, "product.json");
+  const product = JSON.parse(fs.readFileSync(productPath, "utf8").replace(/^\uFEFF/, ""));
+  const entries = Object.entries(product.checksums ?? {});
+  if (entries.length === 0) {
+    throw new Error("product.json has no checksums entries.");
+  }
+  for (const [relPath, expected] of entries) {
+    const full = path.join(appRoot, "out", relPath);
+    if (!fs.existsSync(full)) {
+      throw new Error(`Checksummed file missing from out/: ${relPath}`);
+    }
+    const actual = crypto.createHash("sha256").update(fs.readFileSync(full)).digest("base64").replace(/=+$/, "");
+    if (actual !== expected) {
+      throw new Error(`Checksum mismatch for ${relPath}: expected ${expected}, got ${actual}`);
+    }
+  }
 }
 
 /**
@@ -428,6 +583,28 @@ function hideSignInCount(appRoot) {
     const label = "Sign in with {0} to use {1}";
     if (!text.includes(`${label} (1)`)) throw new Error(`The sign-in label was not found in ${name}.`);
     fs.writeFileSync(file, text.replaceAll(`${label} (1)`, label));
+  }
+}
+
+/**
+ * The app offers a new version as soon as it is published, on every system. VSCodium waits 120 hours before it says
+ * anything, which would also hold back an urgent fix, and its Linux build never looks by default.
+ * When it looks (30 seconds after the start, then every hour) is the editor's own schedule.
+ */
+export function turnOnUpdateChecks(appRoot) {
+  const product = JSON.parse(fs.readFileSync(path.join(appRoot, "product.json"), "utf8"));
+  const turnOn = (text) => {
+    const mode = /("update\.mode":\{type:"string",enum:\[[^\]]*\],default:)"\w+"/;
+    const wait = /("update\.minReleaseAge":\{type:"integer",default:)\d+/;
+    if (!mode.test(text)) throw new Error("The default of update.mode was not found.");
+    if (!wait.test(text)) throw new Error("The default of update.minReleaseAge was not found.");
+    return text.replace(mode, '$1"default"').replace(wait, "$10");
+  };
+  // The first file decides whether the app checks, the others show the setting.
+  for (const name of ["mainImpl.js", "vs/workbench/workbench.desktop.main.js", "vs/sessions/sessions.desktop.main.js"]) {
+    const file = path.join(appRoot, "out", name);
+    if (product.checksums?.[name]) patchCheckedFile(appRoot, name, turnOn);
+    else fs.writeFileSync(file, turnOn(fs.readFileSync(file, "utf8")), "utf8");
   }
 }
 
@@ -499,6 +676,12 @@ function assertDistroInvariants(mergedProduct) {
   }
   if (!mergedProduct.updateUrl || /vscodium/i.test(mergedProduct.updateUrl)) {
     throw new Error("updateUrl must point to the Vibecode feed, or the app would update itself to VSCodium.");
+  }
+  if (!mergedProduct.version || !/^\d+\.\d+\.\d+$/.test(mergedProduct.version)) {
+    throw new Error(`Expected product.version to be plain x.y.z digits, got "${mergedProduct.version}".`);
+  }
+  if (!mergedProduct.vscodeVersion || !/^\d+\.\d+\.\d+$/.test(mergedProduct.vscodeVersion)) {
+    throw new Error(`Expected product.vscodeVersion to preserve Code-OSS x.y.z version, got "${mergedProduct.vscodeVersion}".`);
   }
 }
 
@@ -572,8 +755,13 @@ function runVerifyMode() {
       updateUrl: "https://raw.githubusercontent.com/VSCodium/versions/refs/heads/master",
       version: "1.143.17232",
     };
-    const merged = mergeProductJson(mockUpstreamProduct, overrides, 1);
+    const merged = mergeProductJson(mockUpstreamProduct, overrides, undefined);
     assertDistroInvariants(merged);
+    if (merged.version !== readAppVersion() || merged.vscodeVersion !== "1.143.17232") {
+      throw new Error(
+        `Unexpected merged versions: version=${merged.version}, vscodeVersion=${merged.vscodeVersion}`,
+      );
+    }
 
     fs.writeFileSync(path.join(mockAppDir, "product.json"), JSON.stringify(merged, null, 2) + "\n", "utf8");
     applyBuiltinDefaults(extDest, settings);
@@ -583,6 +771,9 @@ function runVerifyMode() {
       patchedExtPkg.contributes?.configurationDefaults?.["workbench.colorTheme"] !== "Dark Modern"
     ) {
       throw new Error("applyBuiltinDefaults failed to inject default-settings.json into built-in extension.");
+    }
+    if (!/^Vibecode: Đ/.test(JSON.parse(fs.readFileSync(path.join(extDest, "package.nls.json"), "utf8"))["cmd.login"])) {
+      throw new Error("The command names of the built-in extension must be Vietnamese.");
     }
     if (!fs.existsSync(path.join(extDest, "dist", "extension.cjs"))) {
       throw new Error("Extracted extension missing dist/extension.cjs.");
@@ -692,7 +883,7 @@ function assertArchiveDigest(archivePath, asset) {
   }
 }
 
-async function rebrandWindowsDistro(outDir) {
+async function rebrandWindowsDistro(outDir, appVersion) {
   const oldExe = path.join(outDir, "VSCodium.exe");
   const newExe = path.join(outDir, "Vibecode.exe");
   if (fs.existsSync(oldExe)) {
@@ -705,6 +896,12 @@ async function rebrandWindowsDistro(outDir) {
     const rcedit = rceditMod.rcedit ?? rceditMod.default ?? rceditMod;
     await rcedit(newExe, {
       icon: path.join(BRANDING_DIR, "icon.ico"),
+      ...(appVersion
+        ? {
+            "file-version": toWindowsFileVersion(appVersion),
+            "product-version": appVersion,
+          }
+        : {}),
       "version-string": {
         ProductName: "Vibecode Studio",
         FileDescription: "Vibecode Studio IDE",
@@ -784,21 +981,29 @@ function rebrandLinuxDistro(outDir) {
   }
 }
 
-function verifyHostCliVersion(outDir, platform) {
+function verifyHostCliVersion(outDir, platform, expectedVersion) {
   if (platform !== `${process.platform}-${process.arch}`) return;
   const tempUserDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-cli-ud-"));
   const tempExtDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-cli-ext-"));
   try {
     const cliArgs = ["--user-data-dir", tempUserDir, "--extensions-dir", tempExtDir, "--version"];
+    let rawOut;
     if (platform.startsWith("win32-")) {
-      execFileSync("cmd.exe", ["/c", path.join(outDir, "bin", "vibecode.cmd"), ...cliArgs], {
-        stdio: "inherit",
+      rawOut = execFileSync("cmd.exe", ["/c", path.join(outDir, "bin", "vibecode.cmd"), ...cliArgs], {
+        encoding: "utf8",
       });
     } else {
       const binDir = platform.startsWith("darwin-")
         ? path.join(outDir, `${MAC_APP_NAME}.app`, "Contents", "Resources", "app", "bin")
         : path.join(outDir, "bin");
-      execFileSync(path.join(binDir, "vibecode"), cliArgs, { stdio: "inherit" });
+      rawOut = execFileSync(path.join(binDir, "vibecode"), cliArgs, { encoding: "utf8" });
+    }
+    process.stdout.write(rawOut);
+    if (expectedVersion) {
+      const firstLine = rawOut.trim().split(/\r?\n/)[0]?.trim();
+      if (firstLine !== expectedVersion) {
+        throw new Error(`Expected \`vibecode --version\` to print "${expectedVersion}", got "${firstLine}".`);
+      }
     }
   } finally {
     fs.rmSync(tempUserDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -862,12 +1067,11 @@ async function assemblePlatformDistro(platform, packageZip) {
   const upstreamProduct = fs.existsSync(productPath)
     ? JSON.parse(fs.readFileSync(productPath, "utf8"))
     : {};
-  // An in-place update reads our own product.json, where the version already has the revision.
-  const revision = inPlaceHotUpdate ? undefined : process.env.VIBECODE_REVISION;
-  const merged = mergeProductJson(upstreamProduct, overrides, revision);
+  const revision = process.env.VIBECODE_REVISION;
+  const merged = mergeProductJson(upstreamProduct, overrides, revision, { platform });
   assertDistroInvariants(merged);
   fs.writeFileSync(productPath, JSON.stringify(merged, null, 2) + "\n", "utf8");
-  patchAppPackageJson(path.join(appRoot, "package.json"));
+  patchAppPackageJson(path.join(appRoot, "package.json"), merged.version);
 
   const builtin = manifest.builtin[0];
   const vsixPath = path.resolve(DESKTOP_DIR, builtin.vsixPath);
@@ -882,21 +1086,31 @@ async function assemblePlatformDistro(platform, packageZip) {
   if (!inPlaceHotUpdate) {
     hideSignInCount(appRoot);
     closeSecondarySideBar(appRoot);
+    turnOnUpdateChecks(appRoot);
   }
   applyWorkbenchLook(appRoot);
+  patchVscodeEngineCompatibility(appRoot);
   renameInMessages(appRoot);
+  assertProductChecksums(appRoot);
 
   const platformVsixDir = path.join(CACHE_OPENVSX_DIR, platform);
   const vsixDir = fs.existsSync(platformVsixDir) ? platformVsixDir : CACHE_OPENVSX_DIR;
   if (fs.existsSync(vsixDir)) {
+    const latestVsixByExt = new Map();
     for (const file of fs.readdirSync(vsixDir)) {
       if (!file.endsWith(".vsix")) continue;
-      const extDirName = file.replace(/-[^-]+\.vsix$/, "");
-      extractVsixExtensionFolder(
-        path.join(vsixDir, file),
-        path.join(appRoot, "extensions", extDirName),
-        false,
-      );
+      const extDirName = vsixFilenameToExtensionDirName(file);
+      const fullPath = path.join(vsixDir, file);
+      const mtimeMs = fs.statSync(fullPath).mtimeMs;
+      const prev = latestVsixByExt.get(extDirName);
+      if (!prev || mtimeMs >= prev.mtimeMs) {
+        latestVsixByExt.set(extDirName, { fullPath, mtimeMs });
+      }
+    }
+    for (const [extDirName, { fullPath }] of latestVsixByExt.entries()) {
+      const destExtDir = path.join(appRoot, "extensions", extDirName);
+      fs.rmSync(destExtDir, { recursive: true, force: true });
+      extractVsixExtensionFolder(fullPath, destExtDir, false);
     }
   }
 
@@ -913,13 +1127,13 @@ async function assemblePlatformDistro(platform, packageZip) {
       "Updated built-in extensions in-place (Vibecode.exe is currently running - press Ctrl+Shift+P -> Developer: Reload Window inside Vibecode Studio to load new UI)",
     );
     try {
-      verifyHostCliVersion(outDir, platform);
+      verifyHostCliVersion(outDir, platform, merged.version);
     } catch {
       // Ignore CLI check if host binary is locked during in-place update.
     }
   } else {
     if (platform.startsWith("win32-")) {
-      await rebrandWindowsDistro(outDir);
+      await rebrandWindowsDistro(outDir, merged.version);
     } else if (platform.startsWith("darwin-")) {
       const appPath = rebrandMacApp(outDir, {
         version: merged.version,
@@ -934,7 +1148,7 @@ async function assemblePlatformDistro(platform, packageZip) {
       rebrandLinuxDistro(outDir);
     }
 
-    verifyHostCliVersion(outDir, platform);
+    verifyHostCliVersion(outDir, platform, merged.version);
   }
 
   if (packageZip) {

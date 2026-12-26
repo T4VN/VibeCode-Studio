@@ -1,3 +1,4 @@
+import { tr } from "@vibecode/studio-ui";
 import path from "node:path";
 import { Browser, findBrowser, type Tab } from "./browser.ts";
 import { serveStatic, SiteNotReady, startDevServer, type RunningSite, type SiteSource } from "./site-server.ts";
@@ -113,37 +114,37 @@ export function classify(record: PageRecord): UiFinding[] {
     found.push({ level, page, viewport, message });
   };
   if (record.leftTo) {
-    add("note", `Trang chuyển sang ${hostOf(record.leftTo)}, nằm ngoài máy này, nên không xem tiếp được.`);
+    add("note", tr`Trang chuyển sang ${hostOf(record.leftTo)}, nằm ngoài máy này, nên không xem tiếp được.`);
     return found;
   }
   if (record.status !== null && record.status >= 400) {
     // The planner may have guessed a page that does not exist.
-    add(page === "/" || record.status >= 500 ? "must-fix" : "note", `Trang trả về mã lỗi ${record.status}.`);
+    add(page === "/" || record.status >= 500 ? "must-fix" : "note", tr`Trang trả về mã lỗi ${record.status}.`);
     return found;
   }
 
   // Our own blocking can break a page that needs a library from the Internet. That is not its fault.
   const needsInternet = record.blocked.some((b) => !HARMLESS_WHEN_BLOCKED.has(b.type));
   const level = needsInternet ? "note" : "must-fix";
-  const doubt = needsInternet ? " Có thể do UI Check chặn tài nguyên từ Internet." : "";
-  for (const text of record.exceptions) add(level, `Lỗi JavaScript: ${text}${doubt}`);
-  if (record.measured?.blank) add(level, `Trang trắng, không thấy nội dung nào.${doubt}`);
+  const doubt = needsInternet ? tr(" Có thể do UI Check chặn tài nguyên từ Internet.") : "";
+  for (const text of record.exceptions) add(level, tr`Lỗi JavaScript: ${text}${doubt}`);
+  if (record.measured?.blank) add(level, tr`Trang trắng, không thấy nội dung nào.${doubt}`);
   for (const { url, type, reason } of record.failedRequests) {
     if (isFavicon(url)) continue;
     const own = type === "Script" || type === "Stylesheet";
-    const what = type === "Script" ? "tệp JavaScript" : type === "Stylesheet" ? "tệp CSS" : type === "Image" ? "ảnh" : "tài nguyên";
-    add(own ? "must-fix" : "note", `Không tải được ${what} ${url} (${reason}).`);
+    const what = type === "Script" ? tr("tệp JavaScript") : type === "Stylesheet" ? tr("tệp CSS") : type === "Image" ? tr("ảnh") : tr("tài nguyên");
+    add(own ? "must-fix" : "note", tr`Không tải được ${what} ${url} (${reason}).`);
   }
   for (const text of record.consoleErrors) add("note", `console.error: ${text}`);
   if (viewport === "mobile" && record.measured) {
     const { width, hasViewportTag } = record.measured;
-    if (!hasViewportTag) add("note", "Thiếu thẻ viewport, nên điện thoại sẽ hiện trang thu nhỏ.");
+    if (!hasViewportTag) add("note", tr("Thiếu thẻ viewport, nên điện thoại sẽ hiện trang thu nhỏ."));
     // Compared with the real screen: without the tag, the page believes the screen is wider.
-    else if (width > VIEWPORTS.mobile.width) add("note", `Nội dung rộng ${width}px, tràn khỏi màn hình điện thoại ${VIEWPORTS.mobile.width}px.`);
+    else if (width > VIEWPORTS.mobile.width) add("note", tr`Nội dung rộng ${width}px, tràn khỏi màn hình điện thoại ${VIEWPORTS.mobile.width}px.`);
   }
   const hosts = [...new Set(record.blocked.map((b) => hostOf(b.url)))];
   if (hosts.length > 0) {
-    add("note", `UI Check đã chặn tài nguyên từ Internet: ${hosts.slice(0, 5).join(", ")}${hosts.length > 5 ? "…" : ""}.`);
+    add("note", tr`UI Check đã chặn tài nguyên từ Internet: ${hosts.slice(0, 5).join(", ")}${hosts.length > 5 ? "…" : ""}.`);
   }
   return found;
 }
@@ -228,7 +229,7 @@ async function visit(
       const response = params.response as { url: string; status: number };
       if (params.type === "Document" && params.frameId === tab.frameId) status = response.status;
       else if (response.status >= 400) {
-        failedRequests.push({ url: tidy(response.url), type: String(params.type), reason: `mã ${response.status}` });
+        failedRequests.push({ url: tidy(response.url), type: String(params.type), reason: tr`mã ${response.status}` });
       }
     } else if (method === "Network.loadingFailed") {
       const request = requests.get(params.requestId);
@@ -299,14 +300,14 @@ export async function runUiCheck(req: UiCheckRequest): Promise<UiCheckReport> {
   if (!found) {
     return uiNotRun(
       req.browserPath?.trim()
-        ? "Không thấy trình duyệt ở đường dẫn trong cài đặt vibecode.agents.browserPath."
-        : "Không thấy Edge, Chrome hoặc Chromium trên máy.",
+        ? tr("Không thấy trình duyệt ở đường dẫn trong cài đặt vibecode.agents.browserPath.")
+        : tr("Không thấy Edge, Chrome hoặc Chromium trên máy."),
     );
   }
   const overall = AbortSignal.timeout(limits.totalMs);
   const signal = AbortSignal.any([req.signal, overall]);
   const whyStopped = (): string =>
-    req.signal.aborted ? "Bạn đã dừng." : `Đã hết ${Math.round(limits.totalMs / 60_000)} phút dành cho UI Check.`;
+    req.signal.aborted ? tr("Bạn đã dừng.") : tr`Đã hết ${Math.round(limits.totalMs / 60_000)} phút dành cho UI Check.`;
   let site: RunningSite | null = null;
   let browser: Browser | null = null;
   const pages: string[] = [];
@@ -314,7 +315,7 @@ export async function runUiCheck(req: UiCheckRequest): Promise<UiCheckReport> {
   const findings: UiFinding[] = [];
   try {
     signal.throwIfAborted();
-    req.onProgress("UI Check · đang mở web trong bản sao tạm");
+    req.onProgress(tr("UI Check · đang mở web trong bản sao tạm"));
     site =
       req.site.kind === "static"
         ? await serveStatic(req.dir)
@@ -332,7 +333,7 @@ export async function runUiCheck(req: UiCheckRequest): Promise<UiCheckReport> {
       const records: PageRecord[] = [];
       for (const viewport of ["mobile", "desktop"] as const) {
         if (signal.aborted) break;
-        req.onProgress(`UI Check · ${page} (${viewport === "mobile" ? "điện thoại" : "máy tính"})`);
+        req.onProgress(`UI Check · ${page} (${viewport === "mobile" ? tr("điện thoại") : tr("máy tính")})`);
         const record = await visit(browser, origin, page, viewport, limits, signal, tidy);
         if (record.loaded && !signal.aborted) records.push(record);
       }
@@ -342,7 +343,7 @@ export async function runUiCheck(req: UiCheckRequest): Promise<UiCheckReport> {
         continue;
       }
       if (page === "/") {
-        return { ...uiNotRun(signal.aborted ? whyStopped() : "Trang đầu không tải xong."), browser: found.name };
+        return { ...uiNotRun(signal.aborted ? whyStopped() : tr("Trang đầu không tải xong.")), browser: found.name };
       }
       skipped.push(page);
     }
@@ -354,7 +355,7 @@ export async function runUiCheck(req: UiCheckRequest): Promise<UiCheckReport> {
   } catch (err) {
     if (signal.aborted) return uiNotRun(whyStopped());
     if (err instanceof SiteNotReady) return uiNotRun(err.message);
-    return uiNotRun(`UI Check bị lỗi: ${err instanceof Error ? err.message : String(err)}`);
+    return uiNotRun(tr`UI Check bị lỗi: ${err instanceof Error ? err.message : String(err)}`);
   } finally {
     await Promise.allSettled([browser?.close(), site?.close()]);
   }

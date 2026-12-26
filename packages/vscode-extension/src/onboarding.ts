@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
-import { PAGE_COLORS_CSS, svgIcon } from "./webview-ui-kit.ts";
+import { currentUiLanguage, type UiLanguage } from "./i18n.ts";
+import { pageColorsCss, svgIcon } from "./webview-ui-kit.ts";
 
 export type OnboardingTrack = "beginner" | "pro";
 
@@ -54,22 +55,31 @@ const VIBECODE_LOGO_SVG = `<svg width="48" height="48" viewBox="0 0 64 64" fill=
   </g>
 </svg>`;
 
-export function buildOnboardingPanelHtml(currentTrack?: OnboardingTrack | null): string {
+export function onboardingPanelTitle(lang: UiLanguage = "vi"): string {
+  return lang === "en" ? "Welcome to Vibecode Studio" : "Chào mừng đến Vibecode Studio";
+}
+
+export function buildOnboardingPanelHtml(
+  currentTrack?: OnboardingTrack | null,
+  lang: UiLanguage = "vi",
+): string {
+  const en = lang === "en";
   const nonce = randomBytes(16).toString("hex");
   const checkSvg = svgIcon("check", 15);
   const graduationSvg = svgIcon("graduation", 20);
   const codeSvg = svgIcon("code", 20);
   const beginnerActive = currentTrack === "beginner" ? " is-active" : "";
   const proActive = currentTrack === "pro" ? " is-active" : "";
+  const pageTitle = onboardingPanelTitle(lang);
 
   return `<!DOCTYPE html>
-<html lang="vi">
+<html lang="${en ? "en" : "vi"}">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src data:;" />
-<title>Chào mừng đến Vibecode Studio</title>
-<style nonce="${nonce}">${PAGE_COLORS_CSS}
+<title>${pageTitle}</title>
+<style nonce="${nonce}">${pageColorsCss()}
   *, *::before, *::after {
     box-sizing: border-box;
   }
@@ -259,8 +269,8 @@ export function buildOnboardingPanelHtml(currentTrack?: OnboardingTrack | null):
   }
   .cta-primary {
     background: var(--vb-accent);
-    border: 1px solid var(--vb-accent);
-    color: #ffffff;
+    border: 1px solid var(--vb-accent-line);
+    color: var(--vb-on-accent);
   }
   .cta-primary:hover {
     background: var(--vb-accent-hover);
@@ -274,13 +284,13 @@ export function buildOnboardingPanelHtml(currentTrack?: OnboardingTrack | null):
   .track-card:hover .cta-pro,
   .track-card:focus-visible .cta-pro {
     background: var(--vb-accent);
-    border-color: var(--vb-accent);
-    color: #ffffff;
+    border-color: var(--vb-accent-line);
+    color: var(--vb-on-accent);
   }
   .cta-pro:hover {
     background: var(--vb-accent-hover);
     border-color: var(--vb-accent-hover);
-    color: #ffffff;
+    color: var(--vb-on-accent);
   }
   .onboard-footer {
     margin-top: 22px;
@@ -358,63 +368,107 @@ export function buildOnboardingPanelHtml(currentTrack?: OnboardingTrack | null):
       <header class="hero">
         <div class="hero-logo">${VIBECODE_LOGO_SVG}</div>
         <div class="hero-badge">VIBECODE STUDIO · SETUP</div>
-        <h1 class="hero-title">Chào mừng đến với Vibecode Studio</h1>
-        <p class="hero-sub">Chọn phong cách làm việc phù hợp với bạn để Vibecode tối ưu giao diện, trợ lý AI và lộ trình hướng dẫn ngay từ đầu.</p>
+        <h1 class="hero-title">${en ? "Welcome to Vibecode Studio" : "Chào mừng đến với Vibecode Studio"}</h1>
+        <p class="hero-sub">${
+          en
+            ? "Choose the workflow that fits you so Vibecode tailors the interface, AI assistant, and guided setup from day one."
+            : "Chọn phong cách làm việc phù hợp với bạn để Vibecode tối ưu giao diện, trợ lý AI và lộ trình hướng dẫn ngay từ đầu."
+        }</p>
       </header>
 
-      <section class="track-grid" aria-label="Chọn chế độ làm việc">
+      <section class="track-grid" aria-label="${en ? "Choose your workspace mode" : "Chọn chế độ làm việc"}">
         <article class="track-card${beginnerActive}" data-track="beginner" tabindex="0">
           <div class="card-top">
             <span class="icon-box">${graduationSvg}</span>
-            <span class="track-pill">Guided · Cầm tay chỉ việc</span>
+            <span class="track-pill">${en ? "Guided · Step-by-Step" : "Guided · Cầm tay chỉ việc"}</span>
           </div>
-          <h2 class="card-title">Người mới · Chưa biết code</h2>
-          <p class="card-desc">Dành cho người làm sản phẩm, kinh doanh, sáng tạo nội dung hoặc mới làm quen AI.</p>
+          <h2 class="card-title">${en ? "Beginner · New to Coding" : "Người mới · Chưa biết code"}</h2>
+          <p class="card-desc">${
+            en
+              ? "For product builders, founders, creators, or anyone getting started with AI."
+              : "Dành cho người làm sản phẩm, kinh doanh, sáng tạo nội dung hoặc mới làm quen AI."
+          }</p>
           <ul class="feature-list">
             <li class="feature-item">
               <span class="feature-check">${checkSvg}</span>
-              <span>AI giải thích dễ hiểu từng bước bằng tiếng Việt (Teach Mode)</span>
+              <span>${
+                en
+                  ? "Clear step-by-step explanations in Teach Mode"
+                  : "AI giải thích dễ hiểu từng bước bằng tiếng Việt (Teach Mode)"
+              }</span>
             </li>
             <li class="feature-item">
               <span class="feature-check">${checkSvg}</span>
-              <span>Bảng hướng dẫn tương tác 4 bước gắn trực tiếp trên giao diện</span>
+              <span>${
+                en
+                  ? "Interactive 4-step quick-start guide pinned in the sidebar"
+                  : "Bảng hướng dẫn tương tác 4 bước gắn trực tiếp trên giao diện"
+              }</span>
             </li>
             <li class="feature-item">
               <span class="feature-check">${checkSvg}</span>
-              <span>Tạo web, quy trình n8n &amp; lịch chạy tự động 24/7 không cần gõ lệnh</span>
+              <span>${
+                en
+                  ? "Build websites, n8n workflows &amp; 24/7 scheduled jobs without terminal commands"
+                  : "Tạo web, quy trình n8n &amp; lịch chạy tự động 24/7 không cần gõ lệnh"
+              }</span>
             </li>
           </ul>
-          <button type="button" class="cta cta-primary" data-select="beginner">Bắt đầu với Hướng dẫn từng bước →</button>
+          <button type="button" class="cta cta-primary" data-select="beginner">${
+            en ? "Start with Step-by-Step Guide →" : "Bắt đầu với Hướng dẫn từng bước →"
+          }</button>
         </article>
 
         <article class="track-card${proActive}" data-track="pro" tabindex="0">
           <div class="card-top">
             <span class="icon-box">${codeSvg}</span>
-            <span class="track-pill">Pro · Tốc độ tối đa</span>
+            <span class="track-pill">${en ? "Pro · Full Speed" : "Pro · Tốc độ tối đa"}</span>
           </div>
-          <h2 class="card-title">Đã biết code · Developer</h2>
-          <p class="card-desc">Dành cho lập trình viên, kỹ sư phần mềm muốn kiểm soát sâu kiến trúc và mã nguồn.</p>
+          <h2 class="card-title">${en ? "Experienced · Developer" : "Đã biết code · Developer"}</h2>
+          <p class="card-desc">${
+            en
+              ? "For software engineers who want full control over architecture and source code."
+              : "Dành cho lập trình viên, kỹ sư phần mềm muốn kiểm soát sâu kiến trúc và mã nguồn."
+          }</p>
           <ul class="feature-list">
             <li class="feature-item">
               <span class="feature-check">${checkSvg}</span>
-              <span>Diff gọn nhanh, F5 Auto-Debug, Vibecode Specs &amp; Strix Security</span>
+              <span>${
+                en
+                  ? "Fast inline diffs, F5 Auto-Debug, Vibecode Specs &amp; Strix Security"
+                  : "Diff gọn nhanh, F5 Auto-Debug, Vibecode Specs &amp; Strix Security"
+              }</span>
             </li>
             <li class="feature-item">
               <span class="feature-check">${checkSvg}</span>
-              <span>Multi-Agent Team: Opus điều phối + Agy &amp; Codex song song + Cross-Audit</span>
+              <span>${
+                en
+                  ? "Multi-Agent Team: Opus orchestration + parallel Agy &amp; Codex + Cross-Audit"
+                  : "Multi-Agent Team: Opus điều phối + Agy &amp; Codex song song + Cross-Audit"
+              }</span>
             </li>
             <li class="feature-item">
               <span class="feature-check">${checkSvg}</span>
-              <span>Deploy 1-Click đa nền tảng (Cloudflare, Vercel, Netlify, GitHub Pages)</span>
+              <span>${
+                en
+                  ? "1-Click multi-cloud deploy (Cloudflare, Vercel, Netlify, GitHub Pages)"
+                  : "Deploy 1-Click đa nền tảng (Cloudflare, Vercel, Netlify, GitHub Pages)"
+              }</span>
             </li>
           </ul>
-          <button type="button" class="cta cta-pro" data-select="pro">Vào thẳng chế độ Developer →</button>
+          <button type="button" class="cta cta-pro" data-select="pro">${
+            en ? "Enter Developer Mode →" : "Vào thẳng chế độ Developer →"
+          }</button>
         </article>
       </section>
 
       <footer class="onboard-footer">
-        <p class="footer-note">Bạn luôn có thể mở lại màn hình này bằng nút <kbd class="help-key">?</kbd> ở góc trên khung Vibecode.</p>
-        <button type="button" class="skip-btn" id="skip-btn">Để sau</button>
+        <p class="footer-note">${
+          en
+            ? 'You can reopen this screen anytime via the <kbd class="help-key">?</kbd> button at the top of the Vibecode sidebar.'
+            : 'Bạn luôn có thể mở lại màn hình này bằng nút <kbd class="help-key">?</kbd> ở góc trên khung Vibecode.'
+        }</p>
+        <button type="button" class="skip-btn" id="skip-btn">${en ? "Not now" : "Để sau"}</button>
       </footer>
     </div>
   </main>
@@ -492,7 +546,10 @@ export async function applyOnboardingTrack(
 }
 
 const ONBOARDING_VIEW_TYPE = "vibecode.onboarding";
-const ONBOARDING_PANEL_TITLE = "Chào mừng đến Vibecode Studio";
+const ONBOARDING_PANEL_TITLES = new Set([
+  "Chào mừng đến Vibecode Studio",
+  "Welcome to Vibecode Studio",
+]);
 
 function isOnboardingWebviewTab(tab: vscode.Tab): boolean {
   if (!tab.input || typeof tab.input !== "object" || !("viewType" in tab.input)) {
@@ -521,9 +578,13 @@ export class OnboardingPanel implements vscode.Disposable {
     const currentTrack =
       this.#context.globalState?.get<OnboardingTrack>(ONBOARDING_TRACK_KEY) ?? null;
 
+    const lang = currentUiLanguage();
+    const title = onboardingPanelTitle(lang);
+
     if (this.#panel) {
+      this.#panel.title = title;
       this.#panel.reveal(vscode.ViewColumn.One);
-      this.#panel.webview.html = buildOnboardingPanelHtml(currentTrack);
+      this.#panel.webview.html = buildOnboardingPanelHtml(currentTrack, lang);
       void this.#closeRedundantWelcomeTabs();
       return;
     }
@@ -533,15 +594,24 @@ export class OnboardingPanel implements vscode.Disposable {
     );
     const panel = vscode.window.createWebviewPanel(
       ONBOARDING_VIEW_TYPE,
-      ONBOARDING_PANEL_TITLE,
+      title,
       vscode.ViewColumn.One,
       {
         enableScripts: true,
         localResourceRoots: [],
       },
     );
-    this.#attachPanel(panel, currentTrack);
+    this.#attachPanel(panel, currentTrack, lang);
     void this.#closeRedundantWelcomeTabs(preExistingOnboardingTabs);
+  }
+
+  refreshLanguage(): void {
+    if (!this.#panel) return;
+    const lang = currentUiLanguage();
+    const currentTrack =
+      this.#context.globalState?.get<OnboardingTrack>(ONBOARDING_TRACK_KEY) ?? null;
+    this.#panel.title = onboardingPanelTitle(lang);
+    this.#panel.webview.html = buildOnboardingPanelHtml(currentTrack, lang);
   }
 
   revive(panel: vscode.WebviewPanel, onChosen?: (track: OnboardingTrack) => void): void {
@@ -553,22 +623,27 @@ export class OnboardingPanel implements vscode.Disposable {
       return;
     }
     this.#onChosen = onChosen;
+    const lang = currentUiLanguage();
     const currentTrack =
       this.#context.globalState?.get<OnboardingTrack>(ONBOARDING_TRACK_KEY) ?? null;
-    panel.title = ONBOARDING_PANEL_TITLE;
+    panel.title = onboardingPanelTitle(lang);
     panel.webview.options = {
       enableScripts: true,
       localResourceRoots: [],
     };
     if (this.#panel !== panel) {
-      this.#attachPanel(panel, currentTrack);
+      this.#attachPanel(panel, currentTrack, lang);
     } else {
-      panel.webview.html = buildOnboardingPanelHtml(currentTrack);
+      panel.webview.html = buildOnboardingPanelHtml(currentTrack, lang);
     }
     void this.#closeRedundantWelcomeTabs();
   }
 
-  #attachPanel(panel: vscode.WebviewPanel, currentTrack: OnboardingTrack | null): void {
+  #attachPanel(
+    panel: vscode.WebviewPanel,
+    currentTrack: OnboardingTrack | null,
+    lang: UiLanguage,
+  ): void {
     this.#panel = panel;
     if (this.#context.extensionUri && typeof vscode.Uri?.joinPath === "function") {
       panel.iconPath = vscode.Uri.joinPath(this.#context.extensionUri, "media", "logo.svg");
@@ -586,7 +661,11 @@ export class OnboardingPanel implements vscode.Disposable {
         try {
           await applyOnboardingTrack(this.#context, track);
         } catch (err) {
-          void vscode.window.showErrorMessage(`Chưa lưu được lựa chọn: ${err instanceof Error ? err.message : String(err)}`);
+          const prefix =
+            currentUiLanguage() === "en" ? "Could not save selection" : "Chưa lưu được lựa chọn";
+          void vscode.window.showErrorMessage(
+            `${prefix}: ${err instanceof Error ? err.message : String(err)}`,
+          );
           void panel.webview.postMessage({ type: "retry" });
           return;
         }
@@ -601,7 +680,7 @@ export class OnboardingPanel implements vscode.Disposable {
         }
       }
     });
-    panel.webview.html = buildOnboardingPanelHtml(currentTrack);
+    panel.webview.html = buildOnboardingPanelHtml(currentTrack, lang);
   }
 
   #collectAllTabs(): vscode.Tab[] {
@@ -639,7 +718,7 @@ export class OnboardingPanel implements vscode.Disposable {
                 tab.group?.viewColumn === this.#panel.viewColumn),
           ) ??
           candidateActiveOnboardingTabs.find((tab) => tab.isActive) ??
-          candidateActiveOnboardingTabs.find((tab) => tab.label === ONBOARDING_PANEL_TITLE) ??
+          candidateActiveOnboardingTabs.find((tab) => ONBOARDING_PANEL_TITLES.has(tab.label)) ??
           candidateActiveOnboardingTabs[0] ??
           null;
       }

@@ -1,9 +1,11 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import * as vscode from "vscode";
 import {
   DEFAULT_AI_MODELS,
   detectProjectTasks,
+  tr,
   type AiProviderId,
   type IdePersona,
 } from "@vibecode/studio-ui";
@@ -325,7 +327,7 @@ export class AgentController {
     const prev = this.getDailyUsage(id);
     const quotaHit = result.errorKind === "quota";
     const lastQuotaError = quotaHit
-      ? (result.errorMessage ?? "Đã hết hạn mức").slice(0, 140)
+      ? (result.errorMessage ?? tr("Đã hết hạn mức")).slice(0, 140)
       : result.status === "ok"
         ? undefined
         : prev.lastQuotaError;
@@ -416,10 +418,10 @@ export class AgentController {
           });
         }
       }
-      return items.length ? items : [{ label: "Chưa có AI nào sẵn sàng", detail: "Đăng nhập một AI hoặc nhập API key trong tab Cài đặt." }];
+      return items.length ? items : [{ label: tr("Chưa có AI nào sẵn sàng"), detail: tr("Đăng nhập một AI hoặc nhập API key trong tab Cài đặt.") }];
     };
     const picked = await vscode.window.showQuickPick(load(), {
-      placeHolder: "Chọn AI và model để trả lời. Gõ để lọc.",
+      placeHolder: tr("Chọn AI và model để trả lời. Gõ để lọc."),
       matchOnDescription: true,
       ignoreFocusOut: true, // The first list takes a few seconds.
     });
@@ -434,23 +436,23 @@ export class AgentController {
     const windows = process.platform === "win32";
     const command = windows ? info.installCommand.win32 : info.installCommand.posix;
     const answer = await vscode.window.showInformationMessage(
-      `Cài hoặc cập nhật ${info.label}?`,
+      tr`Cài hoặc cập nhật ${info.label}?`,
       {
         modal: true,
-        detail: `App sẽ tải và chạy bộ cài chính thức trong terminal:\n\n${command}\n\n${info.label} có điều khoản riêng và cần tài khoản của bạn.`,
+        detail: tr`App sẽ tải và chạy bộ cài chính thức trong terminal:\n\n${command}\n\n${info.label} có điều khoản riêng và cần tài khoản của bạn.`,
       },
-      "Cài",
+      tr("Cài"),
     );
-    if (answer !== "Cài") return;
+    if (answer !== tr("Cài")) return;
     const terminal = vscode.window.createTerminal({
-      name: `Cài ${info.label}`,
+      name: tr`Cài ${info.label}`,
       ...(windows ? { shellPath: "powershell.exe", shellArgs: ["-NoProfile"] } : { shellPath: "/bin/bash" }),
     });
     this.#recheckOnClose(terminal, id);
     terminal.show();
     const wrappedCommand = windows
-      ? `${command}; Write-Host ''; Write-Host 'Xong! Nhấn Enter để đóng và cập nhật Vibecode...'; Read-Host; exit`
-      : `${command}; echo ''; read -r -p 'Xong! Nhấn Enter để đóng và cập nhật Vibecode...'; exit`;
+      ? tr`${command}; Write-Host ''; Write-Host 'Xong! Nhấn Enter để đóng và cập nhật Vibecode...'; Read-Host; exit`
+      : tr`${command}; echo ''; read -r -p 'Xong! Nhấn Enter để đóng và cập nhật Vibecode...'; exit`;
     terminal.sendText(wrappedCommand, true);
   }
 
@@ -463,7 +465,7 @@ export class AgentController {
     }
     // The CLI itself opens the browser and keeps the sign-in. Vibecode never sees a token.
     const terminal = vscode.window.createTerminal({
-      name: `Đăng nhập ${info.label}`,
+      name: tr`Đăng nhập ${info.label}`,
       shellPath: cliPath,
       shellArgs: [...info.loginArgs],
     });
@@ -533,16 +535,16 @@ export class AgentController {
     if (!isCliAgentId(id)) {
       const provider = providerOf(id);
       if (provider !== "custom" && !(await this.#getKey(provider))) {
-        throw new Error(`Chưa có API key cho ${labelOf(id)}. Vào Cài đặt, bấm Nhập API key.`);
+        throw new Error(tr`Chưa có API key cho ${labelOf(id)}. Vào Cài đặt, bấm Nhập API key.`);
       }
       return true;
     }
     if (!locateCli(id, configuredPath(id))) {
-      throw new Error(`Chưa cài ${labelOf(id)}. Vào Cài đặt để cài.`);
+      throw new Error(tr`Chưa cài ${labelOf(id)}. Vào Cài đặt để cài.`);
     }
     if (unattended && this.#unconfirmedBilling(id).length > 0) {
       throw new Error(
-        `${labelOf(id)} có thể tính tiền vào tài khoản API của bạn (máy đang đặt ${this.#unconfirmedBilling(id).join(", ")}). Hãy tự chạy một lần để xác nhận.`,
+        tr`${labelOf(id)} có thể tính tiền vào tài khoản API của bạn (máy đang đặt ${this.#unconfirmedBilling(id).join(", ")}). Hãy tự chạy một lần để xác nhận.`,
       );
     }
     return this.#confirmBilling(id);
@@ -558,35 +560,35 @@ export class AgentController {
     const found = this.#unconfirmedBilling(id);
     if (found.length === 0) return true;
     const answer = await vscode.window.showWarningMessage(
-      `${info.label} có thể tính tiền vào tài khoản API thay vì dùng gói của bạn.`,
+      tr`${info.label} có thể tính tiền vào tài khoản API thay vì dùng gói của bạn.`,
       {
         modal: true,
-        detail: `Máy này đang đặt ${found.join(", ")}. Nếu chỉ muốn dùng gói của bạn, hãy xóa biến đó rồi mở lại Vibecode.`,
+        detail: tr`Máy này đang đặt ${found.join(", ")}. Nếu chỉ muốn dùng gói của bạn, hãy xóa biến đó rồi mở lại Vibecode.`,
       },
-      "Tiếp tục",
+      tr("Tiếp tục"),
     );
-    if (answer !== "Tiếp tục") return false;
+    if (answer !== tr("Tiếp tục")) return false;
     this.#billingAccepted.add(id);
     return true;
   }
 
   async #createCopy(root: string, signal: AbortSignal, unattended = false): Promise<WorkspaceCopy | null> {
-    if (!this.#copiesDir) throw new Error("Vibecode không có chỗ lưu bản sao tạm.");
+    if (!this.#copiesDir) throw new Error(tr("Vibecode không có chỗ lưu bản sao tạm."));
     const options = { root, baseDir: this.#copiesDir, signal };
     try {
       return await WorkspaceCopy.create(options);
     } catch (err) {
       if (!(err instanceof ProjectTooLargeError)) throw err;
-      if (unattended) throw new Error(`${err.message} Dự án quá lớn để sao chép khi chưa hỏi bạn. Hãy mở một thư mục con.`);
+      if (unattended) throw new Error(tr`${err.message} Dự án quá lớn để sao chép khi chưa hỏi bạn. Hãy mở một thư mục con.`);
       const answer = await vscode.window.showWarningMessage(
-        "Dự án này khá lớn.",
+        tr("Dự án này khá lớn."),
         {
           modal: true,
-          detail: `${err.message} AI làm việc trong một bản sao tạm, nên ổ đĩa cần còn trống chừng đó. Muốn tốn ít hơn, hãy hủy rồi mở một thư mục con.`,
+          detail: tr`${err.message} AI làm việc trong một bản sao tạm, nên ổ đĩa cần còn trống chừng đó. Muốn tốn ít hơn, hãy hủy rồi mở một thư mục con.`,
         },
-        "Vẫn sao chép",
+        tr("Vẫn sao chép"),
       );
-      return answer === "Vẫn sao chép" ? WorkspaceCopy.create({ ...options, allowLarge: true }) : null;
+      return answer === tr("Vẫn sao chép") ? WorkspaceCopy.create({ ...options, allowLarge: true }) : null;
     }
   }
 
@@ -602,9 +604,21 @@ export class AgentController {
       const replaceable = result.status === "failed" && (result.errorKind ?? "other") !== "other";
       const next = replaceable && !req.signal.aborted ? await this.nextFallback(failed) : null;
       if (!next) return { ...result, agent: engine };
-      req.onProgress(`${labelOf(engine)} không chạy tiếp được. ${labelOf(next)} làm thay`);
+      req.onProgress(tr`${labelOf(engine)} không chạy tiếp được. ${labelOf(next)} làm thay`);
       req.onText("");
       engine = next;
+    }
+  }
+
+  /** One short text from one AI. It runs in an empty folder: everything it needs is in the prompt. */
+  async writeText(engine: AgentId, instructions: string, prompt: string, signal: AbortSignal): Promise<AgentResult | null> {
+    if (isCliAgentId(engine) && !(await this.#confirmBilling(engine))) return null;
+    const { backend, model } = this.#member(engine);
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-text-"));
+    try {
+      return await backend.run({ cwd, access: "read", instructions, prompt, model, timeoutMs: 90_000, signal }, () => {});
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
     }
   }
 
@@ -723,19 +737,19 @@ export class AgentController {
   }
 
   async #resolveConflicts(decision: TeamDecision): Promise<ConflictResolution> {
-    const extendLabel = "Giữ tương thích và mở rộng (nên chọn)";
-    const overrideLabel = "Ghi đè theo yêu cầu mới";
+    const extendLabel = tr("Giữ tương thích và mở rộng (nên chọn)");
+    const overrideLabel = tr("Ghi đè theo yêu cầu mới");
     const conflictLines = decision.conflicts.map((c) => `• ${c.target}: ${c.reason}`);
     const reuseLines = decision.reuseExisting.map((r) => `• ${r.path}: ${r.how}`);
     const detail = [
-      `Loại việc: ${DECISION_NAMES[decision.classification]}`,
-      conflictLines.length > 0 ? `Xung đột:\n${conflictLines.join("\n")}` : "",
-      reuseLines.length > 0 ? `Phần có thể dùng lại:\n${reuseLines.join("\n")}` : "",
+      tr`Loại việc: ${tr(DECISION_NAMES[decision.classification])}`,
+      conflictLines.length > 0 ? tr`Xung đột:\n${conflictLines.join("\n")}` : "",
+      reuseLines.length > 0 ? tr`Phần có thể dùng lại:\n${reuseLines.join("\n")}` : "",
     ]
       .filter(Boolean)
       .join("\n\n");
     const answer = await vscode.window.showWarningMessage(
-      `Yêu cầu này có ${decision.conflicts.length} xung đột với code hiện tại.`,
+      tr`Yêu cầu này có ${decision.conflicts.length} xung đột với code hiện tại.`,
       { modal: true, detail },
       extendLabel,
       overrideLabel,
@@ -757,7 +771,7 @@ export class AgentController {
   async team(req: TeamRunRequest): Promise<TeamOutcome | null> {
     const crew = await this.#assembleCrew(req.engine);
     if (!crew) return null;
-    req.onProgress(`Đang sao chép dự án (tối đa ${DEFAULT_TEAM_LIMITS.agentCalls} lượt gọi AI)`);
+    req.onProgress(tr`Đang sao chép dự án (tối đa ${DEFAULT_TEAM_LIMITS.agentCalls} lượt gọi AI)`);
     const copy = await this.#createCopy(req.root, req.signal);
     if (!copy) return null;
     // What the user agreed to run, which an agent may change afterwards.
@@ -807,7 +821,7 @@ export class AgentController {
   async autopilot(req: AutopilotRunRequest): Promise<AutopilotOutcome | null> {
     const crew = await this.#assembleCrew(req.engine, req.unattended);
     if (!crew) return null;
-    req.onProgress("Đang sao chép dự án");
+    req.onProgress(tr("Đang sao chép dự án"));
     const copy = await this.#createCopy(req.root, req.signal, req.unattended);
     if (!copy) return null;
     try {
@@ -842,7 +856,7 @@ export class AgentController {
         const complete = sameChanges(result.changes, await copy.changes());
         const uiCheck = complete
           ? await this.#checkUi(copy, req.uiCheck, req.approvedScripts, result, req, async () => false)
-          : uiNotRun("Vòng cuối bị dừng giữa chừng.");
+          : uiNotRun(tr("Vòng cuối bị dừng giữa chừng."));
         result = { ...result, uiCheck };
       }
       return { ...outcome, result: result && this.#withMemory(req.root, result, outcome.learned) };
@@ -855,13 +869,13 @@ export class AgentController {
   async askAutopilotOptions(root: string): Promise<AutopilotOptions | null> {
     const budget = await vscode.window.showQuickPick(
       [30, 60, 120, 240].map((minutes) => ({
-        label: minutes < 60 ? `${minutes} phút` : `${minutes / 60} giờ`,
+        label: minutes < 60 ? tr`${minutes} phút` : tr`${minutes / 60} giờ`,
         minutes,
       })),
       {
         ignoreFocusOut: true,
-        title: "Autopilot được làm việc trong bao lâu?",
-        placeHolder: "Autopilot tự duyệt kế hoạch và có thể tốn nhiều hạn mức hoặc tiền API. Bạn tự áp dụng kết quả.",
+        title: tr("Autopilot được làm việc trong bao lâu?"),
+        placeHolder: tr("Autopilot tự duyệt kế hoạch và có thể tốn nhiều hạn mức hoặc tiền API. Bạn tự áp dụng kết quả."),
       },
     );
     if (!budget) return null;
@@ -882,7 +896,7 @@ export class AgentController {
     if (action === "cancel") return { action };
     if (action === "revise") {
       const feedback = await vscode.window.showInputBox({
-        prompt: "Bạn muốn sửa gì trong kế hoạch?",
+        prompt: tr("Bạn muốn sửa gì trong kế hoạch?"),
         ignoreFocusOut: true,
       });
       return feedback?.trim() ? { action, feedback } : this.#approvePlan(plan, copy, askPlan);
@@ -893,11 +907,11 @@ export class AgentController {
 
   async #askChangedScripts(copy: WorkspaceCopy, commands: readonly string[]): Promise<boolean> {
     const answer = await vscode.window.showWarningMessage(
-      "AI đã sửa các lệnh trong package.json. Vẫn chạy lệnh kiểm tra?",
+      tr("AI đã sửa các lệnh trong package.json. Vẫn chạy lệnh kiểm tra?"),
       { modal: true, detail: `${commands.join("\n")}\n\n${this.#describeScripts(copy)}` },
-      "Chạy",
+      tr("Chạy"),
     );
-    return answer === "Chạy";
+    return answer === tr("Chạy");
   }
 
   /** Opens the finished site. Its result is only shown to the user, no agent gets it. */
@@ -910,14 +924,14 @@ export class AgentController {
     allowChanged: (command: string) => Promise<boolean>,
   ): Promise<UiCheckReport> {
     const site = findSite(copy.dir);
-    if (!site) return uiNotRun("Không còn trang nào để mở trong kết quả.");
+    if (!site) return uiNotRun(tr("Không còn trang nào để mở trong kết quả."));
     if (site.kind === "dev") {
       const same =
         approved.kind === "dev" &&
         approved.command === site.command &&
         scriptsOf(copy.readCopied("package.json")) === approvedScripts;
       if (!same && !(await allowChanged(site.command))) {
-        return uiNotRun("AI đã sửa các lệnh trong package.json và bạn chưa đồng ý chạy.");
+        return uiNotRun(tr("AI đã sửa các lệnh trong package.json và bạn chưa đồng ý chạy."));
       }
     }
     return runUiCheck({
@@ -939,7 +953,7 @@ export class AgentController {
         .map(([name, script]) => `${name}: ${script}`)
         .join("\n");
     } catch {
-      return "package.json hiện không phải JSON hợp lệ.";
+      return tr("package.json hiện không phải JSON hợp lệ.");
     }
   }
 
@@ -954,7 +968,7 @@ export class AgentController {
     crew.failed.add(from);
     const next = await this.nextFallback(crew.failed);
     if (!next) return null;
-    onProgress(`${labelOf(from)} không chạy tiếp được. ${labelOf(next)} làm thay phần ${ROLE_NAMES[role].toLowerCase()}`);
+    onProgress(tr`${labelOf(from)} không chạy tiếp được. ${labelOf(next)} làm thay phần ${tr(ROLE_NAMES[role]).toLowerCase()}`);
     assignSlot(crew, role, slot, next);
     return this.#member(next);
   }
@@ -976,8 +990,8 @@ export class AgentController {
       ready.map((id) => ({ label: labelOf(id), id })),
       {
         ignoreFocusOut: true,
-        title: `Không thể tiếp tục phần ${ROLE_NAMES[role].toLowerCase()}: ${message.slice(0, 150)}`,
-        placeHolder: `Chọn AI làm thay, hoặc nhấn Esc để ${slot.optional ? "bỏ qua bước này" : "dừng"}`,
+        title: tr`Không thể tiếp tục phần ${tr(ROLE_NAMES[role]).toLowerCase()}: ${message.slice(0, 150)}`,
+        placeHolder: tr`Chọn AI làm thay, hoặc nhấn Esc để ${slot.optional ? tr("bỏ qua bước này") : tr("dừng")}`,
       },
     );
     if (!picked || !(await this.#ensureReady(picked.id))) return null;
@@ -1031,8 +1045,8 @@ async function pickChecks(dir: string): Promise<PickedChecks | null> {
   if (site) {
     const browser = findBrowser(configuredBrowserPath());
     items.push({
-      label: `UI Check: ${site.kind === "dev" ? site.command : "mở index.html"}`,
-      description: browser ? `mở web bằng ${browser.name} ẩn` : "chưa thấy Edge hoặc Chrome trên máy",
+      label: `UI Check: ${site.kind === "dev" ? site.command : tr("mở index.html")}`,
+      description: browser ? tr`mở web bằng ${browser.name} ẩn` : tr("chưa thấy Edge hoặc Chrome trên máy"),
       picked: browser !== null,
       site,
     });
@@ -1043,8 +1057,8 @@ async function pickChecks(dir: string): Promise<PickedChecks | null> {
     {
       canPickMany: true,
       ignoreFocusOut: true,
-      title: "Lệnh kiểm tra kết quả",
-      placeHolder: "Các lệnh chạy trên máy bạn, gồm cả code AI vừa viết. Bỏ chọn lệnh bạn không muốn.",
+      title: tr("Lệnh kiểm tra kết quả"),
+      placeHolder: tr("Các lệnh chạy trên máy bạn, gồm cả code AI vừa viết. Bỏ chọn lệnh bạn không muốn."),
     },
   );
   return picked
@@ -1073,10 +1087,10 @@ function suggestChecks(dir: string, runsDevServer: boolean): { command: string; 
   ];
   const install = installs.find(([lock]) => names.includes(lock));
   if (install && (runsDevServer || tasks.some((t) => t.command.startsWith("npm ")))) {
-    return [{ command: install[1], source: `${install[0]} (cài thư viện trong bản sao tạm)` }, ...tasks];
+    return [{ command: install[1], source: tr`${install[0]} (cài thư viện trong bản sao tạm)` }, ...tasks];
   }
   // Without a lock file only the dev server needs it, and a new lock file must not end up in the changes.
   return runsDevServer
-    ? [{ command: "npm install --no-package-lock", source: "package.json (cài thư viện trong bản sao tạm)" }, ...tasks]
+    ? [{ command: "npm install --no-package-lock", source: tr("package.json (cài thư viện trong bản sao tạm)") }, ...tasks]
     : tasks;
 }

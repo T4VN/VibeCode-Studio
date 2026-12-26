@@ -1,8 +1,8 @@
 # Hướng dẫn sử dụng Vibecode Studio
 
-Tài liệu này dành cho người dùng bản Desktop. Phần Vibecode trong app dùng tiếng Việt. Menu chung của trình soạn thảo (File, Edit...) vẫn là tiếng Anh, nên bài giữ nguyên tên để bạn dễ tìm.
+Tài liệu này dành cho người dùng bản Desktop. Phần Vibecode trong app dùng tiếng Việt. Muốn đổi sang tiếng Anh, vào **Cài đặt** và chọn **Ngôn ngữ giao diện**. Menu chung của trình soạn thảo (File, Edit...) vẫn là tiếng Anh, nên bài giữ nguyên tên để bạn dễ tìm.
 
-> Ảnh trong bài chụp từ app thật trên Windows, với dự án mẫu `quan-ca-phe`, tài khoản mẫu `demo@example.com` và câu trả lời AI mẫu. Câu trả lời bạn nhận được sẽ khác. Một số ảnh chụp từ bản cũ hơn, nên màu sắc và vài nút có thể khác app của bạn.
+> Ảnh trong bài chụp từ app thật trên Windows, với dự án mẫu `quan-ca-phe`. Email trong ảnh đã đổi thành `ban@example.com`. Câu trả lời AI bạn nhận được sẽ khác.
 
 ## Mục lục
 
@@ -29,12 +29,25 @@ Tài liệu này dành cho người dùng bản Desktop. Phần Vibecode trong a
 ## 1. Bắt đầu nhanh
 
 1. Mở app, chọn **File > Open Folder** và mở thư mục dự án.
-2. Bấm biểu tượng nhánh cây ở cột bên trái, hoặc nhấn `Ctrl+Alt+I`.
+2. Bấm biểu tượng cây xương rồng ở cột bên trái, hoặc nhấn `Ctrl+Alt+I`.
 3. Vào tab **Cài đặt** và chọn AI: nhập API key, dùng gói Claude / ChatGPT / Google sẵn có, hoặc dùng Ollama trên máy ([mục 4](#4-chọn-ai-để-dùng)).
 4. Về tab **Trợ lý**, gõ yêu cầu rồi nhấn `Enter`.
 5. Xem thay đổi bằng **Xem khác biệt**, ưng thì bấm **✓ Áp dụng**.
 
 Không cần đăng nhập tài khoản T4VN để dùng AI.
+
+### Ví dụ: từ một lỗi nhỏ tới trang có giỏ hàng
+
+Đây là việc được làm trong [clip demo](https://vibecode.t4vn.com/#demo), với trang web của một quán cà phê. Bạn có thể làm tương tự với dự án của mình.
+
+1. **Sửa lỗi bằng Chat.** Mở file tính tiền và viết: "Tổng tiền bị sai khi khách mua nhiều phần. Tìm lỗi và sửa giúp mình." AI chỉ ra chỗ sai. Bấm **Xem khác biệt**, rồi **✓ Áp dụng**.
+2. **Giao việc lớn cho Team.** Đổi **Chat** thành **Team** và viết: "Thêm giỏ hàng: mỗi món có nút Thêm, bên dưới hiện món đã chọn, số lượng và tổng tiền. Đẹp và dễ dùng trên điện thoại."
+3. **Đọc kế hoạch.** Phần **Xong khi** cho biết kết quả sẽ được kiểm tra thế nào. Đúng ý thì bấm **Duyệt kế hoạch**.
+4. **Chọn cách kiểm tra.** Giữ `npm run test` và **UI Check** rồi bấm **OK**. Trong demo, đội làm xong sau hơn 2 phút.
+5. **Áp dụng.** Đọc phần **Kiểm tra** và **Rà soát**, rồi bấm **Áp dụng tất cả**. Không ưng thì bấm **Hoàn tác**.
+6. **Lưu lại bằng Git.** Mở **Source Control**, bấm biểu tượng lấp lánh để AI viết lời commit, đọc lại rồi bấm **Commit**.
+
+![Trang quán cà phê sau khi đội AI thêm giỏ hàng](images/huong-dan/demo-gio-hang.png)
 
 ## 2. Cài đặt
 
@@ -46,7 +59,7 @@ Bản cài đặt sẽ nằm ở [GitHub Releases](https://github.com/T4VN/VibeC
 |---|---|---|
 | Windows x64 | `Vibecode-Studio-Setup-x64-<version>.exe` | Có, cài khi bạn thoát app |
 | macOS Apple Silicon | `Vibecode-Studio-macOS-arm64-<version>.dmg` | Có |
-| Ubuntu, Debian (x64) | `Vibecode-Studio-linux-x64-<version>.deb` | Chưa, hãy tải và cài bản mới |
+| Ubuntu, Debian (x64) | `Vibecode-Studio-linux-x64-<version>.deb` | App báo có bản mới, bạn bấm **Update** để tải rồi tự cài |
 
 Bản macOS chỉ chạy trên máy có chip Apple (M1 trở lên), không chạy trên Mac chip Intel.
 
@@ -57,6 +70,8 @@ Trên Ubuntu và Debian, mở terminal ở thư mục chứa file vừa tải r�
 ```bash
 sudo apt install ./Vibecode-Studio-linux-x64-*.deb
 ```
+
+Khi có bản mới, nút **Update** hiện trên thanh tiêu đề. App kiểm tra khoảng 30 giây sau khi mở, rồi mỗi giờ một lần. Bấm vào để tải file `.deb` mới, thoát app rồi chạy lại lệnh trên. Cài đặt và API key được giữ nguyên.
 
 Muốn gỡ thì chạy `sudo apt remove vibecode-studio`.
 
@@ -80,7 +95,7 @@ npm run start:desktop
 
 ![Màn hình chính: thanh Vibecode bên trái, file đang mở bên phải](images/huong-dan/tong-quan.png)
 
-- **Cột biểu tượng ngoài cùng bên trái:** file, tìm kiếm, Git, debug, extension, Vibecode (nhánh cây), quy trình n8n và lịch chạy tự động (đồng hồ). Phía dưới là tài khoản và cài đặt chung.
+- **Cột biểu tượng ngoài cùng bên trái:** file, tìm kiếm, Git, debug, extension, Vibecode (cây xương rồng), quy trình n8n và lịch chạy tự động (đồng hồ). Phía dưới là tài khoản và cài đặt chung.
 - **Thanh Vibecode:** có bốn tab **Trợ lý**, **Đặc tả**, **Đăng web**, **Cài đặt**.
 - **Hai biểu tượng trên đầu thanh Vibecode:** mũ cử nhân đổi Dev / Teach, chìa khóa mở phần nhập API key.
 - **Thanh trạng thái dưới cùng:** cho biết đang ở chế độ Dev hay Teach và đã đăng nhập T4VN chưa. Bấm vào để đổi.
@@ -166,7 +181,7 @@ Dùng Chat để hỏi, giải thích hoặc sửa việc nhỏ.
 
 ![Bản so sánh thay đổi mở trong vùng soạn thảo](images/huong-dan/xem-diff.png)
 
-5. Bấm **✓ Áp dụng** cho từng file, hoặc **Áp dụng tất cả** nếu có nhiều file. Muốn quay lại thì nhấn `Ctrl+Z` trong file đó.
+5. Bấm **✓ Áp dụng** cho từng file, hoặc **Áp dụng tất cả** nếu có nhiều file. App lưu file ngay và ghi **Đã áp dụng** trên khung. Muốn quay lại thì nhấn `Ctrl+Z` trong file đó.
 
 Bấm **Dừng** để dừng giữa chừng, dấu **+** ở góc trên để mở cuộc chat mới.
 
@@ -383,6 +398,8 @@ Biểu tượng **đồng hồ** ở cột ngoài cùng bên trái tạo các vi
 
 Giờ trong biểu thức cron là giờ **UTC**, chậm hơn Việt Nam 7 tiếng: 8:00 sáng ở Việt Nam là `0 1 * * *`. Nếu biểu thức sai, app báo lỗi chứ không tự đổi sang giờ khác.
 
+![Lịch chạy tự động trên mạng](images/huong-dan/lich-chay-tren-mang.png)
+
 ## 14. Quy trình n8n
 
 Biểu tượng **quy trình** ở cột ngoài cùng bên trái giúp bạn chạy n8n và nhờ AI tạo quy trình.
@@ -390,7 +407,9 @@ Biểu tượng **quy trình** ở cột ngoài cùng bên trái giúp bạn ch�
 1. Bấm **Kiểm tra lại** để app xem máy đã có gì. n8n cần **Node.js 24 trở lên** hoặc **Docker**.
 2. Chọn **Cài n8n**, **Chạy thử, không cài** hoặc **Chạy nền bằng Docker**. App cho xem lệnh trước khi chạy.
 3. Bấm **Mở n8n**, tạo tài khoản, rồi bấm **Lấy API key** để tạo key và **Nhập API key** để dán key vào app. Key lưu trong kho bí mật của hệ điều hành và chỉ dùng cho địa chỉ n8n đang đặt. Đổi địa chỉ thì cần nhập lại key.
-4. Mô tả việc cần làm và bấm **Tạo quy trình**.
+4. Mô tả việc cần làm và bấm **Tạo quy trình**. AI trả lời trong tab **Trợ lý**: xem lại, bấm **✓ Áp dụng** để lưu tệp vào thư mục `workflows/`, rồi làm theo phần cấu hình AI ghi kèm.
+
+![Khung n8n](images/huong-dan/n8n.png)
 
 n8n chạy bằng Docker từ app chỉ mở được trên máy này. Nếu bạn đã chạy nó bằng bản app cũ, máy khác trong mạng có thể mở được: bấm **Tạo lại cho an toàn**. Dữ liệu n8n vẫn giữ nguyên. Nếu dữ liệu không nằm trong volume của app, app sẽ báo và không xóa gì.
 
@@ -402,7 +421,7 @@ n8n chạy bằng Docker từ app chỉ mở được trên máy này. Nếu b�
 2. Bấm biểu tượng lấp lánh trên thanh **Changes**.
 3. Đọc và sửa nội dung, rồi tự bấm **Commit**.
 
-Tính năng này dùng nhà cung cấp trong phần **Dùng API key của bạn** và chỉ gửi tên các file đã đổi, không gửi nội dung. Nếu chưa có API key, app điền một câu tóm tắt đơn giản.
+Tính năng này dùng AI đang chọn ở **AI trả lời**. App gửi cho AI tên file và phần code đã đổi. Nếu trong đó có vẻ chứa khóa bí mật, app chỉ gửi tên file. Khi AI không trả lời được, app điền một câu mẫu và cho biết lý do.
 
 ![AI đã điền nội dung commit](images/huong-dan/git-commit.png)
 
@@ -427,8 +446,6 @@ Tính năng này dùng nhà cung cấp trong phần **Dùng API key của bạn*
 ![Menu tài khoản trước khi đăng nhập](images/huong-dan/dang-nhap-menu.png)
 
 Đăng nhập xong, biểu tượng có dấu tick và menu hiện tài khoản của bạn.
-
-![Menu tài khoản sau khi đăng nhập](images/huong-dan/dang-nhap-xong.png)
 
 Phiên đăng nhập chỉ nằm trong bộ nhớ, nên bạn cần đăng nhập lại sau khi mở lại app.
 
@@ -476,6 +493,7 @@ Trên macOS, `Ctrl+Alt+I` và `Ctrl+Alt+D` đổi thành `Cmd+Alt+I` và `Cmd+Al
 | Đã cài CLI mà app không thấy | Khởi động lại app. Nếu vẫn không thấy, tìm `vibecode.agents` trong cài đặt chung và điền đường dẫn đầy đủ |
 | Ollama không trả lời | Kiểm tra Ollama đang chạy, đúng địa chỉ và tên model, rồi bấm **Thử kết nối** |
 | `Vibecode đang làm việc` | Chờ xong hoặc bấm **Dừng** |
+| `... không trả lời gì` | Gửi lại yêu cầu, hoặc đổi AI ngay dưới ô chat |
 | Agent hết hạn mức | Chờ hạn mức làm mới, đổi AI, hoặc đặt agent dự phòng |
 | `Chưa áp dụng vì bạn vừa sửa...` | Mở **Xem khác biệt** và ghép bằng tay |
 | `Hãy lưu hoặc đóng các tệp này trước` | Lưu hoặc đóng file được nêu, rồi hoàn tác lại |

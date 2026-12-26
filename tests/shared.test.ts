@@ -5,6 +5,7 @@ import test from "node:test";
 import { buildCfVicodeProjectBundle } from "../packages/deployers/src/cloudflare.ts";
 import { scanFilesForLeakedSecrets } from "../packages/deployers/src/security.ts";
 import {
+  DEFAULT_AI_MODELS,
   parseVibeFilesFromResponse,
   streamAiGeneration,
   testAiProviderConnection,
@@ -25,6 +26,12 @@ import {
 } from "../packages/studio-ui/src/rules/strix-security.ts";
 
 test("Zero-Backend BYOK SSE streaming (OpenAI, Gemini, Claude)", async () => {
+  assert.deepEqual(DEFAULT_AI_MODELS, {
+    gemini: "gemini-3.5-flash-lite",
+    openai: "gpt-6-luna",
+    claude: "claude-sonnet-5-6",
+    custom: "qwen2.5-coder:7b",
+  });
   const sseStream = (chunks: string[]) =>
     new ReadableStream({
       start(controller) {
@@ -173,7 +180,7 @@ test("AI connection tester reports success and errors", async () => {
   const okRes = await testAiProviderConnection({
     provider: "openai",
     apiKey: "sk-test",
-    model: "gpt-4.1-mini",
+    model: "gpt-6-luna",
     fetchImpl: async () =>
       new Response('data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n', {
         status: 200,
@@ -181,7 +188,7 @@ test("AI connection tester reports success and errors", async () => {
       }),
   });
   assert.equal(okRes.ok, true);
-  assert.equal(okRes.model, "gpt-4.1-mini");
+  assert.equal(okRes.model, "gpt-6-luna");
 
   const errRes = await testAiProviderConnection({
     provider: "openai",
@@ -266,10 +273,34 @@ test("Desktop IDE helpers: detectProjectTasks, buildIdeSystemPrompt, generateVsc
   assert.equal(rsBlueprint.requiredExtensionId, "vadimcn.vscode-lldb");
 
   const csBlueprint = generateVscodeDebugAndTasks([
-    { path: "App.csproj", content: "<Project />" },
+    { path: "MyWeb.csproj", content: "<Project />" },
   ]);
   assert.equal(csBlueprint.detectedStack, "dotnet");
   assert.equal(csBlueprint.requiredExtensionId, "muhammad-sammy.csharp");
+  assert.equal(
+    (csBlueprint.launchJson.configurations as Array<{ program?: string }>)[0]?.program,
+    "${workspaceFolder}/bin/Debug/net10.0/MyWeb.dll",
+  );
+
+  const csCustomAssemblyBlueprint = generateVscodeDebugAndTasks([
+    {
+      path: "src/Api/MyApi.csproj",
+      content:
+        "<Project><PropertyGroup><TargetFramework>net9.0</TargetFramework><AssemblyName>T4VN.CustomApi</AssemblyName></PropertyGroup></Project>",
+    },
+  ]);
+  assert.equal(
+    (csCustomAssemblyBlueprint.launchJson.configurations as Array<{ program?: string }>)[0]?.program,
+    "${workspaceFolder}/src/Api/bin/Debug/net9.0/T4VN.CustomApi.dll",
+  );
+
+  const slnOnlyBlueprint = generateVscodeDebugAndTasks([
+    { path: "Demo.sln", content: "" },
+  ]);
+  assert.equal(
+    (slnOnlyBlueprint.launchJson.configurations as Array<{ program?: string }>)[0]?.program,
+    "${workspaceFolder}/bin/Debug/net10.0/app.dll",
+  );
 });
 
 test("Secret scanner finds common keys", () => {

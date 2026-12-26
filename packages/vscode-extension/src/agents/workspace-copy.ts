@@ -1,3 +1,4 @@
+import { tr } from "@vibecode/studio-ui";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -216,7 +217,7 @@ export class ProjectTooLargeError extends Error {
   readonly files: number;
   readonly bytes: number;
   constructor(files: number, bytes: number) {
-    super(`Dự án có ${files} tệp (${Math.round(bytes / 1024 / 1024)} MB).`);
+    super(tr`Dự án có ${files} tệp (${Math.round(bytes / 1024 / 1024)} MB).`);
     this.files = files;
     this.bytes = bytes;
   }
@@ -402,7 +403,7 @@ export class WorkspaceCopy {
     if (clashes.length > 0) return clashes.map((c) => c.path);
     const isPlain = linkGuard(this.dir);
     for (const { path: file } of theirs) {
-      if (!(await isPlain(file))) throw new Error(`Không gộp ${file} vì đường dẫn đi qua một liên kết.`);
+      if (!(await isPlain(file))) throw new Error(tr`Không gộp ${file} vì đường dẫn đi qua một liên kết.`);
     }
     for (const change of theirs) {
       const target = path.join(this.dir, change.path);

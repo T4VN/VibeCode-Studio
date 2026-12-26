@@ -1,3 +1,4 @@
+import { tr } from "@vibecode/studio-ui";
 import * as vscode from "vscode";
 import type { VirtualFile } from "@vibecode/studio-ui";
 
@@ -34,7 +35,7 @@ export class VibecodeProposedContentProvider
 function getPrimaryWorkspaceUri(): vscode.Uri {
   const folder = vscode.workspace.workspaceFolders?.[0];
   if (!folder) {
-    throw new Error("Hãy mở một thư mục trước.");
+    throw new Error(tr("Hãy mở một thư mục trước."));
   }
   return folder.uri;
 }
@@ -81,7 +82,7 @@ export async function previewFileDiffInVscode(
   const cleanRel = sanitizeRelativeWorkspacePath(relPath);
   const targetUri = resolveSafeWorkspaceTarget(rootUri, relPath);
   if (!cleanRel || !targetUri) {
-    throw new Error(`Đã chặn đường dẫn không an toàn: "${relPath}"`);
+    throw new Error(tr`Đã chặn đường dẫn không an toàn: "${relPath}"`);
   }
 
   let leftUri: vscode.Uri;
@@ -97,7 +98,7 @@ export async function previewFileDiffInVscode(
     "vscode.diff",
     leftUri,
     rightUri,
-    `So sánh: ${cleanRel}`,
+    tr`So sánh: ${cleanRel}`,
   );
 }
 
@@ -145,22 +146,20 @@ export async function createProjectFiles(
   }
   if (present.length > 0) {
     const answer = await vscode.window.showWarningMessage(
-      `${present.length} tệp đã có trong dự án.`,
+      tr`${present.length} tệp đã có trong dự án.`,
       {
         modal: true,
-        detail: `${present.map((f) => f.path).join("\n")}\n\nGhi đè sẽ thay toàn bộ nội dung các tệp này.`,
+        detail: tr`${present.map((f) => f.path).join("\n")}\n\nGhi đè sẽ thay toàn bộ nội dung các tệp này.`,
       },
-      "Giữ tệp cũ",
-      "Ghi đè",
+      tr("Giữ tệp cũ"),
+      tr("Ghi đè"),
     );
-    if (answer === "Ghi đè") fresh.push(...present);
-    else if (answer === "Giữ tệp cũ") kept.push(...present.map((f) => f.path));
+    if (answer === tr("Ghi đè")) fresh.push(...present);
+    else if (answer === tr("Giữ tệp cũ")) kept.push(...present.map((f) => f.path));
     else return null;
   }
   if (fresh.length > 0) {
     await applyGeneratedFilesToWorkspace(fresh);
-    // An edit alone leaves empty files on disk until the user saves, and the terminal reads the disk.
-    for (const { path } of fresh) await saveFile(resolveSafeWorkspaceTarget(rootUri, path));
   }
   return { written: fresh.map((f) => f.path), kept };
 }
@@ -169,18 +168,18 @@ async function saveFile(uri: vscode.Uri | null): Promise<void> {
   if (!uri) return;
   const doc = await vscode.workspace.openTextDocument(uri).then((d) => d, () => null);
   if (doc?.isDirty && !(await doc.save())) {
-    throw new Error(`Chưa lưu được ${vscode.workspace.asRelativePath(uri, false)}. Hãy lưu tệp này rồi thử lại.`);
+    throw new Error(tr`Chưa lưu được ${vscode.workspace.asRelativePath(uri, false)}. Hãy lưu tệp này rồi thử lại.`);
   }
 }
 
 const listPaths = (paths: readonly string[]): string =>
-  paths.length > 4 ? `${paths.slice(0, 3).join(", ")} và ${paths.length - 3} tệp khác` : paths.join(", ");
+  paths.length > 4 ? tr`${paths.slice(0, 3).join(", ")} và ${paths.length - 3} tệp khác` : paths.join(", ");
 
 /** For example "Đã ghi 2 tệp: a, b. Giữ nguyên package.json." */
 export function describeCreatedFiles({ written, kept }: CreatedFiles): string {
   return [
-    written.length ? `Đã ghi ${written.length} tệp: ${listPaths(written)}.` : "Không ghi tệp nào.",
-    kept.length ? `Giữ nguyên ${listPaths(kept)}.` : "",
+    written.length ? tr`Đã ghi ${written.length} tệp: ${listPaths(written)}.` : tr("Không ghi tệp nào."),
+    kept.length ? tr`Giữ nguyên ${listPaths(kept)}.` : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -226,7 +225,9 @@ export async function applyGeneratedFilesToWorkspace(
 
   const ok = await vscode.workspace.applyEdit(edit);
   if (!ok) {
-    throw new Error("Không áp dụng được các thay đổi.");
+    throw new Error(tr("Không áp dụng được các thay đổi."));
   }
+  // The terminal, tests and previews read the disk, not the open editors. Ctrl+Z still works after this.
+  for (const file of files) await saveFile(resolveSafeWorkspaceTarget(rootUri, file.path));
   return applied;
 }

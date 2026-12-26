@@ -1,5 +1,6 @@
 export type { DeployFile } from "./types.ts";
 export { scanFilesForLeakedSecrets } from "./security.ts";
+export { toSlug } from "./slug.ts";
 export { buildCfVicodeProjectBundle, buildCronWorkerFiles, CF_DEV_DEPENDENCIES } from "./cloudflare.ts";
 export type { DeployProviderId, DeployProviderSpec } from "./providers.ts";
 export {
@@ -10,3 +11,5 @@ export {
 } from "./providers.ts";
 export { buildCronExportFiles } from "./cron.ts";
 export { parseCronSchedule, type CronParseResult } from "./cron-schedule.ts";
+export { setUiLanguageSource, tr, uiLanguage } from "./texts.ts";
+export { ENGLISH_TEXTS } from "./texts-en.ts";
