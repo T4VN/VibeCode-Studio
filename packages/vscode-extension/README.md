@@ -14,7 +14,7 @@ Zero-Backend BYOK AI Coding, Multi-Agent Team Review, Step-by-Step Teaching, Deb
 - **Multi-Agent Team & Safe Copy Review:** Run a coordinated team (Planner, Dual Parallel Coders, Peer Cross-Audit, Reviewer, plus Custom Roles) inside an isolated temporary staging copy of your project. Your real workspace files only change when you inspect the native VS Code Diff and click **Apply** (`Ctrl+Z` Undo supported).
 - **Beginner (`Teach`) & Pro (`Dev`) Modes:** Switch anytime between **Teach** mode (step-by-step guided explanations for learners) and **Dev** mode (concise code and architecture output for experienced engineers).
 - **1-Click Multi-Cloud Deploy, Local n8n & Cron Automation:** Built-in pre-deploy secret key scanner before publishing to **Cloudflare** (`cf dev` / `cf deploy`), **Vercel**, **Netlify**, or **GitHub Pages**, plus dedicated Activity Bar views for local **n8n** workflows and scheduled **Cron** jobs.
-- **Local Security & Quality Checks:** Offline Strix SAST rules, local headless browser **UI Check**, 1-click `F5` debug setup (`.vscode/launch.json` and `.vscode/tasks.json`), `@problems` QuickFix lightbulbs, AI Git Commit generation, and optional Vietnam Law & SEO site checks.
+- **Local Security & Quality Checks:** Offline Strix SAST rules, local headless browser **UI Check**, 1-click `F5` debug setup (`.vscode/launch.json` and `.vscode/tasks.json`), `@problems` QuickFix lightbulbs, AI Git Commit generation, and optional website checks for law (Vietnam, EU, US), policy pages and SEO.
 - **Optional Vibecode Emerald Themes:** Ships with optional **Vibecode Dark** and **Vibecode Light** color themes (`Ctrl+K Ctrl+T` -> `Vibecode Dark` / `Vibecode Light`). Installing the extension never overrides your existing VS Code theme or telemetry settings.
 
 ---
@@ -27,7 +27,7 @@ Zero-Backend BYOK AI Coding, Multi-Agent Team Review, Step-by-Step Teaching, Deb
 - **Đội Ngũ Đa Tác Tử & Duyệt Bản Sao An Toàn:** Lập kế hoạch (Planner), hai AI viết code song song (Dual Coders), kiểm tra chéo (Cross-Audit), rà soát (Reviewer) và thêm vai trò tùy chỉnh trên bản sao tạm. Thư mục dự án thật chỉ thay đổi khi bạn xem Diff và bấm **Áp dụng** (hỗ trợ `Ctrl+Z` hoàn tác).
 - **Hai Chế Độ `Teach` (Người Mới) & `Dev` (Chuyên Nghiệp):** Chuyển nhanh giữa giải thích từng bước dễ hiểu hoặc trả lời ngắn gọn, tập trung vào mã nguồn.
 - **Đăng Web Đa Nền Tảng, n8n & Lịch Chạy Tự Động:** Tự động quét lộ khóa bí mật trước khi đăng lên **Cloudflare**, **Vercel**, **Netlify**, **GitHub Pages**, kèm khung quản lý quy trình **n8n** trên máy và xuất lịch **Cron**.
-- **Kiểm Tra Bảo Mật & Chất Lượng Ngay Trên Máy:** Quét mã nguồn Strix SAST ngoại tuyến, mở trình duyệt ẩn kiểm tra giao diện (**UI Check**), tự tạo cấu hình gỡ lỗi `F5` và kiểm tra quy tắc website theo luật Việt Nam & SEO (tùy chọn).
+- **Kiểm Tra Bảo Mật & Chất Lượng Ngay Trên Máy:** Quét mã nguồn Strix SAST ngoại tuyến, mở trình duyệt ẩn kiểm tra giao diện (**UI Check**), tự tạo cấu hình gỡ lỗi `F5` và kiểm tra website về luật (Việt Nam, EU, Mỹ), trang chính sách và SEO (tùy chọn).
 - **Giao Diện Xanh Vibecode Tùy Chọn:** Kèm 2 giao diện màu dịu mắt **Vibecode Dark** và **Vibecode Light** (`Ctrl+K Ctrl+T`), không tự ý đổi giao diện hay cài đặt sẵn có của VS Code.
 
 ---

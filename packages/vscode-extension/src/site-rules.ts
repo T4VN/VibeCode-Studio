@@ -3,7 +3,9 @@ import {
   buildSiteRulesPrompt,
   checkSite,
   isSiteCategory,
+  isSiteRegion,
   type SiteCategory,
+  type SiteRegion,
   type SiteReport,
   type VirtualFile,
   tr,
@@ -11,6 +13,7 @@ import {
 import * as vscode from "vscode";
 
 const SETTING = "siteRules";
+const REGION_SETTING = "siteRegion";
 const MAX_FILES = 2000;
 const MAX_FILE_BYTES = 1024 * 1024;
 const SKIPPED = "**/{node_modules,.git,dist,build,out,coverage,.next,.nuxt,.cloudflare,.wrangler,.vibecode,vendor}/**";
@@ -19,6 +22,18 @@ const SKIPPED = "**/{node_modules,.git,dist,build,out,coverage,.next,.nuxt,.clou
 export function readSiteRules(): SiteCategory | null {
   const value = vscode.workspace.getConfiguration("vibecode").get<unknown>(SETTING);
   return isSiteCategory(value) ? value : null;
+}
+
+/** Where the visitors of this website are. */
+export function readSiteRegion(): SiteRegion {
+  const value = vscode.workspace.getConfiguration("vibecode").get<unknown>(REGION_SETTING);
+  return isSiteRegion(value) ? value : "all";
+}
+
+export async function saveSiteRegion(value: unknown): Promise<void> {
+  if (!vscode.workspace.workspaceFolders?.length) throw new Error(tr("Hãy mở một thư mục trước."));
+  if (!isSiteRegion(value)) return;
+  await vscode.workspace.getConfiguration("vibecode").update(REGION_SETTING, value, vscode.ConfigurationTarget.Workspace);
 }
 
 /** Saved with the project, so that everyone who works on it gets the same rules. */
@@ -39,7 +54,7 @@ export async function askSiteCategory(): Promise<SiteCategory | null> {
 
 export function readSiteRulesPrompt(): string {
   const category = readSiteRules();
-  return category ? buildSiteRulesPrompt(category) : "";
+  return category ? buildSiteRulesPrompt(category, readSiteRegion()) : "";
 }
 
 export async function checkOpenSite(category: SiteCategory): Promise<SiteReport> {
@@ -59,5 +74,5 @@ export async function checkOpenSite(category: SiteCategory): Promise<SiteReport>
       }
     }),
   );
-  return { ...checkSite(files, category), incomplete: uris.length === MAX_FILES };
+  return { ...checkSite(files, category, readSiteRegion()), incomplete: uris.length === MAX_FILES };
 }

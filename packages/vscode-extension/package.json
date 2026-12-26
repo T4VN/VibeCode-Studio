@@ -3,7 +3,7 @@
   "publisher": "t4vn",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "license": "MIT",
   "homepage": "https://vibecode.t4vn.com",
   "repository": {
@@ -507,6 +507,22 @@
           "default": "",
           "scope": "window",
           "description": "%config.siteRules%"
+        },
+        "vibecode.siteRegion": {
+          "type": "string",
+          "enum": [
+            "all",
+            "vietnam",
+            "global"
+          ],
+          "enumDescriptions": [
+            "Việt Nam và quốc tế",
+            "Chỉ Việt Nam",
+            "Chỉ quốc tế"
+          ],
+          "default": "all",
+          "scope": "window",
+          "description": "%config.siteRegion%"
         },
         "vibecode.accountOrigin": {
           "type": "string",

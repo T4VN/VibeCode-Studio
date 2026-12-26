@@ -23,7 +23,7 @@ npm run build:ext
 File đóng gói được tạo tại:
 
 ```text
-packages/vscode-extension/build/vibecode-studio-1.0.1.vsix
+packages/vscode-extension/build/vibecode-studio-1.0.2.vsix
 ```
 
 Kiểm tra nhanh toàn bộ typecheck và bộ test trước khi đăng:
@@ -40,7 +40,7 @@ npm test
    - **ID:** `t4vn` (phải khớp trường `"publisher": "t4vn"` trong `packages/vscode-extension/package.json`)
    - **Name:** `T4VN`
 3. Trong trang quản lý của publisher `t4vn`:
-   - **Lần đầu phát hành:** bấm **+ New extension** -> chọn **Visual Studio Code** -> kéo-thả file `packages/vscode-extension/build/vibecode-studio-1.0.1.vsix` vào khung tải lên -> bấm **Upload**.
+   - **Lần đầu phát hành:** bấm **+ New extension** -> chọn **Visual Studio Code** -> kéo-thả file `packages/vscode-extension/build/vibecode-studio-1.0.2.vsix` vào khung tải lên -> bấm **Upload**.
    - **Cập nhật phiên bản mới:** chạy `npm run version:sync -- <x.y.z>`, cập nhật `packages/vscode-extension/CHANGELOG.md`, chạy `npm run build:ext`, rồi bấm menu **`...` -> Update** cạnh `Vibecode Studio` trên trang Manage để tải file `.vsix` mới lên.
 
 Sau vài phút xác thực, trang công khai sẽ hoạt động tại:
@@ -50,7 +50,7 @@ Sau vài phút xác thực, trang công khai sẽ hoạt động tại:
 
 1. Mở [https://open-vsx.org](https://open-vsx.org), đăng nhập bằng GitHub và ký Eclipse Publisher Agreement trong mục hồ sơ.
 2. Trong **Profile -> Namespaces**, tạo namespace **`t4vn`** (nếu chưa có).
-3. Bấm **Publish Extension** trên giao diện web (hoặc dùng `npx ovsx publish packages/vscode-extension/build/vibecode-studio-1.0.1.vsix -p <OVSX_TOKEN>`) để tải lên cùng file `vibecode-studio-1.0.1.vsix`.
+3. Bấm **Publish Extension** trên giao diện web (hoặc dùng `npx ovsx publish packages/vscode-extension/build/vibecode-studio-1.0.2.vsix -p <OVSX_TOKEN>`) để tải lên cùng file `vibecode-studio-1.0.2.vsix`.
 
 Trang công khai trên Open VSX sẽ hoạt động tại:
 `https://open-vsx.org/extension/t4vn/vibecode-studio`

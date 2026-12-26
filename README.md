@@ -1,43 +1,106 @@
+<div align="center">
+
+<img src="apps/desktop/branding/icon-128.png" width="96" height="96" alt="Vibecode Studio logo">
+
 # Vibecode Studio
 
-[English](README.en.md) | **Tiếng Việt**
+**The free, open-source AI code editor that uses the AI you already have.**
 
-**Vibecode Studio** (giấy phép **MIT**) là app lập trình cùng AI cho máy tính, dựa trên Code-OSS / VSCodium và extension `t4vn.vibecode-studio`. App dùng AI bằng API key của bạn, gói Claude / ChatGPT / Google qua CLI chính thức, hoặc Ollama trên máy.
+An AI team plans, codes and reviews in a safe copy of your project. Nothing changes until you click Apply.
 
-**Hướng dẫn sử dụng app (có hình):** [docs/huong-dan-su-dung.md](docs/huong-dan-su-dung.md)
+[![Latest release](https://img.shields.io/github/v/release/T4VN/VibeCode-Studio?label=release&color=1f7a4d)](https://github.com/T4VN/VibeCode-Studio/releases/latest)
+[![MIT License](https://img.shields.io/badge/license-MIT-1f7a4d)](LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/T4VN/VibeCode-Studio?color=1f7a4d)](https://github.com/T4VN/VibeCode-Studio/stargazers)
 
-## Điểm nổi bật
+[![Download for Windows](https://img.shields.io/badge/Download-Windows-1f7a4d?style=for-the-badge)](https://github.com/T4VN/VibeCode-Studio/releases/latest)
+[![Download for macOS](https://img.shields.io/badge/Download-macOS-1f7a4d?style=for-the-badge&logo=apple)](https://github.com/T4VN/VibeCode-Studio/releases/latest)
+[![Download for Linux](https://img.shields.io/badge/Download-Linux-1f7a4d?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/T4VN/VibeCode-Studio/releases/latest)
 
-- **Chat, Team và Autopilot:** hỏi và sửa code, giao việc cho đội Planner → Coder → Reviewer, hoặc để AI tự chạy dài và chạy theo lịch. Team và Autopilot làm trong bản sao tạm; dự án thật chỉ đổi khi bạn bấm Áp dụng.
-- **AI của chính bạn:** API key (Gemini, OpenAI, Claude), CLI chính thức (Claude Code, Codex, Antigravity) hoặc Ollama. Yêu cầu đi thẳng từ máy bạn tới nhà cung cấp, không qua máy chủ T4VN. API key lưu trong kho bí mật của hệ điều hành. Danh sách model lấy theo đúng tài khoản hoặc key bạn đang dùng.
-- **Dev và Teach:** trả lời gọn cho người đã quen, hoặc giải thích từng bước cho người học.
-- **Đội tùy chỉnh:** thêm vai trò riêng, kiểm tra xung đột trước khi viết code, và UI Check (tắt sẵn) mở thử web bằng trình duyệt ẩn để báo lỗi trang.
-- **Debug, Git, đăng web:** tự tạo cấu hình F5, viết nội dung commit, đưa web lên Cloudflare, Vercel, Netlify hoặc GitHub Pages bằng tài khoản của bạn. App quét khóa bí mật trước khi đưa lên.
-- **Lịch chạy và n8n:** tạo việc chạy định kỳ trên mạng, và nhờ AI tạo quy trình n8n chạy trên máy bạn.
-- **Quét bảo mật trên máy:** tìm lỗi phổ biến mà không gọi AI, và cảnh báo khi thay đổi chứa khóa bí mật.
-- **Quy tắc website Việt Nam (tùy chọn):** nhắc AI theo luật Việt Nam và SEO khi làm website, kèm nút kiểm tra không gọi AI. Đây không phải tư vấn pháp lý.
-- **Đăng nhập T4VN (tùy chọn):** OIDC PKCE qua `account.t4vn.com`, dùng để gửi góp ý. Xem [SECURITY.md](SECURITY.md).
+**English** | [Tiếng Việt](README.vi.md) | [Website](https://vibecode.t4vn.com/en/) | [Watch the demo](https://vibecode.t4vn.com/en/#demo)
 
-**Máy hỗ trợ:** Windows x64, Mac chip Apple (M1 trở lên), Ubuntu và Debian x64. Hiện chưa có bản phát hành công khai, hãy build từ mã nguồn theo phần bên dưới.
+</div>
 
-## Cấu trúc Monorepo
+![Vibecode Studio after the AI team added a cart to a coffee shop site: the changed files on the left, the code on the right](docs/images/huong-dan/team-da-apply.png)
 
-- `packages/vscode-extension` (`t4vn.vibecode-studio`): extension chứa toàn bộ tính năng, đóng gói `.vsix`.
-- `packages/studio-ui` (`@vibecode/studio-ui`): phần lõi dùng chung: gọi AI, cấu hình debug, quét bảo mật.
-- `packages/deployers` (`@vibecode/deployers`): bộ khung dự án Cloudflare, cấu hình đăng web và lịch chạy cho từng nền tảng, bộ quét khóa bí mật.
-- `apps/desktop` (`@vibecode/desktop`): đóng gói app từ VSCodium + Open VSX + extension. Hướng dẫn phát hành: [docs/desktop-release.md](docs/desktop-release.md).
+<sub>The screenshots show the Vietnamese interface. To use English, open the settings tab in the Vibecode panel (<b>Cài đặt</b>) and change <b>Ngôn ngữ giao diện</b> (interface language).</sub>
 
-## Khởi chạy phát triển
+## Why Vibecode Studio?
+
+- **Use the AI you already pay for.** Sign in with your Claude, ChatGPT or Google plan through the official CLIs (Claude Code, Codex, Antigravity), use your own API key (Gemini, OpenAI, Claude), or run Ollama on your computer.
+- **You stay in control.** Team and Autopilot work in a temporary copy. You read the diff, then click Apply. Changed your mind? Undo it.
+- **No server in the middle.** Requests go straight from your computer to your AI provider. API keys are kept in the operating system's secret storage, and editor telemetry is turned off.
+- **A familiar editor.** Built on Code-OSS / VSCodium, with extensions from Open VSX.
+
+## Download
+
+Get the file for your computer from the [latest release](https://github.com/T4VN/VibeCode-Studio/releases/latest):
+
+| Your computer | File | Updates |
+|---|---|---|
+| Windows x64 | `Vibecode-Studio-Setup-x64-<version>.exe` | Automatic |
+| Mac with Apple silicon (M1 or later) | `Vibecode-Studio-macOS-arm64-<version>.dmg` | Automatic |
+| Ubuntu or Debian x64 | `Vibecode-Studio-linux-x64-<version>.deb` | The app tells you when there is a new version |
+
+The Windows build is not signed yet, so SmartScreen may show a warning. Only open files from the releases page above.
+
+**Already use VS Code, Cursor or Windsurf?** Install the extension from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=t4vn.vibecode-studio) or [Open VSX](https://open-vsx.org/extension/t4vn/vibecode-studio):
+
+```bash
+code --install-extension t4vn.vibecode-studio
+```
+
+## Get started
+
+1. Open a project folder.
+2. Click the cactus icon on the left, or press `Ctrl+Alt+I`.
+3. In the settings tab, choose your AI plan, enter an API key, or use Ollama.
+4. Write what you want, look at the changes, and click Apply.
+
+You do not need a T4VN account to use AI.
+
+![A proposed fix: the AI explains the bug on the left, and the diff opens on the right](docs/images/huong-dan/xem-diff.png)
+
+## Features
+
+| | |
+|---|---|
+| **Chat** | Ask about your code or fix something small, with a diff for every change |
+| **Team** | A Planner, a Coder and a Reviewer share the work. Add your own roles and checks |
+| **Autopilot** | Give a goal and let the team work for longer, now or on a schedule. You apply the result |
+| **Dev and Teach** | Short answers for professionals, or step-by-step explanations for learners |
+| **Deploy** | Cloudflare, Vercel, Netlify or GitHub Pages, with your own account. The app scans for secret keys first |
+| **Debug and Git** | Creates the `F5` setup, fixes reported problems and writes commit messages |
+| **Automation** | Scheduled jobs that run online, and n8n workflows that run on your computer |
+| **UI Check** (optional) | Opens your site in a hidden browser and reports page errors |
+| **Security scan** | Finds common weaknesses on your computer, without calling AI |
+| **Website rules** (optional) | Reminds the AI of privacy law (Vietnam, EU, US), policy pages and SEO. This is not legal advice |
+
+Full guide with screenshots: [English](https://vibecode.t4vn.com/en/guide) | [Vietnamese](docs/huong-dan-su-dung.md)
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. [Open an issue](https://github.com/T4VN/VibeCode-Studio/issues), or fork the repository and build it with Node.js LTS and Git:
 
 ```bash
 npm install
 npm run typecheck
-npm run build:ext     # Cần chạy trước khi test
+npm run build:ext     # Needed before the tests
 npm run test
-npm run build:desktop # Đóng gói Vibecode.exe / Vibecode.app độc lập
-npm run start:desktop # Mở trực tiếp Vibecode Studio Desktop
+npm run build:desktop # Builds the desktop app
+npm run start:desktop # Opens it
 ```
 
-## Giấy phép
+| Folder | What it holds |
+|---|---|
+| `packages/vscode-extension` | The extension with all features, packaged as `.vsix` |
+| `packages/studio-ui` | Shared core: AI requests, debug setup, security scan |
+| `packages/deployers` | Deploy setup and schedules for each platform, and the secret key scanner |
+| `apps/desktop` | Builds the app from VSCodium, Open VSX and the extension ([release guide, in Vietnamese](docs/desktop-release.md)) |
 
-Phát hành theo giấy phép [MIT](LICENSE) - Copyright (c) 2026 T4VN.
+Read [AGENTS.md](AGENTS.md) for the architecture and security rules. Found a security problem? Please report it privately, as described in [SECURITY.md](SECURITY.md).
+
+**If Vibecode Studio helps you, a ⭐ helps other people find it.**
+
+## License
+
+[MIT](LICENSE) - Copyright (c) 2026 T4VN.

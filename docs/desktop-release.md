@@ -15,9 +15,9 @@ File `Vibecode-Studio-darwin-*.zip` dành cho bộ cập nhật tự động tr�
 
 ## Số phiên bản thống nhất (App + Extension)
 
-Vibecode Studio Desktop và extension `t4vn.vibecode-studio` **luôn dùng chung một số phiên bản `x.y.z`** khai báo trong `package.json` gốc (ví dụ `1.0.1`):
+Vibecode Studio Desktop và extension `t4vn.vibecode-studio` **luôn dùng chung một số phiên bản `x.y.z`** khai báo trong `package.json` gốc (ví dụ `1.0.2`):
 
-- **Phiên bản sản phẩm (`product.version`)**: `1.0.1` - hiển thị trong `Help -> About`, `vibecode --version`, tên file bộ cài, tag GitHub Release `desktop-v1.0.1` và `latest.json` của bộ tự cập nhật.
+- **Phiên bản sản phẩm (`product.version`)**: `1.0.2` - hiển thị trong `Help -> About`, `vibecode --version`, tên file bộ cài, tag GitHub Release `desktop-v1.0.2` và `latest.json` của bộ tự cập nhật.
 - **Phiên bản nhân Code-OSS (`product.vscodeVersion`)**: giữ nguyên theo bản VSCodium nền (ví dụ `1.143.17232`) cho bước kiểm tra `engines.vscode` và `vscode.version` API để toàn bộ extension VS Code / Open VSX cài đặt và kích hoạt bình thường.
 
 Trước mỗi đợt phát hành bản mới (ví dụ lên `1.0.2` hoặc `1.1.0`), đồng bộ phiên bản trên toàn bộ monorepo bằng một lệnh duy nhất tại thư mục gốc:
