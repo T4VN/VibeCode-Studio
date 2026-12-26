@@ -1,0 +1,69 @@
+name: Publish Extension to Open VSX
+
+# Started by hand only. Open VSX trusts this file by its name and the "open-vsx" environment
+# (trusted publishing), so no token is stored. Renaming either needs a new registration there.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-openvsx
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      # GitHub's image resets the permissions in /opt, and these browsers refuse to start without their sandbox.
+      - name: Prepare the browser for the UI tests
+        run: |
+          for sandbox in /opt/microsoft/msedge/msedge-sandbox /opt/google/chrome/chrome-sandbox; do
+            if [ -f "$sandbox" ]; then
+              sudo chown root:root "$sandbox"
+              sudo chmod 4755 "$sandbox"
+            fi
+          done
+          # The first start is very slow here, so it should not count as part of a test.
+          time timeout 120 microsoft-edge --headless=new --user-data-dir="$RUNNER_TEMP/edge" --dump-dom about:blank || true
+
+      - name: Typecheck, build & test
+        run: |
+          npm run typecheck
+          npm run build:ext
+          npm test
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vsix
+          path: packages/vscode-extension/build/vibecode-studio-*.vsix
+          if-no-files-found: error
+
+  # Only this job can ask for a publishing token, and it runs none of the project's own code.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: open-vsx
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@v4
+        with:
+          name: vsix
+          path: vsix
+      - name: Publish
+        run: npx --yes ovsx@1.5.0 publish vsix/*.vsix --trusted-publishing
