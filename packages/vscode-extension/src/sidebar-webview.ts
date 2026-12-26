@@ -6,9 +6,11 @@ import {
 import {
   DEFAULT_AI_MODELS,
   SITE_CATEGORY_NAMES,
+  SITE_REGION_NAMES,
   type AiProviderId,
   type IdePersona,
   type SiteCategory,
+  type SiteRegion,
   type VirtualFile,
   tr,
 } from "@vibecode/studio-ui";
@@ -179,6 +181,7 @@ export interface SidebarWebviewState {
   readonly undoableMessages: readonly number[];
   /** Kind of website the Vietnam law and SEO rules are on for, or null. */
   readonly siteRules: SiteCategory | null;
+  readonly siteRegion: SiteRegion;
   readonly deployProvider: DeployProviderId;
   readonly onboarding?: OnboardingViewState;
   readonly uiLanguage?: UiLanguage;
@@ -681,9 +684,12 @@ const REPEAT_LABELS_EN: Readonly<Record<Schedule["repeat"], string>> = {
   weekly: "Weekly",
 };
 
-function renderProjectCard(schedules: readonly Schedule[], siteRules: SiteCategory | null, en: boolean): string {
+function renderProjectCard(schedules: readonly Schedule[], siteRules: SiteCategory | null, siteRegion: SiteRegion, en: boolean): string {
   const siteOptions = Object.entries(SITE_CATEGORY_NAMES)
     .map(([id, label]) => `<option value="${id}" ${id === siteRules ? "selected" : ""}>${escapeHtml(tr(label))}</option>`)
+    .join("");
+  const regionOptions = Object.entries(SITE_REGION_NAMES)
+    .map(([id, label]) => `<option value="${id}" ${id === siteRegion ? "selected" : ""}>${escapeHtml(tr(label))}</option>`)
     .join("");
   const repeatLabels = en ? REPEAT_LABELS_EN : REPEAT_LABELS_VI;
   const locale = en ? "en" : "vi";
@@ -703,8 +709,12 @@ function renderProjectCard(schedules: readonly Schedule[], siteRules: SiteCatego
       <div class="vb-hero-sub">${en ? "Shared project notes read by every AI. Add quickly with <code>/remember …</code> in chat." : "Ghi chú mà mọi AI đều đọc. Thêm nhanh bằng <code>/remember …</code> trong ô chat."}</div>
       <button type="button" class="vb-btn" data-action="openMemory">${en ? "Open Project Notes" : "Mở ghi chú dự án"}</button>
       <div>
-        <label for="site-rules">${en ? "Website compliance: Vietnam law & SEO" : "Quy tắc website: luật Việt Nam và SEO"}</label>
+        <label for="site-rules">${en ? "Website rules: law, policies & SEO" : "Quy tắc website: luật, chính sách và SEO"}</label>
         <select id="site-rules"><option value="">${en ? "Off" : "Tắt"}</option>${siteOptions}</select>
+      </div>
+      <div>
+        <label for="site-region">${en ? "Visitors" : "Khách truy cập"}</label>
+        <select id="site-region">${regionOptions}</select>
       </div>
       <div class="vb-hero-sub">${en ? "When enabled, AI follows these site rules. Local audit runs offline and is not legal advice." : "Khi bật, AI làm theo các quy tắc này. Việc kiểm tra không gọi AI và không thay cho tư vấn pháp lý."}</div>
       <button type="button" class="vb-btn" data-action="checkWebsite">${en ? "Check Website" : "Kiểm tra website"}</button>
@@ -1590,7 +1600,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               <button type="button" class="vb-btn" data-action="giveFeedback">${en ? "Send Feedback" : "Gửi góp ý"}</button>
             </div>
             ${renderAgentSettings(state, en)}
-            ${renderProjectCard(state.schedules, state.siteRules, en)}
+            ${renderProjectCard(state.schedules, state.siteRules, state.siteRegion, en)}
             <div class="vb-card">
               <div class="vb-card-title">${en ? "Use Your Own API Key (BYOK)" : "Dùng API key của bạn"}</div>
               <div>
@@ -1900,6 +1910,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           });
         });
       });
+      document.getElementById("site-region")?.addEventListener("change", (e) => post({ type: "saveSiteRegion", value: e.target.value }));
       document.getElementById("site-rules")?.addEventListener("change", (e) => post({ type: "saveSiteRules", value: e.target.value }));
       document.getElementById("vb-deploy-provider")?.addEventListener("change", (e) => post({ type: "setDeployProvider", provider: e.target.value }));
       document.getElementById("vb-ui-language")?.addEventListener("change", (e) => post({ type: "setUiLanguage", value: e.target.value }));

@@ -17,7 +17,7 @@ vibecode-studio/
 ├── tsconfig.base.json         # Shared strict TS config (ES2024, Bundler)
 ├── LICENSE                    # MIT License (Copyright (c) 2026 T4VN)
 ├── SECURITY.md
-├── README.md / README.en.md   # Bilingual documentation (VI / EN)
+├── README.md / README.vi.md   # Bilingual documentation (EN / VI), keep both in step
 ├── packages/
 │   ├── studio-ui/             # @vibecode/studio-ui - AI relay, security scan rules, & VS Code debug/extension helpers
 │   ├── vscode-extension/      # t4vn.vibecode-studio - Pure VS Code Extension (Dev/Teach/Debug/Deploy) living in VS Code Extension Host
@@ -64,8 +64,8 @@ vibecode-studio/
 
 ---
 
-## 4. Website Rules (Vietnam Law & SEO)
+## 4. Website Rules (Law, Policy Pages & SEO)
 
-- Opt-in per project through `vibecode.siteRules` (`packages/studio-ui/src/rules/vietnam-site-rules.ts`). Off by default: a project that has not turned them on must get no extra prompt text.
+- Opt-in per project through `vibecode.siteRules` (`packages/studio-ui/src/rules/site-rules.ts`). `vibecode.siteRegion` (Vietnam, other countries, or both) decides which laws are mentioned. Off by default: a project that has not turned them on must get no extra prompt text.
 - `buildSiteRulesPrompt()` must reach every agent (Chat, Team, Autopilot). `checkSite()` runs locally and never calls AI.
-- When a law changes, check the official text, then update the rule, `SITE_RULES_REVIEWED` and the user guide together. Never present a result as legal advice or as proof of compliance, and never let an agent invent the owner's details.
+- When a law changes, check the official text, then update the rule, its date in `SITE_RULES_REVIEWED` and the user guide together. Never present a result as legal advice or as proof of compliance, and never let an agent invent the owner's details or data practices.

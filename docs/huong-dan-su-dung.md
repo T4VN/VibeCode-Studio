@@ -15,7 +15,7 @@ Tài liệu này dành cho người dùng bản Desktop. Phần Vibecode trong a
 7. [Autopilot: tự chạy dài](#7-autopilot-tự-chạy-dài)
 8. [Đặt lịch chạy](#8-đặt-lịch-chạy)
 9. [Bộ nhớ dự án](#9-bộ-nhớ-dự-án)
-10. [Quy tắc website: luật Việt Nam và SEO](#10-quy-tắc-website-luật-việt-nam-và-seo)
+10. [Quy tắc website: luật, chính sách và SEO](#10-quy-tắc-website-luật-chính-sách-và-seo)
 11. [Tab Đặc tả: viết đặc tả trước](#11-tab-đặc-tả-viết-đặc-tả-trước)
 12. [Tab Đăng web: debug, xem trước, đưa lên mạng](#12-tab-đăng-web-debug-xem-trước-đưa-lên-mạng)
 13. [Lịch chạy tự động trên mạng](#13-lịch-chạy-tự-động-trên-mạng)
@@ -51,9 +51,9 @@ Không cần đăng nhập tài khoản T4VN để dùng AI.
 
 ## 2. Cài đặt
 
-Bản cài đặt sẽ nằm ở [GitHub Releases](https://github.com/T4VN/VibeCode-Studio/releases). **Hiện chưa có bản phát hành công khai nào**, nên lúc này bạn cần tự build từ mã nguồn.
+Tải bộ cài ở [bản phát hành mới nhất](https://github.com/T4VN/VibeCode-Studio/releases/latest) trên GitHub.
 
-### Khi đã có bản phát hành
+### Chọn file cho máy của bạn
 
 | Máy của bạn | File cần tải | Tự cập nhật |
 |---|---|---|
@@ -312,9 +312,9 @@ Bộ nhớ là file `.vibecode/memory.md`, ghi các quy ước mà mọi agent c
 
 **Không ghi mật khẩu hoặc khóa vào đây**, vì nội dung được gửi tới AI và có thể được commit cùng dự án.
 
-## 10. Quy tắc website: luật Việt Nam và SEO
+## 10. Quy tắc website: luật, chính sách và SEO
 
-Dành cho dự án website phục vụ khách ở Việt Nam. Mặc định tính năng này **tắt** và không tốn thêm token.
+Dành cho dự án website phục vụ khách ở Việt Nam, ở nước khác, hoặc cả hai. Mặc định tính năng này **tắt** và không tốn thêm token.
 
 ### Bật quy tắc cho AI
 
@@ -322,12 +322,30 @@ Vào **Cài đặt > Dự án này > Quy tắc website** và chọn loại websi
 
 ![Chọn loại website trong phần Dự án này](images/huong-dan/quy-tac-website.png)
 
-| Lựa chọn | AI được nhắc thêm |
+Ở ô **Khách truy cập** ngay bên dưới, chọn **Việt Nam và quốc tế** (mặc định), **Chỉ Việt Nam** hoặc **Chỉ quốc tế**. Lựa chọn này quyết định AI được nhắc luật của nơi nào.
+
+| Loại website | Luật Việt Nam | Quy định quốc tế |
+|---|---|---|
+| **Trang công ty, portfolio hoặc blog** | Ô đồng ý thu thập dữ liệu (Luật 91/2025/QH15) | GDPR và cookie (EU, Anh), quy định đồng ý của Google, CCPA (California), COPPA (trẻ em ở Mỹ), hreflang |
+| **Cửa hàng trực tuyến** | Như trên, thêm chính sách giá, thanh toán, giao hàng, đổi trả, khiếu nại (Luật 122/2025/QH15) | Như trên, thêm nút rút khỏi hợp đồng (Chỉ thị 2011/83/EU) và tuyên bố về khả năng tiếp cận (Chỉ thị 2019/882) |
+| **Công cụ AI** | Như trên, thêm nhãn cho biết đang dùng AI (Luật 134/2025/QH15) | Như trên, thêm nhãn AI theo Đạo luật AI của EU, Điều 50 |
+| **Trò chơi trực tuyến** | Như trên, thêm nhãn độ tuổi và cảnh báo chơi quá 180 phút (Nghị định 147/2024/NĐ-CP) | Như trên, thêm phân loại độ tuổi quốc tế (IARC, PEGI, ESRB) |
+
+### Các trang chính sách nên có
+
+Dù khách ở đâu, AI cũng được nhắc làm các trang sau và đặt liên kết ở chân trang:
+
+| Trang | Nội dung |
 |---|---|
-| **Trang công ty, portfolio hoặc blog** | SEO, tốc độ tải trang, trang bảo mật và điều khoản, ô đồng ý thu thập dữ liệu (Luật 91/2025/QH15) |
-| **Cửa hàng trực tuyến** | Như trên, thêm chính sách giá, thanh toán, giao hàng, đổi trả, khiếu nại (Luật 122/2025/QH15) |
-| **Công cụ AI** | Như trên, thêm nhãn cho biết đang dùng AI (Luật 134/2025/QH15) |
-| **Trò chơi trực tuyến** | Như trên, thêm nhãn độ tuổi và cảnh báo chơi quá 180 phút (Nghị định 147/2024/NĐ-CP) |
+| **Quyền riêng tư** | Thu thập gì, để làm gì, giữ bao lâu, chia sẻ với ai, cách xem, sửa, xóa dữ liệu |
+| **Cookie** | Từng loại cookie và mục đích. Có thể là một mục trong trang quyền riêng tư |
+| **Điều khoản** | Quy định khi dùng website |
+| **Miễn trừ trách nhiệm** | Giới hạn của thông tin, liên kết ngoài, liên kết quảng cáo. Có thể là một mục trong trang điều khoản |
+| **Giới thiệu và Liên hệ** | Ai đứng sau website và cách liên hệ |
+
+AI còn được nhắc thêm header bảo mật và file `/.well-known/security.txt` để người khác biết cách báo lỗ hổng.
+
+**Google cần gì?** AdSense yêu cầu trang quyền riêng tư nói rõ về cookie quảng cáo. Google cũng yêu cầu xin đồng ý trước khi dùng cookie quảng cáo với khách ở châu Âu, và Merchant Center yêu cầu thông tin liên hệ cùng chính sách giao hàng, đổi trả. Với tìm kiếm, Google khuyên cho biết ai viết nội dung và ai đứng sau website. Có đủ các trang này không bảo đảm website được xếp hạng cao hơn.
 
 Quy tắc áp dụng cho cả Chat, Team và Autopilot. Chọn **Tắt** để tắt.
 
@@ -339,9 +357,9 @@ Bấm **Kiểm tra website**, hoặc chạy lệnh **Vibecode: Kiểm tra websit
 
 - **Cần sửa:** thiếu sót nên sửa.
 - **Gợi ý:** gợi ý thêm.
-- **Bạn cần tự xác nhận:** việc app không thể tự kiểm tra, ví dụ thủ tục thông báo website bán hàng.
+- **Bạn cần tự xác nhận:** việc app không thể tự kiểm tra, ví dụ thủ tục thông báo website bán hàng hoặc nội dung chính sách có đúng thực tế không.
 
-Bấm **Nhờ AI sửa** trong thông báo để giao danh sách này cho AI. Bạn vẫn xem và duyệt thay đổi như bình thường. AI được dặn không tự bịa tên, địa chỉ hay mã số thuế, nên hãy tự điền các chỗ trống đó.
+Bấm **Nhờ AI sửa** trong thông báo để giao danh sách này cho AI. Bạn vẫn xem và duyệt thay đổi như bình thường. AI được dặn không tự bịa tên, địa chỉ, mã số thuế hay cách bạn xử lý dữ liệu, nên hãy tự điền các chỗ trống đó.
 
 **Giới hạn:** app đọc file HTML và tìm trang chính sách theo tên file. Trang do framework dựng (React, Vue...) chỉ được kiểm tra theo tên, và app không đánh giá nội dung chính sách. Kết quả này **không phải tư vấn pháp lý**. Luật có thể thay đổi, nên hãy hỏi người có chuyên môn trước khi mở bán.
 

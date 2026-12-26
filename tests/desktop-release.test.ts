@@ -44,16 +44,16 @@ function write(file: string, content: string | Buffer): void {
   fs.writeFileSync(file, content);
 }
 
-test("Unified App + Extension version is 1.0.1 across all workspace package.json files and extensions-manifest.json", (t) => {
-  assert.equal(release.APP_VERSION, "1.0.1");
-  assert.equal(release.readAppVersion(repoRoot), "1.0.1");
+test("Unified App + Extension version is 1.0.2 across all workspace package.json files and extensions-manifest.json", (t) => {
+  assert.equal(release.APP_VERSION, "1.0.2");
+  assert.equal(release.readAppVersion(repoRoot), "1.0.2");
 
   for (const relPath of WORKSPACE_PACKAGE_JSON_PATHS as string[]) {
     const fullPath = path.join(repoRoot, relPath);
     const buf = fs.readFileSync(fullPath);
     assert.equal(buf[0], 0x7b, `${relPath} must start with '{' (no UTF-8 BOM)`);
     const pkg = JSON.parse(buf.toString("utf8"));
-    assert.equal(pkg.version, "1.0.1", `Expected ${relPath} version to be 1.0.1`);
+    assert.equal(pkg.version, "1.0.2", `Expected ${relPath} version to be 1.0.2`);
   }
 
   const manifestBuf = fs.readFileSync(path.join(repoRoot, EXTENSIONS_MANIFEST_REL_PATH));
@@ -197,15 +197,15 @@ test("resolveRelease uses unified package.json version, pins upstream VSCodium t
   assert.doesNotMatch(workflow, /^\s*VIBECODE_REVISION:\s*\$\{\{\s*github\.run_number\s*\}\}\s*$/m);
 });
 
-test("mergeProductJson and patchVscodeEngineCompatibility preserve vscodeVersion 1.143.17232 for extensions while setting product.version 1.0.1", (t) => {
+test("mergeProductJson and patchVscodeEngineCompatibility preserve vscodeVersion 1.143.17232 for extensions while setting product.version 1.0.2", (t) => {
   const overrides = JSON.parse(fs.readFileSync(path.join(desktopDir, "product.overrides.json"), "utf8"));
   const freshMerged = mergeProductJson(
     { version: "1.143.17232", nameShort: "VSCodium", nameLong: "VSCodium", linkProtectionTrustedDomains: [] },
     overrides,
     undefined,
-    "1.0.1",
+    "1.0.2",
   );
-  assert.equal(freshMerged.version, "1.0.1");
+  assert.equal(freshMerged.version, "1.0.2");
   assert.equal(freshMerged.vscodeVersion, "1.143.17232");
 
   // In-place hot update on an already-assembled product.json preserves vscodeVersion while bumping version.
@@ -222,7 +222,7 @@ test("mergeProductJson and patchVscodeEngineCompatibility preserve vscodeVersion
   write(
     path.join(dir, "product.json"),
     JSON.stringify({
-      version: "1.0.1",
+      version: "1.0.2",
       vscodeVersion: "1.143.17232",
       checksums: {
         [wbRel]: "old",
@@ -568,7 +568,7 @@ test("Mac metadata in an extension is left out, VSIX folder names strip version/
 
   const manifest = JSON.parse(fs.readFileSync(path.join(desktopDir, "extensions-manifest.json"), "utf8"));
   assert.equal(manifest.builtin?.[0]?.id, "t4vn.vibecode-studio");
-  assert.equal(manifest.builtin?.[0]?.vsixPath, "../../packages/vscode-extension/build/vibecode-studio-1.0.1.vsix");
+  assert.equal(manifest.builtin?.[0]?.vsixPath, "../../packages/vscode-extension/build/vibecode-studio-1.0.2.vsix");
 
   write(path.join(dir, "app", "extensions", "t4vn.vibecode-legacy", "package.json"), "{}");
   write(path.join(dir, "app", "extensions", "muhammad-sammy.csharp-11.10.5", "package.json"), "{}");

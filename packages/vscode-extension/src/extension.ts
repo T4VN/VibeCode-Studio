@@ -58,8 +58,10 @@ import { VibecodeN8nViewProvider } from "./automation/n8n-view.ts";
 import {
   askSiteCategory,
   checkOpenSite,
+  readSiteRegion,
   readSiteRules,
   readSiteRulesPrompt,
+  saveSiteRegion,
   saveSiteRules,
 } from "./site-rules.ts";
 import { T4vnVscodeAuth } from "./auth.ts";
@@ -417,6 +419,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       awaitingPlan: this.#resolvePlan !== null,
       hasWorkspaceFolder,
       siteRules: readSiteRules(),
+      siteRegion: readSiteRegion(),
       deployProvider: cfg.deployProvider,
       undoableMessages: this.#messages.flatMap((m, i) => (this.#undoByMessage.has(m) ? [i] : [])),
       onboarding,
@@ -1305,6 +1308,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       }
       case "saveSiteRules": {
         await saveSiteRules(msg.value).finally(() => this.refresh());
+        break;
+      }
+      case "saveSiteRegion": {
+        await saveSiteRegion(msg.value).finally(() => this.refresh());
         break;
       }
       case "checkWebsite":

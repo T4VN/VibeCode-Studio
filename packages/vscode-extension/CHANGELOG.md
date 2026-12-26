@@ -2,6 +2,12 @@
 
 All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code extension are documented in this file.
 
+## [1.0.2] - 2026-12-26
+
+### Added
+- **International Website Rules (`vibecode.siteRegion`):** Website rules now cover visitors in Vietnam, other countries, or both (default). Adds GDPR and ePrivacy, Google consent rules, CCPA, COPPA, the EU withdrawal function, the European Accessibility Act and the EU AI Act.
+- **Policy Page Checks:** The website check now also looks for cookie, disclaimer, contact and about pages, `security.txt`, and trackers without a cookie consent banner.
+
 ## [1.0.1] - 2026-12-26
 
 ### Added

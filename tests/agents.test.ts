@@ -417,6 +417,7 @@ test("Agent Settings UI: renders CLI account, plan badge, quota summary, daily u
     hasWorkspaceFolder: true,
     undoableMessages: [],
     siteRules: null,
+    siteRegion: "all",
     deployProvider: "cloudflare",
   });
 

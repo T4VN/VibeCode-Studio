@@ -1058,10 +1058,6 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "{0} images have no description (alt).",
   "{0} script trong <head> làm trang tải chậm. Hãy thêm defer hoặc async.":
     "{0} scripts in <head> slow down loading. Add defer or async.",
-  "Ô đồng ý đã được đánh dấu sẵn. Người dùng phải tự đánh dấu (Luật 91/2025/QH15).":
-    "The consent box is already checked. Users must check it themselves (Law 91/2025/QH15).",
-  "Có biểu mẫu dường như thu thập dữ liệu cá nhân mà không có ô đồng ý (Luật 91/2025/QH15).":
-    "A form seems to collect personal data without a consent box (Law 91/2025/QH15).",
   "chính sách giá":
     "prices",
   "chính sách thanh toán":
@@ -1074,26 +1070,82 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "how to send a complaint",
   "Trang chủ chưa có JSON-LD.":
     "The home page has no JSON-LD.",
-  "Không thấy trang chính sách bảo mật (Luật 91/2025/QH15).":
-    "No privacy policy page found (Law 91/2025/QH15).",
   "Không thấy trang điều khoản.":
     "No terms page found.",
   "Không thấy /{0}.{1}.":
     "/{0}.{1} not found.",
-  "Không thấy trang về {0} (Luật 122/2025/QH15, Điều 11).":
-    "No page found about {0} (Law 122/2025/QH15, Article 11).",
-  "Chưa có nhãn cho biết đang dùng AI (Luật 134/2025/QH15), ví dụ 'Trợ lý ảo AI'.":
-    "There is no label that says AI is used (Law 134/2025/QH15), for example 'Trợ lý ảo AI'.",
   "Thiếu cảnh báo sức khỏe khi chơi quá 180 phút một ngày (Nghị định 147/2024/NĐ-CP).":
     "The health warning about playing more than 180 minutes a day is missing (Decree 147/2024/NĐ-CP).",
   "Thiếu nhãn độ tuổi 00+, 12+, 16+ hoặc 18+ (Nghị định 147/2024/NĐ-CP).":
     "The age rating 00+, 12+, 16+ or 18+ is missing (Decree 147/2024/NĐ-CP).",
+  "Việt Nam và quốc tế":
+    "Vietnam and other countries",
+  "Chỉ Việt Nam":
+    "Vietnam only",
+  "Chỉ quốc tế":
+    "Other countries only",
+  "Luật 91/2025/QH15":
+    "Law 91/2025/QH15",
+  "Luật 122/2025/QH15, Điều 11":
+    "Law 122/2025/QH15, Article 11",
+  "Luật 134/2025/QH15":
+    "Law 134/2025/QH15",
+  "Đạo luật AI của EU, Điều 50":
+    "EU AI Act, Article 50",
+  "GDPR, chính sách của Google với khách châu Âu":
+    "GDPR, Google's policy for visitors in Europe",
+  "Nội dung các trang chính sách phải đúng với cách website thực sự thu thập và dùng dữ liệu. App không đọc hiểu được điều này.":
+    "The policy pages must match how the website really collects and uses data. The app cannot judge this.",
+  "Mỗi nước có luật riêng. Ví dụ Đức yêu cầu trang thông tin chủ website (Impressum), và doanh nghiệp ngoài EU có thể phải có người đại diện tại EU theo GDPR.":
+    "Each country has its own laws. For example, Germany requires a page about the site owner (Impressum), and a business outside the EU may need a representative in the EU under GDPR.",
+  "Luật CCPA của California chỉ áp dụng cho doanh nghiệp đạt các ngưỡng về doanh thu hoặc lượng dữ liệu. Hãy kiểm tra bạn có thuộc diện này không.":
+    "California's CCPA only covers businesses above certain revenue or data limits. Check whether it covers you.",
+  "Bán cho khách EU: kiểm tra nghĩa vụ thuế VAT và nút rút khỏi hợp đồng có chạy thật. Doanh nghiệp dịch vụ siêu nhỏ (dưới 10 người và doanh thu hoặc tổng tài sản không quá 2 triệu euro) được miễn yêu cầu tiếp cận của Chỉ thị 2019/882.":
+    "Selling to customers in the EU: check your VAT duties and that the withdrawal button really works. Very small service businesses (fewer than 10 people, and turnover or total assets of at most 2 million euros) are exempt from the accessibility requirements of Directive 2019/882.",
+  "Trò chơi có người chơi dưới 13 tuổi ở Mỹ phải có sự đồng ý của cha mẹ trước khi thu thập dữ liệu (COPPA).":
+    "A game with players under 13 in the United States needs a parent's consent before it collects their data (COPPA).",
+  "Ô đồng ý đã được đánh dấu sẵn. Người dùng phải tự đánh dấu{0}.":
+    "The consent box is already checked. Users must check it themselves{0}.",
+  "Có biểu mẫu dường như thu thập dữ liệu cá nhân mà không có ô đồng ý{0}.":
+    "A form seems to collect personal data without a consent box{0}.",
+  "Không thấy trang chính sách quyền riêng tư{0}.":
+    "No privacy policy page found{0}.",
+  "Không thấy chính sách cookie. Có thể viết thành trang riêng hoặc một mục trong trang quyền riêng tư.":
+    "No cookie policy found. It can be its own page or a part of the privacy page.",
+  "Không thấy phần miễn trừ trách nhiệm. Có thể viết thành trang riêng hoặc một mục trong trang điều khoản.":
+    "No disclaimer found. It can be its own page or a part of the terms page.",
+  "Không thấy trang liên hệ. Người dùng và Google cần biết cách liên hệ với bạn.":
+    "No contact page found. Users and Google need to know how to reach you.",
+  "Không thấy trang giới thiệu. Google khuyên cho biết ai đứng sau website.":
+    "No about page found. Google advises showing who is behind the website.",
+  "Không thấy /.well-known/security.txt, nơi người khác biết cách báo lỗ hổng bảo mật cho bạn.":
+    "/.well-known/security.txt not found. It tells people how to report a security problem to you.",
+  "Có mã theo dõi hoặc quảng cáo nhưng không thấy bảng xin đồng ý cookie{0}.":
+    "There is tracking or ad code, but no cookie consent banner was found{0}.",
+  "Không thấy trang về {0}{1}.":
+    "No page found about {0}{1}.",
+  "Bán cho khách EU cần có nút rút khỏi hợp đồng (Chỉ thị 2011/83/EU, Điều 11a).":
+    "Selling to customers in the EU needs a button to withdraw from the contract (Directive 2011/83/EU, Article 11a).",
+  "Bán cho khách EU cần có tuyên bố về khả năng tiếp cận (Chỉ thị 2019/882).":
+    "Selling to customers in the EU needs an accessibility statement (Directive 2019/882).",
+  "Chưa có nhãn cho biết đang dùng AI{0}, ví dụ '{1}'.":
+    "There is no label that says AI is used{0}, for example '{1}'.",
+  "Không thấy phân loại độ tuổi quốc tế, ví dụ IARC, PEGI hoặc ESRB.":
+    "No international age rating found, for example IARC, PEGI or ESRB.",
+  "**Kiểm tra website: {0}, khách truy cập: {1}.** Đã đọc {2} trang HTML, không gọi AI.":
+    "**Website check: {0}, visitors: {1}.** Read {2} HTML pages, no AI used.",
+  "luật Việt Nam ngày {0}":
+    "Vietnamese law on {0}",
+  "quy định quốc tế ngày {0}":
+    "international rules on {0}",
+  "App chỉ tìm các thiếu sót thường gặp, đây không phải tư vấn pháp lý. Lần rà soát gần nhất: {0}.":
+    "The app only looks for common gaps. This is not legal advice. Last reviewed: {0}.",
+  "Sửa các vấn đề sau của website. Không tự bịa thông tin về chủ website như tên, địa chỉ, mã số thuế, giấy phép hay cách xử lý dữ liệu: hãy để chỗ trống có đánh dấu rõ và liệt kê những gì tôi cần điền.\n{0}":
+    "Fix these problems on the website. Do not make up facts about the owner such as a name, address, tax code, license or data practices: leave clearly marked blanks and list what I need to fill in.\n{0}",
   "Có khóa bí mật trong {0}":
     "Secret key in {0}",
   "- và {0} mục khác":
     "- and {0} more",
-  "**Kiểm tra website: {0}.** Đã đọc {1} trang HTML, không gọi AI.":
-    "**Website check: {0}.** Read {1} HTML pages, no AI used.",
   "Không thấy trang HTML hoàn chỉnh. Trang do framework dựng chỉ được kiểm tra theo tên tệp.":
     "No complete HTML page found. Pages built by a framework are only checked by file name.",
   "Dự án lớn nên app chưa đọc hết tệp, vài kết quả có thể chưa đúng.":
@@ -1106,10 +1158,6 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Suggestions",
   "**Bạn cần tự xác nhận:**\n{0}":
     "**Confirm these yourself:**\n{0}",
-  "App chỉ tìm các thiếu sót thường gặp, đây không phải tư vấn pháp lý. Quy tắc được rà soát ngày {0}.":
-    "The app only looks for common gaps. This is not legal advice. The rules were reviewed on {0}.",
-  "Sửa các vấn đề sau của website. Không tự bịa thông tin về chủ website như tên, địa chỉ, mã số thuế hay giấy phép: hãy để chỗ trống có đánh dấu rõ và liệt kê những gì tôi cần điền.\n{0}":
-    "Fix these problems on the website. Do not make up facts about the owner such as a name, address, tax code or license: leave clearly marked blanks and list what I need to fill in.\n{0}",
   "Gán trực tiếp .innerHTML dễ dẫn tới thực thi mã độc DOM XSS nếu dữ liệu chưa escape.":
     "Setting .innerHTML directly can lead to DOM XSS when the data is not escaped.",
   "Dùng textContent hoặc hàm escapeHtml() trước khi chèn dữ liệu động.":
