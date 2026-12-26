@@ -261,7 +261,6 @@ function normalizeBuiltinThemeId(themeName) {
  * The app never reads default-settings.json itself. The colours reach it as defaults of the built-in extension,
  * set only here so that installing the extension in another editor does not recolour that editor.
  * The short name is what the app shows, for example in "Sign in with T4VN to use Vibecode".
- * The app is Vietnamese while its editor runs in English, so the command names must be Vietnamese in the main file.
  */
 function applyBuiltinDefaults(extensionDir, settings) {
   const packageJsonPath = path.join(extensionDir, "package.json");
@@ -279,7 +278,6 @@ function applyBuiltinDefaults(extensionDir, settings) {
     ...(configuredTheme ? { "workbench.colorTheme": configuredTheme } : {}),
   };
   fs.writeFileSync(packageJsonPath, JSON.stringify(pkg, null, 2) + "\n", "utf8");
-  fs.copyFileSync(path.join(extensionDir, "package.nls.vi.json"), path.join(extensionDir, "package.nls.json"));
 }
 
 /**
@@ -608,6 +606,34 @@ export function turnOnUpdateChecks(appRoot) {
   }
 }
 
+/**
+ * The editor runs in English, so it would show English command names to everyone. On a Vietnamese computer the
+ * built-in extensions are read in Vietnamese instead. The language is part of the editor's cache key, so the names
+ * also change when the user changes the language of the computer.
+ */
+export function followSystemLanguage(appRoot) {
+  const product = JSON.parse(fs.readFileSync(path.join(appRoot, "product.json"), "utf8"));
+  const follow = (text) => {
+    const osLocale = /\.userLocale,([\w$]+)=[\w$]+\.osLocale,/.exec(text)?.[1];
+    // Parameters: location, profile, type (0 is built-in), language, ...
+    const scan = /(async createExtensionScannerInput\([\w$]+,[\w$]+,([\w$]+),([\w$]+),[^)]*\)\{)(?=let )/;
+    if (!osLocale) throw new Error("The language of the computer was not found in the editor.");
+    if (!scan.test(text)) throw new Error("The place where the editor reads its extensions was not found.");
+    return text.replace(scan, (_all, start, type, language) =>
+      `${start}${type}===0&&${language}&&/^vi\\b/i.test(${osLocale})&&(${language}="vi");`);
+  };
+  for (const name of [
+    "mainImpl.js",
+    "vs/code/electron-utility/sharedProcess/sharedProcessMain.js",
+    "vs/workbench/workbench.desktop.main.js",
+    "vs/sessions/sessions.desktop.main.js",
+  ]) {
+    const file = path.join(appRoot, "out", name);
+    if (product.checksums?.[name]) patchCheckedFile(appRoot, name, follow);
+    else fs.writeFileSync(file, follow(fs.readFileSync(file, "utf8")), "utf8");
+  }
+}
+
 const LOOK_MARKER = "/* vibecode-look */";
 
 /**
@@ -772,8 +798,10 @@ function runVerifyMode() {
     ) {
       throw new Error("applyBuiltinDefaults failed to inject default-settings.json into built-in extension.");
     }
-    if (!/^Vibecode: Đ/.test(JSON.parse(fs.readFileSync(path.join(extDest, "package.nls.json"), "utf8"))["cmd.login"])) {
-      throw new Error("The command names of the built-in extension must be Vietnamese.");
+    for (const [file, name] of [["package.nls.json", /^Vibecode: Sign/], ["package.nls.vi.json", /^Vibecode: Đ/]]) {
+      if (!name.test(JSON.parse(fs.readFileSync(path.join(extDest, file), "utf8"))["cmd.login"])) {
+        throw new Error(`The command names in ${file} are in the wrong language.`);
+      }
     }
     if (!fs.existsSync(path.join(extDest, "dist", "extension.cjs"))) {
       throw new Error("Extracted extension missing dist/extension.cjs.");
@@ -1087,6 +1115,7 @@ async function assemblePlatformDistro(platform, packageZip) {
     hideSignInCount(appRoot);
     closeSecondarySideBar(appRoot);
     turnOnUpdateChecks(appRoot);
+    followSystemLanguage(appRoot);
   }
   applyWorkbenchLook(appRoot);
   patchVscodeEngineCompatibility(appRoot);

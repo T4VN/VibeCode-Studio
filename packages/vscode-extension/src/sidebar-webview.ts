@@ -473,8 +473,8 @@ function renderAgentSettings(state: SidebarWebviewState, en: boolean): string {
     const totalTokens = (usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0);
     const dailyText = en
       ? totalTokens > 0
-        ? `Today in Vibecode: ${runs} runs · ${formatTokens(totalTokens)} tokens`
-        : `Today in Vibecode: ${runs} runs`
+        ? `Today in Vibecode: ${runs} ${runs === 1 ? "run" : "runs"} · ${formatTokens(totalTokens)} tokens`
+        : `Today in Vibecode: ${runs} ${runs === 1 ? "run" : "runs"}`
       : totalTokens > 0
         ? `Hôm nay trong Vibecode: ${runs} lượt · ${formatTokens(totalTokens)} tokens`
         : `Hôm nay trong Vibecode: ${runs} lượt`;
@@ -1592,7 +1592,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               <div>
                 <label for="vb-ui-language">${en ? "Interface language" : "Ngôn ngữ giao diện"}</label>
                 <select id="vb-ui-language">
-                  <option value="auto" ${langSetting === "auto" ? "selected" : ""}>${en ? "Auto (follow editor)" : "Tự động (theo trình soạn thảo)"}</option>
+                  <option value="auto" ${langSetting === "auto" ? "selected" : ""}>${en ? "Auto" : "Tự động"}</option>
                   <option value="vi" ${langSetting === "vi" ? "selected" : ""}>Tiếng Việt</option>
                   <option value="en" ${langSetting === "en" ? "selected" : ""}>English</option>
                 </select>
@@ -1650,7 +1650,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
             <div class="vb-ctx-row">
               <span class="vb-ctx-pill">${svgIcon("code", 11)} <span id="vb-file">${escapeHtml(state.activeFilePath ?? noFileLabel(en))}</span></span>
               <span class="vb-ctx-pill">${svgIcon("git", 11)} <span id="vb-git">${escapeHtml(state.gitSummary.split(": ")[0] ?? "")}</span></span>
-              <span class="vb-ctx-pill">${svgIcon("alert", 11)} ${en ? `${state.diagnosticCount} problems` : `${state.diagnosticCount} lỗi, cảnh báo`}</span>
+              <span class="vb-ctx-pill">${svgIcon("alert", 11)} ${en ? `${state.diagnosticCount} ${state.diagnosticCount === 1 ? "problem" : "problems"}` : `${state.diagnosticCount} lỗi, cảnh báo`}</span>
               <button type="button" class="vb-ctx-pill" data-action="toggleStrixOptIn" title="${en ? "Include Strix security audit in this turn (uses extra tokens)." : "Thêm bước kiểm tra bảo mật vào câu trả lời. Khi bật sẽ tốn thêm token."}" style="cursor:pointer;${state.strixOptIn ? "border-color:var(--vb-accent-border);color:var(--vb-bright);background:var(--vb-accent-soft);" : ""}">${state.strixOptIn ? "☑" : "☐"} Strix Scan</button>
             </div>
             <textarea id="vb-prompt" rows="2" aria-label="${state.activeTab === "spec" ? (en ? "Describe the feature to write specs for" : "Mô tả tính năng cần viết đặc tả") : en ? "Enter prompt for AI assistant" : "Nhập yêu cầu cho trợ lý AI"}" placeholder="${state.activeTab === "spec" ? (en ? "Describe the feature; AI will draft requirements, design, and tasks" : "Mô tả tính năng, AI sẽ viết yêu cầu, thiết kế và việc cần làm") : en ? "What would you like to build?" : "Bạn muốn làm gì?"}"></textarea>

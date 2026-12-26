@@ -32,7 +32,7 @@
   "cmd.testConnection": "Vibecode: Kiểm tra kết nối AI",
   "cmd.generateCommitMessage": "Vibecode: Nhờ AI viết lời commit",
   "config.uiLanguage": "Ngôn ngữ giao diện cho các bảng Vibecode và thông báo.",
-  "config.uiLanguage.auto": "Tự động (Tiếng Việt trong Vibecode Studio hoặc VS Code tiếng Việt; Tiếng Anh ở môi trường khác)",
+  "config.uiLanguage.auto": "Tự động (theo ngôn ngữ của máy trong Vibecode Studio, theo trình soạn thảo ở nơi khác: tiếng Việt hoặc tiếng Anh)",
   "config.uiLanguage.vi": "Tiếng Việt",
   "config.uiLanguage.en": "Tiếng Anh (English)",
   "config.provider": "Nhà cung cấp AI dùng với API key của bạn.",
