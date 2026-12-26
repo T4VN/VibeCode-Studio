@@ -1,22 +1,41 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 
 export const RELEASE_REPO = "T4VN/VibeCode-Studio";
 export const UPDATE_BRANCH = "desktop-updates";
 export const UPDATE_QUALITY = "stable";
 export const MAX_REVISION = 9999;
 
-/**
- * Vibecode ships several builds on top of one VSCodium release, and the built-in updater only
- * offers a build whose version is higher than the installed one. product.json `version` is also
- * the VS Code API version that extensions are checked against, so it must stay `x.y.z` digits:
- * the revision is appended to the patch number (1.143.17232 + revision 42 -> 1.143.172320042).
- */
-export function computeReleaseVersion(upstreamVersion, revision) {
-  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(upstreamVersion));
-  if (!match) {
-    throw new Error(`Unexpected VSCodium version "${upstreamVersion}" (expected x.y.z).`);
+/** Reads the unified Vibecode Studio App + Extension version from root package.json. */
+export function readAppVersion(rootDir = REPO_ROOT) {
+  const pkgPath = path.join(rootDir, "package.json");
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8").replace(/^\uFEFF/, ""));
+  const version = String(pkg.version ?? "");
+  if (!/^\d+\.\d+\.\d+$/.test(version)) {
+    throw new Error(`Unexpected root package.json version "${version}" (expected x.y.z).`);
   }
-  if (revision === undefined || revision === null || revision === "") return upstreamVersion;
+  return version;
+}
+
+export const APP_VERSION = readAppVersion();
+
+/**
+ * Returns the desktop release version (`x.y.z`). By default (`revision` omitted), returns
+ * `baseVersion` directly so Vibecode Studio Desktop and the VS Code extension share the exact
+ * same `1.0.1` / `1.0.2` / `1.1.0` version while `product.vscodeVersion` keeps the Code-OSS
+ * engine version (`1.143.17232`). If an optional numeric `revision` (`1..9999`) is supplied,
+ * appends it to the patch number (`1.0.1` + `42` -> `1.0.10042`).
+ */
+export function computeReleaseVersion(baseVersion, revision) {
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(baseVersion));
+  if (!match) {
+    throw new Error(`Unexpected release version "${baseVersion}" (expected x.y.z).`);
+  }
+  if (revision === undefined || revision === null || revision === "") return String(baseVersion);
   const rev = Number(revision);
   if (!Number.isInteger(rev) || rev < 1 || rev > MAX_REVISION) {
     throw new Error(`Release revision must be an integer from 1 to ${MAX_REVISION}, got "${revision}".`);
@@ -25,7 +44,7 @@ export function computeReleaseVersion(upstreamVersion, revision) {
   return `${major}.${minor}.${Number(patch) * (MAX_REVISION + 1) + rev}`;
 }
 
-/** Windows file versions are limited to four 16-bit numbers, so split the revision back out. */
+/** Windows file versions are limited to four 16-bit numbers, so split large patch revisions back out. */
 export function toWindowsFileVersion(releaseVersion) {
   const [major, minor, patch] = releaseVersion.split(".").map(Number);
   if (patch <= 0xffff) return `${major}.${minor}.${patch}.0`;
@@ -40,11 +59,18 @@ export function releaseId(releaseVersion) {
 
 export const releaseTag = (version) => `desktop-v${version}`;
 
+export function suggestNextPatchVersion(version) {
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(version));
+  if (!match) return "1.0.2";
+  return `${match[1]}.${match[2]}.${Number(match[3]) + 1}`;
+}
+
 export const assetNames = {
   windowsSetup: (version) => `Vibecode-Studio-Setup-x64-${version}.exe`,
   linuxDeb: (version) => `Vibecode-Studio-linux-x64-${version}.deb`,
   macDmg: (arch, version) => `Vibecode-Studio-macOS-${arch}-${version}.dmg`,
   macZip: (arch, version) => `Vibecode-Studio-darwin-${arch}-${version}.zip`,
+  vsix: (version) => `vibecode-studio-${version}.vsix`,
 };
 
 /** Maps each release asset to the feed path requested by the updater inside the app. */

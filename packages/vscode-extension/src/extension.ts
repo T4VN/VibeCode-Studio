@@ -94,6 +94,11 @@ import {
 } from "./ecosystem-bridge.ts";
 import { FeedbackForm } from "./feedback.ts";
 import {
+  currentUiLanguage,
+  readUiLanguageSetting,
+  resolveUiLanguage,
+} from "./i18n.ts";
+import {
   ONBOARDING_COMPLETED_KEY,
   ONBOARDING_GUIDE_VISIBLE_KEY,
   ONBOARDING_STEP_KEY,
@@ -114,6 +119,134 @@ import {
 
 const SCHEDULES_KEY = "vibecode.schedules";
 const SCHEDULE_TICK_MS = 30_000;
+export const CHAT_HISTORY_KEY = "vibecode.chatHistory.v1";
+const MAX_SAVED_CHAT_MESSAGES = 40;
+const MAX_CHAT_STORAGE_BYTES = 240 * 1024;
+const MAX_SAVED_MSG_TEXT_CHARS = 32_000;
+const MAX_SAVED_FILE_CHARS = 24_000;
+const STRIX_MANUAL_FILE_LIMIT = 30;
+const STRIX_TURN_FILE_LIMIT = 35;
+const STRIX_PRIORITY_PATH_RE =
+  /(?:auth|login|jwt|token|secret|crypto|admin|api|route|controller|middleware|db|sql|query|upload|webhook|payment|config|worker|server|index|app)/i;
+
+function selectPriorityStrixUris(
+  uris: readonly vscode.Uri[],
+  limit: number,
+): { selected: vscode.Uri[]; truncated: boolean } {
+  const truncated = uris.length > limit;
+  if (!truncated) {
+    return { selected: [...uris], truncated: false };
+  }
+  const ranked = [...uris].sort((a, b) => {
+    const aRel = vscode.workspace.asRelativePath(a, false);
+    const bRel = vscode.workspace.asRelativePath(b, false);
+    const aScore = STRIX_PRIORITY_PATH_RE.test(aRel) ? 1 : 0;
+    const bScore = STRIX_PRIORITY_PATH_RE.test(bRel) ? 1 : 0;
+    return bScore - aScore || aRel.localeCompare(bRel);
+  });
+  return { selected: ranked.slice(0, limit), truncated: true };
+}
+
+export function serializeChatHistoryForStorage(
+  messages: readonly SidebarChatMessage[],
+): SidebarChatMessage[] {
+  const recent = messages
+    .filter((m) => Boolean(m.text || m.files?.length || m.changes?.length))
+    .slice(-MAX_SAVED_CHAT_MESSAGES)
+    .map((m): SidebarChatMessage => {
+      const files = m.files?.length
+        ? m.files.slice(0, 20).map((f) => ({
+            path: String(f.path),
+            content: String(f.content ?? "").slice(0, MAX_SAVED_FILE_CHARS),
+          }))
+        : undefined;
+      const changes = m.changes?.length
+        ? m.changes.slice(0, 20).map((c) => ({
+            path: String(c.path),
+            kind: c.kind,
+            content: c.content === null ? null : String(c.content).slice(0, MAX_SAVED_FILE_CHARS),
+            binary: c.binary,
+            baseHash: c.baseHash,
+          }))
+        : undefined;
+      return {
+        role: m.role,
+        text: String(m.text ?? "").slice(0, MAX_SAVED_MSG_TEXT_CHARS),
+        ...(files ? { files } : {}),
+        ...(changes ? { changes } : {}),
+        ...(m.action ? { action: m.action } : {}),
+      };
+    });
+
+  while (
+    recent.length > 1 &&
+    Buffer.byteLength(JSON.stringify(recent), "utf8") > MAX_CHAT_STORAGE_BYTES
+  ) {
+    recent.shift();
+  }
+  if (
+    recent.length === 1 &&
+    Buffer.byteLength(JSON.stringify(recent), "utf8") > MAX_CHAT_STORAGE_BYTES
+  ) {
+    const only = recent[0];
+    recent[0] = {
+      role: only.role,
+      text: only.text.slice(0, MAX_SAVED_MSG_TEXT_CHARS),
+      ...(only.action ? { action: only.action } : {}),
+    };
+  }
+  return recent;
+}
+
+function deserializeChatHistory(raw: unknown): SidebarChatMessage[] {
+  if (!Array.isArray(raw)) return [];
+  const restored: SidebarChatMessage[] = [];
+  for (const item of raw.slice(-MAX_SAVED_CHAT_MESSAGES)) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const role = rec.role;
+    if (role !== "user" && role !== "assistant" && role !== "system") continue;
+    if (typeof rec.text !== "string") continue;
+    const files = Array.isArray(rec.files)
+      ? rec.files
+          .filter(
+            (f): f is { path: string; content: string } =>
+              Boolean(f && typeof f === "object" && typeof (f as { path?: unknown }).path === "string" && typeof (f as { content?: unknown }).content === "string"),
+          )
+          .map((f) => ({ path: f.path, content: f.content }))
+      : undefined;
+    const changes = Array.isArray(rec.changes)
+      ? rec.changes
+          .filter((c): c is FileChange => {
+            if (!c || typeof c !== "object") return false;
+            const cr = c as Record<string, unknown>;
+            return (
+              typeof cr.path === "string" &&
+              (cr.kind === "added" || cr.kind === "modified" || cr.kind === "deleted") &&
+              (cr.content === null || typeof cr.content === "string") &&
+              typeof cr.binary === "boolean" &&
+              (cr.baseHash === null || typeof cr.baseHash === "string")
+            );
+          })
+          .map((c) => ({
+            path: c.path,
+            kind: c.kind,
+            content: c.content,
+            binary: c.binary,
+            baseHash: c.baseHash,
+          }))
+      : undefined;
+    const action = rec.action === "openFolder" ? ("openFolder" as const) : undefined;
+    restored.push({
+      role,
+      text: rec.text,
+      ...(files?.length ? { files } : {}),
+      ...(changes?.length ? { changes } : {}),
+      ...(action ? { action } : {}),
+    });
+  }
+  return restored;
+}
 
 function getConfig() {
   const cfg = vscode.workspace.getConfiguration("vibecode");
@@ -172,6 +305,19 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       () => void this.refresh(),
       context.globalState,
     );
+    this.#messages = deserializeChatHistory(this.#chatHistoryStore()?.get(CHAT_HISTORY_KEY));
+  }
+
+  #chatHistoryStore(): vscode.Memento | undefined {
+    const hasFolder = Boolean(vscode.workspace.workspaceFolders?.length);
+    return hasFolder && this.#workspaceState ? this.#workspaceState : this.#globalState;
+  }
+
+  async #saveChatHistory(): Promise<void> {
+    const store = this.#chatHistoryStore();
+    if (!store) return;
+    const payload = serializeChatHistoryForStorage(this.#messages);
+    await store.update(CHAT_HISTORY_KEY, payload.length > 0 ? payload : undefined);
   }
 
   beginOnboardingAtStep(step = 0): void {
@@ -272,6 +418,8 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       deployProvider: cfg.deployProvider,
       undoableMessages: this.#messages.flatMap((m, i) => (this.#undoByMessage.has(m) ? [i] : [])),
       onboarding,
+      uiLanguage: currentUiLanguage(),
+      uiLanguageSetting: readUiLanguageSetting(),
     });
   }
 
@@ -292,7 +440,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
 
   #askPlan(text: string, signal: AbortSignal): Promise<"approve" | "revise" | "cancel"> {
     if (signal.aborted) return Promise.resolve("cancel");
-    if (this.#messages.at(-1)?.text !== text) this.#messages.push({ role: "assistant", text });
+    if (this.#messages.at(-1)?.text !== text) {
+      this.#messages.push({ role: "assistant", text });
+      void this.#saveChatHistory();
+    }
     return new Promise((resolve) => {
       const settle = (answer: "approve" | "revise" | "cancel") => {
         signal.removeEventListener("abort", onAbort);
@@ -432,6 +583,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         await advance();
         const text = `Đã bỏ qua một lịch vì Vibecode đóng hoặc đang bận lúc ${new Date(schedule.nextRun).toLocaleString("vi")}: ${schedule.goal}`;
         this.#messages.push({ role: "system", text });
+        await this.#saveChatHistory();
         void vscode.window.showWarningMessage(text);
         await this.refresh();
         continue;
@@ -473,6 +625,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     if (this.#refuseWhileBusy()) return;
     this.#activeTab = "vibe";
     this.#messages.push({ role: "assistant", text: formatSiteReport(report) });
+    await this.#saveChatHistory();
     await this.refresh();
     if (report.findings.length === 0) return;
     const answer = await vscode.window.showInformationMessage(
@@ -615,6 +768,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   /** Shows the message, does the work, and always leaves the sidebar ready for the next one. */
   async #run(prompt: string, work: (signal: AbortSignal) => Promise<void>): Promise<void> {
     this.#messages.push({ role: "user", text: prompt });
+    await this.#saveChatHistory();
     this.#isBusy = true;
     // Made here, so that Stop also works while a run is still asking for its options.
     const { signal } = (this.#abortController = new AbortController());
@@ -639,6 +793,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       this.#abortController = null;
       this.#progress = [];
       this.#isBusy = false;
+      await this.#saveChatHistory();
       await this.refresh();
     }
   }
@@ -653,15 +808,19 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     const folderName = vscode.workspace.workspaceFolders?.[0]?.name || "workspace";
 
     // Helper to read workspace source files when running a standalone Strix security scan
-    const loadWorkspaceSourceFiles = async (): Promise<VirtualFile[]> => {
+    const loadWorkspaceSourceFiles = async (): Promise<{
+      files: VirtualFile[];
+      truncated: boolean;
+    }> => {
       const uris = await vscode.workspace.findFiles(
         "**/*.{ts,tsx,js,mjs,cjs,html,htm,py,go,rs,cs,php,sql,json}",
         "**/node_modules/**",
-        35,
+        STRIX_TURN_FILE_LIMIT + 1,
       );
+      const { selected, truncated } = selectPriorityStrixUris(uris, STRIX_TURN_FILE_LIMIT);
       const loaded: VirtualFile[] = [];
       const decoder = new TextDecoder();
-      for (const u of uris) {
+      for (const u of selected) {
         try {
           const bytes = await vscode.workspace.fs.readFile(u);
           loaded.push({
@@ -672,13 +831,13 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
           // Ignore unreadable file
         }
       }
-      return loaded;
+      return { files: loaded, truncated };
     };
 
     const mode = this.#activeTab === "vibe" ? this.#runMode : "chat";
     const securityContext = async (): Promise<string> =>
       runStrixForTurn
-        ? buildStrixSecurityPromptAddon(runLocalStrixSastScan(await loadWorkspaceSourceFiles()))
+        ? buildStrixSecurityPromptAddon(runLocalStrixSastScan((await loadWorkspaceSourceFiles()).files))
         : "";
     if (mode === "autopilot") {
       const options = await this.#agents.askAutopilotOptions(this.#agentRoot());
@@ -695,11 +854,17 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
 
     if (!apiKey && cfg.provider !== "custom") {
       if (runStrixForTurn) {
-        const scanned = await loadWorkspaceSourceFiles();
+        const { files: scanned, truncated } = await loadWorkspaceSourceFiles();
         const report = runLocalStrixSastScan(scanned);
+        const en = currentUiLanguage() === "en";
+        const capNotice = truncated
+          ? en
+            ? `\n\n> Note: Workspace has more matching files; scanned top **${scanned.length} priority files**.`
+            : `\n\n> Lưu ý: Dự án có nhiều tệp; đã quét **${scanned.length} tệp ưu tiên hàng đầu**.`
+          : "";
         this.#messages.push({
           role: "assistant",
-          text: `${formatStrixSastMarkdownReport(report, scanned.length, folderName)}\n\n> Để AI phân tích và sửa giúp, hãy nhập API key trong **Cài đặt**. Để quét sâu bằng Docker, bấm **Quét sâu bằng Strix** trong tab **Đăng web**.`,
+          text: `${formatStrixSastMarkdownReport(report, scanned.length, folderName)}${capNotice}\n\n> Để AI phân tích và sửa giúp, hãy nhập API key trong **Cài đặt**. Để quét sâu bằng Docker, bấm **Quét sâu bằng Strix** trong tab **Đăng web**.`,
         });
         return;
       }
@@ -731,7 +896,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       diagnostics,
       gitSummary: gitCtx.summary,
     });
-    const scannedForStrix = runStrixForTurn ? await loadWorkspaceSourceFiles() : [];
+    const scannedForStrix = runStrixForTurn ? (await loadWorkspaceSourceFiles()).files : [];
     const localSast = runStrixForTurn ? runLocalStrixSastScan(scannedForStrix) : null;
     const secSnapshot =
       runStrixForTurn && scannedForStrix.length > 0
@@ -819,6 +984,8 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     this.#agents.resetChat();
     this.#undoByMessage.clear();
     this.#messages = [];
+    await this.#workspaceState?.update(CHAT_HISTORY_KEY, undefined);
+    await this.#globalState?.update(CHAT_HISTORY_KEY, undefined);
     await this.refresh();
   }
 
@@ -1091,6 +1258,14 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         await this.refresh();
         break;
       }
+      case "setUiLanguage": {
+        if (msg.value !== "auto" && msg.value !== "vi" && msg.value !== "en") break;
+        await vscode.workspace
+          .getConfiguration("vibecode")
+          .update("uiLanguage", msg.value, vscode.ConfigurationTarget.Global);
+        await this.refresh();
+        break;
+      }
       case "toggleStrixOptIn": {
         this.#strixOptIn = !this.#strixOptIn;
         await this.refresh();
@@ -1100,11 +1275,12 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         const uris = await vscode.workspace.findFiles(
           "**/*.{ts,tsx,js,mjs,html,htm}",
           "**/node_modules/**",
-          30,
+          STRIX_MANUAL_FILE_LIMIT + 1,
         );
+        const { selected, truncated } = selectPriorityStrixUris(uris, STRIX_MANUAL_FILE_LIMIT);
         const scannedFiles: VirtualFile[] = [];
         const decoder = new TextDecoder();
-        for (const u of uris) {
+        for (const u of selected) {
           try {
             const bytes = await vscode.workspace.fs.readFile(u);
             scannedFiles.push({
@@ -1116,16 +1292,29 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
           }
         }
         const report = runLocalStrixSastScan(scannedFiles);
+        const en = currentUiLanguage() === "en";
+        const capNotice = truncated
+          ? en
+            ? `\n(Note: Workspace has more matching files; scanned top ${scannedFiles.length} priority files.)`
+            : `\n(Lưu ý: Dự án có nhiều tệp; đã quét ${scannedFiles.length} tệp ưu tiên hàng đầu.)`
+          : "";
         const summary =
           report.findings.length === 0
-            ? `Quét bảo mật nhanh: ${report.score}/100. Không thấy lỗi nào trong ${scannedFiles.length} tệp.`
-            : `Quét bảo mật nhanh: ${report.score}/100, có ${report.findings.length} điểm cần xem:\n` +
+            ? (en
+                ? `Quick security scan: ${report.score}/100. No findings in ${scannedFiles.length} files.`
+                : `Quét bảo mật nhanh: ${report.score}/100. Không thấy lỗi nào trong ${scannedFiles.length} tệp.`) +
+              capNotice
+            : (en
+                ? `Quick security scan: ${report.score}/100, ${report.findings.length} findings:\n`
+                : `Quét bảo mật nhanh: ${report.score}/100, có ${report.findings.length} điểm cần xem:\n`) +
               report.findings
                 .slice(0, 15)
                 .map((f) => `- [${f.severity.toUpperCase()} ${f.cwe}] ${f.file}:${f.line} - ${f.message}`)
-                .join("\n");
+                .join("\n") +
+              capNotice;
         this.#activeTab = "vibe";
         this.#messages.push({ role: "system", text: summary });
+        await this.#saveChatHistory();
         await this.refresh();
         break;
       }
@@ -1377,8 +1566,11 @@ export function activate(context: vscode.ExtensionContext): void {
   personaBar.command = "vibecode.toggleTeachMode";
   const updatePersonaBar = () => {
     const { persona } = getConfig();
+    const en = currentUiLanguage() === "en";
     personaBar.text = persona === "teach" ? "$(mortar-board) Vibecode: Teach" : "$(zap) Vibecode: Dev";
-    personaBar.tooltip = "Bấm để đổi giữa Dev (trả lời gọn) và Teach (giải thích từng bước)";
+    personaBar.tooltip = en
+      ? "Click to switch between Dev (concise) and Teach (step-by-step)"
+      : "Bấm để đổi giữa Dev (trả lời gọn) và Teach (giải thích từng bước)";
   };
   updatePersonaBar();
   personaBar.show();
@@ -1423,6 +1615,8 @@ export function activate(context: vscode.ExtensionContext): void {
   const n8nViewProvider = new VibecodeN8nViewProvider(secrets, runPromptInMainSidebar);
   const cronViewProvider = new VibecodeCronViewProvider(runPromptInMainSidebar);
 
+  const retainHiddenWebview = { webviewOptions: { retainContextWhenHidden: true } } as const;
+
   context.subscriptions.push(
     auth,
     proposedProvider,
@@ -1439,9 +1633,9 @@ export function activate(context: vscode.ExtensionContext): void {
       new VibecodeCodeActionProvider(),
       { providedCodeActionKinds: VibecodeCodeActionProvider.providedCodeActionKinds },
     ),
-    vscode.window.registerWebviewViewProvider("vibecode.sidebarView", sidebarProvider),
-    vscode.window.registerWebviewViewProvider("vibecode.n8nView", n8nViewProvider),
-    vscode.window.registerWebviewViewProvider("vibecode.cronView", cronViewProvider),
+    vscode.window.registerWebviewViewProvider("vibecode.sidebarView", sidebarProvider, retainHiddenWebview),
+    vscode.window.registerWebviewViewProvider("vibecode.n8nView", n8nViewProvider, retainHiddenWebview),
+    vscode.window.registerWebviewViewProvider("vibecode.cronView", cronViewProvider, retainHiddenWebview),
     auth.onDidChangeSession(() => {
       void sidebarProvider.refresh();
     }),
@@ -1451,6 +1645,8 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("vibecode")) {
         updatePersonaBar();
+        auth.refreshStatusBar();
+        onboardingPanel.refreshLanguage();
         void sidebarProvider.refresh();
       }
     }),
@@ -1608,12 +1804,12 @@ export function activate(context: vscode.ExtensionContext): void {
   });
 
   reg("vibecode.cfDev", () => {
-    runInVibecodeTerminal("Vibecode cf dev", "cf dev");
+    runInVibecodeTerminal("Vibecode cf dev", "npx cf dev");
   });
 
   reg("vibecode.cfDeploy", async () => {
     if (!(await confirmDeploy(DEPLOY_PROVIDERS.cloudflare.label))) return;
-    runInVibecodeTerminal("Vibecode cf deploy", "cf deploy", { cwd: vscode.workspace.workspaceFolders?.[0]?.uri });
+    runInVibecodeTerminal("Vibecode cf deploy", "npx cf deploy", { cwd: vscode.workspace.workspaceFolders?.[0]?.uri });
   });
 
   reg("vibecode.runStrixCli", () => {
@@ -1770,4 +1966,5 @@ export function deactivate(): void {
   // Subscriptions are disposed automatically by VS Code.
 }
 
+export { resolveUiLanguage } from "./i18n.ts";
 export { sanitizeRelativeWorkspacePath } from "./diff-apply.ts";

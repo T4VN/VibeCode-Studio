@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import * as http from "node:http";
 import * as vscode from "vscode";
 import type { T4vnUserSession } from "@vibecode/studio-ui";
+import { currentUiLanguage } from "./i18n.ts";
 
 interface PendingPkceAuth {
   origin: string;
@@ -54,7 +55,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
       90,
     );
     this.#statusBar.command = "vibecode.login";
-    this.updateStatusBar();
+    this.refreshStatusBar();
     this.#statusBar.show();
   }
 
@@ -79,15 +80,20 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
     return this.#accessToken && this.getAccountOrigin() === this.#sessionOrigin ? this.#accessToken : null;
   }
 
-  private updateStatusBar(): void {
+  refreshStatusBar(): void {
+    const en = currentUiLanguage() === "en";
     if (this.#session) {
       const label = this.#session.email || this.#session.name || this.#session.sub;
       this.#statusBar.text = `$(account) ${label}`;
-      this.#statusBar.tooltip = `Đã đăng nhập T4VN. Bấm để đăng xuất (${this.#sessionOrigin})`;
+      this.#statusBar.tooltip = en
+        ? `Signed in to T4VN. Click to sign out (${this.#sessionOrigin})`
+        : `Đã đăng nhập T4VN. Bấm để đăng xuất (${this.#sessionOrigin})`;
       this.#statusBar.command = "vibecode.logout";
     } else {
-      this.#statusBar.text = "$(sign-in) Đăng nhập T4VN";
-      this.#statusBar.tooltip = "Đăng nhập bằng tài khoản T4VN";
+      this.#statusBar.text = en ? "$(sign-in) Sign in to T4VN" : "$(sign-in) Đăng nhập T4VN";
+      this.#statusBar.tooltip = en
+        ? "Sign in with your T4VN account"
+        : "Đăng nhập bằng tài khoản T4VN";
       this.#statusBar.command = "vibecode.login";
     }
   }
@@ -253,7 +259,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
     };
 
     this.cleanupPending();
-    this.updateStatusBar();
+    this.refreshStatusBar();
     this.#onDidChangeEmitter.fire(this.#session);
     pending.resolve(this.#session);
   }
@@ -262,7 +268,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
     this.#accessToken = null;
     this.#session = null;
     this.#sessionOrigin = null;
-    this.updateStatusBar();
+    this.refreshStatusBar();
     this.#onDidChangeEmitter.fire(null);
   }
 

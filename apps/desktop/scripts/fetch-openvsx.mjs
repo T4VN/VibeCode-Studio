@@ -60,6 +60,11 @@ async function fetchExtension(extId, platform, dryRun) {
   const buf = Buffer.from(await vsixRes.arrayBuffer());
   const cacheDir = platform ? path.join(CACHE_DIR, platform) : CACHE_DIR;
   fs.mkdirSync(cacheDir, { recursive: true });
+  for (const existing of fs.readdirSync(cacheDir)) {
+    if (existing.startsWith(`${extId}-`) && existing.endsWith(".vsix")) {
+      fs.rmSync(path.join(cacheDir, existing), { force: true });
+    }
+  }
   const outPath = path.join(cacheDir, `${extId}-${meta.version || "latest"}.vsix`);
   fs.writeFileSync(outPath, buf);
   console.log(`Cached ${extId} (${buf.length} bytes) -> ${outPath}`);

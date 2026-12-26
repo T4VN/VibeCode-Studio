@@ -2,6 +2,16 @@
 
 All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code extension are documented in this file.
 
+## [1.0.1] - 2026-12-26
+
+### Added
+- **Bilingual EN / VI Interface (`vibecode.uiLanguage`):** Added `package.nls.json` and `package.nls.vi.json` manifest localization plus `auto` / `vi` / `en` UI language switching across the onboarding setup panel, sidebar navigation, composer, and status bar items.
+- **Persistent Workspace Chat History:** Recent chat threads are preserved across window reloads and IDE restarts in workspace state (`vibecode.chatHistory.v1`), with `retainContextWhenHidden` enabled on Vibecode webview views and clean live file-write indicators during streaming.
+
+### Changed
+- **Unified `1.0.1` Versioning & Forest Emerald Polish:** Aligned extension and core package versions (`1.0.1`) with Vibecode Studio Desktop, refined the Forest Emerald minimal charcoal-rail theme, and ensured a single clean startup onboarding tab without duplicate welcome tabs.
+- **Production BYOK Defaults & CLI Hardening:** Updated fallback BYOK model IDs (`gemini-2.5-flash`, `gpt-4.1-mini`, `claude-sonnet-4-20250514`, `qwen2.5-coder:7b`), inferred `.NET` `<AssemblyName>` / `.csproj` DLL paths for `F5` debugging, standardized `npx cf dev` / `npx cf deploy` invocations, and added priority file-cap notices to local Strix SAST scans.
+
 ## [1.0.0] - 2026-04-20
 
 ### Added

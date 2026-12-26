@@ -333,6 +333,29 @@ export function generateVscodeDebugAndTasks(files: readonly VirtualFile[]): Vsco
   }
 
   if (hasExt(".csproj") || hasExt(".sln")) {
+    const csprojFile = files.find((f) =>
+      f.path.replaceAll("\\", "/").toLowerCase().endsWith(".csproj"),
+    );
+    const normalizedCsproj = csprojFile
+      ? csprojFile.path.replaceAll("\\", "/").replace(/^\/+/, "")
+      : "";
+    const csprojBase = normalizedCsproj
+      ? (normalizedCsproj.split("/").pop() ?? "").replace(/\.csproj$/i, "").trim()
+      : "";
+    const xmlAssembly = csprojFile?.content
+      .match(/<AssemblyName>\s*([^<\s]+)\s*<\/AssemblyName>/i)?.[1]
+      ?.trim();
+    const assemblyName =
+      (xmlAssembly && !xmlAssembly.includes("$(") ? xmlAssembly : csprojBase) || "app";
+    const xmlTfm = csprojFile?.content
+      .match(/<TargetFramework>\s*([^<;\s]+)\s*<\/TargetFramework>/i)?.[1]
+      ?.trim();
+    const targetFramework = xmlTfm && !xmlTfm.includes("$(") ? xmlTfm : "net10.0";
+    const csprojDir = normalizedCsproj
+      ? normalizedCsproj.split("/").slice(0, -1).join("/")
+      : "";
+    const projectRoot = csprojDir ? `\${workspaceFolder}/${csprojDir}` : "${workspaceFolder}";
+
     return {
       detectedStack: "dotnet",
       requiredExtensionId: "muhammad-sammy.csharp",
@@ -344,8 +367,8 @@ export function generateVscodeDebugAndTasks(files: readonly VirtualFile[]): Vsco
             type: "coreclr",
             request: "launch",
             preLaunchTask: "dotnet build",
-            program: "${workspaceFolder}/bin/Debug/net10.0/app.dll",
-            cwd: "${workspaceFolder}",
+            program: `${projectRoot}/bin/Debug/${targetFramework}/${assemblyName}.dll`,
+            cwd: projectRoot,
           },
         ],
       },

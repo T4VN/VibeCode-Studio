@@ -1,6 +1,6 @@
 {
   "name": "@vibecode/monorepo",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -18,7 +18,8 @@
     "distro:fetch-extensions": "npm run distro:fetch-extensions --workspace=@vibecode/desktop --",
     "typecheck": "npm run typecheck --workspace=@vibecode/deployers && npm run typecheck --workspace=@vibecode/studio-ui && npm run typecheck --workspace=vibecode-studio && npm run typecheck --workspace=@vibecode/desktop",
     "test": "node --experimental-strip-types --test tests/*.test.ts",
-    "logo:sync": "node ./scripts/sync-logo.mjs"
+    "logo:sync": "node ./scripts/sync-logo.mjs",
+    "version:sync": "node ./scripts/sync-version.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

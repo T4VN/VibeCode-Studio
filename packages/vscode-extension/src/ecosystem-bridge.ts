@@ -109,10 +109,10 @@ export async function triggerLivePreviewOrFallback(
     };
   }
 
-  runInTerminal("Vibecode Preview (cf dev)", "cf dev");
+  runInTerminal("Vibecode Preview (cf dev)", "npx cf dev");
   return {
     mode: "cf-dev",
-    message: "Chưa cài Live Server, đang chạy `cf dev` trong terminal.",
+    message: "Chưa cài Live Server, đang chạy `npx cf dev` trong terminal.",
   };
 }
 

@@ -8,6 +8,10 @@ on:
         description: "Create the GitHub release and offer it to installed apps as an update"
         type: boolean
         default: false
+      append_run_number:
+        description: "Append GitHub run_number to patch version (leave false for clean unified 1.0.1 / 1.0.2 versions)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,8 +21,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Must keep increasing: it is what makes each build newer than the previous one for the updater.
-  VIBECODE_REVISION: ${{ github.run_number }}
+  VIBECODE_REVISION: ${{ inputs.append_run_number && github.run_number || '' }}
 
 jobs:
   resolve:
@@ -36,6 +39,7 @@ jobs:
         run: node apps/desktop/scripts/resolve-release.mjs
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          VIBECODE_PUBLISH: ${{ inputs.publish }}
 
   build:
     needs: resolve
@@ -52,7 +56,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       VSCODIUM_TAG: ${{ needs.resolve.outputs.upstream }}
-      HAS_APPLE_SIGNING: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 != '' && secrets.APPLE_API_KEY_P8_BASE64 != '' }}
+      HAS_APPLE_SIGNING: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 != '' && secrets.APPLE_DEVELOPER_ID_P12_PASSWORD != '' && secrets.APPLE_API_KEY_P8_BASE64 != '' && secrets.APPLE_API_KEY_ID != '' && secrets.APPLE_API_ISSUER_ID != '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -112,6 +116,10 @@ jobs:
       - name: Package Linux .deb
         if: runner.os == 'Linux'
         run: npm run package:linux --workspace=@vibecode/desktop
+
+      - name: Stage VS Code extension VSIX for release
+        if: runner.os == 'Linux'
+        run: cp packages/vscode-extension/build/vibecode-studio-*.vsix apps/desktop/out-distro/release/
 
       - name: Import Developer ID certificate
         if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
