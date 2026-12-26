@@ -314,10 +314,20 @@ export function parseStructured(value: unknown, text: string): unknown {
   return undefined;
 }
 
-function insideFolder(folder: string, target: string): string {
+export function insideFolder(folder: string, target: string): string {
   if (!path.isAbsolute(target)) return target;
-  const relative = path.relative(folder, target);
-  return relative && !relative.startsWith("..") && !path.isAbsolute(relative) ? relative.replaceAll("\\", "/") : target;
+  const folders = [folder];
+  try {
+    // A program reports the real path, but the temporary folder on a Mac is reached through a link.
+    folders.push(fs.realpathSync.native(folder));
+  } catch {
+    // The folder is gone: compare with the given path only.
+  }
+  for (const from of folders) {
+    const relative = path.relative(from, target);
+    if (relative && !relative.startsWith("..") && !path.isAbsolute(relative)) return relative.replaceAll("\\", "/");
+  }
+  return target;
 }
 
 export function createCliBackend(

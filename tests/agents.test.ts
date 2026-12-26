@@ -8,7 +8,7 @@ import test, { type TestContext } from "node:test";
 import { autoModelLabel, listApiModels, readAgyModels, readCliModels } from "../packages/vscode-extension/src/agents/models.ts";
 import { fileURLToPath } from "node:url";
 import { createApiBackend } from "../packages/vscode-extension/src/agents/api-backend.ts";
-import { createCliBackend } from "../packages/vscode-extension/src/agents/backends.ts";
+import { createCliBackend, insideFolder } from "../packages/vscode-extension/src/agents/backends.ts";
 import {
   CLI_INFO,
   findClaudeDesktopBundledBinary,
@@ -150,6 +150,18 @@ test("Agent CLIs: Antigravity gives only its final answer, and an empty one is a
   assert.ok(steps.events.some((e) => e.type === "tool" && e.target === "src/a.js"), "Shows the path inside the project");
   assert.equal(empty.result.status, "failed");
   assert.match(empty.result.errorMessage ?? "", /không trả lời gì/);
+});
+
+test("Agent CLIs: a file is shown by its path in the project, also when the folder is reached through a link", (t) => {
+  const dir = fs.realpathSync.native(tempDir(t));
+  writeTree(dir, { "real/src/a.js": "", "other/b.js": "" });
+  const link = path.join(dir, "link");
+  fs.symlinkSync(path.join(dir, "real"), link, "junction");
+  assert.equal(insideFolder(link, path.join(dir, "real", "src", "a.js")), "src/a.js");
+  assert.equal(insideFolder(link, path.join(link, "src", "a.js")), "src/a.js");
+  const outside = path.join(dir, "other", "b.js");
+  assert.equal(insideFolder(link, outside), outside);
+  assert.equal(insideFolder(path.join(dir, "gone"), outside), outside);
 });
 
 test("Agent CLIs: a hanging program is stopped on timeout and on request", async () => {
