@@ -1,3 +1,4 @@
+import { tr } from "@vibecode/studio-ui";
 import * as vscode from "vscode";
 import type { IdeDiagnosticItem } from "@vibecode/studio-ui";
 
@@ -51,14 +52,14 @@ export class VibecodeCodeActionProvider implements vscode.CodeActionProvider {
     }
 
     const fixAction = new vscode.CodeAction(
-      "Vibecode: Nhờ AI sửa lỗi này",
+      tr("Vibecode: Nhờ AI sửa lỗi này"),
       vscode.CodeActionKind.QuickFix,
     );
     fixAction.diagnostics = [...context.diagnostics];
     fixAction.isPreferred = false;
     fixAction.command = {
       command: "vibecode.fixDiagnostics",
-      title: "Nhờ AI sửa lỗi",
+      title: tr("Nhờ AI sửa lỗi"),
       arguments: [document.uri, context.diagnostics],
     };
     return [fixAction];

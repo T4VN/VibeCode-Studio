@@ -1,3 +1,4 @@
+import { tr } from "@vibecode/studio-ui";
 import fs from "node:fs";
 import path from "node:path";
 import * as vscode from "vscode";
@@ -61,23 +62,23 @@ export async function applyChanges(
   );
   if (secrets.length > 0) {
     const answer = await vscode.window.showWarningMessage(
-      "Các thay đổi này có vẻ chứa khóa bí mật.",
+      tr("Các thay đổi này có vẻ chứa khóa bí mật."),
       { modal: true, detail: secrets.join("\n") },
-      "Vẫn áp dụng",
+      tr("Vẫn áp dụng"),
     );
-    if (answer !== "Vẫn áp dụng") return nothing;
+    if (answer !== tr("Vẫn áp dụng")) return nothing;
   }
 
   const deletions = accepted.filter(({ change }) => change.kind === "deleted");
   if (deletions.length > 0) {
     const answer = await vscode.window.showWarningMessage(
-      `Xóa ${deletions.length} tệp khỏi dự án?`,
+      tr`Xóa ${deletions.length} tệp khỏi dự án?`,
       { modal: true, detail: deletions.map(({ change }) => change.path).join("\n") },
-      "Xóa",
-      "Giữ các tệp này",
+      tr("Xóa"),
+      tr("Giữ các tệp này"),
     );
     if (!answer) return nothing;
-    if (answer !== "Xóa") accepted = accepted.filter(({ change }) => change.kind !== "deleted");
+    if (answer !== tr("Xóa")) accepted = accepted.filter(({ change }) => change.kind !== "deleted");
   }
 
   const docs = new Map<string, vscode.TextDocument>();
@@ -104,12 +105,12 @@ export async function applyChanges(
       edit.createFile(uri, { contents: new TextEncoder().encode(change.content ?? "") });
     } else {
       const doc = docs.get(file);
-      if (!doc) throw new Error(`Không mở được ${change.path}.`);
+      if (!doc) throw new Error(tr`Không mở được ${change.path}.`);
       edit.replace(uri, new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length)), text);
     }
   }
   if (!(await vscode.workspace.applyEdit(edit))) {
-    throw new Error("Không áp dụng được các thay đổi.");
+    throw new Error(tr("Không áp dụng được các thay đổi."));
   }
   const unsaved: string[] = [];
   for (const { change, file } of accepted) {
@@ -140,18 +141,18 @@ export async function undoChanges(root: string, entries: readonly UndoEntry[]): 
   const unsaved = files.filter(({ file }) => file && findOpenDocument(file)?.isDirty);
   if (unsaved.length > 0) {
     void vscode.window.showWarningMessage(
-      `Hãy lưu hoặc đóng các tệp này trước: ${unsaved.map(({ entry }) => entry.path).join(", ")}`,
+      tr`Hãy lưu hoặc đóng các tệp này trước: ${unsaved.map(({ entry }) => entry.path).join(", ")}`,
     );
     return null;
   }
   const edited = files.filter(({ entry, file }) => file && hashFile(file) !== entry.afterHash);
   if (edited.length > 0) {
     const answer = await vscode.window.showWarningMessage(
-      "Một số tệp đã được sửa thêm sau khi áp dụng. Hoàn tác sẽ xóa cả các chỉnh sửa đó.",
+      tr("Một số tệp đã được sửa thêm sau khi áp dụng. Hoàn tác sẽ xóa cả các chỉnh sửa đó."),
       { modal: true, detail: edited.map(({ entry }) => entry.path).join("\n") },
-      "Vẫn hoàn tác",
+      tr("Vẫn hoàn tác"),
     );
-    if (answer !== "Vẫn hoàn tác") return null;
+    if (answer !== tr("Vẫn hoàn tác")) return null;
   }
   const left: UndoEntry[] = [];
   for (const { entry } of files) {

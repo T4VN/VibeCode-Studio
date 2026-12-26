@@ -1,3 +1,4 @@
+import { tr } from "@vibecode/studio-ui";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -339,7 +340,7 @@ export function createCliBackend(
           text: "",
           deniedTools: [],
           errorKind: "not-installed",
-          errorMessage: `Chưa cài ${label}.`,
+          errorMessage: tr`Chưa cài ${label}.`,
         };
       }
 
@@ -380,7 +381,7 @@ export function createCliBackend(
             status: ended.ending,
             errorMessage:
               ended.ending === "timeout"
-                ? `${label} chưa làm xong sau ${Math.round(req.timeoutMs / 60_000)} phút.`
+                ? tr`${label} chưa làm xong sau ${Math.round(req.timeoutMs / 60_000)} phút.`
                 : undefined,
           };
         }
@@ -396,22 +397,22 @@ export function createCliBackend(
           const detail = ended.stderr.trim().slice(-1_500);
           return ended.exitCode === 0
             ? fail(
-                `${label} kết thúc mà không trả kết quả. Hãy thử cập nhật.`,
+                tr`${label} kết thúc mà không trả kết quả. Hãy thử cập nhật.`,
                 "unsupported-version",
               )
-            : fail(detail || `${label} dừng với mã lỗi ${ended.exitCode}.`);
+            : fail(detail || tr`${label} dừng với mã lỗi ${ended.exitCode}.`);
         }
         if (!outcome.ok) {
-          return fail(outcome.error || `${label} báo lỗi.`, outcome.errorKind);
+          return fail(outcome.error || tr`${label} báo lỗi.`, outcome.errorKind);
         }
         if (!req.outputSchema) {
           return outcome.text.trim() || req.access === "edit"
             ? { ...base, status: "ok" }
-            : fail(`${label} không trả lời gì. Hãy gửi lại, hoặc chọn AI khác.`);
+            : fail(tr`${label} không trả lời gì. Hãy gửi lại, hoặc chọn AI khác.`);
         }
         const structured = parseStructured(outcome.structured, outcome.text);
         return structured === undefined
-          ? fail(`${label} không trả lời đúng định dạng cần thiết.`)
+          ? fail(tr`${label} không trả lời đúng định dạng cần thiết.`)
           : { ...base, status: "ok", structured };
       } finally {
         if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });

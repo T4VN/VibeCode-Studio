@@ -1,3 +1,4 @@
+import { tr } from "@vibecode/deployers";
 import type { AiProviderId, VirtualFile } from "../types.ts";
 
 /** Default model per provider. Keep these on models the provider still serves. */
@@ -73,7 +74,7 @@ async function readSseLines(
     }
     if (typeof parsed !== "object" || parsed === null) return;
     const data = parsed as Record<string, unknown>;
-    if (data.error) throw new AiRequestError(`AI báo lỗi: ${errorDetail(data) || "không rõ"}`, null);
+    if (data.error) throw new AiRequestError(tr`AI báo lỗi: ${errorDetail(data) || tr("không rõ")}`, null);
     onEventData(data);
   };
 
@@ -113,9 +114,9 @@ async function openStream(res: Response, label: string): Promise<ReadableStream<
   // Providers repeat part of a wrong key in 401 answers, so that text is not shown.
   const detail =
     res.status === 401
-      ? "API key không được chấp nhận."
+      ? tr("API key không được chấp nhận.")
       : errorDetail(await res.json().catch(() => null));
-  throw new AiRequestError(`${label} báo lỗi (${res.status}).${detail ? ` ${detail}` : ""}`, res.status);
+  throw new AiRequestError(tr`${label} báo lỗi (${res.status}).${detail ? ` ${detail}` : ""}`, res.status);
 }
 
 const FINISH_REASONS: Readonly<Record<string, AiFinishReason>> = {
@@ -284,7 +285,7 @@ export async function testAiProviderConnection(req: {
       ok: true,
       latencyMs,
       model,
-      message: reply.trim() ? `Kết nối thành công (${latencyMs}ms)` : `Kết nối thành công (${latencyMs}ms)`,
+      message: reply.trim() ? tr`Kết nối thành công (${latencyMs}ms)` : tr`Kết nối thành công (${latencyMs}ms)`,
     };
   } catch (err) {
     const latencyMs = Math.max(1, Date.now() - startedAt);
@@ -292,7 +293,7 @@ export async function testAiProviderConnection(req: {
       ok: false,
       latencyMs,
       model,
-      message: err instanceof Error ? err.message : "Không thể kết nối tới nhà cung cấp AI.",
+      message: err instanceof Error ? err.message : tr("Không thể kết nối tới nhà cung cấp AI."),
     };
   }
 }

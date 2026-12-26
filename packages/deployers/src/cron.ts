@@ -1,3 +1,4 @@
+import { tr } from "./texts.ts";
 import { buildCronWorkerFiles } from "./cloudflare.ts";
 import { parseCronSchedule, shortestCronGap, toCloudflareSchedule } from "./cron-schedule.ts";
 import type { DeployProviderId } from "./providers.ts";
@@ -123,7 +124,7 @@ export default async function handler(request: Request): Promise<Response> {
 
     case "github-pages":
       if (shortestCronGap(safeSchedule) < 5) {
-        throw new Error("GitHub Actions chỉ chạy lịch cách nhau từ 5 phút trở lên. Hãy chọn lịch thưa hơn.");
+        throw new Error(tr("GitHub Actions chỉ chạy lịch cách nhau từ 5 phút trở lên. Hãy chọn lịch thưa hơn."));
       }
       return [
         {

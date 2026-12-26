@@ -1,3 +1,4 @@
+import { tr } from "@vibecode/studio-ui";
 import { toSlug } from "@vibecode/deployers";
 
 export interface N8nWorkflowSummary {
@@ -38,15 +39,15 @@ export function validateN8nBaseUrl(
   raw: string,
 ): { ok: true; url: string } | { ok: false; error: string } {
   const trimmed = raw.trim();
-  if (!trimmed) return { ok: false, error: "Hãy nhập địa chỉ n8n." };
+  if (!trimmed) return { ok: false, error: tr("Hãy nhập địa chỉ n8n.") };
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    return { ok: false, error: "Địa chỉ n8n không đúng." };
+    return { ok: false, error: tr("Địa chỉ n8n không đúng.") };
   }
   if (parsed.search || parsed.hash) {
-    return { ok: false, error: "Địa chỉ n8n không được có phần sau dấu ? hoặc #." };
+    return { ok: false, error: tr("Địa chỉ n8n không được có phần sau dấu ? hoặc #.") };
   }
   const protocol = parsed.protocol.toLowerCase();
   const host = parsed.hostname.toLowerCase();
@@ -57,9 +58,9 @@ export function validateN8nBaseUrl(
     return { ok: true, url: parsed.toString().replace(/\/+$/, "") };
   }
   if (protocol === "http:") {
-    return { ok: false, error: "Địa chỉ n8n trên mạng phải bắt đầu bằng https://. Chỉ localhost được dùng http://." };
+    return { ok: false, error: tr("Địa chỉ n8n trên mạng phải bắt đầu bằng https://. Chỉ localhost được dùng http://.") };
   }
-  return { ok: false, error: "Địa chỉ n8n phải bắt đầu bằng https:// hoặc http://localhost." };
+  return { ok: false, error: tr("Địa chỉ n8n phải bắt đầu bằng https:// hoặc http://localhost.") };
 }
 
 export function validateN8nWorkflowJson(
@@ -69,17 +70,17 @@ export function validateN8nWorkflowJson(
   try {
     parsed = JSON.parse(rawText);
   } catch {
-    return { ok: false, error: "Tệp quy trình không phải JSON hợp lệ." };
+    return { ok: false, error: tr("Tệp quy trình không phải JSON hợp lệ.") };
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return { ok: false, error: "Tệp quy trình phải là một đối tượng JSON." };
+    return { ok: false, error: tr("Tệp quy trình phải là một đối tượng JSON.") };
   }
   const rec = parsed as Record<string, unknown>;
   if (!Array.isArray(rec.nodes)) {
-    return { ok: false, error: "Tệp quy trình thiếu danh sách nodes." };
+    return { ok: false, error: tr("Tệp quy trình thiếu danh sách nodes.") };
   }
   if (typeof rec.connections !== "object" || rec.connections === null || Array.isArray(rec.connections)) {
-    return { ok: false, error: "Tệp quy trình thiếu phần connections." };
+    return { ok: false, error: tr("Tệp quy trình thiếu phần connections.") };
   }
   const name =
     typeof rec.name === "string" && rec.name.trim() ? rec.name.trim().slice(0, 120) : "Vibecode Workflow";
@@ -123,11 +124,11 @@ async function n8nFetch(
   // Followed by itself, a redirect would hand the API key to whatever address it names.
   const res = await fetchImpl(url, { ...init, headers, redirect: "manual" });
   if (res.status >= 300 && res.status < 400) {
-    throw new Error("Địa chỉ n8n chuyển hướng sang nơi khác nên app không gửi API key. Hãy nhập đúng địa chỉ cuối cùng.");
+    throw new Error(tr("Địa chỉ n8n chuyển hướng sang nơi khác nên app không gửi API key. Hãy nhập đúng địa chỉ cuối cùng."));
   }
   const text = await res.text();
   if (!res.ok) {
-    throw new Error(`n8n báo lỗi HTTP ${res.status}: ${text.slice(0, 200) || res.statusText}`);
+    throw new Error(tr`n8n báo lỗi HTTP ${res.status}: ${text.slice(0, 200) || res.statusText}`);
   }
   return text ? (JSON.parse(text) as unknown) : {};
 }
@@ -160,7 +161,7 @@ export async function pushN8nWorkflow(
     fetchImpl,
   );
   const summary = toWorkflowSummary(data);
-  if (!summary) throw new Error("n8n trả về dữ liệu không đúng dạng.");
+  if (!summary) throw new Error(tr("n8n trả về dữ liệu không đúng dạng."));
   return summary;
 }
 

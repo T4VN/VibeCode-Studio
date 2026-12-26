@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import {
   CURATED_VSCODE_EXTENSIONS,
   type CuratedExtensionItem,
+  tr,
 } from "@vibecode/studio-ui";
 
 export interface EcosystemExtensionStatus {
@@ -26,7 +27,7 @@ export function inspectInstalledEcosystem(): EcosystemExtensionStatus[] {
   const statuses: EcosystemExtensionStatus[] = [
     {
       id: "vscode.git",
-      label: "Git có sẵn trong app",
+      label: tr("Git có sẵn trong app"),
       pack: "core",
       role: "Branch, working tree changes & diff context",
       installed: Boolean(gitExt),
@@ -68,7 +69,7 @@ export function readVscodeGitContext(): VscodeGitContext {
         isRepo: false,
         branch: "",
         changedPaths: [],
-        summary: "Chưa dùng Git",
+        summary: tr("Chưa dùng Git"),
       };
     }
 
@@ -83,8 +84,8 @@ export function readVscodeGitContext(): VscodeGitContext {
 
     const summary =
       changedPaths.length > 0
-        ? `Nhánh ${branch}, ${changedPaths.length} tệp chưa commit: ${changedPaths.slice(0, 12).join(", ")}`
-        : `Nhánh ${branch}, không có thay đổi`;
+        ? tr`Nhánh ${branch}, ${changedPaths.length} tệp chưa commit: ${changedPaths.slice(0, 12).join(", ")}`
+        : tr`Nhánh ${branch}, không có thay đổi`;
 
     return { isRepo: true, branch, changedPaths, summary };
   } catch {
@@ -92,7 +93,7 @@ export function readVscodeGitContext(): VscodeGitContext {
       isRepo: false,
       branch: "",
       changedPaths: [],
-      summary: "Không đọc được Git",
+      summary: tr("Không đọc được Git"),
     };
   }
 }
@@ -105,14 +106,14 @@ export async function triggerLivePreviewOrFallback(
     await vscode.commands.executeCommand("extension.liveServer.goOnline");
     return {
       mode: "live-server",
-      message: "Đã mở xem thử bằng Live Server.",
+      message: tr("Đã mở xem thử bằng Live Server."),
     };
   }
 
   runInTerminal("Vibecode Preview (cf dev)", "npx cf dev");
   return {
     mode: "cf-dev",
-    message: "Chưa cài Live Server, đang chạy `npx cf dev` trong terminal.",
+    message: tr("Chưa cài Live Server, đang chạy `npx cf dev` trong terminal."),
   };
 }
 

@@ -1,3 +1,4 @@
+import { tr, uiLanguage } from "@vibecode/studio-ui";
 import * as vscode from "vscode";
 import {
   DEPLOY_PROVIDERS,
@@ -57,7 +58,7 @@ export class VibecodeCronViewProvider implements vscode.WebviewViewProvider {
       try {
         const crons = extractCrons(decoder.decode(await vscode.workspace.fs.readFile(uri)));
         const rel = vscode.workspace.asRelativePath(uri, (vscode.workspace.workspaceFolders?.length ?? 0) > 1);
-        const label = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "Thư mục gốc";
+        const label = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : tr("Thư mục gốc");
         const folder = vscode.Uri.joinPath(uri, "..");
         if (crons.length > 0) projects.set(folder.toString(), { label, uri: folder, crons });
       } catch {
@@ -104,7 +105,7 @@ export class VibecodeCronViewProvider implements vscode.WebviewViewProvider {
           canSelectFiles: false,
           canSelectFolders: true,
           canSelectMany: false,
-          openLabel: "Mở thư mục",
+          openLabel: tr("Mở thư mục"),
         });
         if (picked?.[0]) {
           await vscode.commands.executeCommand("vscode.openFolder", picked[0], false);
@@ -116,7 +117,7 @@ export class VibecodeCronViewProvider implements vscode.WebviewViewProvider {
         if (!template) return;
         const result = await createProjectFiles(template.files);
         if (!result) return;
-        this.#statusMessage = `Mẫu "${template.title}": ${describeCreatedFiles(result)} Đọc README.md trong thư mục đó để đặt khóa và đưa lên mạng.`;
+        this.#statusMessage = tr`Mẫu "${tr(template.title)}": ${describeCreatedFiles(result)} Đọc README.md trong thư mục đó để đặt khóa và đưa lên mạng.`;
         void vscode.window.showInformationMessage(this.#statusMessage);
         await this.refresh();
         return;
@@ -124,7 +125,7 @@ export class VibecodeCronViewProvider implements vscode.WebviewViewProvider {
       case "customizeTemplate": {
         const template = CLOUDFLARE_CRON_TEMPLATES.find((t) => t.id === msg.templateId);
         if (!template) return;
-        await this.#runAgentPrompt(template.aiPrompt, `Chỉnh mẫu lịch: ${template.title}`);
+        await this.#runAgentPrompt(template.aiPrompt, tr`Chỉnh mẫu lịch: ${tr(template.title)}`);
         return;
       }
       case "buildCustomCron": {
@@ -133,7 +134,7 @@ export class VibecodeCronViewProvider implements vscode.WebviewViewProvider {
         if (!goal) return;
         const parsed = parseCronSchedule(schedule);
         if (!parsed.ok) throw new Error(parsed.error);
-        await this.#runAgentPrompt(buildCustomCronPrompt(parsed.schedule, goal), `Tạo lịch chạy (${parsed.schedule}): ${goal}`);
+        await this.#runAgentPrompt(buildCustomCronPrompt(parsed.schedule, goal), tr`Tạo lịch chạy (${parsed.schedule}): ${goal}`);
         return;
       }
       case "exportCronForPlatform": {
@@ -151,24 +152,24 @@ export class VibecodeCronViewProvider implements vscode.WebviewViewProvider {
         if (!result) return;
         const label =
           provider === "github-pages" ? "GitHub Actions" : DEPLOY_PROVIDERS[provider].label;
-        this.#statusMessage = `Lịch cho ${label}: ${describeCreatedFiles(result)}`;
+        this.#statusMessage = tr`Lịch cho ${label}: ${describeCreatedFiles(result)}`;
         void vscode.window.showInformationMessage(this.#statusMessage);
         await this.refresh();
         return;
       }
       case "testCronLocal": {
-        const project = await this.#chooseCronProject("Chạy thử lịch nào?");
+        const project = await this.#chooseCronProject(tr("Chạy thử lịch nào?"));
         if (!project) return;
-        await this.#runCf(project, "Vibecode chạy thử lịch", "npx cf dev");
+        await this.#runCf(project, tr("Vibecode chạy thử lịch"), "npx cf dev");
         this.#statusMessage =
-          "Đang mở máy chủ chạy thử trong terminal. Khi terminal hiện địa chỉ localhost, mở địa chỉ đó thêm /cdn-cgi/local/scheduled để chạy lịch ngay một lần.";
+          tr("Đang mở máy chủ chạy thử trong terminal. Khi terminal hiện địa chỉ localhost, mở địa chỉ đó thêm /cdn-cgi/local/scheduled để chạy lịch ngay một lần.");
         await this.refresh();
         return;
       }
       case "deployCron": {
-        const project = await this.#chooseCronProject("Đưa lịch nào lên mạng?");
+        const project = await this.#chooseCronProject(tr("Đưa lịch nào lên mạng?"));
         if (!project || !(await confirmDeploy(DEPLOY_PROVIDERS.cloudflare.label))) return;
-        await this.#runCf(project, "Vibecode đưa lịch lên mạng", "npx cf deploy");
+        await this.#runCf(project, tr("Vibecode đưa lịch lên mạng"), "npx cf deploy");
         return;
       }
     }
@@ -181,18 +182,18 @@ export class VibecodeCronViewProvider implements vscode.WebviewViewProvider {
       : "";
 
     const workspaceStatus = !hasFolder
-      ? `<div class="vb-muted">Mở thư mục dự án để thêm lịch chạy.</div>
-         <button type="button" class="vb-btn vb-btn-primary" data-action="openFolder">${svgIcon("folder", 13)}<span>Mở thư mục</span></button>`
+      ? `<div class="vb-muted">${tr("Mở thư mục dự án để thêm lịch chạy.")}</div>
+         <button type="button" class="vb-btn vb-btn-primary" data-action="openFolder">${svgIcon("folder", 13)}<span>${tr("Mở thư mục")}</span></button>`
       : detectedCrons.length === 0
-        ? `<div class="vb-muted">Dự án chưa có lịch nào. Chọn một mẫu bên dưới để bắt đầu.</div>`
-        : `<div class="vb-muted">Lịch trong dự án (giờ UTC): ${detectedCrons.map((c) => `<code>${escapeHtml(c)}</code>`).join(", ")}</div>
+        ? `<div class="vb-muted">${tr("Dự án chưa có lịch nào. Chọn một mẫu bên dưới để bắt đầu.")}</div>`
+        : `<div class="vb-muted">${tr("Lịch trong dự án (giờ UTC):")} ${detectedCrons.map((c) => `<code>${escapeHtml(c)}</code>`).join(", ")}</div>
         <div class="vb-grid-2">
-          <button type="button" class="vb-btn" data-action="testCronLocal">${svgIcon("play", 13)}<span>Chạy thử</span></button>
-          <button type="button" class="vb-btn vb-btn-primary" data-action="deployCron">${svgIcon("cloud", 13)}<span>Đưa lên mạng</span></button>
+          <button type="button" class="vb-btn" data-action="testCronLocal">${svgIcon("play", 13)}<span>${tr("Chạy thử")}</span></button>
+          <button type="button" class="vb-btn vb-btn-primary" data-action="deployCron">${svgIcon("cloud", 13)}<span>${tr("Đưa lên mạng")}</span></button>
         </div>`;
 
     return `<!DOCTYPE html>
-<html lang="vi">
+<html lang="${uiLanguage()}">
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';" />
@@ -232,58 +233,58 @@ export class VibecodeCronViewProvider implements vscode.WebviewViewProvider {
 <body>
   ${statusBox}
   <div class="vb-card">
-    <div class="vb-title">Chạy tự động theo lịch</div>
-    <div class="vb-muted">Công việc chạy đúng giờ trên Cloudflare, cả khi bạn tắt máy. Gói miễn phí có giới hạn lượt chạy.</div>
+    <div class="vb-title">${tr("Chạy tự động theo lịch")}</div>
+    <div class="vb-muted">${tr("Công việc chạy đúng giờ trên Cloudflare, cả khi bạn tắt máy. Gói miễn phí có giới hạn lượt chạy.")}</div>
     ${workspaceStatus}
   </div>
 
   <div class="vb-card">
-    <div class="vb-title">Mẫu có sẵn</div>
+    <div class="vb-title">${tr("Mẫu có sẵn")}</div>
     ${CLOUDFLARE_CRON_TEMPLATES.map(
       (t) => `<div class="vb-tpl">
-        <div class="vb-name">${escapeHtml(t.title)}</div>
-        <div class="vb-muted">${escapeHtml(t.description)} Lịch: <code>${escapeHtml(t.schedule)}</code></div>
+        <div class="vb-name">${escapeHtml(tr(t.title))}</div>
+        <div class="vb-muted">${escapeHtml(tr(t.description))} ${tr("Lịch:")} <code>${escapeHtml(t.schedule)}</code></div>
         <div class="vb-grid-2">
-          <button type="button" class="vb-btn-sm vb-btn-primary" data-action="scaffoldTemplate" data-tpl="${escapeHtml(t.id)}">Thêm vào dự án</button>
-          <button type="button" class="vb-btn-sm" data-action="customizeTemplate" data-tpl="${escapeHtml(t.id)}">Nhờ AI chỉnh</button>
+          <button type="button" class="vb-btn-sm vb-btn-primary" data-action="scaffoldTemplate" data-tpl="${escapeHtml(t.id)}">${tr("Thêm vào dự án")}</button>
+          <button type="button" class="vb-btn-sm" data-action="customizeTemplate" data-tpl="${escapeHtml(t.id)}">${tr("Nhờ AI chỉnh")}</button>
         </div>
       </div>`,
     ).join("")}
   </div>
 
   <div class="vb-card">
-    <div class="vb-title">Tự tạo lịch của bạn</div>
+    <div class="vb-title">${tr("Tự tạo lịch của bạn")}</div>
     <div>
-      <label for="vb-cron-preset">Chạy khi nào</label>
+      <label for="vb-cron-preset">${tr("Chạy khi nào")}</label>
       <select id="vb-cron-preset">
-        <option value="*/15 * * * *">Mỗi 15 phút</option>
-        <option value="0 * * * *" selected>Mỗi giờ</option>
-        <option value="0 1 * * *">8:00 sáng mỗi ngày (giờ Việt Nam)</option>
-        <option value="0 0 * * *">7:00 sáng mỗi ngày (giờ Việt Nam)</option>
+        <option value="*/15 * * * *">${tr("Mỗi 15 phút")}</option>
+        <option value="0 * * * *" selected>${tr("Mỗi giờ")}</option>
+        <option value="0 1 * * *">${tr("8:00 sáng mỗi ngày (giờ Việt Nam)")}</option>
+        <option value="0 0 * * *">${tr("7:00 sáng mỗi ngày (giờ Việt Nam)")}</option>
       </select>
     </div>
     <div>
-      <label for="vb-cron-expr">Biểu thức cron (giờ UTC, chậm hơn Việt Nam 7 tiếng; 0 là Chủ Nhật)</label>
+      <label for="vb-cron-expr">${tr("Biểu thức cron (giờ UTC, chậm hơn Việt Nam 7 tiếng; 0 là Chủ Nhật)")}</label>
       <input id="vb-cron-expr" value="0 * * * *" />
     </div>
     <div>
-      <label for="vb-cron-goal">Việc cần làm</label>
-      <textarea id="vb-cron-goal" rows="2" placeholder="Ví dụ: lấy tỷ giá, nhờ AI tóm tắt rồi lưu lại"></textarea>
+      <label for="vb-cron-goal">${tr("Việc cần làm")}</label>
+      <textarea id="vb-cron-goal" rows="2" placeholder="${tr("Ví dụ: lấy tỷ giá, nhờ AI tóm tắt rồi lưu lại")}"></textarea>
     </div>
-    <button type="button" class="vb-btn vb-btn-primary" id="vb-cron-build">${svgIcon("sparkle", 13)}<span>Nhờ AI tạo</span></button>
+    <button type="button" class="vb-btn vb-btn-primary" id="vb-cron-build">${svgIcon("sparkle", 13)}<span>${tr("Nhờ AI tạo")}</span></button>
     <details class="vb-more">
-      <summary>Chỉ xuất tệp lịch, không dùng AI</summary>
-      <div class="vb-muted">Dùng lịch và mô tả ở trên cho nền tảng bạn chọn.</div>
+      <summary>${tr("Chỉ xuất tệp lịch, không dùng AI")}</summary>
+      <div class="vb-muted">${tr("Dùng lịch và mô tả ở trên cho nền tảng bạn chọn.")}</div>
       <div>
-        <label for="vb-cron-platform">Nền tảng</label>
+        <label for="vb-cron-platform">${tr("Nền tảng")}</label>
         <select id="vb-cron-platform">
           <option value="cloudflare">Cloudflare</option>
-          <option value="vercel">Vercel (mỗi ngày một lần)</option>
+          <option value="vercel">${tr("Vercel (mỗi ngày một lần)")}</option>
           <option value="netlify">Netlify</option>
           <option value="github-pages">GitHub Actions</option>
         </select>
       </div>
-      <button type="button" class="vb-btn" id="vb-cron-export" data-export-action="exportCronForPlatform">${svgIcon("code", 13)}<span>Xuất tệp lịch</span></button>
+      <button type="button" class="vb-btn" id="vb-cron-export" data-export-action="exportCronForPlatform">${svgIcon("code", 13)}<span>${tr("Xuất tệp lịch")}</span></button>
     </details>
   </div>
 

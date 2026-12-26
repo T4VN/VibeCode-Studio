@@ -1,4 +1,4 @@
-import { scanFilesForLeakedSecrets } from "@vibecode/deployers";
+import { scanFilesForLeakedSecrets, tr } from "@vibecode/deployers";
 import type { VirtualFile } from "../types.ts";
 
 export type StrixSeverity = "critical" | "high" | "medium";
@@ -110,8 +110,8 @@ export function runLocalStrixSastScan(files: readonly VirtualFile[]): StrixSastR
       cwe: "CWE-798",
       file: leakedPath,
       line: 1,
-      message: "Phát hiện API Key / Token / Private Key cứng nằm trong mã nguồn.",
-      remediation: "Xóa ngay khỏi mã nguồn, xoay vòng khóa mới và chuyển vào .dev.vars / cf workers secrets.",
+      message: tr("Phát hiện API Key / Token / Private Key cứng nằm trong mã nguồn."),
+      remediation: tr("Xóa ngay khỏi mã nguồn, xoay vòng khóa mới và chuyển vào .dev.vars / cf workers secrets."),
     });
   }
 
@@ -127,8 +127,8 @@ export function runLocalStrixSastScan(files: readonly VirtualFile[]): StrixSastR
             cwe: rule.cwe,
             file: file.path,
             line: idx + 1,
-            message: rule.message,
-            remediation: rule.remediation,
+            message: tr(rule.message),
+            remediation: tr(rule.remediation),
           });
         }
       }
@@ -143,16 +143,16 @@ export function runLocalStrixSastScan(files: readonly VirtualFile[]): StrixSastR
 
   const passedChecks: string[] = [];
   if (leakedPaths.length === 0) {
-    passedChecks.push("Không có khóa bí mật trong code (CWE-798)");
+    passedChecks.push(tr("Không có khóa bí mật trong code (CWE-798)"));
   }
   if (!findings.some((f) => f.cwe === "CWE-79" || f.cwe === "CWE-95")) {
-    passedChecks.push("Không có chỗ chèn mã nguy hiểm (CWE-79 / CWE-95)");
+    passedChecks.push(tr("Không có chỗ chèn mã nguy hiểm (CWE-79 / CWE-95)"));
   }
   if (!findings.some((f) => f.cwe === "CWE-89")) {
-    passedChecks.push("Không nối chuỗi vào câu lệnh SQL / D1 (CWE-89)");
+    passedChecks.push(tr("Không nối chuỗi vào câu lệnh SQL / D1 (CWE-89)"));
   }
   if (!findings.some((f) => f.cwe === "CWE-1321")) {
-    passedChecks.push("Không có dấu hiệu Prototype Pollution (CWE-1321)");
+    passedChecks.push(tr("Không có dấu hiệu Prototype Pollution (CWE-1321)"));
   }
 
   return { score, findings, passedChecks };
@@ -165,19 +165,19 @@ export function runLocalStrixSastScan(files: readonly VirtualFile[]): StrixSastR
 export function buildStrixSecurityPromptAddon(sastReport?: StrixSastReport | null): string {
   const findingsNote =
     sastReport && sastReport.findings.length > 0
-      ? `\nPHÁT HIỆN QUÉT TĨNH CỤC BỘ CẦN ƯU TIÊN XÁC MINH & VÁ:\n${sastReport.findings
+      ? `\nFINDINGS OF THE LOCAL STATIC SCAN TO VERIFY AND FIX FIRST:\n${sastReport.findings
           .slice(0, 12)
           .map((f) => `- [${f.severity.toUpperCase()} ${f.cwe}] ${f.file}:${f.line} - ${f.message}`)
           .join("\n")}`
       : "";
 
   return `[STRIX WHITE-BOX SECURITY MODE - OPT-IN ACTIVE (usestrix/strix Apache-2.0)]:
-1. Lập mô hình luồng dữ liệu từ đầu vào kẻ tấn công kiểm soát (URL params, form inputs, headers, postMessage, file uploads, LLM prompts) tới các sink nhạy cảm.
-2. Kiểm tra trọng tâm OWASP Top 10 & Cloudflare Edge:
-   - Broken Access Control & IDOR/BOLA (truy vấn D1/KV/R2 theo object ID mà thiếu điều kiện owner_id/tenant).
+1. Model the data flow from attacker-controlled input (URL params, form inputs, headers, postMessage, file uploads, LLM prompts) to sensitive sinks.
+2. Focus on the OWASP Top 10 and Cloudflare Edge:
+   - Broken Access Control & IDOR/BOLA (D1/KV/R2 queries by object ID without an owner_id/tenant condition).
    - Injection & XSS (DOM XSS, reflected HTML, D1 SQL string interpolation, prototype pollution).
-   - Auth, JWT, Cookie flags (HttpOnly/Secure/SameSite), Origin CSRF, Open Redirect, SSRF, và LLM Prompt Injection.
-3. Không báo cáo cảnh báo giả mơ hồ: chỉ nêu lỗ hổng có kịch bản khai thác thực tế (file, dòng, luồng PoC ngắn gọn) và vá triệt để từ gốc (root cause) trong các thẻ <vibe-file>.${findingsNote}`;
+   - Auth, JWT, Cookie flags (HttpOnly/Secure/SameSite), Origin CSRF, Open Redirect, SSRF, and LLM Prompt Injection.
+3. No vague false positives: only report vulnerabilities with a realistic exploit (file, line, short PoC flow), and fix the root cause in <vibe-file> tags.${findingsNote}`;
 }
 
 export function buildStrixCliCommand(options?: {
@@ -219,20 +219,20 @@ export function formatStrixSastMarkdownReport(
   workspaceLabel = "Workspace",
 ): string {
   const lines: string[] = [
-    `### Kiểm tra bảo mật: ${workspaceLabel} (${report.score}/100)`,
-    `Đã quét độc lập **${fileCount} tệp** (trên máy, không gọi AI):`,
+    tr`### Kiểm tra bảo mật: ${workspaceLabel} (${report.score}/100)`,
+    tr`Đã quét độc lập **${fileCount} tệp** (trên máy, không gọi AI):`,
   ];
 
   if (report.findings.length === 0) {
-    lines.push("", "- **Kết quả:** Không phát hiện mẫu lỗ hổng tĩnh nguy hiểm nào.");
+    lines.push("", tr("- **Kết quả:** Không phát hiện mẫu lỗ hổng tĩnh nguy hiểm nào."));
     for (const ok of report.passedChecks) {
       lines.push(`- ✓ ${ok}`);
     }
   } else {
-    lines.push("", `Phát hiện **${report.findings.length} điểm rủi ro** cần xử lý:`);
+    lines.push("", tr`Phát hiện **${report.findings.length} điểm rủi ro** cần xử lý:`);
     for (const f of report.findings.slice(0, 25)) {
       lines.push(
-        `- **[${f.severity.toUpperCase()} · ${f.cwe}]** \`${f.file}:${f.line}\` - ${f.message} *(Khắc phục: ${f.remediation})*`,
+        `- **[${f.severity.toUpperCase()} · ${f.cwe}]** \`${f.file}:${f.line}\` - ${f.message} *(${tr("Khắc phục")}: ${f.remediation})*`,
       );
     }
   }

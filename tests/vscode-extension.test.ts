@@ -25,7 +25,7 @@ const staleVsixPath = path.join(
   "vibecode-studio-1.0.0.vsix",
 );
 
-test("Pages use the editor's theme colours, and purple only in Vibecode Studio", (t) => {
+test("Pages use the editor's theme colours, and green only in Vibecode Studio", (t) => {
   t.after(() => setHostApp(""));
   setHostApp("Visual Studio Code");
   const inVsCode = pageColorsCss();

@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { setUiLanguageSource } from "@vibecode/studio-ui";
 
 export type UiLanguage = "vi" | "en";
 export type UiLanguageSetting = "auto" | "vi" | "en";
@@ -35,3 +36,5 @@ export function currentUiLanguage(): UiLanguage {
   const env = vscode.env as { language?: string; appName?: string } | undefined;
   return resolveUiLanguage(setting, env?.language, env?.appName);
 }
+
+setUiLanguageSource(currentUiLanguage);

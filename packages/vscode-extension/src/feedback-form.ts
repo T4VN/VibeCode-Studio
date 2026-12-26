@@ -1,3 +1,4 @@
+import { tr, uiLanguage } from "@vibecode/studio-ui";
 import { randomBytes } from "node:crypto";
 import { escapeHtml } from "./webview-ui-kit.ts";
 
@@ -90,13 +91,13 @@ export function buildFeedbackHtml(app: string): string {
   const nonce = randomBytes(16).toString("base64");
   const select = (id: string, label: string, choices: readonly (keyof typeof NAMES)[]) =>
     `<label for="${id}">${label}</label>
-    <select id="${id}">${choices.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(NAMES[c])}</option>`).join("")}</select>`;
+    <select id="${id}">${choices.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(tr(NAMES[c]))}</option>`).join("")}</select>`;
   return `<!DOCTYPE html>
-<html lang="vi">
+<html lang="${uiLanguage()}">
 <head>
 <meta charset="UTF-8" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';" />
-<title>Gửi góp ý</title>
+<title>${tr("Gửi góp ý")}</title>
 <style nonce="${nonce}">
   body { max-width: 560px; margin: 0 auto; padding: 24px 16px; font-family: var(--vscode-font-family); font-size: 13px; color: var(--vscode-foreground); }
   h1 { font-size: 20px; margin: 0 0 16px; }
@@ -118,23 +119,23 @@ export function buildFeedbackHtml(app: string): string {
 </style>
 </head>
 <body>
-<h1>Gửi góp ý</h1>
+<h1>${tr("Gửi góp ý")}</h1>
 <form id="form">
-  ${select("kind", "Bạn muốn gửi gì?", KINDS)}
-  ${select("feature", "Về phần nào?", FEATURES)}
+  ${select("kind", tr("Bạn muốn gửi gì?"), KINDS)}
+  ${select("feature", tr("Về phần nào?"), FEATURES)}
   <fieldset>
-    <legend>Bạn hài lòng đến đâu?</legend>
-    <div class="levels">${SATISFACTION.map((s) => `<label><input type="radio" name="satisfaction" value="${s}" required />${NAMES[s]}</label>`).join("")}</div>
+    <legend>${tr("Bạn hài lòng đến đâu?")}</legend>
+    <div class="levels">${SATISFACTION.map((s) => `<label><input type="radio" name="satisfaction" value="${s}" required />${tr(NAMES[s])}</label>`).join("")}</div>
   </fieldset>
-  <label for="text">Nội dung (không bắt buộc)</label>
+  <label for="text">${tr("Nội dung (không bắt buộc)")}</label>
   <textarea id="text" maxlength="${MAX_TEXT}"></textarea>
-  <label for="email">Email để nhận trả lời (không bắt buộc)</label>
+  <label for="email">${tr("Email để nhận trả lời (không bắt buộc)")}</label>
   <input id="email" type="email" maxlength="200" />
-  <p class="note">Góp ý được gửi tới T4VN kèm tên tài khoản T4VN của bạn và &ldquo;${escapeHtml(app)}&rdquo;. Code, đoạn chat và tệp của bạn không được gửi kèm. Đừng ghi mật khẩu hoặc key vào đây.</p>
+  <p class="note">${tr("Góp ý được gửi tới T4VN kèm tên tài khoản T4VN của bạn và &ldquo;")}${escapeHtml(app)}${tr("&rdquo;. Code, đoạn chat và tệp của bạn không được gửi kèm. Đừng ghi mật khẩu hoặc key vào đây.")}</p>
   <p id="status" role="status"></p>
   <div class="actions">
-    <button type="button" id="cancel">Hủy</button>
-    <button type="submit" id="submit">Gửi</button>
+    <button type="button" id="cancel">${tr("Hủy")}</button>
+    <button type="submit" id="submit">${tr("Gửi")}</button>
   </div>
 </form>
 <script nonce="${nonce}">
@@ -144,7 +145,7 @@ export function buildFeedbackHtml(app: string): string {
   byId("form").addEventListener("submit", (e) => {
     e.preventDefault();
     byId("submit").disabled = true;
-    byId("status").textContent = "Đang gửi…";
+    byId("status").textContent = "${tr("Đang gửi…")}";
     vscode.postMessage({
       type: "submit",
       kind: byId("kind").value,

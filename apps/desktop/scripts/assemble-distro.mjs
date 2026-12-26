@@ -261,6 +261,7 @@ function normalizeBuiltinThemeId(themeName) {
  * The app never reads default-settings.json itself. The colours reach it as defaults of the built-in extension,
  * set only here so that installing the extension in another editor does not recolour that editor.
  * The short name is what the app shows, for example in "Sign in with T4VN to use Vibecode".
+ * The app is Vietnamese while its editor runs in English, so the command names must be Vietnamese in the main file.
  */
 function applyBuiltinDefaults(extensionDir, settings) {
   const packageJsonPath = path.join(extensionDir, "package.json");
@@ -278,6 +279,7 @@ function applyBuiltinDefaults(extensionDir, settings) {
     ...(configuredTheme ? { "workbench.colorTheme": configuredTheme } : {}),
   };
   fs.writeFileSync(packageJsonPath, JSON.stringify(pkg, null, 2) + "\n", "utf8");
+  fs.copyFileSync(path.join(extensionDir, "package.nls.vi.json"), path.join(extensionDir, "package.nls.json"));
 }
 
 /**
@@ -769,6 +771,9 @@ function runVerifyMode() {
       patchedExtPkg.contributes?.configurationDefaults?.["workbench.colorTheme"] !== "Dark Modern"
     ) {
       throw new Error("applyBuiltinDefaults failed to inject default-settings.json into built-in extension.");
+    }
+    if (!/^Vibecode: Đ/.test(JSON.parse(fs.readFileSync(path.join(extDest, "package.nls.json"), "utf8"))["cmd.login"])) {
+      throw new Error("The command names of the built-in extension must be Vietnamese.");
     }
     if (!fs.existsSync(path.join(extDest, "dist", "extension.cjs"))) {
       throw new Error("Extracted extension missing dist/extension.cjs.");

@@ -1,0 +1,1189 @@
+/** English version of every text that goes through tr(). The key is the Vietnamese text in the code. */
+export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
+  "AI báo lỗi: {0}":
+    "The AI reported an error: {0}",
+  "không rõ":
+    "unknown",
+  "API key không được chấp nhận.":
+    "The API key was not accepted.",
+  "{0} báo lỗi ({1}).{2}":
+    "{0} reported an error ({1}).{2}",
+  "Kết nối thành công ({0}ms)":
+    "Connected ({0}ms)",
+  "Không thể kết nối tới nhà cung cấp AI.":
+    "Could not connect to the AI provider.",
+  "Đã hết hạn mức":
+    "Usage limit reached",
+  "Chưa có AI nào sẵn sàng":
+    "No AI is ready yet",
+  "Đăng nhập một AI hoặc nhập API key trong tab Cài đặt.":
+    "Sign in to an AI or enter an API key in the Settings tab.",
+  "Chọn AI và model để trả lời. Gõ để lọc.":
+    "Choose the AI and model that answer. Type to filter.",
+  "Cài hoặc cập nhật {0}?":
+    "Install or update {0}?",
+  "App sẽ tải và chạy bộ cài chính thức trong terminal:\n\n{0}\n\n{1} có điều khoản riêng và cần tài khoản của bạn.":
+    "The app will download and run the official installer in the terminal:\n\n{0}\n\n{1} has its own terms and needs your account.",
+  "Cài":
+    "Install",
+  "Cài {0}":
+    "Install {0}",
+  "{0}; Write-Host ''; Write-Host 'Xong! Nhấn Enter để đóng và cập nhật Vibecode...'; Read-Host; exit":
+    "{0}; Write-Host ''; Write-Host 'Done! Press Enter to close and refresh Vibecode...'; Read-Host; exit",
+  "{0}; echo ''; read -r -p 'Xong! Nhấn Enter để đóng và cập nhật Vibecode...'; exit":
+    "{0}; echo ''; read -r -p 'Done! Press Enter to close and refresh Vibecode...'; exit",
+  "Đăng nhập {0}":
+    "Sign in to {0}",
+  "Chưa có API key cho {0}. Vào Cài đặt, bấm Nhập API key.":
+    "No API key for {0} yet. In Settings, click Enter API Key.",
+  "Chưa cài {0}. Vào Cài đặt để cài.":
+    "{0} is not installed. Install it in Settings.",
+  "{0} có thể tính tiền vào tài khoản API của bạn (máy đang đặt {1}). Hãy tự chạy một lần để xác nhận.":
+    "{0} may charge your API account (this computer sets {1}). Run it once yourself to confirm.",
+  "{0} có thể tính tiền vào tài khoản API thay vì dùng gói của bạn.":
+    "{0} may charge your API account instead of using your subscription.",
+  "Máy này đang đặt {0}. Nếu chỉ muốn dùng gói của bạn, hãy xóa biến đó rồi mở lại Vibecode.":
+    "This computer sets {0}. To use only your subscription, remove that variable and reopen Vibecode.",
+  "Tiếp tục":
+    "Continue",
+  "Vibecode không có chỗ lưu bản sao tạm.":
+    "Vibecode has no place to keep the temporary copy.",
+  "{0} Dự án quá lớn để sao chép khi chưa hỏi bạn. Hãy mở một thư mục con.":
+    "{0} The project is too big to copy without asking you. Open a subfolder instead.",
+  "Dự án này khá lớn.":
+    "This project is quite big.",
+  "{0} AI làm việc trong một bản sao tạm, nên ổ đĩa cần còn trống chừng đó. Muốn tốn ít hơn, hãy hủy rồi mở một thư mục con.":
+    "{0} The AI works in a temporary copy, so the disk needs that much free space. To use less, cancel and open a subfolder.",
+  "Vẫn sao chép":
+    "Copy anyway",
+  "{0} không chạy tiếp được. {1} làm thay":
+    "{0} cannot continue. {1} takes over",
+  "Giữ tương thích và mở rộng (nên chọn)":
+    "Stay compatible and extend (recommended)",
+  "Ghi đè theo yêu cầu mới":
+    "Override as newly requested",
+  "Loại việc: {0}":
+    "Type of work: {0}",
+  "Xung đột:\n{0}":
+    "Conflicts:\n{0}",
+  "Phần có thể dùng lại:\n{0}":
+    "Can be reused:\n{0}",
+  "Yêu cầu này có {0} xung đột với code hiện tại.":
+    "This request has {0} conflicts with the current code.",
+  "Đang sao chép dự án (tối đa {0} lượt gọi AI)":
+    "Copying the project (at most {0} AI calls)",
+  "Đang sao chép dự án":
+    "Copying the project",
+  "Vòng cuối bị dừng giữa chừng.":
+    "The last round was stopped halfway.",
+  "{0} phút":
+    "{0} minutes",
+  "{0} giờ":
+    "{0} hours",
+  "Autopilot được làm việc trong bao lâu?":
+    "How long may Autopilot work?",
+  "Autopilot tự duyệt kế hoạch và có thể tốn nhiều hạn mức hoặc tiền API. Bạn tự áp dụng kết quả.":
+    "Autopilot approves its own plans and can use a lot of quota or API credit. You apply the result yourself.",
+  "Bạn muốn sửa gì trong kế hoạch?":
+    "What should change in the plan?",
+  "AI đã sửa các lệnh trong package.json. Vẫn chạy lệnh kiểm tra?":
+    "The AI changed the scripts in package.json. Run the checks anyway?",
+  "Chạy":
+    "Run",
+  "Không còn trang nào để mở trong kết quả.":
+    "There is no page left to open in the result.",
+  "AI đã sửa các lệnh trong package.json và bạn chưa đồng ý chạy.":
+    "The AI changed the scripts in package.json and you have not agreed to run them.",
+  "package.json hiện không phải JSON hợp lệ.":
+    "package.json is not valid JSON right now.",
+  "{0} không chạy tiếp được. {1} làm thay phần {2}":
+    "{0} cannot continue. {1} takes over: {2}",
+  "Không thể tiếp tục phần {0}: {1}":
+    "Cannot continue with {0}: {1}",
+  "Chọn AI làm thay, hoặc nhấn Esc để {0}":
+    "Choose an AI to take over, or press Esc to {0}",
+  "bỏ qua bước này":
+    "skip this step",
+  "dừng":
+    "stop",
+  "mở index.html":
+    "open index.html",
+  "mở web bằng {0} ẩn":
+    "opens the site in hidden {0}",
+  "chưa thấy Edge hoặc Chrome trên máy":
+    "no Edge or Chrome found on this computer",
+  "Lệnh kiểm tra kết quả":
+    "Commands that check the result",
+  "Các lệnh chạy trên máy bạn, gồm cả code AI vừa viết. Bỏ chọn lệnh bạn không muốn.":
+    "The commands run on your computer, including code the AI just wrote. Uncheck what you do not want.",
+  "{0} (cài thư viện trong bản sao tạm)":
+    "{0} (installs libraries in the temporary copy)",
+  "package.json (cài thư viện trong bản sao tạm)":
+    "package.json (installs libraries in the temporary copy)",
+  "Model định ghi vào nơi không được phép: {0}":
+    "The model tried to write to a place that is not allowed: {0}",
+  "Câu trả lời có tệp chưa hoàn chỉnh nên app không ghi gì.":
+    "The answer has an unfinished file, so the app wrote nothing.",
+  "Model định ghi qua một liên kết: {0}":
+    "The model tried to write through a link: {0}",
+  "Ollama đang đặt ngữ cảnh {0} token cho {1}, nhưng bước này cần khoảng {2}. ":
+    "Ollama sets a context of {0} tokens for {1}, but this step needs about {2}. ",
+  "Hãy tăng độ dài ngữ cảnh trong cài đặt Ollama (hoặc OLLAMA_CONTEXT_LENGTH) rồi mở lại Ollama.":
+    "Raise the context length in the Ollama settings (or OLLAMA_CONTEXT_LENGTH), then reopen Ollama.",
+  "Không kết nối được {0}. Hãy kiểm tra Ollama hoặc máy chủ của bạn đang chạy.":
+    "Could not connect to {0}. Check that Ollama or your server is running.",
+  "Không kết nối được {0}: {1}":
+    "Could not connect to {0}: {1}",
+  "Chưa có API key cho {0}.":
+    "No API key for {0} yet.",
+  "Bước này quá lớn với {0}. Hãy thử yêu cầu nhỏ hơn.":
+    "This step is too big for {0}. Try a smaller request.",
+  "{0} hết chỗ trước khi trả lời xong nên app không ghi gì. Hãy thử yêu cầu nhỏ hơn.":
+    "{0} ran out of room before it finished, so the app wrote nothing. Try a smaller request.",
+  "{0} từ chối yêu cầu này.":
+    "{0} refused this request.",
+  "Câu trả lời của {0} bị ngắt giữa chừng nên app không ghi gì. Hãy thử lại.":
+    "The answer from {0} was cut off, so the app wrote nothing. Try again.",
+  "{0} định sửa {1}, tệp có sẵn mà app không cho xem, nên app không ghi gì.":
+    "{0} tried to change {1}, an existing file that the app does not show it, so the app wrote nothing.",
+  "{0} định thay {1} khi chưa đọc tệp, nên app không ghi gì.":
+    "{0} tried to replace {1} without reading it, so the app wrote nothing.",
+  "{0} không trả lời đúng định dạng cần thiết.":
+    "{0} did not answer in the required format.",
+  "{0} chưa làm xong sau {1} phút.":
+    "{0} did not finish within {1} minutes.",
+  "Autopilot · vòng {0}, tối đa {1}":
+    "Autopilot · round {0}, at most {1}",
+  "Chưa cài {0}.":
+    "{0} is not installed.",
+  "{0} kết thúc mà không trả kết quả. Hãy thử cập nhật.":
+    "{0} ended without a result. Try updating it.",
+  "{0} dừng với mã lỗi {1}.":
+    "{0} stopped with exit code {1}.",
+  "{0} báo lỗi.":
+    "{0} reported an error.",
+  "{0} không trả lời gì. Hãy gửi lại, hoặc chọn AI khác.":
+    "{0} gave no answer. Send it again, or choose another AI.",
+  "Trình duyệt ẩn đã dừng.":
+    "The hidden browser stopped.",
+  "Trình duyệt ẩn không chạy được.":
+    "The hidden browser could not start.",
+  "Trình duyệt ẩn không trả lời ({0}).":
+    "The hidden browser did not answer ({0}).",
+  "Các thay đổi này có vẻ chứa khóa bí mật.":
+    "These changes seem to contain a secret key.",
+  "Vẫn áp dụng":
+    "Apply anyway",
+  "Xóa {0} tệp khỏi dự án?":
+    "Delete {0} files from the project?",
+  "Xóa":
+    "Delete",
+  "Giữ các tệp này":
+    "Keep these files",
+  "Không mở được {0}.":
+    "Could not open {0}.",
+  "Không áp dụng được các thay đổi.":
+    "Could not apply the changes.",
+  "Hãy lưu hoặc đóng các tệp này trước: {0}":
+    "Save or close these files first: {0}",
+  "Một số tệp đã được sửa thêm sau khi áp dụng. Hoàn tác sẽ xóa cả các chỉnh sửa đó.":
+    "Some files were edited after the changes were applied. Undo also removes those edits.",
+  "Vẫn hoàn tác":
+    "Undo anyway",
+  "tuần":
+    "week",
+  "ngày":
+    "day",
+  "tháng":
+    "month",
+  "giới hạn":
+    "limit",
+  "{0} còn {1}%":
+    "{0} has {1}% left",
+  "Hạn mức: {0}":
+    "Usage: {0}",
+  "{0} còn {1}":
+    "{0} has {1} left",
+  "Trước khi lập kế hoạch":
+    "Before planning",
+  "Sau khi viết code":
+    "After coding",
+  "Cùng lúc rà soát":
+    "During review",
+  "Để {0} tự chọn{1}":
+    "Let {0} choose{1}",
+  " (đang là {0})":
+    " (currently {0})",
+  "Lập kế hoạch":
+    "Planning",
+  "Viết code":
+    "Coding",
+  "Rà soát":
+    "Review",
+  "tính năng mới":
+    "new feature",
+  "mở rộng":
+    "extension",
+  "chỉnh lại code":
+    "refactoring",
+  "sửa lỗi":
+    "bug fix",
+  "AI lập kế hoạch không trả về kết quả dùng được.":
+    "The planning AI returned no usable result.",
+  "AI lập kế hoạch không trả về kế hoạch dùng được.":
+    "The planning AI returned no usable plan.",
+  "AI rà soát không trả về kết quả dùng được.":
+    "The reviewing AI returned no usable result.",
+  "đã gần hết số lượt gọi AI cho một yêu cầu":
+    "almost all AI calls for one request are used",
+  "Đã dừng sau {0} lượt gọi AI, mức tối đa cho một yêu cầu.":
+    "Stopped after {0} AI calls, the limit for one request.",
+  "{0} đã sửa tệp trong khi chỉ được phép đọc. Đã dừng lượt chạy.":
+    "{0} changed files while it was only allowed to read. The run was stopped.",
+  "{0} · bị chặn: {1}":
+    "{0} · blocked: {1}",
+  "{0} bị lỗi.":
+    "{0} failed.",
+  "{0} ({1}) bị lỗi.":
+    "{0} ({1}) failed.",
+  "Bỏ qua {0}":
+    "Skipped {0}",
+  "Hai người cùng sửa {0}. Đang làm lại phần thứ hai":
+    "Both coders changed {0}. Redoing the second part",
+  "Kiểm tra · {0}":
+    "Check · {0}",
+  "\nQuá thời gian.":
+    "\nTimed out.",
+  "Kiểm tra trước khi làm":
+    "Check before starting",
+  "Chưa chạy: các lệnh trong package.json đã bị sửa và bạn chưa đồng ý chạy.":
+    "Not run: the scripts in package.json were changed and you have not agreed to run them.",
+  "Kiểm tra chéo":
+    "Cross-audit",
+  "Kiểm tra chéo ({0}): {1}":
+    "Cross-audit ({0}): {1}",
+  "Không mở được máy chủ tệp tĩnh.":
+    "Could not open the static file server.",
+  "Lệnh {0} đã dừng trước khi mở được web.{1}":
+    "The command {0} stopped before the site opened.{1}",
+  "Web chưa mở được sau {0} giây.":
+    "The site did not open within {0} seconds.",
+  "Dùng lại: {0}":
+    "Reuses: {0}",
+  "Dùng lại: không có":
+    "Reuses: nothing",
+  "Xung đột: không có":
+    "Conflicts: none",
+  "Xung đột: {0} ({1})":
+    "Conflicts: {0} ({1})",
+  "bạn đã cho ghi đè":
+    "you allowed overriding",
+  "giữ tương thích":
+    "stays compatible",
+  "**Kiểm tra trước khi làm:** {0} · {1} · {2}":
+    "**Check before starting:** {0} · {1} · {2}",
+  "điện thoại":
+    "phone",
+  "máy tính":
+    "desktop",
+  "điện thoại và máy tính":
+    "phone and desktop",
+  "**UI Check:** chưa kiểm tra. {0}":
+    "**UI Check:** not checked. {0}",
+  "{0} trang, cỡ điện thoại và máy tính, {1}":
+    "{0} pages, phone and desktop size, {1}",
+  "trình duyệt ẩn":
+    "hidden browser",
+  "**UI Check:** {0} lỗi cần sửa ({1}). AI chưa sửa các lỗi này.":
+    "**UI Check:** {0} errors to fix ({1}). The AI has not fixed them.",
+  "**UI Check:** không thấy lỗi khi mở trang ({0}). Hãy tự xem lại giao diện.":
+    "**UI Check:** no errors when opening the pages ({0}). Look at the design yourself too.",
+  " Chưa kiểm tra được: {0}.":
+    " Could not check: {0}.",
+  "**Lỗi**":
+    "**Error**",
+  "Ghi chú":
+    "Note",
+  "**Kế hoạch:** {0}":
+    "**Plan:** {0}",
+  "**Hai người viết code cùng lúc:**\n\n{0}":
+    "**Two coders at the same time:**\n\n{0}",
+  "- Người {0}: {1}":
+    "- Coder {0}: {1}",
+  "**Trang sẽ mở để kiểm tra:** /, {0}":
+    "**Pages to open for the check:** /, {0}",
+  "Đã dừng. Không có gì thay đổi.":
+    "Stopped. Nothing was changed.",
+  "**Đã dừng.** Các thay đổi này còn dở và chưa được kiểm tra hết.":
+    "**Stopped.** These changes are unfinished and not fully checked.",
+  "AI đã làm xong nhưng không sửa tệp nào.":
+    "The AI finished without changing any file.",
+  "**Thay đổi đã sẵn sàng.** Dự án giữ nguyên cho tới khi bạn bấm áp dụng.":
+    "**The changes are ready.** Your project stays as it is until you click Apply.",
+  "**Một bước sau đó bị lỗi:** {0}":
+    "**A later step failed:** {0}",
+  "**Bước phụ đã bỏ qua:**\n\n{0}":
+    "**Skipped extra steps:**\n\n{0}",
+  "**Kiểm tra:**\n\n{0}":
+    "**Checks:**\n\n{0}",
+  "Đạt":
+    "Passed",
+  "KHÔNG ĐẠT":
+    "FAILED",
+  "**Kiểm tra:** chưa chạy lệnh nào.":
+    "**Checks:** no command was run.",
+  "**Rà soát:** {0}":
+    "**Review:** {0}",
+  "Số lượt gọi AI: {0}":
+    "AI calls: {0}",
+  "Đã đạt mục tiêu":
+    "Goal reached",
+  "Đã hết thời gian bạn cho phép":
+    "The time you allowed is over",
+  "Đã đủ số vòng cho một lần chạy":
+    "Reached the number of rounds for one run",
+  "Vòng cuối không thay đổi gì thêm":
+    "The last round changed nothing more",
+  "Một AI không chạy tiếp được và không còn AI dự phòng":
+    "An AI could not continue and there is no fallback AI left",
+  "Một bước bị lỗi":
+    "A step failed",
+  "Bạn đã dừng":
+    "You stopped it",
+  "**Autopilot đã dừng:** {0}.{1}":
+    "**Autopilot stopped:** {0}.{1}",
+  "**Đã làm trong {0} vòng:**\n\n{1}":
+    "**Done in {0} rounds:**\n\n{1}",
+  "Không có gì thay đổi.":
+    "Nothing was changed.",
+  "Chưa gồm vòng đang chạy dở.":
+    "Does not include the round that was still running.",
+  "Thông thường":
+    "Standard",
+  "Sửa lỗi":
+    "Bug fixing",
+  "Giao diện web":
+    "Web interface",
+  "Bảo mật":
+    "Security",
+  "Viết test":
+    "Writing tests",
+  "Trang chuyển sang {0}, nằm ngoài máy này, nên không xem tiếp được.":
+    "The page moved to {0}, which is outside this computer, so it could not be checked further.",
+  "Trang trả về mã lỗi {0}.":
+    "The page returned error code {0}.",
+  " Có thể do UI Check chặn tài nguyên từ Internet.":
+    " This may be because UI Check blocks resources from the Internet.",
+  "Lỗi JavaScript: {0}{1}":
+    "JavaScript error: {0}{1}",
+  "Trang trắng, không thấy nội dung nào.{0}":
+    "Blank page, no content is visible.{0}",
+  "tệp JavaScript":
+    "JavaScript file",
+  "tệp CSS":
+    "CSS file",
+  "ảnh":
+    "image",
+  "tài nguyên":
+    "resource",
+  "Không tải được {0} {1} ({2}).":
+    "Could not load the {0} {1} ({2}).",
+  "Thiếu thẻ viewport, nên điện thoại sẽ hiện trang thu nhỏ.":
+    "The viewport tag is missing, so phones show a shrunken page.",
+  "Nội dung rộng {0}px, tràn khỏi màn hình điện thoại {1}px.":
+    "The content is {0}px wide and overflows the {1}px phone screen.",
+  "UI Check đã chặn tài nguyên từ Internet: {0}{1}.":
+    "UI Check blocked resources from the Internet: {0}{1}.",
+  "mã {0}":
+    "code {0}",
+  "Không thấy trình duyệt ở đường dẫn trong cài đặt vibecode.agents.browserPath.":
+    "No browser at the path in the setting vibecode.agents.browserPath.",
+  "Không thấy Edge, Chrome hoặc Chromium trên máy.":
+    "No Edge, Chrome or Chromium found on this computer.",
+  "Bạn đã dừng.":
+    "You stopped it.",
+  "Đã hết {0} phút dành cho UI Check.":
+    "The {0} minutes for UI Check are over.",
+  "UI Check · đang mở web trong bản sao tạm":
+    "UI Check · opening the site in the temporary copy",
+  "Trang đầu không tải xong.":
+    "The first page did not finish loading.",
+  "UI Check bị lỗi: {0}":
+    "UI Check failed: {0}",
+  "Dự án có {0} tệp ({1} MB).":
+    "The project has {0} files ({1} MB).",
+  "Không gộp {0} vì đường dẫn đi qua một liên kết.":
+    "{0} was not merged because its path goes through a link.",
+  "Cài đặt vibecode.accountOrigin phải bắt đầu bằng https://.":
+    "The setting vibecode.accountOrigin must start with https://.",
+  "Đăng nhập không hợp lệ. Hãy quay lại Vibecode và thử lại.":
+    "Sign-in was not valid. Go back to Vibecode and try again.",
+  "Đã đăng nhập. Bạn có thể đóng tab này và quay lại Vibecode.":
+    "Signed in. You can close this tab and go back to Vibecode.",
+  "Đăng nhập T4VN quá 120 giây. Hãy thử lại.":
+    "T4VN sign-in took longer than 120 seconds. Try again.",
+  "Đăng nhập không hợp lệ. Hãy thử lại.":
+    "Sign-in was not valid. Try again.",
+  "T4VN từ chối đăng nhập ({0}).":
+    "T4VN refused the sign-in ({0}).",
+  "T4VN trả lời thiếu thông tin đăng nhập.":
+    "The answer from T4VN has no sign-in details.",
+  "Không đọc được thông tin tài khoản T4VN.":
+    "Could not read the T4VN account details.",
+  "Thư mục gốc":
+    "Root folder",
+  "Mở thư mục":
+    "Open Folder",
+  "Mẫu \"{0}\": {1} Đọc README.md trong thư mục đó để đặt khóa và đưa lên mạng.":
+    "Template \"{0}\": {1} Read README.md in that folder to set the keys and deploy.",
+  "Chỉnh mẫu lịch: {0}":
+    "Customize the schedule template: {0}",
+  "Tạo lịch chạy ({0}): {1}":
+    "Create a schedule ({0}): {1}",
+  "Lịch cho {0}: {1}":
+    "Schedule for {0}: {1}",
+  "Chạy thử lịch nào?":
+    "Which schedule do you want to try?",
+  "Vibecode chạy thử lịch":
+    "Vibecode: try schedule",
+  "Đang mở máy chủ chạy thử trong terminal. Khi terminal hiện địa chỉ localhost, mở địa chỉ đó thêm /cdn-cgi/local/scheduled để chạy lịch ngay một lần.":
+    "Opening the test server in the terminal. When it shows a localhost address, open that address with /cdn-cgi/local/scheduled at the end to run the schedule once now.",
+  "Đưa lịch nào lên mạng?":
+    "Which schedule do you want to deploy?",
+  "Vibecode đưa lịch lên mạng":
+    "Vibecode: deploy schedule",
+  "Mở thư mục dự án để thêm lịch chạy.":
+    "Open a project folder to add a schedule.",
+  "Dự án chưa có lịch nào. Chọn một mẫu bên dưới để bắt đầu.":
+    "The project has no schedule yet. Pick a template below to start.",
+  "Lịch trong dự án (giờ UTC):":
+    "Schedules in this project (UTC):",
+  "Chạy thử":
+    "Try it",
+  "Đưa lên mạng":
+    "Deploy",
+  "Chạy tự động theo lịch":
+    "Scheduled Jobs",
+  "Công việc chạy đúng giờ trên Cloudflare, cả khi bạn tắt máy. Gói miễn phí có giới hạn lượt chạy.":
+    "Jobs run on time on Cloudflare, even when your computer is off. The free plan has a limit on runs.",
+  "Mẫu có sẵn":
+    "Ready-made templates",
+  "Tự tạo lịch của bạn":
+    "Create your own schedule",
+  "Chạy khi nào":
+    "When to run",
+  "Mỗi 15 phút":
+    "Every 15 minutes",
+  "Mỗi giờ":
+    "Every hour",
+  "8:00 sáng mỗi ngày (giờ Việt Nam)":
+    "8:00 every morning (Vietnam time)",
+  "7:00 sáng mỗi ngày (giờ Việt Nam)":
+    "7:00 every morning (Vietnam time)",
+  "Biểu thức cron (giờ UTC, chậm hơn Việt Nam 7 tiếng; 0 là Chủ Nhật)":
+    "Cron expression (UTC, 7 hours behind Vietnam; 0 is Sunday)",
+  "Việc cần làm":
+    "What to do",
+  "Ví dụ: lấy tỷ giá, nhờ AI tóm tắt rồi lưu lại":
+    "Example: get the exchange rate, have AI summarize it, then save it",
+  "Nhờ AI tạo":
+    "Create with AI",
+  "Chỉ xuất tệp lịch, không dùng AI":
+    "Only export the schedule file, without AI",
+  "Dùng lịch và mô tả ở trên cho nền tảng bạn chọn.":
+    "Uses the schedule and description above for the platform you choose.",
+  "Nền tảng":
+    "Platform",
+  "Vercel (mỗi ngày một lần)":
+    "Vercel (once a day)",
+  "Xuất tệp lịch":
+    "Export schedule file",
+  "Lịch:":
+    "Schedule:",
+  "Thêm vào dự án":
+    "Add to project",
+  "Nhờ AI chỉnh":
+    "Customize with AI",
+  "Hãy nhập địa chỉ n8n.":
+    "Enter the n8n address.",
+  "Địa chỉ n8n không đúng.":
+    "The n8n address is not valid.",
+  "Địa chỉ n8n không được có phần sau dấu ? hoặc #.":
+    "The n8n address must not have anything after ? or #.",
+  "Địa chỉ n8n trên mạng phải bắt đầu bằng https://. Chỉ localhost được dùng http://.":
+    "An n8n address on the network must start with https://. Only localhost may use http://.",
+  "Địa chỉ n8n phải bắt đầu bằng https:// hoặc http://localhost.":
+    "The n8n address must start with https:// or http://localhost.",
+  "Tệp quy trình không phải JSON hợp lệ.":
+    "The workflow file is not valid JSON.",
+  "Tệp quy trình phải là một đối tượng JSON.":
+    "The workflow file must be a JSON object.",
+  "Tệp quy trình thiếu danh sách nodes.":
+    "The workflow file has no list of nodes.",
+  "Tệp quy trình thiếu phần connections.":
+    "The workflow file has no connections.",
+  "Địa chỉ n8n chuyển hướng sang nơi khác nên app không gửi API key. Hãy nhập đúng địa chỉ cuối cùng.":
+    "The n8n address redirects somewhere else, so the app did not send the API key. Enter the final address.",
+  "n8n báo lỗi HTTP {0}: {1}":
+    "n8n reported HTTP {0}: {1}",
+  "n8n trả về dữ liệu không đúng dạng.":
+    "n8n returned data in the wrong format.",
+  "Viết và đăng bài":
+    "Write and publish posts",
+  "Theo dõi giá vàng":
+    "Track the gold price",
+  "Tổng hợp tin mới":
+    "News digest",
+  "n8n đang chạy tại {0}.":
+    "n8n is running at {0}.",
+  "Mở n8n":
+    "Open n8n",
+  "Địa chỉ hoặc API key đã đổi. Hãy tải lại danh sách quy trình.":
+    "The address or API key changed. Load the workflow list again.",
+  "{0} Chưa tải lại được danh sách quy trình.":
+    "{0} Could not reload the workflow list.",
+  "Hãy nhập API key cho địa chỉ n8n này trước.":
+    "Enter the API key for this n8n address first.",
+  "Đã kết nối, có {0} quy trình.":
+    "Connected, {0} workflows.",
+  "Đã lưu địa chỉ {0}.":
+    "Saved the address {0}.",
+  "Đã lưu địa chỉ {0}. Hãy nhập API key của địa chỉ này.":
+    "Saved the address {0}. Now enter the API key of this address.",
+  "Nhập API key của {0}. Key được lưu trong kho khóa của hệ điều hành và chỉ gửi tới địa chỉ này. Để trống để xóa.":
+    "Enter the API key of {0}. It is kept in the key store of the operating system and only sent to this address. Leave empty to delete it.",
+  "Đã lưu API key.":
+    "Saved the API key.",
+  "Đã xóa API key.":
+    "Deleted the API key.",
+  "Đang kiểm tra máy của bạn…":
+    "Checking your computer…",
+  "Máy đã cài n8n {0}.":
+    "n8n {0} is installed.",
+  "Máy có Node.js {0}, chưa cài n8n.":
+    "Node.js {0} is installed, n8n is not.",
+  "Máy có Docker.":
+    "Docker is installed.",
+  "Máy chưa có Node.js {0} trở lên hoặc Docker.":
+    "This computer has no Node.js {0} or newer, and no Docker.",
+  "Cài Node.js?":
+    "Install Node.js?",
+  "App sẽ chạy lệnh này trong terminal:\n\n{0}\n\nCài xong, nếu app chưa nhận ra Node.js thì hãy mở lại Vibecode.":
+    "The app will run this command in the terminal:\n\n{0}\n\nIf the app does not see Node.js afterwards, reopen Vibecode.",
+  "Tải từ nodejs.org":
+    "Download from nodejs.org",
+  "Cài Node.js LTS":
+    "Install Node.js LTS",
+  "Đang cài Node.js trong terminal…":
+    "Installing Node.js in the terminal…",
+  "Cài hoặc cập nhật n8n?":
+    "Install or update n8n?",
+  "App sẽ tải bản n8n chính thức về máy bằng lệnh:\n\n{0}":
+    "The app will download the official n8n with this command:\n\n{0}",
+  "Đang cài n8n trong terminal…":
+    "Installing n8n in the terminal…",
+  "Đang mở n8n tại {0}…":
+    "Opening n8n at {0}…",
+  "Container vibecode-n8n cần tạo lại, nhưng dữ liệu của nó không nằm trong volume vibecode_n8n_data nên app không xóa. Hãy xuất quy trình ra tệp, tự xóa container rồi thử lại.":
+    "The container vibecode-n8n must be created again, but its data is not in the volume vibecode_n8n_data, so the app does not delete it. Export the workflows to files, delete the container yourself, then try again.",
+  "Container cũ {0}, nên app sẽ xóa và tạo lại nó. Dữ liệu trong volume giữ nguyên. ":
+    "The old container {0}, so the app will delete it and create it again. The data in the volume stays. ",
+  "cho cả mạng truy cập":
+    "is open to the whole network",
+  "dùng cổng {0}":
+    "uses port {0}",
+  "Chạy n8n bằng Docker?":
+    "Run n8n with Docker?",
+  "{0}n8n sẽ chạy nền ở cổng {1}, chỉ máy này mở được, cho tới khi bạn dừng. Dữ liệu nằm trong volume vibecode_n8n_data. Lệnh sẽ chạy:\n\n{2}":
+    "{0}n8n will run in the background on port {1}, only this computer can open it, until you stop it. The data is in the volume vibecode_n8n_data. The command:\n\n{2}",
+  "Đang mở n8n bằng Docker…":
+    "Opening n8n with Docker…",
+  "Dừng n8n (Docker)":
+    "Stop n8n (Docker)",
+  "Đang dừng n8n trong Docker…":
+    "Stopping n8n in Docker…",
+  "Tạo quy trình n8n: {0}":
+    "Create an n8n workflow: {0}",
+  "Hãy nhập API key cho địa chỉ n8n này trước khi đưa quy trình lên.":
+    "Enter the API key for this n8n address before you upload a workflow.",
+  "Đã đưa \"{0}\" lên n8n.":
+    "Uploaded \"{0}\" to n8n.",
+  "Đã tắt quy trình.":
+    "Workflow turned off.",
+  "Đã bật quy trình.":
+    "Workflow turned on.",
+  "n8n trên máy này":
+    "n8n on this computer",
+  "Kiểm tra lại":
+    "Check again",
+  "● Đang chạy":
+    "● Running",
+  "Địa chỉ:":
+    "Address:",
+  "⚠ Máy khác trong mạng cũng mở được n8n này. Hãy tạo lại để chỉ máy này dùng, dữ liệu vẫn giữ.":
+    "⚠ Other computers in the network can open this n8n too. Create it again so that only this computer can. The data stays.",
+  "Tạo lại cho an toàn":
+    "Create again, safely",
+  "Dừng Docker":
+    "Stop Docker",
+  "Chạy nền bằng Docker":
+    "Run in the background with Docker",
+  "Cần Node.js":
+    "You need Node.js",
+  "trở lên hoặc Docker để chạy n8n.":
+    "or newer, or Docker, to run n8n.",
+  "Cài Node.js":
+    "Install Node.js",
+  " Máy đang có {0}.":
+    " This computer has {0}.",
+  "Đã có Node.js, chưa cài n8n.":
+    "Node.js is installed, n8n is not.",
+  "Cài n8n":
+    "Install n8n",
+  "Chạy thử, không cài":
+    "Try without installing",
+  "Đã cài n8n":
+    "n8n is installed",
+  ", chưa chạy.":
+    ", not running.",
+  "Chạy n8n":
+    "Run n8n",
+  "Cập nhật":
+    "Update",
+  "Đã có Docker, có thể chạy n8n ngay.":
+    "Docker is installed, so n8n can run right away.",
+  "Mở thư mục dự án để tạo và lưu quy trình.":
+    "Open a project folder to create and save workflows.",
+  "<div class=\"vb-muted\">Chưa có quy trình nào.</div>":
+    "<div class=\"vb-muted\">No workflows yet.</div>",
+  "Mở":
+    "Open",
+  "Đưa lên n8n":
+    "Upload to n8n",
+  "Nhập API key, rồi bấm":
+    "Enter the API key, then click",
+  "Tải danh sách":
+    "Load list",
+  "Đang bật":
+    "On",
+  "Đang tắt":
+    "Off",
+  "Tắt":
+    "Turn off",
+  "Bật":
+    "Turn on",
+  "Tạo quy trình bằng AI":
+    "Create a workflow with AI",
+  "Mô tả việc cần tự động, hoặc chọn một mẫu. AI tạo tệp quy trình trong dự án để bạn xem trước.":
+    "Describe what to automate, or pick a sample. The AI creates the workflow file in your project for you to review first.",
+  "Việc cần tự động":
+    "What to automate",
+  "Ví dụ: có đơn hàng mới thì nhắn Telegram cho tôi":
+    "Example: message me on Telegram when there is a new order",
+  "Tạo quy trình":
+    "Create workflow",
+  "Quy trình trong dự án":
+    "Workflows in this project",
+  "Kết nối n8n":
+    "Connect n8n",
+  "Địa chỉ n8n":
+    "n8n address",
+  "Lưu":
+    "Save",
+  "Lấy API key":
+    "Get an API key",
+  "Quy trình trên n8n":
+    "Workflows on n8n",
+  "Đổi API key":
+    "Change API key",
+  "Nhập API key":
+    "Enter API key",
+  "Hãy mở một thư mục trước khi thiết lập debug.":
+    "Open a folder before you set up debugging.",
+  "Đã thiết lập cho {0}. Cài thêm trình debug \"{1}\"?":
+    "Set up for {0}. Also install the debugger \"{1}\"?",
+  "Cài extension":
+    "Install extension",
+  "Để sau":
+    "Later",
+  "Tệp .vscode/tasks.json chưa có tác vụ \"{0}\". Hãy thêm tác vụ này, hoặc chạy lệnh thiết lập debug rồi chọn Ghi đè.":
+    "The file .vscode/tasks.json has no task \"{0}\". Add this task, or run the debug setup and choose Overwrite.",
+  "Hãy mở một thư mục trước.":
+    "Open a folder first.",
+  "\n...và {0} chỗ khác":
+    "\n...and {0} more places",
+  "Dự án có hơn {0} tệp nên chưa quét hết.":
+    "The project has more than {0} files, so not all were scanned.",
+  "Chưa đọc được các tệp này (quá 5 MB hoặc bị khóa):\n{0}":
+    "These files could not be read (over 5 MB or locked):\n{0}",
+  "Có thể lộ khóa bí mật nếu đưa lên {0}.":
+    "Secret keys may leak if you deploy to {0}.",
+  "Chưa quét hết khóa bí mật trước khi đưa lên {0}.":
+    "Not everything was scanned for secret keys before deploying to {0}.",
+  "Vẫn đưa lên":
+    "Deploy anyway",
+  "Build bị lỗi nên chưa đưa lên {0}. Xem chi tiết trong terminal.":
+    "The build failed, so nothing was deployed to {0}. See the terminal for details.",
+  "Build trước khi đưa lên mạng":
+    "Build before deploying",
+  "Vibecode: Nhờ AI sửa lỗi này":
+    "Vibecode: Fix this problem with AI",
+  "Nhờ AI sửa lỗi":
+    "Fix with AI",
+  "Đã chặn đường dẫn không an toàn: \"{0}\"":
+    "Blocked an unsafe path: \"{0}\"",
+  "So sánh: {0}":
+    "Compare: {0}",
+  "{0} tệp đã có trong dự án.":
+    "{0} files already exist in the project.",
+  "{0}\n\nGhi đè sẽ thay toàn bộ nội dung các tệp này.":
+    "{0}\n\nOverwriting replaces the whole content of these files.",
+  "Giữ tệp cũ":
+    "Keep old files",
+  "Ghi đè":
+    "Overwrite",
+  "Chưa lưu được {0}. Hãy lưu tệp này rồi thử lại.":
+    "Could not save {0}. Save this file, then try again.",
+  "{0} và {1} tệp khác":
+    "{0} and {1} more files",
+  "Đã ghi {0} tệp: {1}.":
+    "Wrote {0} files: {1}.",
+  "Không ghi tệp nào.":
+    "No file was written.",
+  "Giữ nguyên {0}.":
+    "Kept {0}.",
+  "Git có sẵn trong app":
+    "Git is built into the app",
+  "Chưa dùng Git":
+    "Not using Git",
+  "Nhánh {0}, {1} tệp chưa commit: {2}":
+    "Branch {0}, {1} uncommitted files: {2}",
+  "Nhánh {0}, không có thay đổi":
+    "Branch {0}, no changes",
+  "Không đọc được Git":
+    "Could not read Git",
+  "Đã mở xem thử bằng Live Server.":
+    "Opened the preview with Live Server.",
+  "Chưa cài Live Server, đang chạy `npx cf dev` trong terminal.":
+    "Live Server is not installed, so `npx cf dev` is running in the terminal.",
+  "Hãy xác nhận tin cậy thư mục này trước khi cho AI chạy.":
+    "Confirm that you trust this folder before letting an AI run.",
+  "Đã hủy lượt chạy.":
+    "The run was cancelled.",
+  "Autopilot đã dừng. Có {0} tệp thay đổi đang chờ bạn áp dụng trong khung chat.":
+    "Autopilot stopped. {0} changed files are waiting for you to apply in the chat.",
+  "Autopilot đã dừng và không thay đổi gì. Lý do có trong khung chat.":
+    "Autopilot stopped and changed nothing. The reason is in the chat.",
+  "Không lưu được lịch cho thư mục này.":
+    "Could not save the schedule for this folder.",
+  "Đặt lịch: mục tiêu":
+    "Schedule: goal",
+  "Autopilot cần làm việc gì?":
+    "What should Autopilot do?",
+  "Một lần":
+    "Once",
+  "Mỗi ngày":
+    "Daily",
+  "Thứ Hai đến thứ Sáu":
+    "Monday to Friday",
+  "Mỗi tuần, vào ngày của lần chạy đầu":
+    "Weekly, on the day of the first run",
+  "Đặt lịch: bao lâu một lần?":
+    "Schedule: how often?",
+  "Đặt lịch: giờ chạy":
+    "Schedule: start time",
+  "Chạy vào lần tới đồng hồ chỉ giờ này, ví dụ 21:30. Vibecode phải đang mở dự án này.":
+    "Runs the next time the clock shows this time, for example 21:30. Vibecode must have this project open.",
+  "Nhập giờ theo dạng 24 giờ, ví dụ 21:30":
+    "Enter a 24-hour time, for example 21:30",
+  "Đã đặt lịch lúc {0}. Hãy để Vibecode mở dự án này và không cho máy ngủ.":
+    "Scheduled for {0}. Keep this project open in Vibecode and do not let the computer sleep.",
+  "Đã bỏ qua một lịch vì Vibecode đóng hoặc đang bận lúc {0}: {1}":
+    "Skipped a schedule because Vibecode was closed or busy at {0}: {1}",
+  "Lịch bắt đầu chạy: {0}":
+    "Scheduled run started: {0}",
+  "Có {0} điểm cần cải thiện trên website.":
+    "{0} things to improve on the website.",
+  "Nhờ AI sửa":
+    "Fix with AI",
+  "Ghi chú dự án đã có ý này.":
+    "The project notes already say this.",
+  "Đã thêm vào {0}. Từ giờ mọi AI đều đọc ghi chú này.":
+    "Added to {0}. From now on every AI reads this note.",
+  "Chưa lưu được. Nếu {0} đang sửa dở, hãy lưu tệp rồi thử lại.":
+    "Could not save. If {0} has unsaved edits, save it and try again.",
+  "Đã dừng trả lời.":
+    "Stopped.",
+  " Vào Cài đặt để cài hoặc đăng nhập.":
+    " Install it or sign in under Settings.",
+  " Vào Cài đặt để cập nhật.":
+    " Update it in Settings.",
+  "không chạy được":
+    "could not run",
+  "chưa có API key. Vào Cài đặt để chọn AI.":
+    "no API key yet. Choose an AI in Settings.",
+  "AI trả lời trống.":
+    "The AI gave an empty answer.",
+  "Chưa áp dụng vì bạn vừa sửa hoặc tệp đã có sẵn: {0}. Hãy bấm Xem khác biệt để tự gộp.":
+    "Not applied, because you just edited these files or they already exist: {0}. Click View diff to merge them yourself.",
+  "Đã sửa nhưng chưa lưu: {0}. Bạn hãy tự lưu các tệp này.":
+    "Changed but not saved: {0}. Save these files yourself.",
+  "Đã áp dụng {0} tệp.":
+    "Applied {0} files.",
+  "Vibecode đang làm việc. Hãy dừng lượt đang chạy trước.":
+    "Vibecode is working. Stop the current run first.",
+  "{0}{1}\n\n> Để AI phân tích và sửa giúp, hãy nhập API key trong **Cài đặt**. Để quét sâu bằng Docker, bấm **Quét sâu bằng Strix** trong tab **Đăng web**.":
+    "{0}{1}\n\n> To have AI analyze and fix this, enter an API key in **Settings**. For a deep scan with Docker, click **Deep Strix Scan** in the **Deploy** tab.",
+  "Chưa có API key cho \"{0}\". Vào Cài đặt, bấm Nhập API key.":
+    "No API key for \"{0}\" yet. In Settings, click Enter API Key.",
+  "Câu trả lời bị cắt vì vượt giới hạn của model. Tệp chưa viết xong sẽ không có nút áp dụng.":
+    "The answer was cut at the limit of the model. Unfinished files have no Apply button.",
+  "Chưa khôi phục vì các đường dẫn này giờ trỏ ra ngoài dự án: {0}. Bạn có thể thử lại sau.":
+    "Not restored, because these paths now point outside the project: {0}. You can try again later.",
+  "Đã khôi phục {0} tệp.":
+    "Restored {0} files.",
+  "Đã lưu lựa chọn AI.":
+    "Saved the AI selection.",
+  "{0} (bấm Cài)":
+    "{0} (click Install)",
+  "{0} (bấm Đăng nhập)":
+    "{0} (click Sign in)",
+  "Đội đã sẵn sàng: Opus quản lý, Antigravity và Codex viết code.":
+    "The team is ready: Opus leads, Antigravity and Codex write code.",
+  "Đã lưu đội Opus, Antigravity và Codex. Việc còn lại trong Cài đặt: {0}.":
+    "Saved the team Opus, Antigravity and Codex. Left to do in Settings: {0}.",
+  "Đội đã sẵn sàng: Claude quản lý, Antigravity viết code.":
+    "The team is ready: Claude leads, Antigravity writes code.",
+  "Đã lưu đội Claude và Antigravity. Việc còn lại trong Cài đặt: {0}.":
+    "Saved the team Claude and Antigravity. Left to do in Settings: {0}.",
+  "Đã áp dụng {0}. Nhấn Ctrl+Z để hoàn tác.":
+    "Applied {0}. Press Ctrl+Z to undo.",
+  "Đã áp dụng {0} tệp. Nhấn Ctrl+Z để hoàn tác.":
+    "Applied {0} files. Press Ctrl+Z to undo.",
+  " Hãy cài thêm: npm install -D {0}":
+    " Also install: npm install -D {0}",
+  "Cấu hình {0}: {1}{2}":
+    "Configuration for {0}: {1}{2}",
+  "Đã lưu cài đặt AI.":
+    "Saved the AI settings.",
+  "Đã đăng nhập T4VN: {0}.":
+    "Signed in to T4VN: {0}.",
+  "Đã đăng xuất tài khoản T4VN.":
+    "Signed out of T4VN.",
+  "Chọn nhà cung cấp AI để lưu key":
+    "Choose the AI provider for this key",
+  "Nhập API key cho {0}. Key được lưu trong kho khóa của hệ điều hành.":
+    "Enter the API key for {0}. It is kept in the key store of the operating system.",
+  "Đã lưu API key cho {0}.":
+    "Saved the API key for {0}.",
+  "Đã xóa mọi API key đã lưu.":
+    "Deleted all saved API keys.",
+  "Đã chuyển sang Teach: AI giải thích từng bước.":
+    "Switched to Teach: the AI explains step by step.",
+  "Đã chuyển sang Dev: AI trả lời gọn.":
+    "Switched to Dev: the AI answers briefly.",
+  "Hãy bôi đen đoạn code cần giải thích trước.":
+    "Select the code to explain first.",
+  "Giải thích rõ đoạn code này:\n```\n{0}\n```":
+    "Explain this code clearly:\n```\n{0}\n```",
+  "Sửa các lỗi sau trong dự án:\n{0}":
+    "Fix these problems in the project:\n{0}",
+  "Tìm lỗi và điểm cần cải thiện trong tệp đang mở.":
+    "Find bugs and things to improve in the open file.",
+  "tệp đang mở":
+    "the open file",
+  "Viết unit test đầy đủ cho {0}.":
+    "Write complete unit tests for {0}.",
+  "Đã thiết lập debug cho {0}. Nhấn F5 để chạy.":
+    "Debugging is set up for {0}. Press F5 to run.",
+  "Khung dự án: {0}":
+    "Project starter: {0}",
+  "Đặc tả: {0}":
+    "Spec: {0}",
+  "Tất cả các gói":
+    "All packs",
+  "Debug và Git (GitLens, Error Lens, ESLint, Prettier)":
+    "Debug and Git (GitLens, Error Lens, ESLint, Prettier)",
+  "Đăng web (Live Server, REST Client, YAML)":
+    "Deploy (Live Server, REST Client, YAML)",
+  "Ngôn ngữ lập trình (Python, Rust, C/C++, C#)":
+    "Programming languages (Python, Rust, C/C++, C#)",
+  "Chọn gói extension cần cài":
+    "Choose the extension pack to install",
+  "Đang cài {0} extension.":
+    "Installing {0} extensions.",
+  "Các extension trong gói này đã được cài.":
+    "The extensions in this pack are already installed.",
+  "Dự án này chưa dùng Git.":
+    "This project does not use Git yet.",
+  "Không có thay đổi nào để commit.":
+    "There are no changes to commit.",
+  "Đang viết lời commit":
+    "Writing the commit message",
+  "Đã viết lời commit: {0}":
+    "Commit message written: {0}",
+  "Đã điền lời commit mẫu, vì AI chưa viết được: {0}":
+    "Filled in a standard commit message, because the AI could not write one: {0}",
+  "Góp ý chung":
+    "General feedback",
+  "Báo lỗi":
+    "Bug report",
+  "Đề xuất tính năng":
+    "Feature request",
+  "Team và Autopilot":
+    "Team and Autopilot",
+  "Đặc tả":
+    "Specs",
+  "Debug và đăng web":
+    "Debug and deploy",
+  "Cài đặt và cập nhật":
+    "Installation and updates",
+  "Khác":
+    "Other",
+  "Rất không hài lòng":
+    "Very dissatisfied",
+  "Không hài lòng":
+    "Dissatisfied",
+  "Bình thường":
+    "Neutral",
+  "Hài lòng":
+    "Satisfied",
+  "Rất hài lòng":
+    "Very satisfied",
+  "Gửi góp ý":
+    "Send feedback",
+  "Bạn hài lòng đến đâu?":
+    "How satisfied are you?",
+  "Nội dung (không bắt buộc)":
+    "Message (optional)",
+  "Email để nhận trả lời (không bắt buộc)":
+    "Email for a reply (optional)",
+  "Góp ý được gửi tới T4VN kèm tên tài khoản T4VN của bạn và &ldquo;":
+    "Your feedback is sent to T4VN with the name of your T4VN account and &ldquo;",
+  "&rdquo;. Code, đoạn chat và tệp của bạn không được gửi kèm. Đừng ghi mật khẩu hoặc key vào đây.":
+    "&rdquo;. Your code, chats and files are not sent. Do not write passwords or keys here.",
+  "Hủy":
+    "Cancel",
+  "Gửi":
+    "Send",
+  "Đang gửi…":
+    "Sending…",
+  "Bạn muốn gửi gì?":
+    "What do you want to send?",
+  "Về phần nào?":
+    "About which part?",
+  "Địa chỉ email không đúng.":
+    "The email address is not valid.",
+  "Bạn gửi quá nhiều lần. Hãy thử lại sau.":
+    "You sent too many times. Try again later.",
+  "Chưa gửi được. Hãy kiểm tra mạng rồi thử lại.":
+    "Could not send. Check your network and try again.",
+  "Hãy trả lời ba câu đầu tiên.":
+    "Answer the first three questions.",
+  "Đăng nhập T4VN để gửi góp ý ngay tại đây, hoặc dùng trang liên hệ trên trình duyệt.":
+    "Sign in to T4VN to send feedback right here, or use the contact page in your browser.",
+  "Đăng nhập":
+    "Sign in",
+  "Mở trang liên hệ":
+    "Open contact page",
+  "Chưa gửi.":
+    "Not sent.",
+  "Chưa gửi. Hãy đăng nhập lại.":
+    "Not sent. Sign in again.",
+  "Cảm ơn bạn! Góp ý đã được gửi.":
+    "Thank you! Your feedback was sent.",
+  "T4VN chưa nhận góp ý từ app. Gửi qua trang liên hệ? Nội dung sẽ được chép sẵn cho bạn.":
+    "T4VN does not accept feedback from the app yet. Send it on the contact page? The text will be copied for you.",
+  "Đã chép nội dung. Hãy dán vào trang liên hệ rồi gửi.":
+    "Copied. Paste it into the contact page and send it.",
+  " (không có trong danh sách)":
+    " (not in the list)",
+  " (chưa kết nối)":
+    " (not connected)",
+  "Mỗi tuần":
+    "Weekly",
+  "Đã áp dụng":
+    "Applied",
+  "tệp nhị phân":
+    "binary file",
+  "tệp mới":
+    "new file",
+  "đã sửa":
+    "changed",
+  "sẽ xóa":
+    "will be deleted",
+  "Kiểm tra website":
+    "Check Website",
+  "Đây là loại website nào?":
+    "What kind of website is this?",
+  "Viết bài SEO mỗi ngày":
+    "Write an SEO post every day",
+  "Mỗi giờ lấy giá vàng, nhờ AI tóm tắt xu hướng rồi lưu vào D1.":
+    "Gets the gold price every hour, has AI summarize the trend and saves it to D1.",
+  "8:00 sáng giờ Việt Nam, AI viết bài và tạo ảnh, rồi lưu bản nháp để bạn duyệt.":
+    "At 8:00 in the morning, Vietnam time, AI writes a post, makes a picture and saves a draft for you to review.",
+  "Mỗi 3 giờ lấy tin mới, bỏ tin trùng rồi gửi qua Telegram hoặc Discord.":
+    "Gets news every 3 hours, removes duplicates and sends it to Telegram or Discord.",
+  "Trang công ty, portfolio hoặc blog":
+    "Company site, portfolio or blog",
+  "Cửa hàng trực tuyến":
+    "Online shop",
+  "Công cụ AI":
+    "AI tool",
+  "Trò chơi trực tuyến":
+    "Online game",
+  "Cửa hàng có đặt hàng trực tuyến phải thông báo với cơ quan nhà nước trước khi hoạt động (Luật 122/2025/QH15, Điều 14).":
+    "An online shop that takes orders must notify the authorities before it starts (Law 122/2025/QH15, Article 14).",
+  "Kiểm tra giấy phép hoặc thông báo của trò chơi. Giới hạn giờ chơi cho người dưới 18 tuổi phải được áp dụng cả trên máy chủ.":
+    "Check the license or notification of the game. The playing time limit for players under 18 must also be enforced on the server.",
+  "Thiếu thẻ <title>.":
+    "The <title> tag is missing.",
+  "Thẻ <title> dài {0} ký tự. Kết quả tìm kiếm có thể cắt sau khoảng 60 ký tự.":
+    "The <title> tag has {0} characters. Search results may cut it after about 60 characters.",
+  "Thiếu thẻ mô tả (meta description).":
+    "The meta description is missing.",
+  "Thẻ mô tả dài {0} ký tự. Nên từ 70 đến 160.":
+    "The meta description has {0} characters. 70 to 160 is best.",
+  "Thẻ <html> chưa có thuộc tính lang.":
+    "The <html> tag has no lang attribute.",
+  "Thiếu thẻ viewport nên trang không vừa màn hình điện thoại.":
+    "The viewport tag is missing, so the page does not fit phone screens.",
+  "Trang có {0} thẻ <h1>. Chỉ nên có đúng một.":
+    "The page has {0} <h1> tags. It should have exactly one.",
+  "Thiếu liên kết canonical.":
+    "The canonical link is missing.",
+  "{0} ảnh chưa có width và height nên trang bị giật khi tải.":
+    "{0} images have no width and height, so the page jumps while loading.",
+  "{0} ảnh chưa có chữ mô tả (alt).":
+    "{0} images have no description (alt).",
+  "{0} script trong <head> làm trang tải chậm. Hãy thêm defer hoặc async.":
+    "{0} scripts in <head> slow down loading. Add defer or async.",
+  "Ô đồng ý đã được đánh dấu sẵn. Người dùng phải tự đánh dấu (Luật 91/2025/QH15).":
+    "The consent box is already checked. Users must check it themselves (Law 91/2025/QH15).",
+  "Có biểu mẫu dường như thu thập dữ liệu cá nhân mà không có ô đồng ý (Luật 91/2025/QH15).":
+    "A form seems to collect personal data without a consent box (Law 91/2025/QH15).",
+  "chính sách giá":
+    "prices",
+  "chính sách thanh toán":
+    "payment",
+  "chính sách giao hàng":
+    "delivery",
+  "chính sách đổi trả và hoàn tiền":
+    "returns and refunds",
+  "cách gửi khiếu nại":
+    "how to send a complaint",
+  "Trang chủ chưa có JSON-LD.":
+    "The home page has no JSON-LD.",
+  "Không thấy trang chính sách bảo mật (Luật 91/2025/QH15).":
+    "No privacy policy page found (Law 91/2025/QH15).",
+  "Không thấy trang điều khoản.":
+    "No terms page found.",
+  "Không thấy /{0}.{1}.":
+    "/{0}.{1} not found.",
+  "Không thấy trang về {0} (Luật 122/2025/QH15, Điều 11).":
+    "No page found about {0} (Law 122/2025/QH15, Article 11).",
+  "Chưa có nhãn cho biết đang dùng AI (Luật 134/2025/QH15), ví dụ 'Trợ lý ảo AI'.":
+    "There is no label that says AI is used (Law 134/2025/QH15), for example 'Trợ lý ảo AI'.",
+  "Thiếu cảnh báo sức khỏe khi chơi quá 180 phút một ngày (Nghị định 147/2024/NĐ-CP).":
+    "The health warning about playing more than 180 minutes a day is missing (Decree 147/2024/NĐ-CP).",
+  "Thiếu nhãn độ tuổi 00+, 12+, 16+ hoặc 18+ (Nghị định 147/2024/NĐ-CP).":
+    "The age rating 00+, 12+, 16+ or 18+ is missing (Decree 147/2024/NĐ-CP).",
+  "Có khóa bí mật trong {0}":
+    "Secret key in {0}",
+  "- và {0} mục khác":
+    "- and {0} more",
+  "**Kiểm tra website: {0}.** Đã đọc {1} trang HTML, không gọi AI.":
+    "**Website check: {0}.** Read {1} HTML pages, no AI used.",
+  "Không thấy trang HTML hoàn chỉnh. Trang do framework dựng chỉ được kiểm tra theo tên tệp.":
+    "No complete HTML page found. Pages built by a framework are only checked by file name.",
+  "Dự án lớn nên app chưa đọc hết tệp, vài kết quả có thể chưa đúng.":
+    "The project is big, so the app did not read every file. Some results may be wrong.",
+  "Không phát hiện vấn đề nào.":
+    "No problems found.",
+  "Cần sửa":
+    "To fix",
+  "Gợi ý":
+    "Suggestions",
+  "**Bạn cần tự xác nhận:**\n{0}":
+    "**Confirm these yourself:**\n{0}",
+  "App chỉ tìm các thiếu sót thường gặp, đây không phải tư vấn pháp lý. Quy tắc được rà soát ngày {0}.":
+    "The app only looks for common gaps. This is not legal advice. The rules were reviewed on {0}.",
+  "Sửa các vấn đề sau của website. Không tự bịa thông tin về chủ website như tên, địa chỉ, mã số thuế hay giấy phép: hãy để chỗ trống có đánh dấu rõ và liệt kê những gì tôi cần điền.\n{0}":
+    "Fix these problems on the website. Do not make up facts about the owner such as a name, address, tax code or license: leave clearly marked blanks and list what I need to fill in.\n{0}",
+  "Gán trực tiếp .innerHTML dễ dẫn tới thực thi mã độc DOM XSS nếu dữ liệu chưa escape.":
+    "Setting .innerHTML directly can lead to DOM XSS when the data is not escaped.",
+  "Dùng textContent hoặc hàm escapeHtml() trước khi chèn dữ liệu động.":
+    "Use textContent or escapeHtml() before inserting dynamic data.",
+  "Sử dụng eval() / new Function() / document.write() mở bề mặt tấn công thực thi mã tùy ý.":
+    "eval() / new Function() / document.write() can let an attacker run any code.",
+  "Thay bằng JSON.parse() hoặc thao tác DOM chuẩn an toàn.":
+    "Use JSON.parse() or safe standard DOM calls instead.",
+  "Liên kết javascript: URI có thể bị lợi dụng để kích hoạt XSS.":
+    "A javascript: URI link can be abused to trigger XSS.",
+  "Dùng button hoặc addEventListener thay cho href='javascript:...'.":
+    "Use a button or addEventListener instead of href='javascript:...'.",
+  "Nối chuỗi trực tiếp ${...} vào câu lệnh SQL/D1 tạo lỗ hổng SQL Injection.":
+    "Joining ${...} straight into an SQL/D1 statement allows SQL Injection.",
+  "Luôn dùng tham số dấu hỏi (?) kèm .bind(...) trên Cloudflare D1.":
+    "Always use question mark parameters (?) with .bind(...) on Cloudflare D1.",
+  "Thẻ mở tab mới target='_blank' thiếu rel='noopener' có thể lộ window.opener.":
+    "A target='_blank' link without rel='noopener' can expose window.opener.",
+  "Thêm rel='noopener noreferrer' vào mọi thẻ <a target='_blank'>.":
+    "Add rel='noopener noreferrer' to every <a target='_blank'> tag.",
+  "Truy cập __proto__ / constructor.prototype có nguy cơ gây Prototype Pollution.":
+    "Accessing __proto__ / constructor.prototype can cause Prototype Pollution.",
+  "Dùng Object.create(null), Map hoặc kiểm tra Object.hasOwn().":
+    "Use Object.create(null), Map, or check with Object.hasOwn().",
+  "Nhúng script/iframe qua giao thức HTTP không mã hóa (Mixed Content).":
+    "A script/iframe is loaded over unencrypted HTTP (Mixed Content).",
+  "Chuyển toàn bộ nguồn tài nguyên ngoài sang HTTPS.":
+    "Load every external resource over HTTPS.",
+  "Phát hiện API Key / Token / Private Key cứng nằm trong mã nguồn.":
+    "An API Key / Token / Private Key is written in the source code.",
+  "Xóa ngay khỏi mã nguồn, xoay vòng khóa mới và chuyển vào .dev.vars / cf workers secrets.":
+    "Remove it from the source code now, create a new key and keep it in .dev.vars / cf workers secrets.",
+  "Không có khóa bí mật trong code (CWE-798)":
+    "No secret keys in the code (CWE-798)",
+  "Không có chỗ chèn mã nguy hiểm (CWE-79 / CWE-95)":
+    "No dangerous code injection points (CWE-79 / CWE-95)",
+  "Không nối chuỗi vào câu lệnh SQL / D1 (CWE-89)":
+    "No text joined into SQL / D1 statements (CWE-89)",
+  "Không có dấu hiệu Prototype Pollution (CWE-1321)":
+    "No signs of Prototype Pollution (CWE-1321)",
+  "### Kiểm tra bảo mật: {0} ({1}/100)":
+    "### Security check: {0} ({1}/100)",
+  "Đã quét độc lập **{0} tệp** (trên máy, không gọi AI):":
+    "Scanned **{0} files** (on this computer, no AI used):",
+  "- **Kết quả:** Không phát hiện mẫu lỗ hổng tĩnh nguy hiểm nào.":
+    "- **Result:** No dangerous static patterns found.",
+  "Phát hiện **{0} điểm rủi ro** cần xử lý:":
+    "Found **{0} risks** to handle:",
+  "Khắc phục":
+    "Fix",
+  "phút":
+    "minute",
+  "giờ":
+    "hour",
+  "ngày trong tháng":
+    "day of month",
+  "thứ":
+    "weekday",
+  "Không hiểu \"{0}\". Dùng được: {1}.":
+    "\"{0}\" is not known. You can use: {1}.",
+  "Lịch cần đúng 5 phần: phút, giờ, ngày, tháng, thứ. Ví dụ \"0 1 * * *\".":
+    "A schedule needs exactly 5 parts: minute, hour, day, month, weekday. Example \"0 1 * * *\".",
+  "Phần {0} \"{1}\" không đúng, giá trị cần từ {2} đến {3}.":
+    "The {0} part \"{1}\" is not valid, it must be from {2} to {3}.",
+  "Phần thứ \"{0}\" không có ngày nào. Dùng 0 cho Chủ Nhật.":
+    "The weekday part \"{0}\" has no day in it. Use 0 for Sunday.",
+  "GitHub Actions chỉ chạy lịch cách nhau từ 5 phút trở lên. Hãy chọn lịch thưa hơn.":
+    "GitHub Actions only runs schedules at least 5 minutes apart. Choose a less frequent schedule.",
+  "{0}: có {1}":
+    "{0}: contains {1}",
+  "# {0}\n\nChạy các lệnh dưới đây trong thư mục này.\n\n1. Cài thư viện: `npm install`\n2. Tạo tệp `.env` với các giá trị sau. Tệp này chỉ nằm trên máy bạn, đừng đưa lên Git:\n\n   ```text\n{1}\n   ```\n\n3. Chạy thử: `npx cf dev`, rồi mở địa chỉ nó hiện ra, thêm `/cdn-cgi/local/scheduled` ở cuối.\n4. Đăng nhập Cloudflare: `npx cf auth login`\n5. Đưa lên mạng kèm các giá trị bí mật: `npx cf deploy --secrets-file .env`\n6. Tạo bảng dữ liệu, chỉ cần làm một lần. Lấy ID của database `{2}` bằng `npx cf d1 list`, rồi chạy `npx cf d1 migrations apply <ID>`\n{3}":
+    "# {0}\n\nRun the commands below in this folder.\n\n1. Install the libraries: `npm install`\n2. Create the file `.env` with these values. It stays on your computer, do not put it in Git:\n\n   ```text\n{1}\n   ```\n\n3. Try it: `npx cf dev`, then open the address it shows with `/cdn-cgi/local/scheduled` at the end.\n4. Sign in to Cloudflare: `npx cf auth login`\n5. Deploy with the secret values: `npx cf deploy --secrets-file .env`\n6. Create the data tables, only once. Get the ID of the database `{2}` with `npx cf d1 list`, then run `npx cf d1 migrations apply <ID>`\n{3}",
+  "Muốn nhận tin qua Telegram hoặc Discord: thêm `NOTIFY_WEBHOOK_URL=` vào `.env`, rồi bỏ dấu `//` trước dòng `NOTIFY_WEBHOOK_URL` trong `cloudflare.config.ts`.":
+    "To get news on Telegram or Discord: add `NOTIFY_WEBHOOK_URL=` to `.env`, then remove the `//` before the `NOTIFY_WEBHOOK_URL` line in `cloudflare.config.ts`.",
+  "Với Discord, dán địa chỉ webhook của kênh. Với Telegram, dùng":
+    "For Discord, paste the webhook address of the channel. For Telegram, use `https://api.telegram.org/bot<TOKEN>/sendMessage?chat_id=<ID>`.",
+};

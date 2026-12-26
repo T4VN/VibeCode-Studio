@@ -18,6 +18,7 @@ import {
   type AiProviderId,
   type IdePersona,
   type VirtualFile,
+  tr, uiLanguage,
 } from "@vibecode/studio-ui";
 import {
   AgentController,
@@ -461,9 +462,9 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
 
   #agentRoot(): string {
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-    if (!root) throw new Error("Hãy mở một thư mục trước.");
+    if (!root) throw new Error(tr("Hãy mở một thư mục trước."));
     if (vscode.workspace.isTrusted === false) {
-      throw new Error("Hãy xác nhận tin cậy thư mục này trước khi cho AI chạy.");
+      throw new Error(tr("Hãy xác nhận tin cậy thư mục này trước khi cho AI chạy."));
     }
     return root;
   }
@@ -486,7 +487,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     this.#messages.push(
       outcome
         ? { role: "assistant", text: formatTeamOutcome(outcome), changes: outcome.changes }
-        : { role: "system", text: "Đã hủy lượt chạy." },
+        : { role: "system", text: tr("Đã hủy lượt chạy.") },
     );
   }
 
@@ -506,7 +507,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       onProgress: (line) => this.#showProgress(line),
     });
     if (!outcome) {
-      this.#messages.push({ role: "system", text: "Đã hủy lượt chạy." });
+      this.#messages.push({ role: "system", text: tr("Đã hủy lượt chạy.") });
       return;
     }
     this.#messages.push({
@@ -516,8 +517,8 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     });
     void vscode.window.showInformationMessage(
       outcome.result?.changes.length
-        ? `Autopilot đã dừng. Có ${outcome.result.changes.length} tệp thay đổi đang chờ bạn áp dụng trong khung chat.`
-        : "Autopilot đã dừng và không thay đổi gì. Lý do có trong khung chat.",
+        ? tr`Autopilot đã dừng. Có ${outcome.result.changes.length} tệp thay đổi đang chờ bạn áp dụng trong khung chat.`
+        : tr("Autopilot đã dừng và không thay đổi gì. Lý do có trong khung chat."),
     );
   }
 
@@ -532,25 +533,25 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
 
   async addSchedule(): Promise<void> {
     const root = this.#agentRoot();
-    if (!this.#workspaceState) throw new Error("Không lưu được lịch cho thư mục này.");
+    if (!this.#workspaceState) throw new Error(tr("Không lưu được lịch cho thư mục này."));
     const ask = { ignoreFocusOut: true };
     const goal = (
-      await vscode.window.showInputBox({ ...ask, title: "Đặt lịch: mục tiêu", prompt: "Autopilot cần làm việc gì?" })
+      await vscode.window.showInputBox({ ...ask, title: tr("Đặt lịch: mục tiêu"), prompt: tr("Autopilot cần làm việc gì?") })
     )?.trim();
     if (!goal) return;
     const repeats: { label: string; repeat: ScheduleRepeat }[] = [
-      { label: "Một lần", repeat: "once" },
-      { label: "Mỗi ngày", repeat: "daily" },
-      { label: "Thứ Hai đến thứ Sáu", repeat: "weekdays" },
-      { label: "Mỗi tuần, vào ngày của lần chạy đầu", repeat: "weekly" },
+      { label: tr("Một lần"), repeat: "once" },
+      { label: tr("Mỗi ngày"), repeat: "daily" },
+      { label: tr("Thứ Hai đến thứ Sáu"), repeat: "weekdays" },
+      { label: tr("Mỗi tuần, vào ngày của lần chạy đầu"), repeat: "weekly" },
     ];
-    const picked = await vscode.window.showQuickPick(repeats, { ...ask, title: "Đặt lịch: bao lâu một lần?" });
+    const picked = await vscode.window.showQuickPick(repeats, { ...ask, title: tr("Đặt lịch: bao lâu một lần?") });
     if (!picked) return;
     const text = await vscode.window.showInputBox({
       ...ask,
-      title: "Đặt lịch: giờ chạy",
-      prompt: "Chạy vào lần tới đồng hồ chỉ giờ này, ví dụ 21:30. Vibecode phải đang mở dự án này.",
-      validateInput: (value) => (parseTime(value) ? undefined : "Nhập giờ theo dạng 24 giờ, ví dụ 21:30"),
+      title: tr("Đặt lịch: giờ chạy"),
+      prompt: tr("Chạy vào lần tới đồng hồ chỉ giờ này, ví dụ 21:30. Vibecode phải đang mở dự án này."),
+      validateInput: (value) => (parseTime(value) ? undefined : tr("Nhập giờ theo dạng 24 giờ, ví dụ 21:30")),
     });
     const time = parseTime(text ?? "");
     if (!time) return;
@@ -569,7 +570,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     };
     await this.#saveSchedules([...this.#schedules, schedule]);
     void vscode.window.showInformationMessage(
-      `Đã đặt lịch lúc ${new Date(schedule.nextRun).toLocaleString("vi")}. Hãy để Vibecode mở dự án này và không cho máy ngủ.`,
+      tr`Đã đặt lịch lúc ${new Date(schedule.nextRun).toLocaleString(uiLanguage())}. Hãy để Vibecode mở dự án này và không cho máy ngủ.`,
     );
   }
 
@@ -582,14 +583,14 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       const advance = () => this.#saveSchedules(advanceSchedule(this.#schedules, schedule.id, now));
       if (state === "missed") {
         await advance();
-        const text = `Đã bỏ qua một lịch vì Vibecode đóng hoặc đang bận lúc ${new Date(schedule.nextRun).toLocaleString("vi")}: ${schedule.goal}`;
+        const text = tr`Đã bỏ qua một lịch vì Vibecode đóng hoặc đang bận lúc ${new Date(schedule.nextRun).toLocaleString(uiLanguage())}: ${schedule.goal}`;
         this.#messages.push({ role: "system", text });
         await this.#saveChatHistory();
         void vscode.window.showWarningMessage(text);
         await this.refresh();
         continue;
       }
-      void vscode.window.showInformationMessage(`Lịch bắt đầu chạy: ${schedule.goal}`);
+      void vscode.window.showInformationMessage(tr`Lịch bắt đầu chạy: ${schedule.goal}`);
       // Nothing may wait between the busy check above and #run, or two runs could start.
       await this.#run(schedule.goal, async (signal) => {
         // Stored before the work, so that a crash cannot start it twice.
@@ -618,7 +619,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
 
   /** Shows what the check found. The user decides whether an agent may fix it. */
   async checkWebsite(): Promise<void> {
-    if (!vscode.workspace.workspaceFolders?.length) throw new Error("Hãy mở một thư mục trước.");
+    if (!vscode.workspace.workspaceFolders?.length) throw new Error(tr("Hãy mở một thư mục trước."));
     const category = readSiteRules() ?? (await askSiteCategory());
     if (!category) return;
     const report = await checkOpenSite(category);
@@ -630,10 +631,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     await this.refresh();
     if (report.findings.length === 0) return;
     const answer = await vscode.window.showInformationMessage(
-      `Có ${report.findings.length} điểm cần cải thiện trên website.`,
-      "Nhờ AI sửa",
+      tr`Có ${report.findings.length} điểm cần cải thiện trên website.`,
+      tr("Nhờ AI sửa"),
     );
-    if (answer !== "Nhờ AI sửa" || this.#refuseWhileBusy()) return;
+    if (answer !== tr("Nhờ AI sửa") || this.#refuseWhileBusy()) return;
     this.#activeTab = "vibe";
     const prompt = buildSiteFixPrompt(report);
     const { engine } = readAgentSettings();
@@ -648,15 +649,15 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     const root = this.#agentRoot();
     const change = addToMemory(root, [note]);
     if (!change) {
-      this.#messages.push({ role: "system", text: "Ghi chú dự án đã có ý này." });
+      this.#messages.push({ role: "system", text: tr("Ghi chú dự án đã có ý này.") });
       return;
     }
     const { applied } = await applyChanges(root, [change]);
     this.#messages.push({
       role: "system",
       text: applied.length
-        ? `Đã thêm vào ${MEMORY_PATH}. Từ giờ mọi AI đều đọc ghi chú này.`
-        : `Chưa lưu được. Nếu ${MEMORY_PATH} đang sửa dở, hãy lưu tệp rồi thử lại.`,
+        ? tr`Đã thêm vào ${MEMORY_PATH}. Từ giờ mọi AI đều đọc ghi chú này.`
+        : tr`Chưa lưu được. Nếu ${MEMORY_PATH} đang sửa dở, hãy lưu tệp rồi thử lại.`,
     });
   }
 
@@ -709,17 +710,17 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       },
     });
     if (!result || result.status === "cancelled") {
-      this.#messages.push({ role: "system", text: "Đã dừng trả lời." });
+      this.#messages.push({ role: "system", text: tr("Đã dừng trả lời.") });
       return;
     }
     if (result.status !== "ok") {
       const hint =
         result.errorKind === "not-signed-in" || result.errorKind === "not-installed"
-          ? " Vào Cài đặt để cài hoặc đăng nhập."
+          ? tr(" Vào Cài đặt để cài hoặc đăng nhập.")
           : result.errorKind === "unsupported-version"
-            ? " Vào Cài đặt để cập nhật."
+            ? tr(" Vào Cài đặt để cập nhật.")
             : "";
-      throw new Error(`${labelOf(result.agent)}: ${result.errorMessage ?? "không chạy được"}${hint}`);
+      throw new Error(`${labelOf(result.agent)}: ${result.errorMessage ?? tr("không chạy được")}${hint}`);
     }
     this.#messages.push({
       role: "assistant",
@@ -748,7 +749,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       let answer: string;
       if (engine === "api") {
         const apiKey = (await this.#secrets.getKey(cfg.provider)) ?? "";
-        if (!apiKey && cfg.provider !== "custom") return { error: "chưa có API key. Vào Cài đặt để chọn AI." };
+        if (!apiKey && cfg.provider !== "custom") return { error: tr("chưa có API key. Vào Cài đặt để chọn AI.") };
         answer = await streamAiGeneration({
           provider: cfg.provider,
           model: cfg.model,
@@ -760,13 +761,13 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       } else {
         const result = await this.#agents.writeText(engine, instructions, prompt, signal);
         if (!result || result.status === "cancelled") return { cancelled: true };
-        if (result.status !== "ok") return { error: `${labelOf(engine)}: ${result.errorMessage ?? "không chạy được"}` };
+        if (result.status !== "ok") return { error: `${labelOf(engine)}: ${result.errorMessage ?? tr("không chạy được")}` };
         answer = result.text;
       }
       if (signal.aborted) return { cancelled: true };
       const lines = answer.split(/\r?\n/).map((l) => l.trim().replace(/^["'`]+|["'`]+$/g, "")).filter(Boolean);
       const text = lines.find((l) => /^[a-z]+(\([^)]*\))?!?: /.test(l)) ?? lines[0];
-      return text ? { text } : { error: "AI trả lời trống." };
+      return text ? { text } : { error: tr("AI trả lời trống.") };
     } catch (err) {
       return { error: err instanceof Error ? err.message : String(err) };
     }
@@ -791,23 +792,23 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
 
   async #applyTeamChanges(msg: SidebarChatMessage, selected: readonly FileChange[]): Promise<void> {
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-    if (!root) throw new Error("Hãy mở một thư mục trước.");
+    if (!root) throw new Error(tr("Hãy mở một thư mục trước."));
     const result = await applyChanges(root, selected);
     if (result.undo.length > 0) {
       this.#undoByMessage.set(msg, [...(this.#undoByMessage.get(msg) ?? []), ...result.undo]);
     }
     if (result.conflicts.length > 0) {
       void vscode.window.showWarningMessage(
-        `Chưa áp dụng vì bạn vừa sửa hoặc tệp đã có sẵn: ${result.conflicts.join(", ")}. Hãy bấm Xem khác biệt để tự gộp.`,
+        tr`Chưa áp dụng vì bạn vừa sửa hoặc tệp đã có sẵn: ${result.conflicts.join(", ")}. Hãy bấm Xem khác biệt để tự gộp.`,
       );
     }
     if (result.unsaved.length > 0) {
       void vscode.window.showWarningMessage(
-        `Đã sửa nhưng chưa lưu: ${result.unsaved.join(", ")}. Bạn hãy tự lưu các tệp này.`,
+        tr`Đã sửa nhưng chưa lưu: ${result.unsaved.join(", ")}. Bạn hãy tự lưu các tệp này.`,
       );
     }
     if (result.applied.length > 0) {
-      void vscode.window.showInformationMessage(`Đã áp dụng ${result.applied.length} tệp.`);
+      void vscode.window.showInformationMessage(tr`Đã áp dụng ${result.applied.length} tệp.`);
     }
     await this.#saveChatHistory();
     await this.refresh();
@@ -815,7 +816,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
 
   #refuseWhileBusy(): boolean {
     if (this.#isBusy) {
-      void vscode.window.showWarningMessage("Vibecode đang làm việc. Hãy dừng lượt đang chạy trước.");
+      void vscode.window.showWarningMessage(tr("Vibecode đang làm việc. Hãy dừng lượt đang chạy trước."));
     }
     return this.#isBusy;
   }
@@ -842,14 +843,14 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       await work(signal);
     } catch (err) {
       const text = signal.aborted
-        ? "Đã dừng trả lời."
+        ? tr("Đã dừng trả lời.")
         : err instanceof Error
           ? err.message
           : String(err);
       const needsFolder =
         !signal.aborted &&
         err instanceof Error &&
-        err.message === "Hãy mở một thư mục trước.";
+        err.message === tr("Hãy mở một thư mục trước.");
       this.#messages.push(
         needsFolder ? { role: "system", text, action: "openFolder" } : { role: "system", text },
       );
@@ -906,7 +907,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     if (mode === "autopilot") {
       const options = await this.#agents.askAutopilotOptions(this.#agentRoot());
       if (!options || signal.aborted) {
-        this.#messages.push({ role: "system", text: "Đã hủy lượt chạy." });
+        this.#messages.push({ role: "system", text: tr("Đã hủy lượt chạy.") });
         return;
       }
       return this.#runAutopilotPrompt(engine, prompt, options, signal);
@@ -928,14 +929,14 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
           : "";
         this.#messages.push({
           role: "assistant",
-          text: `${formatStrixSastMarkdownReport(report, scanned.length, folderName)}${capNotice}\n\n> Để AI phân tích và sửa giúp, hãy nhập API key trong **Cài đặt**. Để quét sâu bằng Docker, bấm **Quét sâu bằng Strix** trong tab **Đăng web**.`,
+          text: tr`${formatStrixSastMarkdownReport(report, scanned.length, folderName)}${capNotice}\n\n> Để AI phân tích và sửa giúp, hãy nhập API key trong **Cài đặt**. Để quét sâu bằng Docker, bấm **Quét sâu bằng Strix** trong tab **Đăng web**.`,
         });
         return;
       }
       const next = await this.#agents.nextFallback(new Set([apiAgent]));
       if (next) return this.#runAgentPrompt(next, prompt, "", signal, [apiAgent]);
       throw new Error(
-        `Chưa có API key cho "${cfg.provider}". Vào Cài đặt, bấm Nhập API key.`,
+        tr`Chưa có API key cho "${cfg.provider}". Vào Cài đặt, bấm Nhập API key.`,
       );
     }
 
@@ -1021,7 +1022,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       if (!next) throw err;
       this.#messages.pop();
       await this.refresh();
-      this.#showProgress(`${labelOf(apiAgent)} không chạy tiếp được. ${labelOf(next)} làm thay`);
+      this.#showProgress(tr`${labelOf(apiAgent)} không chạy tiếp được. ${labelOf(next)} làm thay`);
       return this.#runAgentPrompt(next, prompt, await securityContext(), signal, [apiAgent]);
     }
 
@@ -1034,7 +1035,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     if (cutOff) {
       this.#messages.push({
         role: "system",
-        text: "Câu trả lời bị cắt vì vượt giới hạn của model. Tệp chưa viết xong sẽ không có nút áp dụng.",
+        text: tr("Câu trả lời bị cắt vì vượt giới hạn của model. Tệp chưa viết xong sẽ không có nút áp dụng."),
       });
     }
   }
@@ -1085,14 +1086,14 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         if (left.length > 0) {
           this.#undoByMessage.set(target, left);
           void vscode.window.showWarningMessage(
-            `Chưa khôi phục vì các đường dẫn này giờ trỏ ra ngoài dự án: ${left.map((e) => e.path).join(", ")}. Bạn có thể thử lại sau.`,
+            tr`Chưa khôi phục vì các đường dẫn này giờ trỏ ra ngoài dự án: ${left.map((e) => e.path).join(", ")}. Bạn có thể thử lại sau.`,
           );
         } else {
           this.#undoByMessage.delete(target);
         }
         await this.#saveChatHistory();
         if (left.length < entries.length) {
-          void vscode.window.showInformationMessage(`Đã khôi phục ${entries.length - left.length} tệp.`);
+          void vscode.window.showInformationMessage(tr`Đã khôi phục ${entries.length - left.length} tệp.`);
         }
         await this.refresh();
         break;
@@ -1146,7 +1147,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         ] as const) {
           await cfg.update(key, value, vscode.ConfigurationTarget.Global);
         }
-        void vscode.window.showInformationMessage("Đã lưu lựa chọn AI.");
+        void vscode.window.showInformationMessage(tr("Đã lưu lựa chọn AI."));
         await this.refresh();
         break;
       }
@@ -1175,16 +1176,16 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
           ["codex", "Codex"],
         ] as const) {
           const st = byId.get(id);
-          if (!st?.path) missing.push(`${label} (bấm Cài)`);
-          else if (st.auth !== "signed-in") missing.push(`${label} (bấm Đăng nhập)`);
+          if (!st?.path) missing.push(tr`${label} (bấm Cài)`);
+          else if (st.auth !== "signed-in") missing.push(tr`${label} (bấm Đăng nhập)`);
         }
         if (missing.length === 0) {
           void vscode.window.showInformationMessage(
-            "Đội đã sẵn sàng: Opus quản lý, Antigravity và Codex viết code.",
+            tr("Đội đã sẵn sàng: Opus quản lý, Antigravity và Codex viết code."),
           );
         } else {
           void vscode.window.showInformationMessage(
-            `Đã lưu đội Opus, Antigravity và Codex. Việc còn lại trong Cài đặt: ${missing.join(", ")}.`,
+            tr`Đã lưu đội Opus, Antigravity và Codex. Việc còn lại trong Cài đặt: ${missing.join(", ")}.`,
           );
         }
         await this.refresh();
@@ -1213,16 +1214,16 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
           ["antigravity", "Antigravity"],
         ] as const) {
           const st = byId.get(id);
-          if (!st?.path) missing.push(`${label} (bấm Cài)`);
-          else if (st.auth !== "signed-in") missing.push(`${label} (bấm Đăng nhập)`);
+          if (!st?.path) missing.push(tr`${label} (bấm Cài)`);
+          else if (st.auth !== "signed-in") missing.push(tr`${label} (bấm Đăng nhập)`);
         }
         if (missing.length === 0) {
           void vscode.window.showInformationMessage(
-            "Đội đã sẵn sàng: Claude quản lý, Antigravity viết code.",
+            tr("Đội đã sẵn sàng: Claude quản lý, Antigravity viết code."),
           );
         } else {
           void vscode.window.showInformationMessage(
-            `Đã lưu đội Claude và Antigravity. Việc còn lại trong Cài đặt: ${missing.join(", ")}.`,
+            tr`Đã lưu đội Claude và Antigravity. Việc còn lại trong Cài đặt: ${missing.join(", ")}.`,
           );
         }
         await this.refresh();
@@ -1441,7 +1442,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
           canSelectFiles: false,
           canSelectFolders: true,
           canSelectMany: false,
-          openLabel: "Mở thư mục",
+          openLabel: tr("Mở thư mục"),
         });
         if (picked?.[0]) {
           await vscode.commands.executeCommand("vscode.openFolder", picked[0], false);
@@ -1481,7 +1482,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         if (file) {
           await applyGeneratedFilesToWorkspace([file]);
           this.#markApplied(mIdx, [file.path]);
-          void vscode.window.showInformationMessage(`Đã áp dụng ${file.path}. Nhấn Ctrl+Z để hoàn tác.`);
+          void vscode.window.showInformationMessage(tr`Đã áp dụng ${file.path}. Nhấn Ctrl+Z để hoàn tác.`);
         }
         break;
       }
@@ -1497,7 +1498,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
           const count = await applyGeneratedFilesToWorkspace(files);
           this.#markApplied(mIdx, files.map((f) => f.path));
           void vscode.window.showInformationMessage(
-            `Đã áp dụng ${count} tệp. Nhấn Ctrl+Z để hoàn tác.`,
+            tr`Đã áp dụng ${count} tệp. Nhấn Ctrl+Z để hoàn tác.`,
           );
         }
         break;
@@ -1535,9 +1536,9 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         const spec = DEPLOY_PROVIDERS[provider];
         const result = await initDeployConfigForProvider(provider);
         if (!result) break;
-        const install = result.missing.length ? ` Hãy cài thêm: npm install -D ${result.missing.join(" ")}` : "";
+        const install = result.missing.length ? tr` Hãy cài thêm: npm install -D ${result.missing.join(" ")}` : "";
         void vscode.window.showInformationMessage(
-          `Cấu hình ${spec.label}: ${describeCreatedFiles(result)}${install}`,
+          tr`Cấu hình ${spec.label}: ${describeCreatedFiles(result)}${install}`,
         );
         break;
       }
@@ -1613,7 +1614,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
             vscode.ConfigurationTarget.Global,
           );
         }
-        void vscode.window.showInformationMessage("Đã lưu cài đặt AI.");
+        void vscode.window.showInformationMessage(tr("Đã lưu cài đặt AI."));
         await this.refresh();
         void this.refreshApiModels();
         break;
@@ -1742,6 +1743,11 @@ export function activate(context: vscode.ExtensionContext): void {
         onboardingPanel.refreshLanguage();
         void sidebarProvider.refresh();
       }
+      // Drawing these two again clears what is typed in them, so only a new language does it.
+      if (e.affectsConfiguration("vibecode.uiLanguage")) {
+        void n8nViewProvider.refresh();
+        void cronViewProvider.refresh();
+      }
     }),
   );
   if (typeof vscode.workspace.onDidChangeWorkspaceFolders === "function") {
@@ -1770,7 +1776,7 @@ export function activate(context: vscode.ExtensionContext): void {
     try {
       const session = await auth.login();
       void vscode.window.showInformationMessage(
-        `Đã đăng nhập T4VN: ${session.email || session.name || session.sub}.`,
+        tr`Đã đăng nhập T4VN: ${session.email || session.name || session.sub}.`,
       );
     } catch (err) {
       void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
@@ -1791,30 +1797,30 @@ export function activate(context: vscode.ExtensionContext): void {
 
   reg("vibecode.logout", () => {
     auth.logout();
-    void vscode.window.showInformationMessage("Đã đăng xuất tài khoản T4VN.");
+    void vscode.window.showInformationMessage(tr("Đã đăng xuất tài khoản T4VN."));
   });
 
   reg("vibecode.configureApiKey", async () => {
     const provider = await vscode.window.showQuickPick(
       ["gemini", "openai", "claude", "custom"],
-      { placeHolder: "Chọn nhà cung cấp AI để lưu key" },
+      { placeHolder: tr("Chọn nhà cung cấp AI để lưu key") },
     );
     if (!provider) return;
     const key = await vscode.window.showInputBox({
-      prompt: `Nhập API key cho ${provider}. Key được lưu trong kho khóa của hệ điều hành.`,
+      prompt: tr`Nhập API key cho ${provider}. Key được lưu trong kho khóa của hệ điều hành.`,
       password: true,
       ignoreFocusOut: true,
     });
     if (key === undefined) return;
     await secrets.setKey(provider as AiProviderId, key);
-    void vscode.window.showInformationMessage(`Đã lưu API key cho ${provider}.`);
+    void vscode.window.showInformationMessage(tr`Đã lưu API key cho ${provider}.`);
     await sidebarProvider.refresh();
     void sidebarProvider.refreshApiModels();
   });
 
   reg("vibecode.wipeApiKeys", async () => {
     await secrets.wipeAllKeys();
-    void vscode.window.showInformationMessage("Đã xóa mọi API key đã lưu.");
+    void vscode.window.showInformationMessage(tr("Đã xóa mọi API key đã lưu."));
     await sidebarProvider.refresh();
     void sidebarProvider.refreshApiModels();
   });
@@ -1827,7 +1833,7 @@ export function activate(context: vscode.ExtensionContext): void {
     updatePersonaBar();
     await sidebarProvider.refresh();
     void vscode.window.showInformationMessage(
-      `${next === "teach" ? "Đã chuyển sang Teach: AI giải thích từng bước." : "Đã chuyển sang Dev: AI trả lời gọn."}`,
+      `${next === "teach" ? tr("Đã chuyển sang Teach: AI giải thích từng bước.") : tr("Đã chuyển sang Dev: AI trả lời gọn.")}`,
     );
   });
 
@@ -1835,12 +1841,12 @@ export function activate(context: vscode.ExtensionContext): void {
     const editor = vscode.window.activeTextEditor;
     const selection = editor?.document.getText(editor.selection).trim();
     if (!selection) {
-      void vscode.window.showWarningMessage("Hãy bôi đen đoạn code cần giải thích trước.");
+      void vscode.window.showWarningMessage(tr("Hãy bôi đen đoạn code cần giải thích trước."));
       return;
     }
     await vscode.commands.executeCommand("vibecode.sidebarView.focus");
     await sidebarProvider.runPrompt(
-      `Giải thích rõ đoạn code này:\n\`\`\`\n${selection}\n\`\`\``,
+      tr`Giải thích rõ đoạn code này:\n\`\`\`\n${selection}\n\`\`\``,
       "vibe",
     );
   });
@@ -1853,8 +1859,8 @@ export function activate(context: vscode.ExtensionContext): void {
     await vscode.commands.executeCommand("vibecode.sidebarView.focus");
     await sidebarProvider.runPrompt(
       summary
-        ? `Sửa các lỗi sau trong dự án:\n${summary}`
-        : "Tìm lỗi và điểm cần cải thiện trong tệp đang mở.",
+        ? tr`Sửa các lỗi sau trong dự án:\n${summary}`
+        : tr("Tìm lỗi và điểm cần cải thiện trong tệp đang mở."),
       "vibe",
     );
   });
@@ -1863,10 +1869,10 @@ export function activate(context: vscode.ExtensionContext): void {
     const editor = vscode.window.activeTextEditor;
     const relPath = editor
       ? vscode.workspace.asRelativePath(editor.document.uri, false)
-      : "tệp đang mở";
+      : tr("tệp đang mở");
     await vscode.commands.executeCommand("vibecode.sidebarView.focus");
     await sidebarProvider.runPrompt(
-      `Viết unit test đầy đủ cho ${relPath}.`,
+      tr`Viết unit test đầy đủ cho ${relPath}.`,
       "vibe",
     );
   });
@@ -1876,7 +1882,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const result = await autoConfigureVscodeDebug(false);
       if (!result) return;
       void vscode.window.showInformationMessage(
-        `Đã thiết lập debug cho ${result.detectedStack}. Nhấn F5 để chạy.`,
+        tr`Đã thiết lập debug cho ${result.detectedStack}. Nhấn F5 để chạy.`,
       );
     } catch (err) {
       void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
@@ -1912,7 +1918,7 @@ export function activate(context: vscode.ExtensionContext): void {
   reg("vibecode.scaffoldCfVicode", async () => {
     try {
       const result = await scaffoldCfVicodeStarter();
-      if (result) void vscode.window.showInformationMessage(`Khung dự án: ${describeCreatedFiles(result)}`);
+      if (result) void vscode.window.showInformationMessage(tr`Khung dự án: ${describeCreatedFiles(result)}`);
     } catch (err) {
       void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
     }
@@ -1934,7 +1940,7 @@ export function activate(context: vscode.ExtensionContext): void {
           content: "# Tasks\n\n- [ ] Implement core module\n- [ ] Add unit tests\n",
         },
       ]);
-      if (result) void vscode.window.showInformationMessage(`Đặc tả: ${describeCreatedFiles(result)}`);
+      if (result) void vscode.window.showInformationMessage(tr`Đặc tả: ${describeCreatedFiles(result)}`);
     } catch (err) {
       void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
     }
@@ -1943,19 +1949,19 @@ export function activate(context: vscode.ExtensionContext): void {
   reg("vibecode.installExtensionPack", async () => {
     const pack = await vscode.window.showQuickPick(
       [
-        { label: "Tất cả các gói", value: "all" },
-        { label: "Debug và Git (GitLens, Error Lens, ESLint, Prettier)", value: "debug-git" },
-        { label: "Đăng web (Live Server, REST Client, YAML)", value: "deploy-cloud" },
-        { label: "Ngôn ngữ lập trình (Python, Rust, C/C++, C#)", value: "teach-lang" },
+        { label: tr("Tất cả các gói"), value: "all" },
+        { label: tr("Debug và Git (GitLens, Error Lens, ESLint, Prettier)"), value: "debug-git" },
+        { label: tr("Đăng web (Live Server, REST Client, YAML)"), value: "deploy-cloud" },
+        { label: tr("Ngôn ngữ lập trình (Python, Rust, C/C++, C#)"), value: "teach-lang" },
       ],
-      { placeHolder: "Chọn gói extension cần cài" },
+      { placeHolder: tr("Chọn gói extension cần cài") },
     );
     if (!pack) return;
     const installed = await installExtensionOrPack(pack.value);
     void vscode.window.showInformationMessage(
       installed.length > 0
-        ? `Đang cài ${installed.length} extension.`
-        : "Các extension trong gói này đã được cài.",
+        ? tr`Đang cài ${installed.length} extension.`
+        : tr("Các extension trong gói này đã được cài."),
     );
   });
 
@@ -1991,7 +1997,7 @@ export function activate(context: vscode.ExtensionContext): void {
       | undefined;
     const repo = api?.repositories?.[0];
     if (!repo) {
-      void vscode.window.showInformationMessage("Dự án này chưa dùng Git.");
+      void vscode.window.showInformationMessage(tr("Dự án này chưa dùng Git."));
       return;
     }
 
@@ -2003,14 +2009,14 @@ export function activate(context: vscode.ExtensionContext): void {
       ),
     );
     if (changedPaths.length === 0) {
-      void vscode.window.showInformationMessage("Không có thay đổi nào để commit.");
+      void vscode.window.showInformationMessage(tr("Không có thay đổi nào để commit."));
       return;
     }
 
     const staged = (repo.state?.indexChanges?.length ?? 0) > 0;
     const diff = (await repo.diff?.(staged).catch(() => "")) ?? "";
     const written = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: "Đang viết lời commit", cancellable: true },
+      { location: vscode.ProgressLocation.Notification, title: tr("Đang viết lời commit"), cancellable: true },
       (_progress, token) => {
         const stop = new AbortController();
         token.onCancellationRequested(() => stop.abort());
@@ -2024,8 +2030,8 @@ export function activate(context: vscode.ExtensionContext): void {
     if (repo.inputBox) {
       repo.inputBox.value = commitMsg;
     }
-    if (written.text) void vscode.window.showInformationMessage(`Đã viết lời commit: ${commitMsg}`);
-    else void vscode.window.showWarningMessage(`Đã điền lời commit mẫu, vì AI chưa viết được: ${written.error}`);
+    if (written.text) void vscode.window.showInformationMessage(tr`Đã viết lời commit: ${commitMsg}`);
+    else void vscode.window.showWarningMessage(tr`Đã điền lời commit mẫu, vì AI chưa viết được: ${written.error}`);
   });
 
   // Focus Vibecode Studio sidebar on first launch, then offer Beginner/Pro setup

@@ -1,0 +1,165 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
+import { ENGLISH_TEXTS, tr } from "../packages/deployers/src/index.ts";
+
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const VIETNAMESE = /[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/i;
+
+const vscodeState = globalThis as { vibecodeTestLanguage?: string };
+registerHooks({
+  resolve: (specifier, context, next) =>
+    specifier === "vscode"
+      ? {
+          url: `data:text/javascript,${encodeURIComponent(`
+            const vscode = {
+              env: { appName: "Vibecode Studio", language: "en" },
+              workspace: {
+                getConfiguration: () => ({ get: (key, fallback) => (key === "uiLanguage" ? globalThis.vibecodeTestLanguage : fallback) }),
+                findFiles: async () => [], workspaceFolders: [{ uri: { path: "/ws", fsPath: "/ws" } }], asRelativePath: String,
+              },
+              Uri: { parse: (path) => ({ path }), joinPath: (uri) => uri },
+              RelativePattern: class {},
+            };
+            export default vscode;
+            export const { env, workspace, Uri, RelativePattern } = vscode;`)}`,
+          shortCircuit: true,
+        }
+      : next(specifier, context),
+});
+
+const ext = (file: string) => import(`../packages/vscode-extension/src/${file}`);
+const { buildSidebarHtml } = await ext("sidebar-webview.ts");
+const { buildOnboardingPanelHtml } = await ext("onboarding.ts");
+const { buildFeedbackHtml } = await ext("feedback-form.ts");
+const { VibecodeN8nViewProvider } = await ext("automation/n8n-view.ts");
+const { VibecodeCronViewProvider } = await ext("automation/cron-view.ts");
+
+async function renderView(provider: { resolveWebviewView(view: unknown): void; refresh(): Promise<void> }): Promise<string> {
+  const webview = { options: {}, html: "", onDidReceiveMessage() {}, postMessage: async () => true };
+  provider.resolveWebviewView({ webview });
+  await provider.refresh();
+  return webview.html;
+}
+
+const customRole = { id: "ux", name: "UX", agent: "", stage: "review", access: "read", instructions: "Check.", enabled: true };
+const sidebarState = {
+  persona: "dev", provider: "gemini", model: "gemini-3.5-flash-lite", customBaseUrl: "", userLabel: null, configuredProviders: ["gemini"],
+  activeFilePath: "src/index.ts", gitSummary: "main", diagnosticCount: 2, ecosystem: [{ id: "a.b", label: "AB", pack: "debug", installed: false }], isBusy: false,
+  messages: [
+    { role: "user", text: "Hello" },
+    { role: "assistant", text: "Done", files: [{ path: "a.ts", content: "1" }], applied: ["a.ts"] },
+    { role: "assistant", text: "Done", changes: [{ path: "b.ts", kind: "added", content: "1", baseHash: null, binary: false }, { path: "c.ts", kind: "deleted", content: null, baseHash: "x", binary: true }], filesNotSaved: true },
+  ],
+  agentSettings: {
+    engine: "claude-code", roles: { planner: "claude-code", coder: "codex", reviewer: "" }, secondaryCoder: "antigravity", models: {}, roleModels: {},
+    parallelCoders: true, crossAudit: true, decisionGate: true, uiCheck: true, template: "standard", fallback: [], customRoles: [customRole],
+  },
+  agentModels: { codex: [{ id: "gpt", name: "GPT" }] }, runMode: "team",
+  cliStatuses: [
+    { id: "claude-code", path: "claude", version: "2.0.0", auth: "signed-in", plan: "pro" },
+    { id: "codex", path: "codex", version: "1.0.0", auth: "signed-out" },
+    { id: "antigravity", path: null, version: null, auth: "unknown" },
+  ],
+  onboarding: { visible: true, track: "beginner", activeStep: 1, aiReady: true, folderReady: false, promptTried: false },
+  schedules: [{ id: "s", goal: "Tidy up", minutes: 30, repeat: "daily", nextRun: 1_800_000_000_000 }],
+  progress: [], awaitingPlan: true, hasWorkspaceFolder: true, undoableMessages: [], siteRules: "ecommerce", deployProvider: "cloudflare",
+};
+
+async function allPages(lang: "vi" | "en"): Promise<Map<string, string>> {
+  vscodeState.vibecodeTestLanguage = lang;
+  const pages = new Map<string, string>();
+  for (const activeTab of ["vibe", "spec", "deploy", "settings"])
+    pages.set(`sidebar ${activeTab}`, buildSidebarHtml({ ...sidebarState, activeTab, uiLanguage: lang }));
+  for (const track of ["beginner", "pro"]) pages.set(`welcome ${track}`, buildOnboardingPanelHtml(track, lang));
+  pages.set("feedback", buildFeedbackHtml("Vibecode Studio"));
+  pages.set("n8n", await renderView(new VibecodeN8nViewProvider({ getNamedSecret: async () => undefined }, async () => {})));
+  pages.set("cron", await renderView(new VibecodeCronViewProvider(async () => {})));
+  return pages;
+}
+
+for (const lang of ["vi", "en"] as const) {
+  test(`The script of every page can be read by the browser (${lang})`, async () => {
+    for (const [name, html] of await allPages(lang)) {
+      const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)];
+      assert.ok(scripts.length > 0, `${name} has no script`);
+      // One mistake in it, such as a backslash lost in a template, leaves every button of the page dead.
+      for (const [, code] of scripts) assert.doesNotThrow(() => new vm.Script(code), `script of ${name}`);
+    }
+  });
+}
+
+test("No page in English shows Vietnamese", async () => {
+  for (const [name, html] of await allPages("en")) {
+    const shown = html.replace(/<style[\s\S]*?<\/style>/g, "").replace(/(?<!:)\/\/ .*$/gm, "").replaceAll("Tiếng Việt", "");
+    const left = shown.split("\n").filter((line) => VIETNAMESE.test(line)).map((line) => line.trim().slice(0, 160));
+    assert.deepEqual(left, [], name);
+    assert.match(html, /<html lang="en">/, name);
+  }
+});
+
+/** The texts given to tr`...` and tr("..."), with {0} for each value. */
+function translatedTexts(source: string): string[] {
+  const found: string[] = [];
+  for (const match of source.matchAll(/\btr\(\s*("(?:[^"\\\n]|\\.)*")/g)) found.push(JSON.parse(match[1]));
+  for (const match of source.matchAll(/\btr`/g)) {
+    let key = "";
+    let values = 0;
+    let i = match.index + match[0].length;
+    while (source[i] !== "`") {
+      if (source[i] === "\\") {
+        key += source[i + 1] === "n" ? "\n" : source[i + 1];
+        i += 2;
+      } else if (source.startsWith("${", i)) {
+        i = endOfValue(source, i + 2);
+        key += `{${values++}}`;
+      } else key += source[i++];
+    }
+    found.push(key);
+  }
+  return found;
+}
+
+/** Skips the code of one ${...}, which can hold more template texts. */
+function endOfValue(source: string, start: number): number {
+  let i = start;
+  for (let depth = 1; depth > 0; i++) {
+    if (source[i] === "{") depth++;
+    else if (source[i] === "}") depth--;
+    else if (source[i] === '"') for (i++; source[i] !== '"'; i++) if (source[i] === "\\") i++;
+    if (source[i] === "`") {
+      for (i++; source[i] !== "`"; ) {
+        if (source.startsWith("${", i)) i = endOfValue(source, i + 2);
+        else i += source[i] === "\\" ? 2 : 1;
+      }
+    }
+  }
+  return i;
+}
+
+test("Every text that goes through tr() has an English version with the same values", () => {
+  const missing: string[] = [];
+  for (const dir of ["deployers", "studio-ui", "vscode-extension"]) {
+    const src = path.join(rootDir, "packages", dir, "src");
+    for (const file of readdirSync(src, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts"))) {
+      const source = readFileSync(path.join(src, file), "utf8").replaceAll("\r\n", "\n");
+      for (const text of translatedTexts(source))
+        if (VIETNAMESE.test(text) && !Object.hasOwn(ENGLISH_TEXTS, text)) missing.push(`${file}: ${text}`);
+    }
+  }
+  assert.deepEqual(missing, []);
+
+  const valuesOf = (text: string) => [...text.matchAll(/\{\d+\}/g)].map((m) => m[0]).sort();
+  for (const [text, english] of Object.entries(ENGLISH_TEXTS)) assert.deepEqual(valuesOf(english), valuesOf(text), text);
+});
+
+test("tr() follows the chosen language and puts the values in place", () => {
+  vscodeState.vibecodeTestLanguage = "en";
+  assert.equal(tr`Đã áp dụng ${3} tệp.`, "Applied 3 files.");
+  vscodeState.vibecodeTestLanguage = "vi";
+  assert.equal(tr`Đã áp dụng ${3} tệp.`, "Đã áp dụng 3 tệp.");
+});

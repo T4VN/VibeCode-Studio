@@ -1,3 +1,4 @@
+import { tr } from "@vibecode/studio-ui";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -75,7 +76,7 @@ export class Browser {
     this.#profile = profile;
     this.#exited = new Promise((resolve) => {
       const gone = (): void => {
-        for (const { reject } of this.#waiting.values()) reject(new Error("Trình duyệt ẩn đã dừng."));
+        for (const { reject } of this.#waiting.values()) reject(new Error(tr("Trình duyệt ẩn đã dừng.")));
         this.#waiting.clear();
         resolve();
       };
@@ -155,12 +156,12 @@ export class Browser {
     const id = this.#nextId++;
     return new Promise((resolve, reject) => {
       if (this.#child.exitCode !== null || this.#child.signalCode !== null || !this.#child.pid) {
-        reject(new Error("Trình duyệt ẩn không chạy được."));
+        reject(new Error(tr("Trình duyệt ẩn không chạy được.")));
         return;
       }
       const timer = setTimeout(() => {
         this.#waiting.delete(id);
-        reject(new Error(`Trình duyệt ẩn không trả lời (${method}).`));
+        reject(new Error(tr`Trình duyệt ẩn không trả lời (${method}).`));
       }, timeoutMs);
       this.#waiting.set(id, {
         resolve: (value) => (clearTimeout(timer), resolve(value)),

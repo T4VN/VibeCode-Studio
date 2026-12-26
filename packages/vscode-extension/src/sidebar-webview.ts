@@ -10,6 +10,7 @@ import {
   type IdePersona,
   type SiteCategory,
   type VirtualFile,
+  tr,
 } from "@vibecode/studio-ui";
 import type { AgentSettings, CliDailyUsage } from "./agents/agent-controller.ts";
 import { CLI_INFO, type CliStatus } from "./agents/cli-locator.ts";
@@ -373,7 +374,7 @@ function missingNote(id: AgentId, state: SidebarWebviewState, en = false): strin
   if (en) {
     return isConnected(id, state) ? " (not listed)" : " (not connected)";
   }
-  return isConnected(id, state) ? " (không có trong danh sách)" : " (chưa kết nối)";
+  return isConnected(id, state) ? tr(" (không có trong danh sách)") : tr(" (chưa kết nối)");
 }
 
 const modelOfApi = (id: ApiAgentId, state: SidebarWebviewState): string =>
@@ -567,7 +568,7 @@ function renderAgentSettings(state: SidebarWebviewState, en: boolean): string {
       </div>
       <div>
         <label for="vb-template">${en ? "Team focus" : "Kiểu công việc"}</label>
-        <select id="vb-template">${options(template, Object.entries(TEAM_TEMPLATES).map(([id, t]) => [id, t.label]))}</select>
+        <select id="vb-template">${options(template, Object.entries(TEAM_TEMPLATES).map(([id, t]) => [id, tr(t.label)]))}</select>
       </div>
       </details>
       <details class="vb-more" data-keep="custom-roles">
@@ -585,7 +586,7 @@ function renderAgentSettings(state: SidebarWebviewState, en: boolean): string {
               <div style="display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;width:100%;gap:6px;">
                 <div style="min-width:0;flex:1 1 145px;">
                   <div class="vb-eco-name">${escapeHtml(r.name)}${r.enabled ? "" : en ? " (disabled)" : " (đang tắt)"}</div>
-                  <div class="vb-eco-id">${escapeHtml(CUSTOM_ROLE_STAGE_LABELS[r.stage])} · ${r.access === "edit" ? (en ? "Can edit files" : "Được sửa tệp") : en ? "Read-only" : "Chỉ đọc"} · ${escapeHtml(agentLabel(r.agent))}</div>
+                  <div class="vb-eco-id">${escapeHtml(tr(CUSTOM_ROLE_STAGE_LABELS[r.stage]))} · ${r.access === "edit" ? (en ? "Can edit files" : "Được sửa tệp") : en ? "Read-only" : "Chỉ đọc"} · ${escapeHtml(agentLabel(r.agent))}</div>
                 </div>
                 <div class="vb-file-actions" style="flex-wrap:wrap;">
                   <button type="button" class="vb-btn-sm" data-action="toggleCustomRole" data-role-id="${escapeHtml(r.id)}">${r.enabled ? (en ? "Disable" : "Tắt") : en ? "Enable" : "Bật"}</button>
@@ -682,7 +683,7 @@ const REPEAT_LABELS_EN: Readonly<Record<Schedule["repeat"], string>> = {
 
 function renderProjectCard(schedules: readonly Schedule[], siteRules: SiteCategory | null, en: boolean): string {
   const siteOptions = Object.entries(SITE_CATEGORY_NAMES)
-    .map(([id, label]) => `<option value="${id}" ${id === siteRules ? "selected" : ""}>${escapeHtml(label)}</option>`)
+    .map(([id, label]) => `<option value="${id}" ${id === siteRules ? "selected" : ""}>${escapeHtml(tr(label))}</option>`)
     .join("");
   const repeatLabels = en ? REPEAT_LABELS_EN : REPEAT_LABELS_VI;
   const locale = en ? "en" : "vi";
@@ -756,12 +757,12 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       const cards = msg.changes
         ? msg.changes.map((c) => ({
             path: c.path,
-            tag: msg.applied?.includes(c.path) ? "Đã áp dụng" : c.binary ? "tệp nhị phân" : { added: "tệp mới", modified: "đã sửa", deleted: "sẽ xóa" }[c.kind],
+            tag: msg.applied?.includes(c.path) ? tr("Đã áp dụng") : c.binary ? tr("tệp nhị phân") : { added: tr("tệp mới"), modified: tr("đã sửa"), deleted: tr("sẽ xóa") }[c.kind],
             canApply: !c.binary && !msg.applied?.includes(c.path),
           }))
         : (msg.files ?? []).map((f) => ({
             path: f.path,
-            tag: msg.applied?.includes(f.path) ? "Đã áp dụng" : "",
+            tag: msg.applied?.includes(f.path) ? tr("Đã áp dụng") : "",
             canApply: !msg.applied?.includes(f.path),
           }));
       const fileCount = cards.length;

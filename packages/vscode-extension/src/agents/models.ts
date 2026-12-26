@@ -1,5 +1,5 @@
 import os from "node:os";
-import { DEFAULT_CUSTOM_AI_URL, type AiProviderId } from "@vibecode/studio-ui";
+import { DEFAULT_CUSTOM_AI_URL, type AiProviderId, tr } from "@vibecode/studio-ui";
 import { locateCli } from "./cli-locator.ts";
 import { JsonLineReader, runProcess } from "./cli-process.ts";
 import type { CliAgentId } from "./types.ts";
@@ -15,7 +15,7 @@ export interface AgentModel {
 /** The choice of no model, in words that say who decides. */
 export function autoModelLabel(agentName: string, models: readonly AgentModel[] | undefined): string {
   const own = models?.find((m) => m.isDefault)?.name;
-  return `Để ${agentName} tự chọn${own ? ` (đang là ${own})` : ""}`;
+  return tr`Để ${agentName} tự chọn${own ? tr` (đang là ${own})` : ""}`;
 }
 
 const LIST_TIMEOUT_MS = 20_000;

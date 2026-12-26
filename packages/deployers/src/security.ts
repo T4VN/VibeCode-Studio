@@ -1,3 +1,4 @@
+import { tr } from "./texts.ts";
 import { toSlug } from "./slug.ts";
 import type { DeployFile } from "./types.ts";
 
@@ -31,7 +32,7 @@ export function scanFilesForLeakedSecrets(files: readonly DeployFile[]): string[
     for (const pattern of SECRET_PATTERNS) {
       pattern.regex.lastIndex = 0;
       if (pattern.regex.test(file.content)) {
-        findings.push(`${file.path}: có ${pattern.name}`);
+        findings.push(tr`${file.path}: có ${pattern.name}`);
       }
     }
   }

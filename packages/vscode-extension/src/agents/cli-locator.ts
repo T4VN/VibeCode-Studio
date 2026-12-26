@@ -1,3 +1,4 @@
+import { tr } from "@vibecode/studio-ui";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -349,10 +350,10 @@ function sanitizeQuotaSummary(raw: unknown): string | null {
 function formatQuotaWindowLabel(windowRaw: string, nameRaw: string): string {
   const combined = `${windowRaw} ${nameRaw}`.toLowerCase();
   if (windowRaw.toLowerCase() === "5h" || /five[- ]hour|5[- ]?h(?:our)?/.test(combined)) return "5h";
-  if (windowRaw.toLowerCase() === "weekly" || /weekly/.test(combined)) return "tuần";
-  if (windowRaw.toLowerCase() === "daily" || /daily/.test(combined)) return "ngày";
-  if (windowRaw.toLowerCase() === "monthly" || /monthly/.test(combined)) return "tháng";
-  return (windowRaw || nameRaw || "giới hạn").trim().slice(0, 20);
+  if (windowRaw.toLowerCase() === "weekly" || /weekly/.test(combined)) return tr("tuần");
+  if (windowRaw.toLowerCase() === "daily" || /daily/.test(combined)) return tr("ngày");
+  if (windowRaw.toLowerCase() === "monthly" || /monthly/.test(combined)) return tr("tháng");
+  return (windowRaw || nameRaw || tr("giới hạn")).trim().slice(0, 20);
 }
 
 function extractAgyUsageQuota(json: JsonRecord): string | null {
@@ -372,10 +373,10 @@ function extractAgyUsageQuota(json: JsonRecord): string | null {
         typeof bucket.window === "string" ? bucket.window : "",
         typeof bucket.name === "string" ? bucket.name : "",
       );
-      parts.push(`${label} còn ${pct}%`);
+      parts.push(tr`${label} còn ${pct}%`);
     }
   }
-  return parts.length > 0 ? sanitizeQuotaSummary(`Hạn mức: ${parts.slice(0, 4).join(", ")}`) : null;
+  return parts.length > 0 ? sanitizeQuotaSummary(tr`Hạn mức: ${parts.slice(0, 4).join(", ")}`) : null;
 }
 
 function extractJsonObjects(raw: string): { objects: JsonRecord[]; nonJsonLines: string[] } {
@@ -578,10 +579,10 @@ export function parseCliStatusDetails(
       const tsvRe = /([^\t\r\n]+)\t+(Weekly|Five Hour|5-Hour|5h|Daily|Monthly)\s+Limit\s+Remaining\t+(\d+%)/gi;
       let match: RegExpExecArray | null;
       while ((match = tsvRe.exec(text)) !== null) {
-        tsvParts.push(`${formatQuotaWindowLabel(match[2], match[2])} còn ${match[3]}`);
+        tsvParts.push(tr`${formatQuotaWindowLabel(match[2], match[2])} còn ${match[3]}`);
       }
       if (tsvParts.length > 0) {
-        quotaSummary = sanitizeQuotaSummary(`Hạn mức: ${tsvParts.slice(0, 4).join(", ")}`);
+        quotaSummary = sanitizeQuotaSummary(tr`Hạn mức: ${tsvParts.slice(0, 4).join(", ")}`);
       } else {
         const quotaLine =
           /(?:^|\n)\s*(quota|credits|remaining|usage(?:\s+limit)?)\s*:\s*([^\r\n]+)/i.exec(text);

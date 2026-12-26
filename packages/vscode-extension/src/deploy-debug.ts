@@ -11,6 +11,7 @@ import {
 import {
   generateVscodeDebugAndTasks,
   type VirtualFile,
+  tr,
 } from "@vibecode/studio-ui";
 import { createProjectFiles, type CreatedFiles } from "./diff-apply.ts";
 
@@ -90,7 +91,7 @@ export async function autoConfigureVscodeDebug(
 ): Promise<{ detectedStack: string; requiredExtensionId: string } | null> {
   const folder = vscode.workspace.workspaceFolders?.[0];
   if (!folder) {
-    throw new Error("Hãy mở một thư mục trước khi thiết lập debug.");
+    throw new Error(tr("Hãy mở một thư mục trước khi thiết lập debug."));
   }
 
   const files = await collectWorkspaceFileInventory();
@@ -114,11 +115,11 @@ export async function autoConfigureVscodeDebug(
     !vscode.extensions.getExtension(blueprint.requiredExtensionId)
   ) {
     const choice = await vscode.window.showInformationMessage(
-      `Đã thiết lập cho ${blueprint.detectedStack}. Cài thêm trình debug "${blueprint.requiredExtensionId}"?`,
-      "Cài extension",
-      "Để sau",
+      tr`Đã thiết lập cho ${blueprint.detectedStack}. Cài thêm trình debug "${blueprint.requiredExtensionId}"?`,
+      tr("Cài extension"),
+      tr("Để sau"),
     );
-    if (choice === "Cài extension") {
+    if (choice === tr("Cài extension")) {
       await vscode.commands.executeCommand(
         "workbench.extensions.installExtension",
         blueprint.requiredExtensionId,
@@ -138,7 +139,7 @@ export async function autoConfigureVscodeDebug(
     if (task && created.kept.includes(".vscode/tasks.json")) {
       const tasks = vscode.workspace.getConfiguration("tasks", folder.uri).get<{ label?: string }[]>("tasks") ?? [];
       if (!tasks.some((t) => t.label === task)) {
-        throw new Error(`Tệp .vscode/tasks.json chưa có tác vụ "${String(task)}". Hãy thêm tác vụ này, hoặc chạy lệnh thiết lập debug rồi chọn Ghi đè.`);
+        throw new Error(tr`Tệp .vscode/tasks.json chưa có tác vụ "${String(task)}". Hãy thêm tác vụ này, hoặc chạy lệnh thiết lập debug rồi chọn Ghi đè.`);
       }
     }
     const config = own ?? generated;
@@ -155,7 +156,7 @@ export async function autoConfigureVscodeDebug(
 export async function scaffoldCfVicodeStarter(): Promise<CreatedFiles | null> {
   const folder = vscode.workspace.workspaceFolders?.[0];
   if (!folder) {
-    throw new Error("Hãy mở một thư mục trước.");
+    throw new Error(tr("Hãy mở một thư mục trước."));
   }
 
   const starterFiles = buildCfVicodeProjectBundle(folder.name, [
@@ -247,22 +248,22 @@ export async function scanWorkspaceForDeploySecrets(
 }
 
 const listSome = (items: readonly string[]): string =>
-  `${items.slice(0, 5).join("\n")}${items.length > 5 ? `\n...và ${items.length - 5} chỗ khác` : ""}`;
+  `${items.slice(0, 5).join("\n")}${items.length > 5 ? tr`\n...và ${items.length - 5} chỗ khác` : ""}`;
 
 /** Every way of putting the project online goes through here first. */
 export async function confirmDeploy(label: string): Promise<boolean> {
   const { findings, skipped, truncated } = await scanWorkspaceForDeploySecrets();
   const unread = [
-    truncated ? `Dự án có hơn ${MAX_SECRET_SCAN_FILES} tệp nên chưa quét hết.` : "",
-    skipped.length ? `Chưa đọc được các tệp này (quá 5 MB hoặc bị khóa):\n${listSome(skipped)}` : "",
+    truncated ? tr`Dự án có hơn ${MAX_SECRET_SCAN_FILES} tệp nên chưa quét hết.` : "",
+    skipped.length ? tr`Chưa đọc được các tệp này (quá 5 MB hoặc bị khóa):\n${listSome(skipped)}` : "",
   ].filter(Boolean);
   if (findings.length === 0 && unread.length === 0) return true;
   const choice = await vscode.window.showWarningMessage(
-    findings.length ? `Có thể lộ khóa bí mật nếu đưa lên ${label}.` : `Chưa quét hết khóa bí mật trước khi đưa lên ${label}.`,
+    findings.length ? tr`Có thể lộ khóa bí mật nếu đưa lên ${label}.` : tr`Chưa quét hết khóa bí mật trước khi đưa lên ${label}.`,
     { modal: true, detail: [findings.length ? listSome(findings) : "", ...unread].filter(Boolean).join("\n\n") },
-    "Vẫn đưa lên",
+    tr("Vẫn đưa lên"),
   );
-  return choice === "Vẫn đưa lên";
+  return choice === tr("Vẫn đưa lên");
 }
 
 /** Null when the user cancels. */
@@ -271,7 +272,7 @@ export async function initDeployConfigForProvider(
 ): Promise<(CreatedFiles & { readonly missing: readonly string[] }) | null> {
   const folder = vscode.workspace.workspaceFolders?.[0];
   if (!folder) {
-    throw new Error("Hãy mở một thư mục trước.");
+    throw new Error(tr("Hãy mở một thư mục trước."));
   }
   const result = await createProjectFiles(buildDeployConfigFiles(provider, folder.name));
   if (!result) return null;
@@ -306,7 +307,7 @@ export async function runDeployProviderProd(provider: DeployProviderId): Promise
   const spec = DEPLOY_PROVIDERS[provider];
   const folder = vscode.workspace.workspaceFolders?.[0];
   if (folder && spec.buildCommand && !(await runBuild(folder, spec.buildCommand))) {
-    throw new Error(`Build bị lỗi nên chưa đưa lên ${spec.label}. Xem chi tiết trong terminal.`);
+    throw new Error(tr`Build bị lỗi nên chưa đưa lên ${spec.label}. Xem chi tiết trong terminal.`);
   }
   if (!(await confirmDeploy(spec.label))) return false;
   runInVibecodeTerminal(`Vibecode ${spec.label} Deploy`, spec.deployCommand, { cwd: folder?.uri });
@@ -315,7 +316,7 @@ export async function runDeployProviderProd(provider: DeployProviderId): Promise
 
 /** Waits for the build, so that what it wrote can be checked for secret keys. */
 async function runBuild(folder: vscode.WorkspaceFolder, command: string): Promise<boolean> {
-  const task = new vscode.Task({ type: "shell" }, folder, "Build trước khi đưa lên mạng", "Vibecode", new vscode.ShellExecution(command));
+  const task = new vscode.Task({ type: "shell" }, folder, tr("Build trước khi đưa lên mạng"), "Vibecode", new vscode.ShellExecution(command));
   return new Promise((resolve, reject) => {
     let execution: vscode.TaskExecution | undefined;
     const ended = vscode.tasks.onDidEndTask((e) => {

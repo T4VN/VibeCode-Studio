@@ -6,6 +6,7 @@ import {
   type SiteCategory,
   type SiteReport,
   type VirtualFile,
+  tr,
 } from "@vibecode/studio-ui";
 import * as vscode from "vscode";
 
@@ -22,7 +23,7 @@ export function readSiteRules(): SiteCategory | null {
 
 /** Saved with the project, so that everyone who works on it gets the same rules. */
 export async function saveSiteRules(value: unknown): Promise<void> {
-  if (!vscode.workspace.workspaceFolders?.length) throw new Error("Hãy mở một thư mục trước.");
+  if (!vscode.workspace.workspaceFolders?.length) throw new Error(tr("Hãy mở một thư mục trước."));
   await vscode.workspace
     .getConfiguration("vibecode")
     .update(SETTING, isSiteCategory(value) ? value : undefined, vscode.ConfigurationTarget.Workspace);
@@ -30,8 +31,8 @@ export async function saveSiteRules(value: unknown): Promise<void> {
 
 export async function askSiteCategory(): Promise<SiteCategory | null> {
   const picked = await vscode.window.showQuickPick(
-    Object.entries(SITE_CATEGORY_NAMES).map(([id, label]) => ({ label, id })),
-    { title: "Kiểm tra website", placeHolder: "Đây là loại website nào?" },
+    Object.entries(SITE_CATEGORY_NAMES).map(([id, label]) => ({ label: tr(label), id })),
+    { title: tr("Kiểm tra website"), placeHolder: tr("Đây là loại website nào?") },
   );
   return isSiteCategory(picked?.id) ? picked.id : null;
 }

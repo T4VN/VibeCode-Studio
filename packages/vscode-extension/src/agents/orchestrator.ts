@@ -1,3 +1,4 @@
+import { tr } from "@vibecode/studio-ui";
 import { runProcess } from "./cli-process.ts";
 import type { CustomRoleStage } from "./custom-roles.ts";
 import type { UiCheckReport } from "./ui-check.ts";
@@ -302,12 +303,12 @@ const asStrings = (value: unknown): string[] =>
 
 function readDecision(value: unknown): TeamDecision {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error("AI lập kế hoạch không trả về kết quả dùng được.");
+    throw new Error(tr("AI lập kế hoạch không trả về kết quả dùng được."));
   }
   const raw = asRecord(value);
   const cls = raw.classification;
   if (typeof cls !== "string") {
-    throw new Error("AI lập kế hoạch không trả về kết quả dùng được.");
+    throw new Error(tr("AI lập kế hoạch không trả về kết quả dùng được."));
   }
   const classification: TeamDecision["classification"] =
     cls === "new-feature" || cls === "extension" || cls === "refactor" || cls === "bugfix"
@@ -384,7 +385,7 @@ function readPlan(value: unknown, parallel: boolean, mayBeEmpty: boolean): TeamP
     .map((s) => ({ title: String(s.title), files: asStrings(s.files) }));
   const nothingLeft = mayBeEmpty && Array.isArray(plan.steps) && plan.steps.length === 0;
   if (typeof plan.summary !== "string" || (steps.length === 0 && !nothingLeft)) {
-    throw new Error("AI lập kế hoạch không trả về kế hoạch dùng được.");
+    throw new Error(tr("AI lập kế hoạch không trả về kế hoạch dùng được."));
   }
   return {
     summary: plan.summary,
@@ -398,7 +399,7 @@ function readPlan(value: unknown, parallel: boolean, mayBeEmpty: boolean): TeamP
 function readReview(value: unknown): { summary: string; issues: ReviewIssue[]; learned: string[] } {
   const review = asRecord(value);
   if (typeof review.summary !== "string" || !Array.isArray(review.issues)) {
-    throw new Error("AI rà soát không trả về kết quả dùng được.");
+    throw new Error(tr("AI rà soát không trả về kết quả dùng được."));
   }
   return {
     summary: review.summary,
@@ -522,16 +523,16 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
     } = {},
   ): Promise<AgentResult> => {
     let resume = extra.resume;
-    const label = extra.label ?? ROLE_NAMES[role];
+    const label = extra.label ?? tr(ROLE_NAMES[role]);
     const stop = extra.signal ?? signal;
     const access: AgentAccess = extra.accessOverride ?? (role === "coder" ? "edit" : "read");
     const focusRole: TeamRole = role === "coder" && access === "read" ? "reviewer" : role;
     for (;;) {
       if (stop.aborted) throw new RunCancelled();
       // Also when another agent takes over: an extra step must leave the review its call.
-      if (extra.optional && agentCalls >= limits.agentCalls - CALLS_KEPT_FOR_REVIEW) throw new Error(NEAR_CALL_LIMIT);
+      if (extra.optional && agentCalls >= limits.agentCalls - CALLS_KEPT_FOR_REVIEW) throw new Error(tr(NEAR_CALL_LIMIT));
       if (agentCalls >= limits.agentCalls) {
-        throw new Error(`Đã dừng sau ${agentCalls} lượt gọi AI, mức tối đa cho một yêu cầu.`);
+        throw new Error(tr`Đã dừng sau ${agentCalls} lượt gọi AI, mức tối đa cho một yêu cầu.`);
       }
       agentCalls++;
       const member = extra.useSecondaryCoder ? (secondaryCoder ?? members.coder) : members[role];
@@ -560,16 +561,16 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       );
       if (result.status === "cancelled" || stop.aborted) throw new RunCancelled();
       if (before !== null && fingerprint(await copy.changes()) !== before) {
-        throw new ReadOnlyViolation(`${backend.label} đã sửa tệp trong khi chỉ được phép đọc. Đã dừng lượt chạy.`);
+        throw new ReadOnlyViolation(tr`${backend.label} đã sửa tệp trong khi chỉ được phép đọc. Đã dừng lượt chạy.`);
       }
       if (result.status === "ok") {
         if (result.deniedTools.length > 0) {
-          hooks.onProgress(`${label} · bị chặn: ${result.deniedTools.join(", ")}`);
+          hooks.onProgress(tr`${label} · bị chặn: ${result.deniedTools.join(", ")}`);
         }
         return result;
       }
 
-      const message = result.errorMessage ?? `${backend.label} bị lỗi.`;
+      const message = result.errorMessage ?? tr`${backend.label} bị lỗi.`;
       const kind = result.errorKind ?? "other";
       if (kind === "other") throw new Error(message);
       await replaceMember(role, member, kind, message, extra.optional ?? false);
@@ -584,7 +585,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
   ): Promise<AgentResult> => {
     if (signal.aborted) throw new RunCancelled();
     if (agentCalls >= limits.agentCalls) {
-      throw new Error(`Đã dừng sau ${agentCalls} lượt gọi AI, mức tối đa cho một yêu cầu.`);
+      throw new Error(tr`Đã dừng sau ${agentCalls} lượt gọi AI, mức tối đa cho một yêu cầu.`);
     }
     agentCalls++;
     const { backend, model } = custom.member;
@@ -617,15 +618,15 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
     );
     if (result.status === "cancelled" || signal.aborted) throw new RunCancelled();
     if (before !== null && fingerprint(await copy.changes()) !== before) {
-      throw new ReadOnlyViolation(`${backend.label} đã sửa tệp trong khi chỉ được phép đọc. Đã dừng lượt chạy.`);
+      throw new ReadOnlyViolation(tr`${backend.label} đã sửa tệp trong khi chỉ được phép đọc. Đã dừng lượt chạy.`);
     }
     if (result.status === "ok") {
       if (result.deniedTools.length > 0) {
-        hooks.onProgress(`${custom.name} · bị chặn: ${result.deniedTools.join(", ")}`);
+        hooks.onProgress(tr`${custom.name} · bị chặn: ${result.deniedTools.join(", ")}`);
       }
       return result;
     }
-    throw new Error(result.errorMessage ?? `${custom.name} (${backend.label}) bị lỗi.`);
+    throw new Error(result.errorMessage ?? tr`${custom.name} (${backend.label}) bị lỗi.`);
   };
 
   /**
@@ -639,14 +640,14 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
   ): Promise<void> => {
     try {
       if (agentCalls >= limits.agentCalls - keepCalls) {
-        throw new Error(NEAR_CALL_LIMIT);
+        throw new Error(tr(NEAR_CALL_LIMIT));
       }
       await work();
     } catch (err) {
       if (err instanceof RunCancelled || err instanceof ReadOnlyViolation || signal.aborted) throw err;
       const warning = `${name}: ${err instanceof Error ? err.message : String(err)}`;
       if (!warnings.includes(warning)) warnings.push(warning);
-      hooks.onProgress(`Bỏ qua ${warning}`);
+      hooks.onProgress(tr`Bỏ qua ${warning}`);
     }
   };
 
@@ -663,9 +664,9 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
     };
     const laneLabel = (lane: 0 | 1): string => {
       const distinct = Boolean(secondaryCoder && secondaryCoder.backend.id !== members.coder.backend.id);
-      if (!distinct) return `${ROLE_NAMES.coder} ${lane + 1}`;
+      if (!distinct) return `${tr(ROLE_NAMES.coder)} ${lane + 1}`;
       const active = lane === 0 ? members.coder : (secondaryCoder ?? members.coder);
-      return `${ROLE_NAMES.coder} ${lane + 1} (${active.backend.label})`;
+      return `${tr(ROLE_NAMES.coder)} ${lane + 1} (${active.backend.label})`;
     };
     const changedSince = (list: readonly FileChange[], base: ReadonlyMap<string, string>): Set<string> =>
       new Set(list.filter((c) => base.get(c.path) !== changeToken(c)).map((c) => c.path));
@@ -702,7 +703,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
         const lane1Only = new Set([...lane1ForkPaths].filter((p) => !lane0Paths.has(p)));
         return { lane0Paths, lane1Paths: lane1Only };
       }
-      hooks.onProgress(`Hai người cùng sửa ${clashes.slice(0, 3).join(", ")}. Đang làm lại phần thứ hai`);
+      hooks.onProgress(tr`Hai người cùng sửa ${clashes.slice(0, 3).join(", ")}. Đang làm lại phần thứ hai`);
     } finally {
       await fork.dispose();
     }
@@ -720,7 +721,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
     const results: CheckResult[] = [];
     for (const command of commands) {
       if (signal.aborted) throw new RunCancelled();
-      hooks.onProgress(`Kiểm tra · ${command}`);
+      hooks.onProgress(tr`Kiểm tra · ${command}`);
       let output = "";
       const ended = await runProcess({
         command,
@@ -735,7 +736,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       });
       if (ended.ending === "cancelled") throw new RunCancelled();
       const passed = ended.ending === "exit" && ended.exitCode === 0;
-      const note = ended.ending === "timeout" ? "\nQuá thời gian." : "";
+      const note = ended.ending === "timeout" ? tr("\nQuá thời gian.") : "";
       results.push({ command, passed, output: `${output}\n${ended.stderr}${note}`.trim().slice(-6_000) });
       if (!passed) break;
     }
@@ -757,10 +758,10 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
           "1. Identify existing files, components, or helpers in the project that already solve part of this request so they MUST be reused/extended instead of duplicated (`reuseExisting`).\n" +
           "2. Identify real architectural, behavioral, or rule conflicts between the new request and existing code/memory (`conflicts` — empty array when compatible).",
       ].join("\n\n");
-      await tryExtraStep("Kiểm tra trước khi làm", async () => {
+      await tryExtraStep(tr("Kiểm tra trước khi làm"), async () => {
         const rawDecision = await callRole("planner", decisionPrompt, {
           schema: DECISION_SCHEMA,
-          label: "Kiểm tra trước khi làm",
+          label: tr("Kiểm tra trước khi làm"),
           optional: true,
           instructions: DECISION_INSTRUCTIONS,
         });
@@ -869,7 +870,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
           checks = approvedChecks.map((command) => ({
             command,
             passed: false,
-            output: "Chưa chạy: các lệnh trong package.json đã bị sửa và bạn chưa đồng ý chạy.",
+            output: tr("Chưa chạy: các lệnh trong package.json đã bị sửa và bạn chưa đồng ý chạy."),
           }));
         }
         const failed = checks.find((c) => !c.passed);
@@ -908,7 +909,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
             accessOverride: "read",
             optional: true,
             schema: REVIEW_SCHEMA,
-            label: "Kiểm tra chéo",
+            label: tr("Kiểm tra chéo"),
             instructions: auditInstructions,
           });
           const finalAuditor = useSecondary ? (secondaryCoder ?? members.coder) : members.coder;
@@ -919,7 +920,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
         };
 
         const audit = (...args: Parameters<typeof runPeerAudit>): Promise<void> =>
-          tryExtraStep("Kiểm tra chéo", () => runPeerAudit(...args));
+          tryExtraStep(tr("Kiểm tra chéo"), () => runPeerAudit(...args));
 
         if (parallelSplit !== null) {
           const split = parallelSplit;
@@ -959,7 +960,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
           })),
         ];
         if (cross.review.summary.trim()) {
-          reviewSummary = [reviewSummary, `Kiểm tra chéo (${cross.auditorLabel}): ${cross.review.summary.trim()}`]
+          reviewSummary = [reviewSummary, tr`Kiểm tra chéo (${cross.auditorLabel}): ${cross.review.summary.trim()}`]
             .filter(Boolean)
             .join("\n");
         }

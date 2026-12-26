@@ -1,3 +1,4 @@
+import { tr } from "@vibecode/studio-ui";
 import * as vscode from "vscode";
 import type { T4vnVscodeAuth } from "./auth.ts";
 import {
@@ -32,7 +33,7 @@ export class FeedbackForm implements vscode.Disposable {
       this.#panel.reveal();
       return;
     }
-    const panel = vscode.window.createWebviewPanel("vibecode.feedback", "Gửi góp ý", vscode.ViewColumn.Active, {
+    const panel = vscode.window.createWebviewPanel("vibecode.feedback", tr("Gửi góp ý"), vscode.ViewColumn.Active, {
       enableScripts: true,
       retainContextWhenHidden: true,
       localResourceRoots: [],
@@ -53,19 +54,19 @@ export class FeedbackForm implements vscode.Disposable {
   /** What to tell the user, or null when the form is done. Closing the form cancels it. */
   async #submit(msg: Record<string, unknown>, isOpen: () => boolean): Promise<string | null> {
     const feedback = readFeedback(msg);
-    if (!feedback) return "Hãy trả lời ba câu đầu tiên.";
+    if (!feedback) return tr("Hãy trả lời ba câu đầu tiên.");
     const message = formatFeedback(feedback, this.#app);
     const lang = vscode.env.language.startsWith("vi") ? "vi" : "en";
 
     if (!this.#auth.getAccessToken()) {
       const answer = await vscode.window.showInformationMessage(
-        "Đăng nhập T4VN để gửi góp ý ngay tại đây, hoặc dùng trang liên hệ trên trình duyệt.",
-        "Đăng nhập",
-        "Mở trang liên hệ",
+        tr("Đăng nhập T4VN để gửi góp ý ngay tại đây, hoặc dùng trang liên hệ trên trình duyệt."),
+        tr("Đăng nhập"),
+        tr("Mở trang liên hệ"),
       );
       if (!isOpen()) return null;
-      if (answer === "Mở trang liên hệ") return this.#openContactPage(message, lang);
-      if (answer !== "Đăng nhập") return "Chưa gửi.";
+      if (answer === tr("Mở trang liên hệ")) return this.#openContactPage(message, lang);
+      if (answer !== tr("Đăng nhập")) return tr("Chưa gửi.");
       try {
         await this.#auth.login();
       } catch (err) {
@@ -74,7 +75,7 @@ export class FeedbackForm implements vscode.Disposable {
       if (!isOpen()) return null;
     }
     const token = this.#auth.getAccessToken();
-    if (!token) return "Chưa gửi. Hãy đăng nhập lại.";
+    if (!token) return tr("Chưa gửi. Hãy đăng nhập lại.");
 
     const result = await sendFeedback({
       origin: this.#auth.getAccountOrigin(),
@@ -84,21 +85,21 @@ export class FeedbackForm implements vscode.Disposable {
       lang,
     });
     if (result === "sent") {
-      void vscode.window.showInformationMessage("Cảm ơn bạn! Góp ý đã được gửi.");
+      void vscode.window.showInformationMessage(tr("Cảm ơn bạn! Góp ý đã được gửi."));
       return null;
     }
-    if (result !== "not-accepted") return PROBLEMS[result];
+    if (result !== "not-accepted") return tr(PROBLEMS[result]);
     const answer = await vscode.window.showWarningMessage(
-      "T4VN chưa nhận góp ý từ app. Gửi qua trang liên hệ? Nội dung sẽ được chép sẵn cho bạn.",
-      "Mở trang liên hệ",
+      tr("T4VN chưa nhận góp ý từ app. Gửi qua trang liên hệ? Nội dung sẽ được chép sẵn cho bạn."),
+      tr("Mở trang liên hệ"),
     );
-    return answer && isOpen() ? this.#openContactPage(message, lang) : "Chưa gửi.";
+    return answer && isOpen() ? this.#openContactPage(message, lang) : tr("Chưa gửi.");
   }
 
   async #openContactPage(message: string, lang: "vi" | "en"): Promise<string> {
     await vscode.env.clipboard.writeText(message);
     await vscode.env.openExternal(vscode.Uri.parse(CONTACT_PAGES[lang]));
-    return "Đã chép nội dung. Hãy dán vào trang liên hệ rồi gửi.";
+    return tr("Đã chép nội dung. Hãy dán vào trang liên hệ rồi gửi.");
   }
 
   dispose(): void {
