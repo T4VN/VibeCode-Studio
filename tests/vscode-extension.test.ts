@@ -853,6 +853,15 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       vscodeMock.workspace.fs.stat = async () => ({ size: 50_000_000 });
       await registeredCommands.get("vibecode.cfDeploy")!();
       vscodeMock.workspace.fs.stat = origStat;
+      // A build with a great many pictures can hide that other files were left out.
+      const allFiles = vscodeMock.workspace.findFiles;
+      const asked = warnCalls.length;
+      vscodeMock.workspace.findFiles = (async (_glob: string, _skip: string, most = 0) =>
+        Array.from({ length: most }, (_, i) => MockUri.from({ scheme: "file", path: `/ws/dist/${i}.png` }))) as unknown as typeof allFiles;
+      await registeredCommands.get("vibecode.cfDeploy")!();
+      vscodeMock.workspace.findFiles = allFiles;
+      assert.equal(warnCalls.length, asked + 1, "a search that was cut short must be reported");
+      warnCalls.pop();
       // A key in .env is only a problem when a build copies it into the pages.
       existingFiles.add("/ws/.env.production");
       const findFiles = vscodeMock.workspace.findFiles;

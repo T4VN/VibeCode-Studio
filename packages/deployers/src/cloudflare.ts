@@ -53,7 +53,7 @@ const WEB_FILE =
 const NOT_ONLINE =
   /(?:^|\/)(?:\.|node_modules\/)|^(?:src|dist|build|out|tests?|workers|workflows|migrations)\/|^(?:package|package-lock|tsconfig[^/]*|requirements)\.(?:json|txt)$|^[^/]+\.config\.m?js$/i;
 
-/** Puts the files of a plain site online exactly as you wrote them. */
+/** Puts the files of a plain site online as you wrote them. */
 const plainSite = (): Plugin => ({
   name: "plain-site",
   enforce: "post",
@@ -61,13 +61,15 @@ const plainSite = (): Plugin => ({
   generateBundle: {
     order: "post",
     handler(_options, bundle) {
-      for (const name of Object.keys(bundle)) delete bundle[name];
+      // Vite read a script with type="module": it can import TypeScript or styles, so that result stays.
+      const hasModules = Object.values(bundle).some((file) => file.type === "chunk");
+      if (!hasModules) for (const name of Object.keys(bundle)) delete bundle[name];
       const add = (folder: string): void => {
         for (const entry of fs.readdirSync(folder || ".", { withFileTypes: true })) {
           const file = folder + entry.name;
           if (NOT_ONLINE.test(entry.isDirectory() ? file + "/" : file)) continue;
           if (entry.isDirectory()) add(file + "/");
-          else if (entry.isFile() && WEB_FILE.test(file)) {
+          else if (entry.isFile() && WEB_FILE.test(file) && !(file in bundle)) {
             this.emitFile({ type: "asset", fileName: file, source: fs.readFileSync(file) });
           }
         }

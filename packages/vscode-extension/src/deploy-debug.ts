@@ -290,6 +290,8 @@ export async function scanWorkspaceForDeploySecrets(
       vscode.workspace.findFiles(glob, DEPLOY_SECRET_SCAN_EXCLUDE, maxFiles + 1),
     ),
   );
+  // Counted before the pictures go: they can fill a search, and then other files were left out of it.
+  const searchWasCut = found.some((uris) => uris.length > maxFiles);
   const uris = [...new Map(found.flat().map((uri) => [uri.toString(), uri])).values()].filter((uri) => !MEDIA_FILE.test(uri.path));
   const findings: string[] = [];
   const skipped: string[] = [];
@@ -312,7 +314,7 @@ export async function scanWorkspaceForDeploySecrets(
   for (let i = 0; i < read.length; i += SECRET_SCAN_BATCH) {
     await Promise.all(read.slice(i, i + SECRET_SCAN_BATCH).map(scan));
   }
-  return { findings, skipped, truncated: uris.length > maxFiles };
+  return { findings, skipped, truncated: searchWasCut || uris.length > maxFiles };
 }
 
 const listSome = (items: readonly string[]): string =>

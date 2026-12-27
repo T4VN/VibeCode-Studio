@@ -295,6 +295,11 @@ test("Cloudflare: a plain site goes online file by file, a site with a build doe
   site.generateBundle.handler.call({ emitFile: (file: { fileName: string }) => online.push(file.fileName) }, {}, bundle);
   assert.deepEqual(online.sort(), ["contact.html", "img/a.png", "index.html", "main.js"]);
   assert.deepEqual(bundle, {});
+  online.length = 0;
+  const compiled = { "index.html": { type: "asset" }, "assets/index-1.js": { type: "chunk" } };
+  site.generateBundle.handler.call({ emitFile: (file: { fileName: string }) => online.push(file.fileName) }, {}, compiled);
+  assert.deepEqual(online.sort(), ["contact.html", "img/a.png", "main.js"]);
+  assert.equal(Object.keys(compiled).length, 2, "what Vite made of a module stays");
 
   assert.equal((await plugins('<script type="module" src="/src/main.tsx"></script>')).length, 1);
   assert.equal((await plugins('<script type="module" src="app.jsx"></script>')).length, 1);
