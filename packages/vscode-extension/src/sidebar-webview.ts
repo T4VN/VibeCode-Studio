@@ -40,6 +40,7 @@ import { formatMessageUsage, MODEL_PRICES_REVIEWED, type MessageUsage } from "./
 import { listStarters } from "@vibecode/deployers";
 import type { ClarifyQuestion } from "./clarify.ts";
 import type { MachineTool } from "./machine-check.ts";
+import { DEFAULT_TEAM_LIMITS } from "./agents/orchestrator.ts";
 import type { PostApplyReport, TeamVerifiedStamp } from "./post-apply-check.ts";
 import { describeTerminalFailure, type TerminalFailure } from "./terminal-failure.ts";
 import type { SavedUndo } from "./agents/undo-store.ts";
@@ -1355,11 +1356,12 @@ function renderPostApplyCard(report: PostApplyReport | undefined, msgIdx: number
     (c) => c.result === "timeout" || c.result === "not-started" || c.result === "stopped",
   );
   if (unfinished || report.reason) {
+    const timeoutMinutes = Math.max(1, Math.round(DEFAULT_TEAM_LIMITS.checkTimeoutMs / 60_000));
     const headline =
       unfinished?.result === "timeout"
         ? en
-          ? `Not finished after 10 minutes: ${unfinished.command}`
-          : `Chưa xong sau 10 phút: ${unfinished.command}`
+          ? `Not finished after ${timeoutMinutes} ${timeoutMinutes === 1 ? "minute" : "minutes"}: ${unfinished.command}`
+          : `Chưa xong sau ${timeoutMinutes} phút: ${unfinished.command}`
         : unfinished?.result === "not-started"
           ? en
             ? `Could not run the command: ${unfinished.command}`

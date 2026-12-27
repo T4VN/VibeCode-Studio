@@ -221,6 +221,12 @@ export function serializeChatHistoryForStorage(messages: readonly SidebarChatMes
   while (recent.length > 1 && tooBig()) {
     // Keep the active waiting meeting card alive while dropping the oldest regular messages first.
     const dropIdx = pinnedSaved && recent[0] === pinnedSaved ? 1 : 0;
+    const candidate = recent[dropIdx];
+    if (recent.length === 2 && pinnedSaved && recent.includes(pinnedSaved) && (candidate.files || candidate.changes)) {
+      const { files: _f, changes: _c, ...rest } = candidate;
+      recent[dropIdx] = { ...rest, filesNotSaved: true };
+      if (!tooBig()) break;
+    }
     recent.splice(dropIdx, 1);
   }
   if (recent.length === 1 && tooBig()) {

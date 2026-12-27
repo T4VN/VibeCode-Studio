@@ -49,6 +49,69 @@ export function normalizeWorkflowSlug(raw: string): string | null {
   return clean;
 }
 
+function assertRealDir(dirPath: string): string {
+  const stat = fs.lstatSync(dirPath, { throwIfNoEntry: false });
+  if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new Error(tr("Đường dẫn quy trình không hợp lệ hoặc đi qua liên kết."));
+  }
+  return fs.realpathSync(dirPath);
+}
+
+function assertNoSymlinkPath(targetPath: string): void {
+  const stat = fs.lstatSync(targetPath, { throwIfNoEntry: false });
+  if (stat?.isSymbolicLink()) {
+    throw new Error(tr("Đường dẫn quy trình không hợp lệ hoặc đi qua liên kết."));
+  }
+}
+
+/**
+ * Resolves a workflow file path for creating, editing, or deleting while refusing symlinks,
+ * directory junctions, untrusted project roots, and escapes outside the workflows directory.
+ */
+export function resolveSafeWorkflowFile(roots: WorkflowRoots, scope: WorkflowScope, rawSlug: string): string {
+  const slug = normalizeWorkflowSlug(rawSlug);
+  if (!slug) {
+    throw new Error(
+      tr("Chỉ dùng chữ thường a-z, số 0-9 và dấu gạch ngang (2 đến 40 ký tự), không trùng lệnh có sẵn."),
+    );
+  }
+  let baseDir: string;
+  let targetDir: string;
+  if (scope === "project") {
+    if (!roots.projectRoot || roots.projectTrusted === false) {
+      throw new Error(tr("Hãy xác nhận tin cậy thư mục này trước khi lưu quy trình dự án."));
+    }
+    baseDir = assertRealDir(roots.projectRoot);
+    const vibeDir = path.join(roots.projectRoot, ".vibecode");
+    assertNoSymlinkPath(vibeDir);
+    targetDir = path.join(roots.projectRoot, PROJECT_WORKFLOWS_DIR);
+    assertNoSymlinkPath(targetDir);
+  } else {
+    if (!roots.userDir) {
+      throw new Error(tr("Không xác định được thư mục lưu quy trình trên máy này."));
+    }
+    fs.mkdirSync(roots.userDir, { recursive: true });
+    baseDir = assertRealDir(roots.userDir);
+    targetDir = roots.userDir;
+  }
+
+  let checkParent = targetDir;
+  while (!fs.existsSync(checkParent)) {
+    const next = path.dirname(checkParent);
+    if (next === checkParent) break;
+    checkParent = next;
+  }
+  const realParent = fs.realpathSync(checkParent);
+  const relParent = path.relative(baseDir, realParent);
+  if (relParent.startsWith("..") || path.isAbsolute(relParent)) {
+    throw new Error(tr("Đường dẫn quy trình không hợp lệ hoặc đi qua liên kết."));
+  }
+
+  const targetFile = path.join(targetDir, `${slug}.md`);
+  assertNoSymlinkPath(targetFile);
+  return targetFile;
+}
+
 /** Converts an arbitrary Vietnamese or English title into a suggested workflow slug. */
 export function slugifyWorkflowName(raw: string): string {
   return raw
@@ -66,8 +129,12 @@ export function slugifyWorkflowName(raw: string): string {
 }
 
 function isPlainDirectory(dirPath: string): boolean {
-  const stat = fs.lstatSync(dirPath, { throwIfNoEntry: false });
-  return Boolean(stat && !stat.isSymbolicLink() && stat.isDirectory());
+  try {
+    const stat = fs.lstatSync(dirPath, { throwIfNoEntry: false });
+    return Boolean(stat && !stat.isSymbolicLink() && stat.isDirectory());
+  } catch {
+    return false;
+  }
 }
 
 function extractTitle(slug: string, text: string): string {
@@ -110,12 +177,19 @@ function readWorkflowDir(dirPath: string, scope: WorkflowScope, relPrefix: strin
     if (isSecretFile(relCheck)) continue;
 
     const fullPath = path.join(dirPath, name);
-    const stat = fs.lstatSync(fullPath, { throwIfNoEntry: false });
-    if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.size > MAX_WORKFLOW_BYTES) continue;
-
     let buf: Buffer;
     try {
-      buf = fs.readFileSync(fullPath);
+      const stat = fs.lstatSync(fullPath, { throwIfNoEntry: false });
+      if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.size > MAX_WORKFLOW_BYTES) continue;
+      const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+      const fd = fs.openSync(fullPath, openFlags);
+      try {
+        const fstat = fs.fstatSync(fd);
+        if (!fstat.isFile() || fstat.size > MAX_WORKFLOW_BYTES) continue;
+        buf = fs.readFileSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
     } catch {
       continue;
     }

@@ -319,9 +319,7 @@ test("Project memory suggestion: noteHoldsSecret, filterMemoryCandidates, and de
     "Add tests for login. Always use Vitest instead of Jest.",
   ]);
   assert.ok(enRepeat);
-  assert.deepEqual(enRepeat.notes, ["Add tests for login. Always use Vitest instead of Jest."]
-    .flatMap(() => enRepeat.notes));
-  assert.match(enRepeat.notes[0], /Always use Vitest instead of Jest/);
+  assert.deepEqual(enRepeat.notes, ["Always use Vitest instead of Jest."]);
 
   // Opposite-direction flip (user changed their mind) must NOT trigger a suggestion.
   const flipped = detectRepeatedUserRule(root, [

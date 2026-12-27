@@ -438,8 +438,10 @@ test("TeamBoardPanel: reveals existing tab, serializes rapid patches without los
   assert.equal(persisted.roleModels.reviewer, "gemini-2.5-pro");
   assert.deepEqual(
     rawPanel.posted.map((m) => (m as { type: string }).type),
-    ["replaceHtml", "saved"],
+    ["updateBoard"],
   );
+  assert.equal((rawPanel.posted[0] as { saved?: boolean }).saved, true);
+  assert.match((rawPanel.posted[0] as { bodyHtml: string }).bodyHtml, /tb-header/);
 
   // External language change rebuilds panel title & HTML directly
   mockVscodeState.lang = "en";
@@ -576,4 +578,27 @@ test("Sidebar and Team Board stay in sync: identical ai-team summary line and al
   });
   assert.match(vibeWithSameModelMeeting, /id="vb-menu-setRunMode"[\s\S]*?data-action="openTeamBoard"/);
   assert.match(vibeWithSameModelMeeting, /vb-meeting-hint[\s\S]*?data-action="openTeamBoard"/);
+
+  // Escapes quotes in custom role names inside localized aria-label attributes
+  const quotedHtml = buildTeamBoardHtml(
+    {
+      ...boardState,
+      agentSettings: {
+        ...boardState.agentSettings,
+        customRoles: [
+          {
+            id: "role-quoted",
+            name: 'Role "Quote" <Admin>',
+            agent: "codex",
+            stage: "after-code",
+            access: "read",
+            instructions: "Check output",
+            enabled: true,
+          },
+        ],
+      },
+    },
+    "en",
+  );
+  assert.match(quotedHtml, /aria-label="Remove role Role &quot;Quote&quot; &lt;Admin&gt;"/);
 });

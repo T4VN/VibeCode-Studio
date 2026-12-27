@@ -1856,4 +1856,14 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Meeting: Engineering",
   "Họp: Rủi ro":
     "Meeting: Risk",
+  "Đường dẫn quy trình không hợp lệ hoặc đi qua liên kết.":
+    "The workflow path is not valid or goes through a link.",
+  "Hãy xác nhận tin cậy thư mục này trước khi lưu quy trình dự án.":
+    "Trust this folder before saving a project workflow.",
+  "Không xác định được thư mục lưu quy trình trên máy này.":
+    "Could not find the workflow folder on this computer.",
+  "Đã bỏ qua mở trang vì trang web đã thay đổi.":
+    "Skipped opening the site because the site configuration changed.",
+  "AI chưa viết đủ cả 3 tệp đặc tả. Cuộc họp vẫn mở để bạn bấm viết lại nếu cần.":
+    "The AI did not output all 3 spec files yet. The meeting stays open so you can generate them again if needed.",
 };

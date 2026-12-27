@@ -513,4 +513,34 @@ test("serializePostApplyReport and parsePostApplyReport persist only terminal st
 
   const parsed = parsePostApplyReport(JSON.parse(rawJson));
   assert.deepEqual(parsed, serialized);
+  assert.equal(serialized.failure?.command, "npm test");
+  assert.equal(serialized.failure?.exitCode, 1);
+  assert.equal(serialized.uiCheck?.status, "problems");
+});
+
+test("shouldSkipRedundantTeamChecks checks live scripts and site when provided", () => {
+  const config: PostApplyConfig = {
+    commands: ["npm test", "npx tsc --noEmit"],
+    site: { kind: "dev", command: "npm run dev" },
+    approvedScripts: "test=vitest;dev=vite",
+  };
+  const stamp = {
+    passedCommands: ["npm test", "npx tsc --noEmit"],
+    uiChecked: true,
+    approvedScripts: "test=vitest;dev=vite",
+    site: { kind: "dev" as const, command: "npm run dev" },
+  };
+  const cleanSkip = shouldSkipRedundantTeamChecks(config, stamp, true, {
+    currentScripts: "test=vitest;dev=vite",
+    currentSite: { kind: "dev", command: "npm run dev" },
+  });
+  assert.equal(cleanSkip.skipAll, true);
+
+  const driftedScripts = shouldSkipRedundantTeamChecks(config, stamp, true, {
+    currentScripts: "test=vitest;dev=vite --evil",
+    currentSite: { kind: "dev", command: "npm run dev" },
+  });
+  assert.equal(driftedScripts.skipAll, false);
+  assert.deepEqual(driftedScripts.commands, ["npm test"]);
+  assert.deepEqual(driftedScripts.site, config.site);
 });

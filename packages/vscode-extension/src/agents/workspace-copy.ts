@@ -58,6 +58,7 @@ const DEPENDENCY_FILES: ReadonlySet<string> = new Set([
 export interface InstalledSetup {
   readonly manifests: string;
   readonly commands: readonly string[];
+  readonly hadNodeModules?: boolean;
 }
 
 /**
@@ -605,6 +606,25 @@ export class WorkspaceCopy {
    */
   async dependencyFingerprint(): Promise<string> {
     const seen = new Set([...this.#baseline.keys(), ...(await walkProject(this.dir, this.#keepDirs))]);
+    const walkDependencyFiles = async (dir: string, relBase: string): Promise<void> => {
+      let items: fs.Dirent[];
+      try {
+        items = await fs.promises.readdir(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const item of items) {
+        if (item.isSymbolicLink()) continue;
+        const rel = relBase ? `${relBase}/${item.name}` : item.name;
+        if (item.isDirectory()) {
+          if (ALWAYS_SKIPPED_DIRS.has(item.name)) continue;
+          await walkDependencyFiles(path.join(dir, item.name), rel);
+        } else if (item.isFile() && DEPENDENCY_FILES.has(item.name)) {
+          seen.add(rel);
+        }
+      }
+    };
+    await walkDependencyFiles(this.dir, "");
     const candidates = [...seen]
       .filter(
         (file) =>

@@ -347,9 +347,8 @@ function scriptJson(value: unknown): string {
   return JSON.stringify(value).replaceAll("<", "\\u003c");
 }
 
-export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage = "vi"): string {
+function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "vi"): string {
   const en = lang === "en";
-  const nonce = randomBytes(16).toString("hex");
   const title = teamBoardPanelTitle(lang);
   const showMeeting = state.showMeetingLabels !== false;
   const {
@@ -431,13 +430,13 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
       </div>
       ${role.instructions ? `<div class="tb-role-note">${escapeHtml(role.instructions.slice(0, 120))}${role.instructions.length > 120 ? "…" : ""}</div>` : ""}
       <div class="tb-role-actions">
-        <button type="button" class="tb-btn-xs" data-role-move="prev-stage" data-role-id="${escapeHtml(role.id)}" title="${en ? "Move to earlier stage" : "Chuyển sang chặng trước"}" aria-label="${en ? `Move ${role.name} to earlier stage` : `Chuyển ${role.name} sang chặng trước`}" ${stageIdx <= 0 ? "disabled" : ""}>←</button>
-        <button type="button" class="tb-btn-xs" data-role-move="next-stage" data-role-id="${escapeHtml(role.id)}" title="${en ? "Move to later stage" : "Chuyển sang chặng sau"}" aria-label="${en ? `Move ${role.name} to later stage` : `Chuyển ${role.name} sang chặng sau`}" ${stageIdx >= STAGE_ORDER.length - 1 ? "disabled" : ""}>→</button>
-        <button type="button" class="tb-btn-xs" data-role-move="up" data-role-id="${escapeHtml(role.id)}" title="${en ? "Move up" : "Chuyển lên"}" aria-label="${en ? `Move ${role.name} up` : `Chuyển ${role.name} lên`}" ${idxInStage === 0 ? "disabled" : ""}>↑</button>
-        <button type="button" class="tb-btn-xs" data-role-move="down" data-role-id="${escapeHtml(role.id)}" title="${en ? "Move down" : "Chuyển xuống"}" aria-label="${en ? `Move ${role.name} down` : `Chuyển ${role.name} xuống`}" ${idxInStage >= totalInStage - 1 ? "disabled" : ""}>↓</button>
+        <button type="button" class="tb-btn-xs" data-role-move="prev-stage" data-role-id="${escapeHtml(role.id)}" title="${en ? "Move to earlier stage" : "Chuyển sang chặng trước"}" aria-label="${escapeHtml(en ? `Move ${role.name} to earlier stage` : `Chuyển ${role.name} sang chặng trước`)}" ${stageIdx <= 0 ? "disabled" : ""}>←</button>
+        <button type="button" class="tb-btn-xs" data-role-move="next-stage" data-role-id="${escapeHtml(role.id)}" title="${en ? "Move to later stage" : "Chuyển sang chặng sau"}" aria-label="${escapeHtml(en ? `Move ${role.name} to later stage` : `Chuyển ${role.name} sang chặng sau`)}" ${stageIdx >= STAGE_ORDER.length - 1 ? "disabled" : ""}>→</button>
+        <button type="button" class="tb-btn-xs" data-role-move="up" data-role-id="${escapeHtml(role.id)}" title="${en ? "Move up" : "Chuyển lên"}" aria-label="${escapeHtml(en ? `Move ${role.name} up` : `Chuyển ${role.name} lên`)}" ${idxInStage === 0 ? "disabled" : ""}>↑</button>
+        <button type="button" class="tb-btn-xs" data-role-move="down" data-role-id="${escapeHtml(role.id)}" title="${en ? "Move down" : "Chuyển xuống"}" aria-label="${escapeHtml(en ? `Move ${role.name} down` : `Chuyển ${role.name} xuống`)}" ${idxInStage >= totalInStage - 1 ? "disabled" : ""}>↓</button>
         <button type="button" class="tb-btn-xs" data-action="toggleCustomRole" data-role-id="${escapeHtml(role.id)}">${role.enabled ? (en ? "Disable" : "Tắt") : en ? "Enable" : "Bật"}</button>
         <button type="button" class="tb-btn-xs" data-edit-role="${escapeHtml(role.id)}">${en ? "Edit" : "Sửa"}</button>
-        <button type="button" class="tb-btn-xs" data-action="removeCustomRole" data-role-id="${escapeHtml(role.id)}" aria-label="${en ? `Remove role ${role.name}` : `Xóa vai trò ${role.name}`}" title="${en ? "Remove role" : "Xóa vai trò"}">✕</button>
+        <button type="button" class="tb-btn-xs" data-action="removeCustomRole" data-role-id="${escapeHtml(role.id)}" aria-label="${escapeHtml(en ? `Remove role ${role.name}` : `Xóa vai trò ${role.name}`)}" title="${en ? "Remove role" : "Xóa vai trò"}">✕</button>
       </div>
     </div>`;
   };
@@ -485,6 +484,175 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     .join("");
 
   const availableForFallback = connectedIds.filter((id) => !fallback.includes(id));
+
+  return `<main class="board-backdrop">
+    <div class="board-shell">
+      <header class="tb-header">
+        <div class="tb-title-group">
+          <h1 class="tb-title">${escapeHtml(title)}</h1>
+          <div class="tb-sub">${en ? "Drag an AI into a seat below, or click a seat to choose." : "Kéo AI vào ghế bên dưới, hoặc bấm thẳng vào ghế để chọn."}</div>
+        </div>
+        <div class="tb-head-actions">
+          <span id="vb-board-status" class="tb-status" role="status" aria-live="polite" hidden>✓ ${en ? "Saved" : "Đã lưu"}</span>
+          <button type="button" class="tb-btn" id="vb-board-reset">${en ? "Reset defaults" : "Đặt lại mặc định"}</button>
+          <button type="button" class="vb-btn-primary" id="vb-board-done">${en ? "Done" : "Xong"}</button>
+        </div>
+      </header>
+
+      <div id="vb-board-error" class="tb-error" role="alert" hidden></div>
+
+      <section class="tb-toolbar" aria-label="${en ? "Team presets and focus" : "Đội mẫu và kiểu công việc"}">
+        <div class="tb-toolbar-group">
+          <span class="tb-tray-label">${en ? "Quick presets:" : "Đội dựng sẵn:"}</span>
+          <button type="button" class="tb-btn" data-action="presetOpusDualAudit">${svgIcon("sparkle", 13)}<span>${en ? "Opus leads, Antigravity & Codex code" : "Opus quản lý, Antigravity và Codex viết code"}</span></button>
+          <button type="button" class="tb-btn" data-action="presetClaudeAgyTeam">${svgIcon("sparkle", 13)}<span>${en ? "Claude leads, Antigravity codes" : "Claude quản lý, Antigravity viết code"}</span></button>
+        </div>
+        <div class="tb-toolbar-group">
+          <label for="vb-template" class="tb-tray-label">${en ? "Team focus:" : "Kiểu công việc:"}</label>
+          <select id="vb-template" class="tb-select" style="width:auto;">${renderOptions(template, templateChoices)}</select>
+        </div>
+      </section>
+
+      <section class="tb-tray" aria-label="${en ? "Connected AIs and specialists" : "AI đã kết nối và chuyên gia"}">
+        <div class="tb-tray-row">
+          <span class="tb-tray-label">${en ? "Connected AIs:" : "AI đã kết nối:"}</span>
+          ${connectedChips}
+        </div>
+        <div class="tb-tray-row">
+          <span class="tb-tray-label">${en ? "Add specialist:" : "Chuyên gia thêm:"}</span>
+          ${presetChips}
+          <button type="button" class="tb-btn" id="vb-open-custom-role">${svgIcon("plus", 13)}<span>${en ? "Create Custom Role" : "Tạo vai trò mới"}</span></button>
+        </div>
+      </section>
+
+      <section class="tb-grid" aria-label="${en ? "Workflow stages" : "Các chặng công việc"}">
+        <article class="tb-col">
+          <div class="tb-col-title">${en ? "1. Before Planning" : "1. Trước kế hoạch"}</div>
+          <label class="tb-toggle">
+            <input type="checkbox" id="vb-decision-gate" data-toggle-key="decisionGate" ${decisionGate ? "checked" : ""} />
+            <span>${en ? "Check conflicts & reuse existing code" : "Kiểm tra xung đột và dùng lại code"}</span>
+          </label>
+          ${renderStageDropzone("before-plan", en ? "Read-only" : "Chỉ đọc")}
+        </article>
+
+        <article class="tb-col">
+          <div class="tb-col-title">${en ? "2. Planning" : "2. Lập kế hoạch"}</div>
+          <div class="tb-seat" data-slot-drop="planner">
+            <div class="tb-seat-head">
+              <label for="vb-role-planner" class="tb-seat-label">${en ? "Planner" : "Lập kế hoạch"}</label>
+              ${showMeeting ? `<span class="tb-meeting-tag">${en ? "Meeting: Product" : "Họp: Sản phẩm"}</span>` : ""}
+            </div>
+            ${renderSeatSelect("vb-role-planner", "planner", roles.planner, roleModels.planner, en ? "Same as chat AI" : "Giống AI trả lời")}
+          </div>
+        </article>
+
+        <article class="tb-col">
+          <div class="tb-col-title">${en ? "3. Coding" : "3. Viết code"}</div>
+          <div class="tb-seat" data-slot-drop="coder">
+            <div class="tb-seat-head">
+              <label for="vb-role-coder" class="tb-seat-label">${en ? "Lane 1 (Primary Coder)" : "Làn 1 (Viết code chính)"}</label>
+              ${showMeeting ? `<span class="tb-meeting-tag">${en ? "Meeting: Engineering" : "Họp: Kỹ thuật"}</span>` : ""}
+            </div>
+            ${renderSeatSelect("vb-role-coder", "coder", roles.coder, roleModels.coder, en ? "Same as chat AI" : "Giống AI trả lời")}
+          </div>
+          <label class="tb-toggle">
+            <input type="checkbox" id="vb-parallel" data-toggle-key="parallelCoders" ${parallelCoders ? "checked" : ""} />
+            <span>${en ? "Allow 2 parallel coders" : "Cho hai người viết code cùng lúc"}</span>
+          </label>
+          <div class="tb-seat${parallelCoders || crossAudit ? "" : " is-dim"}" data-slot-drop="secondaryCoder">
+            <div class="tb-seat-head">
+              <label for="vb-role-secondary-coder" class="tb-seat-label">${en ? "Lane 2 (Secondary Coder)" : "Làn 2 (Người viết thứ hai)"}</label>
+            </div>
+            ${renderSeatSelect("vb-role-secondary-coder", "secondaryCoder", secondaryCoder, roleModels.secondaryCoder, en ? "Same as primary coder" : "Giống người viết code chính")}
+          </div>
+          ${renderStageDropzone("after-code", en ? "Read or Edit" : "Chỉ đọc / Sửa tệp")}
+        </article>
+
+        <article class="tb-col">
+          <div class="tb-col-title">${en ? "4. Review & Checks" : "4. Kiểm tra & Rà soát"}</div>
+          <label class="tb-toggle">
+            <input type="checkbox" id="vb-cross-audit" data-toggle-key="crossAudit" ${crossAudit ? "checked" : ""} />
+            <span>${en ? "Peer cross-audit" : "Hai người viết kiểm tra chéo"}</span>
+          </label>
+          <label class="tb-toggle">
+            <input type="checkbox" id="vb-ui-check" data-toggle-key="uiCheck" ${uiCheck ? "checked" : ""} />
+            <span>${en ? "UI Check in headless browser" : "UI Check bằng trình duyệt ẩn"}</span>
+          </label>
+          <div class="tb-seat" data-slot-drop="reviewer">
+            <div class="tb-seat-head">
+              <label for="vb-role-reviewer" class="tb-seat-label">${en ? "Reviewer" : "Rà soát"}</label>
+              ${showMeeting ? `<span class="tb-meeting-tag">${en ? "Meeting: Risk" : "Họp: Rủi ro"}</span>` : ""}
+            </div>
+            ${renderSeatSelect("vb-role-reviewer", "reviewer", roles.reviewer, roleModels.reviewer, en ? "Same as chat AI" : "Giống AI trả lời")}
+          </div>
+          ${renderStageDropzone("review", en ? "Read-only" : "Chỉ đọc")}
+        </article>
+      </section>
+
+      <section class="tb-fallback-bar" data-fallback-drop="true" aria-label="${en ? "Fallback AIs on quota limit" : "AI dự phòng khi hết lượt"}">
+        <div class="tb-zone-label">
+          <span style="color:var(--vb-bright);font-size:12.5px;">${en ? "Fallback AIs on quota exhaustion (automatic takeover in this order):" : "AI dự phòng khi hết lượt (tự vào làm thay theo thứ tự này):"}</span>
+          <small>${en ? "Empty = ask you first" : "Để trống = luôn hỏi bạn trước"}</small>
+        </div>
+        <div class="tb-fallback-list">
+          ${fallbackChips || `<span class="tb-muted">${en ? "None configured (app will ask you)." : "Chưa đặt AI dự phòng (app sẽ hỏi bạn)."}</span>`}
+          ${
+            availableForFallback.length
+              ? `<select id="vb-fallback-add" class="tb-select" style="width:auto;" aria-label="${en ? "Add fallback AI" : "Thêm AI dự phòng"}">
+                  <option value="">+ ${en ? "Add fallback AI…" : "Thêm AI dự phòng…"}</option>
+                  ${availableForFallback.map((id) => `<option value="${escapeHtml(id)}">${escapeHtml(agentName(id))}</option>`).join("")}
+                </select>`
+              : ""
+          }
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="vb-role-dialog" class="tb-dialog" aria-labelledby="vb-role-dialog-title">
+    <form method="dialog" class="tb-dialog-form" id="vb-role-form">
+      <h2 id="vb-role-dialog-title" class="tb-title" style="font-size:15px;">${en ? "Custom Specialist Role" : "Vai trò chuyên gia"}</h2>
+      <input type="hidden" id="vb-cr-id" value="" />
+      <div>
+        <label for="vb-cr-name" class="tb-seat-label">${en ? "Role name" : "Tên vai trò"}</label>
+        <input id="vb-cr-name" class="tb-input" maxlength="60" required placeholder="${en ? "e.g. Security Auditor" : "Ví dụ: Người viết nội dung"}" />
+      </div>
+      <div>
+        <label for="vb-cr-agent" class="tb-seat-label">${en ? "AI for this role" : "AI dùng cho vai này"}</label>
+        <select id="vb-cr-agent" class="tb-select">${renderOptions("", [["", en ? "Same as chat AI" : "Giống AI trả lời"], ...connectedAgentOptions(...customRoles.map((r) => r.agent))])}</select>
+      </div>
+      <div>
+        <label for="vb-cr-stage" class="tb-seat-label">${en ? "Stage" : "Khi nào làm việc"}</label>
+        <select id="vb-cr-stage" class="tb-select">
+          <option value="before-plan">${en ? "Before planning" : "Trước khi lập kế hoạch"}</option>
+          <option value="after-code">${en ? "After coding" : "Sau khi viết code"}</option>
+          <option value="review" selected>${en ? "During review" : "Cùng lúc rà soát"}</option>
+        </select>
+      </div>
+      <div>
+        <label for="vb-cr-access" class="tb-seat-label">${en ? "Access" : "Quyền"}</label>
+        <select id="vb-cr-access" class="tb-select">
+          <option value="read">${en ? "Read-only" : "Chỉ đọc"}</option>
+          <option value="edit" disabled>${en ? "Can edit files (after coding only)" : "Được sửa tệp (chỉ sau khi viết code)"}</option>
+        </select>
+      </div>
+      <div>
+        <label for="vb-cr-instructions" class="tb-seat-label">${en ? "Instructions" : "Hướng dẫn"}</label>
+        <textarea id="vb-cr-instructions" class="tb-textarea" maxlength="2000" placeholder="${en ? "What should this role focus on?" : "Vai này cần chú ý điều gì?"}"></textarea>
+      </div>
+      <div class="tb-dialog-actions">
+        <button type="button" class="tb-btn" id="vb-cr-cancel">${en ? "Cancel" : "Hủy"}</button>
+        <button type="submit" class="vb-btn-primary" id="vb-cr-save">${en ? "Save Role" : "Lưu vai trò"}</button>
+      </div>
+    </form>
+  </dialog>`;
+}
+
+export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage = "vi"): string {
+  const en = lang === "en";
+  const nonce = randomBytes(16).toString("hex");
+  const title = teamBoardPanelTitle(lang);
+  const { fallback, customRoles } = state.agentSettings;
 
   return `<!DOCTYPE html>
 <html lang="${en ? "en" : "vi"}">
@@ -788,190 +956,62 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
 </style>
 </head>
 <body>
-  <main class="board-backdrop">
-    <div class="board-shell">
-      <header class="tb-header">
-        <div class="tb-title-group">
-          <h1 class="tb-title">${escapeHtml(title)}</h1>
-          <div class="tb-sub">${en ? "Drag an AI into a seat below, or click a seat to choose." : "Kéo AI vào ghế bên dưới, hoặc bấm thẳng vào ghế để chọn."}</div>
-        </div>
-        <div class="tb-head-actions">
-          <span id="vb-board-status" class="tb-status" role="status" aria-live="polite" hidden>✓ ${en ? "Saved" : "Đã lưu"}</span>
-          <button type="button" class="tb-btn" id="vb-board-reset">${en ? "Reset defaults" : "Đặt lại mặc định"}</button>
-          <button type="button" class="vb-btn-primary" id="vb-board-done">${en ? "Done" : "Xong"}</button>
-        </div>
-      </header>
-
-      <div id="vb-board-error" class="tb-error" role="alert" hidden></div>
-
-      <section class="tb-toolbar" aria-label="${en ? "Team presets and focus" : "Đội mẫu và kiểu công việc"}">
-        <div class="tb-toolbar-group">
-          <span class="tb-tray-label">${en ? "Quick presets:" : "Đội dựng sẵn:"}</span>
-          <button type="button" class="tb-btn" data-action="presetOpusDualAudit">${svgIcon("sparkle", 13)}<span>${en ? "Opus leads, Antigravity & Codex code" : "Opus quản lý, Antigravity và Codex viết code"}</span></button>
-          <button type="button" class="tb-btn" data-action="presetClaudeAgyTeam">${svgIcon("sparkle", 13)}<span>${en ? "Claude leads, Antigravity codes" : "Claude quản lý, Antigravity viết code"}</span></button>
-        </div>
-        <div class="tb-toolbar-group">
-          <label for="vb-template" class="tb-tray-label">${en ? "Team focus:" : "Kiểu công việc:"}</label>
-          <select id="vb-template" class="tb-select" style="width:auto;">${renderOptions(template, templateChoices)}</select>
-        </div>
-      </section>
-
-      <section class="tb-tray" aria-label="${en ? "Connected AIs and specialists" : "AI đã kết nối và chuyên gia"}">
-        <div class="tb-tray-row">
-          <span class="tb-tray-label">${en ? "Connected AIs:" : "AI đã kết nối:"}</span>
-          ${connectedChips}
-        </div>
-        <div class="tb-tray-row">
-          <span class="tb-tray-label">${en ? "Add specialist:" : "Chuyên gia thêm:"}</span>
-          ${presetChips}
-          <button type="button" class="tb-btn" id="vb-open-custom-role">${svgIcon("plus", 13)}<span>${en ? "Create Custom Role" : "Tạo vai trò mới"}</span></button>
-        </div>
-      </section>
-
-      <section class="tb-grid" aria-label="${en ? "Workflow stages" : "Các chặng công việc"}">
-        <article class="tb-col">
-          <div class="tb-col-title">${en ? "1. Before Planning" : "1. Trước kế hoạch"}</div>
-          <label class="tb-toggle">
-            <input type="checkbox" id="vb-decision-gate" data-toggle-key="decisionGate" ${decisionGate ? "checked" : ""} />
-            <span>${en ? "Check conflicts & reuse existing code" : "Kiểm tra xung đột và dùng lại code"}</span>
-          </label>
-          ${renderStageDropzone("before-plan", en ? "Read-only" : "Chỉ đọc")}
-        </article>
-
-        <article class="tb-col">
-          <div class="tb-col-title">${en ? "2. Planning" : "2. Lập kế hoạch"}</div>
-          <div class="tb-seat" data-slot-drop="planner">
-            <div class="tb-seat-head">
-              <label for="vb-role-planner" class="tb-seat-label">${en ? "Planner" : "Lập kế hoạch"}</label>
-              ${showMeeting ? `<span class="tb-meeting-tag">${en ? "Meeting: Product" : "Họp: Sản phẩm"}</span>` : ""}
-            </div>
-            ${renderSeatSelect("vb-role-planner", "planner", roles.planner, roleModels.planner, en ? "Same as chat AI" : "Giống AI trả lời")}
-          </div>
-        </article>
-
-        <article class="tb-col">
-          <div class="tb-col-title">${en ? "3. Coding" : "3. Viết code"}</div>
-          <div class="tb-seat" data-slot-drop="coder">
-            <div class="tb-seat-head">
-              <label for="vb-role-coder" class="tb-seat-label">${en ? "Lane 1 (Primary Coder)" : "Làn 1 (Viết code chính)"}</label>
-              ${showMeeting ? `<span class="tb-meeting-tag">${en ? "Meeting: Engineering" : "Họp: Kỹ thuật"}</span>` : ""}
-            </div>
-            ${renderSeatSelect("vb-role-coder", "coder", roles.coder, roleModels.coder, en ? "Same as chat AI" : "Giống AI trả lời")}
-          </div>
-          <label class="tb-toggle">
-            <input type="checkbox" id="vb-parallel" data-toggle-key="parallelCoders" ${parallelCoders ? "checked" : ""} />
-            <span>${en ? "Allow 2 parallel coders" : "Cho hai người viết code cùng lúc"}</span>
-          </label>
-          <div class="tb-seat${parallelCoders || crossAudit ? "" : " is-dim"}" data-slot-drop="secondaryCoder">
-            <div class="tb-seat-head">
-              <label for="vb-role-secondary-coder" class="tb-seat-label">${en ? "Lane 2 (Secondary Coder)" : "Làn 2 (Người viết thứ hai)"}</label>
-            </div>
-            ${renderSeatSelect("vb-role-secondary-coder", "secondaryCoder", secondaryCoder, roleModels.secondaryCoder, en ? "Same as primary coder" : "Giống người viết code chính")}
-          </div>
-          ${renderStageDropzone("after-code", en ? "Read or Edit" : "Chỉ đọc / Sửa tệp")}
-        </article>
-
-        <article class="tb-col">
-          <div class="tb-col-title">${en ? "4. Review & Checks" : "4. Kiểm tra & Rà soát"}</div>
-          <label class="tb-toggle">
-            <input type="checkbox" id="vb-cross-audit" data-toggle-key="crossAudit" ${crossAudit ? "checked" : ""} />
-            <span>${en ? "Peer cross-audit" : "Hai người viết kiểm tra chéo"}</span>
-          </label>
-          <label class="tb-toggle">
-            <input type="checkbox" id="vb-ui-check" data-toggle-key="uiCheck" ${uiCheck ? "checked" : ""} />
-            <span>${en ? "UI Check in headless browser" : "UI Check bằng trình duyệt ẩn"}</span>
-          </label>
-          <div class="tb-seat" data-slot-drop="reviewer">
-            <div class="tb-seat-head">
-              <label for="vb-role-reviewer" class="tb-seat-label">${en ? "Reviewer" : "Rà soát"}</label>
-              ${showMeeting ? `<span class="tb-meeting-tag">${en ? "Meeting: Risk" : "Họp: Rủi ro"}</span>` : ""}
-            </div>
-            ${renderSeatSelect("vb-role-reviewer", "reviewer", roles.reviewer, roleModels.reviewer, en ? "Same as chat AI" : "Giống AI trả lời")}
-          </div>
-          ${renderStageDropzone("review", en ? "Read-only" : "Chỉ đọc")}
-        </article>
-      </section>
-
-      <section class="tb-fallback-bar" data-fallback-drop="true" aria-label="${en ? "Fallback AIs on quota limit" : "AI dự phòng khi hết lượt"}">
-        <div class="tb-zone-label">
-          <span style="color:var(--vb-bright);font-size:12.5px;">${en ? "Fallback AIs on quota exhaustion (automatic takeover in this order):" : "AI dự phòng khi hết lượt (tự vào làm thay theo thứ tự này):"}</span>
-          <small>${en ? "Empty = ask you first" : "Để trống = luôn hỏi bạn trước"}</small>
-        </div>
-        <div class="tb-fallback-list">
-          ${fallbackChips || `<span class="tb-muted">${en ? "None configured (app will ask you)." : "Chưa đặt AI dự phòng (app sẽ hỏi bạn)."}</span>`}
-          ${
-            availableForFallback.length
-              ? `<select id="vb-fallback-add" class="tb-select" style="width:auto;" aria-label="${en ? "Add fallback AI" : "Thêm AI dự phòng"}">
-                  <option value="">+ ${en ? "Add fallback AI…" : "Thêm AI dự phòng…"}</option>
-                  ${availableForFallback.map((id) => `<option value="${escapeHtml(id)}">${escapeHtml(agentName(id))}</option>`).join("")}
-                </select>`
-              : ""
-          }
-        </div>
-      </section>
-    </div>
-  </main>
-
-  <dialog id="vb-role-dialog" class="tb-dialog" aria-labelledby="vb-role-dialog-title">
-    <form method="dialog" class="tb-dialog-form" id="vb-role-form">
-      <h2 id="vb-role-dialog-title" class="tb-title" style="font-size:15px;">${en ? "Custom Specialist Role" : "Vai trò chuyên gia"}</h2>
-      <input type="hidden" id="vb-cr-id" value="" />
-      <div>
-        <label for="vb-cr-name" class="tb-seat-label">${en ? "Role name" : "Tên vai trò"}</label>
-        <input id="vb-cr-name" class="tb-input" maxlength="60" required placeholder="${en ? "e.g. Security Auditor" : "Ví dụ: Người viết nội dung"}" />
-      </div>
-      <div>
-        <label for="vb-cr-agent" class="tb-seat-label">${en ? "AI for this role" : "AI dùng cho vai này"}</label>
-        <select id="vb-cr-agent" class="tb-select">${renderOptions("", [["", en ? "Same as chat AI" : "Giống AI trả lời"], ...connectedAgentOptions(...customRoles.map((r) => r.agent))])}</select>
-      </div>
-      <div>
-        <label for="vb-cr-stage" class="tb-seat-label">${en ? "Stage" : "Khi nào làm việc"}</label>
-        <select id="vb-cr-stage" class="tb-select">
-          <option value="before-plan">${en ? "Before planning" : "Trước khi lập kế hoạch"}</option>
-          <option value="after-code">${en ? "After coding" : "Sau khi viết code"}</option>
-          <option value="review" selected>${en ? "During review" : "Cùng lúc rà soát"}</option>
-        </select>
-      </div>
-      <div>
-        <label for="vb-cr-access" class="tb-seat-label">${en ? "Access" : "Quyền"}</label>
-        <select id="vb-cr-access" class="tb-select">
-          <option value="read">${en ? "Read-only" : "Chỉ đọc"}</option>
-          <option value="edit" disabled>${en ? "Can edit files (after coding only)" : "Được sửa tệp (chỉ sau khi viết code)"}</option>
-        </select>
-      </div>
-      <div>
-        <label for="vb-cr-instructions" class="tb-seat-label">${en ? "Instructions" : "Hướng dẫn"}</label>
-        <textarea id="vb-cr-instructions" class="tb-textarea" maxlength="2000" placeholder="${en ? "What should this role focus on?" : "Vai này cần chú ý điều gì?"}"></textarea>
-      </div>
-      <div class="tb-dialog-actions">
-        <button type="button" class="tb-btn" id="vb-cr-cancel">${en ? "Cancel" : "Hủy"}</button>
-        <button type="submit" class="vb-btn-primary" id="vb-cr-save">${en ? "Save Role" : "Lưu vai trò"}</button>
-      </div>
-    </form>
-  </dialog>
+  <div id="vb-board-root">${renderTeamBoardRootHtml(state, lang)}</div>
 
   <script nonce="${nonce}">
     (() => {
-      const vscode = typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : null;
+      const vscode = window.__vbVscodeApi || (window.__vbVscodeApi = typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : null);
       const post = (patch) => vscode && vscode.postMessage(patch);
-      const rolesById = new Map(${scriptJson(customRoles.map((r) => [r.id, r]))});
+      let rolesById = new Map(${scriptJson(customRoles.map((r) => [r.id, r]))});
       const stages = ["before-plan", "after-code", "review"];
       let currentFallback = ${scriptJson([...fallback])};
       let dragging = null;
-      let pendingReloadHtml = null;
+      let pendingUpdate = null;
+      let statusTimer = 0;
 
-      const dialog = document.getElementById("vb-role-dialog");
-      const stageSelect = document.getElementById("vb-cr-stage");
-      const accessSelect = document.getElementById("vb-cr-access");
+      const rootEl = document.getElementById("vb-board-root");
+      let dialog = null;
+      let stageSelect = null;
+      let accessSelect = null;
+
       const syncAccessLock = () => {
+        if (!stageSelect || !accessSelect) return;
         const allowEdit = stageSelect.value === "after-code";
         const editOpt = accessSelect.querySelector('option[value="edit"]');
         if (editOpt) editOpt.disabled = !allowEdit;
         if (!allowEdit) accessSelect.value = "read";
       };
-      stageSelect?.addEventListener("change", syncAccessLock);
+
+      const showSavedStatus = () => {
+        const statusEl = document.getElementById("vb-board-status");
+        const errorEl = document.getElementById("vb-board-error");
+        if (errorEl) errorEl.hidden = true;
+        if (statusEl) {
+          statusEl.hidden = false;
+          clearTimeout(statusTimer);
+          statusTimer = setTimeout(() => (statusEl.hidden = true), 2000);
+        }
+      };
+
+      const applyPendingUpdate = () => {
+        if (!pendingUpdate || dragging || dialog?.open) return;
+        const next = pendingUpdate;
+        pendingUpdate = null;
+        if (rootEl && typeof next.bodyHtml === "string") {
+          rootEl.innerHTML = next.bodyHtml;
+          if (Array.isArray(next.customRoles)) {
+            rolesById = new Map(next.customRoles.map((r) => [r.id, r]));
+          }
+          if (Array.isArray(next.fallback)) {
+            currentFallback = [...next.fallback];
+          }
+          bindBoardDom();
+          if (next.saved) showSavedStatus();
+        }
+      };
 
       const openRoleDialog = (role) => {
+        if (!dialog || !stageSelect || !accessSelect) return;
         document.getElementById("vb-cr-id").value = role?.id || "";
         document.getElementById("vb-cr-name").value = role?.name || "";
         document.getElementById("vb-cr-agent").value = role?.agent || "";
@@ -981,87 +1021,6 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
         document.getElementById("vb-cr-instructions").value = role?.instructions || "";
         dialog.showModal();
       };
-
-      document.getElementById("vb-open-custom-role")?.addEventListener("click", () => openRoleDialog(null));
-      document.querySelectorAll("[data-edit-role]").forEach((btn) => {
-        btn.addEventListener("click", () => openRoleDialog(rolesById.get(btn.dataset.editRole)));
-      });
-      document.getElementById("vb-cr-cancel")?.addEventListener("click", () => dialog.close());
-      dialog?.addEventListener("close", () => {
-        if (pendingReloadHtml && !dragging) {
-          const html = pendingReloadHtml;
-          pendingReloadHtml = null;
-          document.open();
-          document.write(html);
-          document.close();
-        }
-      });
-      document.getElementById("vb-role-form")?.addEventListener("submit", (e) => {
-        e.preventDefault();
-        const name = document.getElementById("vb-cr-name").value.trim();
-        if (!name) return;
-        syncAccessLock();
-        dialog.close();
-        post({
-          type: "saveCustomRole",
-          role: {
-            id: document.getElementById("vb-cr-id").value || undefined,
-            name,
-            agent: document.getElementById("vb-cr-agent").value,
-            stage: stageSelect.value,
-            access: stageSelect.value === "after-code" ? accessSelect.value : "read",
-            instructions: document.getElementById("vb-cr-instructions").value.trim(),
-          },
-        });
-      });
-
-      document.getElementById("vb-board-done")?.addEventListener("click", () => post({ type: "close" }));
-      document.getElementById("vb-board-reset")?.addEventListener("click", () => post({ type: "resetDefaults" }));
-      document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape" && !dialog?.open) {
-          e.preventDefault();
-          post({ type: "close" });
-        }
-      });
-
-      document.querySelectorAll("[data-slot-select]").forEach((sel) => {
-        sel.addEventListener("change", () => {
-          const [agent = "", model = ""] = (sel.value || "").split("|");
-          post({ type: "assignSlot", slot: sel.dataset.slotSelect, agent, model });
-        });
-      });
-
-      document.querySelectorAll("[data-toggle-key]").forEach((box) => {
-        box.addEventListener("change", () => {
-          post({ type: "setToggle", key: box.dataset.toggleKey, value: box.checked });
-        });
-      });
-
-      document.getElementById("vb-template")?.addEventListener("change", (e) => {
-        post({ type: "setTemplate", template: e.target.value });
-      });
-
-      document.querySelectorAll('[data-action="presetOpusDualAudit"]').forEach((btn) =>
-        btn.addEventListener("click", () => post({ type: "applyPreset", preset: "opusDualAudit" })),
-      );
-      document.querySelectorAll('[data-action="presetClaudeAgyTeam"]').forEach((btn) =>
-        btn.addEventListener("click", () => post({ type: "applyPreset", preset: "claudeAgyTeam" })),
-      );
-      document.querySelectorAll('[data-action="addPresetRole"]').forEach((btn) =>
-        btn.addEventListener("click", () => {
-          if (btn.dataset.justDragged === "1") {
-            btn.dataset.justDragged = "";
-            return;
-          }
-          post({ type: "addPresetRole", presetId: btn.dataset.preset });
-        }),
-      );
-      document.querySelectorAll('[data-action="toggleCustomRole"]').forEach((btn) =>
-        btn.addEventListener("click", () => post({ type: "toggleCustomRole", roleId: btn.dataset.roleId })),
-      );
-      document.querySelectorAll('[data-action="removeCustomRole"]').forEach((btn) =>
-        btn.addEventListener("click", () => post({ type: "removeCustomRole", roleId: btn.dataset.roleId })),
-      );
 
       const moveRoleByKeyOrBtn = (roleId, dir) => {
         const card = document.querySelector('[data-role-card="' + roleId + '"]');
@@ -1080,50 +1039,6 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
         }
       };
 
-      document.querySelectorAll("[data-role-move]").forEach((btn) =>
-        btn.addEventListener("click", () => moveRoleByKeyOrBtn(btn.dataset.roleId, btn.dataset.roleMove)),
-      );
-      document.querySelectorAll("[data-role-card]").forEach((card) => {
-        card.addEventListener("keydown", (e) => {
-          if (!e.altKey) return;
-          const map = { ArrowLeft: "prev-stage", ArrowRight: "next-stage", ArrowUp: "up", ArrowDown: "down" };
-          const dir = map[e.key];
-          if (!dir) return;
-          e.preventDefault();
-          moveRoleByKeyOrBtn(card.dataset.roleCard, dir);
-        });
-      });
-
-      document.getElementById("vb-fallback-add")?.addEventListener("change", (e) => {
-        const id = e.target.value;
-        if (!id) return;
-        e.target.value = "";
-        if (!currentFallback.includes(id)) {
-          currentFallback = [...currentFallback, id];
-          post({ type: "setFallback", fallback: currentFallback });
-        }
-      });
-      document.querySelectorAll("[data-fallback-remove]").forEach((btn) =>
-        btn.addEventListener("click", () => {
-          currentFallback = currentFallback.filter((id) => id !== btn.dataset.fallbackRemove);
-          post({ type: "setFallback", fallback: currentFallback });
-        }),
-      );
-      document.querySelectorAll("[data-fallback-move]").forEach((btn) =>
-        btn.addEventListener("click", () => {
-          const id = btn.dataset.agent;
-          const delta = Number(btn.dataset.fallbackMove);
-          const idx = currentFallback.indexOf(id);
-          const nextIdx = idx + delta;
-          if (idx < 0 || nextIdx < 0 || nextIdx >= currentFallback.length) return;
-          const copy = [...currentFallback];
-          [copy[idx], copy[nextIdx]] = [copy[nextIdx], copy[idx]];
-          currentFallback = copy;
-          post({ type: "setFallback", fallback: currentFallback });
-        }),
-      );
-
-      // Pure Pointer Events drag-and-drop (no HTML5 draggable).
       const clearHighlights = () =>
         document.querySelectorAll(".is-drop-target").forEach((el) => el.classList.remove("is-drop-target"));
 
@@ -1205,13 +1120,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
                 }
               }
             }
-            if (pendingReloadHtml && !dialog?.open) {
-              const html = pendingReloadHtml;
-              pendingReloadHtml = null;
-              document.open();
-              document.write(html);
-              document.close();
-            }
+            applyPendingUpdate();
           };
 
           const onUp = (ev) => finish(ev, false);
@@ -1222,47 +1131,167 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
         });
       };
 
-      document.querySelectorAll("[data-drag-agent]").forEach((chip) => {
-        startPointerDrag(
-          chip,
-          { kind: "agent", agent: chip.dataset.dragAgent, model: chip.dataset.dragModel || "" },
-          chip.textContent.trim(),
+      const bindBoardDom = () => {
+        dialog = document.getElementById("vb-role-dialog");
+        stageSelect = document.getElementById("vb-cr-stage");
+        accessSelect = document.getElementById("vb-cr-access");
+        stageSelect?.addEventListener("change", syncAccessLock);
+
+        document.getElementById("vb-open-custom-role")?.addEventListener("click", () => openRoleDialog(null));
+        document.querySelectorAll("[data-edit-role]").forEach((btn) => {
+          btn.addEventListener("click", () => openRoleDialog(rolesById.get(btn.dataset.editRole)));
+        });
+        document.getElementById("vb-cr-cancel")?.addEventListener("click", () => dialog?.close());
+        dialog?.addEventListener("close", applyPendingUpdate);
+        document.getElementById("vb-role-form")?.addEventListener("submit", (e) => {
+          e.preventDefault();
+          const name = document.getElementById("vb-cr-name").value.trim();
+          if (!name) return;
+          syncAccessLock();
+          dialog?.close();
+          post({
+            type: "saveCustomRole",
+            role: {
+              id: document.getElementById("vb-cr-id").value || undefined,
+              name,
+              agent: document.getElementById("vb-cr-agent").value,
+              stage: stageSelect.value,
+              access: stageSelect.value === "after-code" ? accessSelect.value : "read",
+              instructions: document.getElementById("vb-cr-instructions").value.trim(),
+            },
+          });
+        });
+
+        document.getElementById("vb-board-done")?.addEventListener("click", () => post({ type: "close" }));
+        document.getElementById("vb-board-reset")?.addEventListener("click", () => post({ type: "resetDefaults" }));
+
+        document.querySelectorAll("[data-slot-select]").forEach((sel) => {
+          sel.addEventListener("change", () => {
+            const [agent = "", model = ""] = (sel.value || "").split("|");
+            post({ type: "assignSlot", slot: sel.dataset.slotSelect, agent, model });
+          });
+        });
+
+        document.querySelectorAll("[data-toggle-key]").forEach((box) => {
+          box.addEventListener("change", () => {
+            post({ type: "setToggle", key: box.dataset.toggleKey, value: box.checked });
+          });
+        });
+
+        document.getElementById("vb-template")?.addEventListener("change", (e) => {
+          post({ type: "setTemplate", template: e.target.value });
+        });
+
+        document.querySelectorAll('[data-action="presetOpusDualAudit"]').forEach((btn) =>
+          btn.addEventListener("click", () => post({ type: "applyPreset", preset: "opusDualAudit" })),
         );
-      });
-      document.querySelectorAll("[data-drag-preset]").forEach((chip) => {
-        startPointerDrag(chip, { kind: "preset", presetId: chip.dataset.dragPreset }, chip.textContent.trim());
-      });
-      document.querySelectorAll("[data-drag-role]").forEach((grip) => {
-        const id = grip.dataset.dragRole;
-        const role = rolesById.get(id);
-        startPointerDrag(grip, { kind: "role", roleId: id }, role ? role.name : id);
-      });
-      document.querySelectorAll("[data-drag-fallback]").forEach((grip) => {
-        const id = grip.dataset.dragFallback;
-        startPointerDrag(grip, { kind: "fallback", agent: id }, id);
+        document.querySelectorAll('[data-action="presetClaudeAgyTeam"]').forEach((btn) =>
+          btn.addEventListener("click", () => post({ type: "applyPreset", preset: "claudeAgyTeam" })),
+        );
+        document.querySelectorAll('[data-action="addPresetRole"]').forEach((btn) =>
+          btn.addEventListener("click", () => {
+            if (btn.dataset.justDragged === "1") {
+              btn.dataset.justDragged = "";
+              return;
+            }
+            post({ type: "addPresetRole", presetId: btn.dataset.preset });
+          }),
+        );
+        document.querySelectorAll('[data-action="toggleCustomRole"]').forEach((btn) =>
+          btn.addEventListener("click", () => post({ type: "toggleCustomRole", roleId: btn.dataset.roleId })),
+        );
+        document.querySelectorAll('[data-action="removeCustomRole"]').forEach((btn) =>
+          btn.addEventListener("click", () => post({ type: "removeCustomRole", roleId: btn.dataset.roleId })),
+        );
+
+        document.querySelectorAll("[data-role-move]").forEach((btn) =>
+          btn.addEventListener("click", () => moveRoleByKeyOrBtn(btn.dataset.roleId, btn.dataset.roleMove)),
+        );
+        document.querySelectorAll("[data-role-card]").forEach((card) => {
+          card.addEventListener("keydown", (e) => {
+            if (!e.altKey) return;
+            const map = { ArrowLeft: "prev-stage", ArrowRight: "next-stage", ArrowUp: "up", ArrowDown: "down" };
+            const dir = map[e.key];
+            if (!dir) return;
+            e.preventDefault();
+            moveRoleByKeyOrBtn(card.dataset.roleCard, dir);
+          });
+        });
+
+        document.getElementById("vb-fallback-add")?.addEventListener("change", (e) => {
+          const id = e.target.value;
+          if (!id) return;
+          e.target.value = "";
+          if (!currentFallback.includes(id)) {
+            currentFallback = [...currentFallback, id];
+            post({ type: "setFallback", fallback: currentFallback });
+          }
+        });
+        document.querySelectorAll("[data-fallback-remove]").forEach((btn) =>
+          btn.addEventListener("click", () => {
+            currentFallback = currentFallback.filter((id) => id !== btn.dataset.fallbackRemove);
+            post({ type: "setFallback", fallback: currentFallback });
+          }),
+        );
+        document.querySelectorAll("[data-fallback-move]").forEach((btn) =>
+          btn.addEventListener("click", () => {
+            const id = btn.dataset.agent;
+            const delta = Number(btn.dataset.fallbackMove);
+            const idx = currentFallback.indexOf(id);
+            const nextIdx = idx + delta;
+            if (idx < 0 || nextIdx < 0 || nextIdx >= currentFallback.length) return;
+            const copy = [...currentFallback];
+            [copy[idx], copy[nextIdx]] = [copy[nextIdx], copy[idx]];
+            currentFallback = copy;
+            post({ type: "setFallback", fallback: currentFallback });
+          }),
+        );
+
+        document.querySelectorAll("[data-drag-agent]").forEach((chip) => {
+          startPointerDrag(
+            chip,
+            { kind: "agent", agent: chip.dataset.dragAgent, model: chip.dataset.dragModel || "" },
+            chip.textContent.trim(),
+          );
+        });
+        document.querySelectorAll("[data-drag-preset]").forEach((chip) => {
+          startPointerDrag(chip, { kind: "preset", presetId: chip.dataset.dragPreset }, chip.textContent.trim());
+        });
+        document.querySelectorAll("[data-drag-role]").forEach((grip) => {
+          const id = grip.dataset.dragRole;
+          const role = rolesById.get(id);
+          startPointerDrag(grip, { kind: "role", roleId: id }, role ? role.name : id);
+        });
+        document.querySelectorAll("[data-drag-fallback]").forEach((grip) => {
+          const id = grip.dataset.dragFallback;
+          startPointerDrag(grip, { kind: "fallback", agent: id }, id);
+        });
+      };
+
+      bindBoardDom();
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && !dialog?.open) {
+          e.preventDefault();
+          post({ type: "close" });
+        }
       });
 
-      let statusTimer = 0;
       window.addEventListener("message", (event) => {
         const msg = event.data;
         if (!msg) return;
-        const statusEl = document.getElementById("vb-board-status");
         const errorEl = document.getElementById("vb-board-error");
-        if (msg.type === "saved" && statusEl) {
-          if (errorEl) errorEl.hidden = true;
-          statusEl.hidden = false;
-          clearTimeout(statusTimer);
-          statusTimer = setTimeout(() => (statusEl.hidden = true), 2000);
+        if (msg.type === "saved") {
+          showSavedStatus();
         } else if (msg.type === "error" && errorEl) {
           errorEl.textContent = msg.message || "";
           errorEl.hidden = !msg.message;
-        } else if (msg.type === "replaceHtml" && typeof msg.html === "string") {
+        } else if (msg.type === "updateBoard" && typeof msg.bodyHtml === "string") {
           if (dragging || dialog?.open) {
-            pendingReloadHtml = msg.html;
+            pendingUpdate = msg;
           } else {
-            document.open();
-            document.write(msg.html);
-            document.close();
+            pendingUpdate = msg;
+            applyPendingUpdate();
           }
         }
       });
@@ -1317,6 +1346,13 @@ export class TeamBoardPanel implements vscode.Disposable {
     panel.onDidDispose(() => {
       if (this.#panel === panel) this.#panel = null;
     });
+    if (typeof panel.onDidChangeViewState === "function") {
+      panel.onDidChangeViewState((e) => {
+        if (e.webviewPanel.visible && this.#panel === panel) {
+          this.refresh(false);
+        }
+      });
+    }
     panel.webview.onDidReceiveMessage((msg: unknown) => {
       if (!msg || typeof msg !== "object") return;
       const patch = msg as TeamBoardPatch;
@@ -1334,15 +1370,20 @@ export class TeamBoardPanel implements vscode.Disposable {
     if (!this.#panel) return;
     const lang = currentUiLanguage();
     const title = teamBoardPanelTitle(lang);
-    const html = buildTeamBoardHtml(this.#getState(), lang);
+    const state = this.#getState();
     if (lang !== this.#lang || this.#panel.title !== title) {
       this.#lang = lang;
       this.#panel.title = title;
-      this.#panel.webview.html = html;
+      this.#panel.webview.html = buildTeamBoardHtml(state, lang);
       return;
     }
-    void this.#panel.webview.postMessage({ type: "replaceHtml", html });
-    if (saved) void this.#panel.webview.postMessage({ type: "saved" });
+    void this.#panel.webview.postMessage({
+      type: "updateBoard",
+      bodyHtml: renderTeamBoardRootHtml(state, lang),
+      customRoles: state.agentSettings.customRoles,
+      fallback: state.agentSettings.fallback,
+      saved,
+    });
   }
 
   showError(message: string): void {

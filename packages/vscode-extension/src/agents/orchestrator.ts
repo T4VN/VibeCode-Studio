@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { tr, type AiEffort, type AiImage } from "@vibecode/studio-ui";
 import { runProcess } from "./cli-process.ts";
 import type { CustomRoleStage } from "./custom-roles.ts";
@@ -533,8 +535,14 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
   let agentCalls = 0;
   let totalUsage: AgentUsage | undefined;
   let totalCostUsd: number | undefined;
+  let sawNonLocal = false;
   const noteResultUsage = (result: AgentResult): void => {
+    if (!result.usage?.local) sawNonLocal = true;
     if (result.usage) totalUsage = addAgentUsage(totalUsage, result.usage);
+    if (sawNonLocal && totalUsage?.local) {
+      const { local: _local, ...rest } = totalUsage;
+      totalUsage = rest;
+    }
     if (typeof result.costUsd === "number" && Number.isFinite(result.costUsd) && result.costUsd >= 0) {
       totalCostUsd = (totalCostUsd ?? 0) + result.costUsd;
     }
@@ -943,8 +951,11 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
 
       if (approvedSetup.length > 0 || approvedChecks.length > 0) {
         const currentManifests = await copy.dependencyFingerprint();
+        const hasInstallArtifacts =
+          !copy.installed?.hadNodeModules || fs.existsSync(path.join(copy.dir, "node_modules"));
         const isInstalled =
           copy.installed !== null &&
+          hasInstallArtifacts &&
           copy.installed.manifests === currentManifests &&
           approvedSetup.every((cmd) => copy.installed?.commands.includes(cmd));
         const needSetup = approvedSetup.length > 0 && !isInstalled;
@@ -966,6 +977,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
               copy.installed = {
                 manifests: await copy.dependencyFingerprint(),
                 commands: [...approvedSetup],
+                hadNodeModules: fs.existsSync(path.join(copy.dir, "node_modules")),
               };
               lastSetupResults = setupResults;
             } else {

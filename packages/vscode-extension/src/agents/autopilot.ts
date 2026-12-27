@@ -54,16 +54,23 @@ export async function runAutopilot(req: AutopilotRequest): Promise<AutopilotOutc
   let agentCalls = 0;
   let totalUsage: AgentUsage | undefined;
   let totalCostUsd: number | undefined;
-  const end = (stop: AutopilotStop, partial: TeamOutcome | null = null, error?: string): AutopilotOutcome => ({
-    stop,
-    rounds,
-    result: last ?? partial,
-    learned,
-    agentCalls,
-    ...(totalUsage ? { usage: totalUsage } : {}),
-    ...(totalCostUsd !== undefined ? { costUsd: totalCostUsd } : {}),
-    error,
-  });
+  let sawNonLocal = false;
+  const end = (stop: AutopilotStop, partial: TeamOutcome | null = null, error?: string): AutopilotOutcome => {
+    const finalUsage =
+      sawNonLocal && totalUsage?.local
+        ? (({ local: _local, ...rest }) => rest)(totalUsage)
+        : totalUsage;
+    return {
+      stop,
+      rounds,
+      result: last ?? partial,
+      learned,
+      agentCalls,
+      ...(finalUsage ? { usage: finalUsage } : {}),
+      ...(totalCostUsd !== undefined ? { costUsd: totalCostUsd } : {}),
+      error,
+    };
+  };
   const interrupted = (): AutopilotStop => (req.signal.aborted ? "user" : deadline.aborted ? "time" : "agent");
 
   for (let round = 1; round <= maxRounds; round++) {
@@ -89,6 +96,7 @@ export async function runAutopilot(req: AutopilotRequest): Promise<AutopilotOutc
       return end("failed", null, err instanceof Error ? err.message : String(err));
     }
     agentCalls += outcome.agentCalls;
+    if (!outcome.usage?.local) sawNonLocal = true;
     if (outcome.usage) totalUsage = addAgentUsage(totalUsage, outcome.usage);
     if (typeof outcome.costUsd === "number" && Number.isFinite(outcome.costUsd) && outcome.costUsd >= 0) {
       totalCostUsd = (totalCostUsd ?? 0) + outcome.costUsd;

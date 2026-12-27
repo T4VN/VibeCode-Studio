@@ -30,7 +30,7 @@ const MODEL_PRICES: Readonly<Record<string, readonly [number, number, number]>> 
   "gemini-2.5-flash": [0.30, 2.50, 0.03],
   "gemini-2.5-pro": [1.25, 10.00, 0.125],
   // OpenAI
-  "gpt-6-luna": [0.10, 0.50, 0.05],
+  "gpt-6-luna": [0.10, 0.50, 0.01],
   "gpt-6.1-sol": [2.00, 10.00, 0.10],
   "gpt-6.2-sol": [2.00, 10.00, 0.10],
   "gpt-6.2-astra": [8.00, 40.00, 0.40],

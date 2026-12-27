@@ -30,6 +30,7 @@ import {
   listWorkflows,
   matchWorkflowCommand,
   normalizeWorkflowSlug,
+  resolveSafeWorkflowFile,
   slugifyWorkflowName,
 } from "../packages/vscode-extension/src/workflows.ts";
 
@@ -316,4 +317,23 @@ test("usage & api-backend: exact per-model pricing, formatting, serialization, a
   assert.equal(callCount, 2);
   assert.deepEqual(res.usage, { inputTokens: 3_000, outputTokens: 400 });
   assert.ok(typeof res.costUsd === "number" && res.costUsd > 0);
+});
+
+test("workflows: resolveSafeWorkflowFile rejects untrusted projects, junctions, and reserved slugs", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-wfsafe-"));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-wfout-"));
+  t.after(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  });
+
+  const safePath = resolveSafeWorkflowFile({ projectRoot: root, projectTrusted: true }, "project", "kiem-tra");
+  assert.equal(safePath, path.join(root, PROJECT_WORKFLOWS_DIR, "kiem-tra.md"));
+
+  assert.throws(() => resolveSafeWorkflowFile({ projectRoot: root, projectTrusted: false }, "project", "kiem-tra"));
+  assert.throws(() => resolveSafeWorkflowFile({ projectRoot: root, projectTrusted: true }, "project", "remember"));
+
+  fs.mkdirSync(path.join(root, ".vibecode"), { recursive: true });
+  fs.symlinkSync(outside, path.join(root, PROJECT_WORKFLOWS_DIR), "junction");
+  assert.throws(() => resolveSafeWorkflowFile({ projectRoot: root, projectTrusted: true }, "project", "kiem-tra"));
 });

@@ -1083,6 +1083,7 @@ export class AgentController {
     let copy: WorkspaceCopy | null = null;
     let totalUsage: AgentUsage | undefined;
     let totalCostUsd: number | undefined;
+    let sawNonLocal = false;
     try {
       for (;;) {
         if (req.signal.aborted) return null;
@@ -1111,7 +1112,12 @@ export class AgentController {
             else req.onProgress(event.target ? `${event.name} ${event.target}` : event.name);
           },
         );
+        if (!result.usage?.local) sawNonLocal = true;
         if (result.usage) totalUsage = addAgentUsage(totalUsage, result.usage);
+        if (sawNonLocal && totalUsage?.local) {
+          const { local: _local, ...rest } = totalUsage;
+          totalUsage = rest;
+        }
         if (typeof result.costUsd === "number" && Number.isFinite(result.costUsd) && result.costUsd >= 0) {
           totalCostUsd = (totalCostUsd ?? 0) + result.costUsd;
         }

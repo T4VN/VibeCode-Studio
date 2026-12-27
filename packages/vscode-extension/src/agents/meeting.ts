@@ -4,6 +4,7 @@ import { SPEC_DIR, SPEC_PARTS } from "../specs.ts";
 import { parseStructured } from "./backends.ts";
 import type { TeamMember, TeamRole } from "./orchestrator.ts";
 import type { AgentErrorKind, AgentResult, AgentUsage } from "./types.ts";
+import { addAgentUsage } from "./usage.ts";
 import type { FileChange, WorkspaceCopy } from "./workspace-copy.ts";
 
 /** Three perspectives meet on a request, debate disagreements once, and let the user decide before writing the spec. */
@@ -86,6 +87,7 @@ const OPTION_IDS = ["a", "b", "c"] as const;
 export interface MeetingRecord {
   readonly request: string;
   readonly round: number;
+  readonly priorDecisions?: readonly string[];
   readonly opinions: Readonly<Partial<Record<MeetingRoleId, MeetingOpinion>>>;
   readonly summary: MeetingSummary | null;
   readonly replies: Readonly<Partial<Record<MeetingRoleId, MeetingReply>>>;
@@ -385,19 +387,41 @@ function parseDebateReply(raw: unknown, topics: readonly MeetingTopic[]): Meetin
   return { stances };
 }
 
-function formatPreviousRound(prev: { readonly record: MeetingRecord; readonly decisions: MeetingDecisions }): string {
-  const lines: string[] = [`Previous round (${prev.record.round}) decisions and notes from the user:`];
+function collectRoundDecisions(prev: {
+  readonly record: MeetingRecord;
+  readonly decisions: MeetingDecisions;
+}): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (line: string): void => {
+    const clean = cleanLine(line, 360);
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    out.push(clean);
+  };
+  for (const item of prev.record.priorDecisions ?? []) add(item);
   const summary = prev.record.summary;
   if (summary) {
+    for (const item of summary.agreed) add(item);
+    for (const item of summary.agreedAfterDebate) add(item);
     for (const topic of summary.topics) {
       const pickedId = prev.decisions.picks[topic.id];
       const opt = topic.options.find((o) => o.id === pickedId);
-      if (opt) lines.push(`- Decision on "${topic.question}": ${opt.text}`);
+      if (opt) add(`${topic.question}: ${opt.text}`);
     }
     summary.questionsForUser.forEach((q, idx) => {
       const ans = prev.decisions.answers[String(idx)]?.trim();
-      if (ans) lines.push(`- Answer to "${q}": ${cleanLine(ans, 300)}`);
+      if (ans) add(`${q}: ${ans}`);
     });
+  }
+  return out.slice(0, 24);
+}
+
+function formatPreviousRound(prev: { readonly record: MeetingRecord; readonly decisions: MeetingDecisions }): string {
+  const lines: string[] = [`Previous round (${prev.record.round}) decisions and notes from the user:`];
+  const carried = collectRoundDecisions(prev);
+  for (const item of carried) {
+    lines.push(`- ${item}`);
   }
   if (prev.decisions.note?.trim()) {
     lines.push(`User's additional instructions for this round:\n${cleanText(prev.decisions.note, 1_500)}`);
@@ -423,6 +447,7 @@ export async function runMeeting(req: MeetingRequest): Promise<MeetingOutcome> {
   let calls = 0;
   let totalUsage: AgentUsage | undefined;
   let totalCostUsd: number | undefined;
+  let sawNonLocal = false;
   let replacing: Promise<void> = Promise.resolve();
 
   const roundStop = new AbortController();
@@ -430,11 +455,17 @@ export async function runMeeting(req: MeetingRequest): Promise<MeetingOutcome> {
   if (req.signal.aborted) roundStop.abort();
   else req.signal.addEventListener("abort", onAbort, { once: true });
 
-  const withTotals = <T extends object>(base: T): T & { readonly usage?: AgentUsage; readonly costUsd?: number } => ({
-    ...base,
-    ...(totalUsage ? { usage: totalUsage } : {}),
-    ...(totalCostUsd !== undefined ? { costUsd: totalCostUsd } : {}),
-  });
+  const withTotals = <T extends object>(base: T): T & { readonly usage?: AgentUsage; readonly costUsd?: number } => {
+    const finalUsage =
+      sawNonLocal && totalUsage?.local
+        ? (({ local: _local, ...rest }) => rest)(totalUsage)
+        : totalUsage;
+    return {
+      ...base,
+      ...(finalUsage ? { usage: finalUsage } : {}),
+      ...(totalCostUsd !== undefined ? { costUsd: totalCostUsd } : {}),
+    };
+  };
 
   const baseline = fingerprintChanges(await req.copy.changes());
   const copyWasModified = async (): Promise<boolean> => fingerprintChanges(await req.copy.changes()) !== baseline;
@@ -474,7 +505,8 @@ export async function runMeeting(req: MeetingRequest): Promise<MeetingOutcome> {
         () => {},
       );
 
-      totalUsage = mergeUsage(totalUsage, res.usage);
+      if (!res.usage?.local) sawNonLocal = true;
+      totalUsage = addAgentUsage(totalUsage, res.usage);
       if (typeof res.costUsd === "number" && Number.isFinite(res.costUsd)) {
         totalCostUsd = (totalCostUsd ?? 0) + res.costUsd;
       }
@@ -685,7 +717,16 @@ export async function runMeeting(req: MeetingRequest): Promise<MeetingOutcome> {
           if (uniqueChoices.size === 1) {
             const [winnerId] = uniqueChoices;
             const winner = topic.options.find((o) => o.id === winnerId);
-            if (winner) agreedAfterDebate.push(cleanLine(`${topic.question}: ${winner.text}`, 420));
+            if (winner) {
+              const conditions = involved
+                .map((r) => {
+                  const reason = replies[r]?.stances.find((s) => s.topicId === topic.id)?.reason;
+                  return reason ? `${r}: ${reason}` : "";
+                })
+                .filter(Boolean);
+              const suffix = conditions.length > 0 ? ` (${conditions.join("; ")})` : "";
+              agreedAfterDebate.push(cleanLine(`${topic.question}: ${winner.text}${suffix}`, 420));
+            }
           } else {
             remainingTopics.push({
               ...topic,
@@ -704,11 +745,13 @@ export async function runMeeting(req: MeetingRequest): Promise<MeetingOutcome> {
       }
     }
 
+    const priorDecisions = req.previous ? collectRoundDecisions(req.previous) : [];
     return withTotals({
       status: "ready",
       record: {
         request: cleanRequest,
         round,
+        ...(priorDecisions.length > 0 ? { priorDecisions } : {}),
         opinions,
         summary: finalSummary,
         replies,
@@ -847,9 +890,15 @@ export function sanitizeMeetingRecord(raw: unknown): MeetingRecord | undefined {
     const calls =
       typeof rec.calls === "number" && Number.isFinite(rec.calls) ? Math.max(0, Math.min(200, Math.trunc(rec.calls))) : 0;
     const decisions = rec.decisions !== undefined ? sanitizeMeetingDecisions(rec.decisions, summary) : undefined;
+    const priorDecisions = asList(rec.priorDecisions)
+      .filter((item): item is string => typeof item === "string")
+      .map((item) => cleanLine(item, cap(360)))
+      .filter(Boolean)
+      .slice(0, 24);
     return {
       request,
       round,
+      ...(priorDecisions.length > 0 ? { priorDecisions } : {}),
       opinions,
       summary,
       replies,
@@ -911,6 +960,7 @@ export function buildMeetingSpecPrompt(
   const cleanDecisions = sanitizeMeetingDecisions(decisions, record.summary);
   const summary = record.summary;
   const agreed = [...(summary?.agreed ?? []), ...(summary?.agreedAfterDebate ?? [])];
+  const priorDecisions = record.priorDecisions ?? [];
   const chosenTopics: string[] = [];
   const openQuestions: string[] = [];
 
@@ -938,6 +988,9 @@ export function buildMeetingSpecPrompt(
     `Write the complete specification files for this request based strictly on the meeting outcomes and the user's final decisions.`,
     `Output ONLY <vibe-file path="...">...</vibe-file> blocks for these three paths: ${allowedFiles}. Do NOT output any source code or other file paths.`,
     `Original request:\n<user-request>\n${record.request}\n</user-request>`,
+    priorDecisions.length
+      ? `Settled decisions from earlier rounds:\n${priorDecisions.map((d) => `- ${d}`).join("\n")}`
+      : "",
     agreed.length ? `Agreed points:\n${agreed.map((a) => `- ${a}`).join("\n")}` : "",
     chosenTopics.length ? `User's chosen trade-off decisions:\n${chosenTopics.join("\n")}` : "",
     answeredQuestions.length ? `User's answers:\n${answeredQuestions.join("\n")}` : "",

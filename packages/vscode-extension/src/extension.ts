@@ -48,7 +48,7 @@ import {
   type MeetingRoleId,
   type SpecRunMode,
 } from "./agents/meeting.ts";
-import { isCopySetupCommand, type TeamOutcome } from "./agents/orchestrator.ts";
+import { isCopySetupCommand, scriptsOf, type TeamOutcome } from "./agents/orchestrator.ts";
 import { findSite } from "./agents/site-server.ts";
 import { alwaysAsks, hashFile, isSecretFile } from "./agents/workspace-copy.ts";
 import { applyChanges, undoChanges, type UndoEntry } from "./agents/change-apply.ts";
@@ -94,6 +94,7 @@ import {
   newSpecFiles,
   readSpec,
   SPEC_DIR,
+  SPEC_PARTS,
   specContext,
   taskKey,
   templateFiles,
@@ -131,7 +132,7 @@ import {
   listWorkflows,
   matchWorkflowCommand,
   normalizeWorkflowSlug,
-  PROJECT_WORKFLOWS_DIR,
+  resolveSafeWorkflowFile,
   slugifyWorkflowName,
   type LoadedWorkflow,
   type WorkflowScope,
@@ -362,6 +363,7 @@ interface ActivePostApplyRun {
   readonly chat: ChatSession;
   readonly message: SidebarChatMessage;
   stopReason?: string;
+  done?: Promise<void>;
 }
 
 const listAttachments = (attachments: readonly Attachment[]) =>
@@ -392,6 +394,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   #pendingBoardWrites = 0;
   #configuredProviders: readonly AiProviderId[] = [];
   readonly #postApplyRuns = new Map<string, ActivePostApplyRun>();
+  readonly #latestPostApplyRun = new WeakMap<SidebarChatMessage, ActivePostApplyRun>();
   readonly #userWorkflowsDir: string | null;
 
   readonly #auth: T4vnVscodeAuth;
@@ -478,12 +481,13 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  #stopPostApplyForRoot(root: string, reason?: string): void {
+  async #stopPostApplyForRoot(root: string, reason?: string): Promise<void> {
     const existing = this.#postApplyRuns.get(root);
     if (!existing) return;
     if (reason) existing.stopReason = reason;
     existing.abort.abort();
     this.#postApplyRuns.delete(root);
+    await (existing.done ?? Promise.resolve()).catch(() => {});
   }
 
   #stopPostApplyForChat(chat: ChatSession, targetMsg?: SidebarChatMessage): void {
@@ -707,6 +711,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       );
       if (answer !== tr("Khôi phục phần còn lại")) return false;
     }
+    await this.#stopPostApplyForRoot(root, tr("Đã dừng vì có thay đổi mới."));
     const left = await undoChanges(root, entries);
     if (!left) return false;
     chat.markUndone(message, entries.filter((entry) => !left.includes(entry)).map((entry) => entry.path));
@@ -1195,13 +1200,28 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     };
   }
 
-  #buildTeamVerifiedStamp(outcome: TeamOutcome | null | undefined): TeamVerifiedStamp | undefined {
+  #readRootScripts(root: string): string {
+    try {
+      return scriptsOf(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+    } catch {
+      return "";
+    }
+  }
+
+  #buildTeamVerifiedStamp(outcome: TeamOutcome | null | undefined, root: string): TeamVerifiedStamp | undefined {
     if (!outcome || outcome.changes.length === 0) return undefined;
     const passedCommands = outcome.checks
       .filter((c) => c.passed && !isCopySetupCommand(c.command))
       .map((c) => c.command);
     const uiChecked = Boolean(outcome.uiCheck && outcome.uiCheck.status !== "not-run");
-    return passedCommands.length > 0 || uiChecked ? { passedCommands, uiChecked } : undefined;
+    return passedCommands.length > 0 || uiChecked
+      ? {
+          passedCommands,
+          uiChecked,
+          approvedScripts: this.#readRootScripts(root),
+          site: findSite(root),
+        }
+      : undefined;
   }
 
   async #runTeamPrompt(
@@ -1225,7 +1245,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       return;
     }
     const { suggestion, fallbackText } = this.#learnedForOutcome(root, outcome.learned);
-    const verifiedByTeam = this.#buildTeamVerifiedStamp(outcome);
+    const verifiedByTeam = this.#buildTeamVerifiedStamp(outcome, root);
     const usage = this.#buildMultiCallUsage(outcome.agentCalls, outcome.usage, outcome.costUsd);
     const baseText = formatTeamOutcome(outcome);
     chat.push({
@@ -1259,7 +1279,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       return;
     }
     const { suggestion, fallbackText } = this.#learnedForOutcome(root, outcome.learned);
-    const verifiedByTeam = this.#buildTeamVerifiedStamp(outcome.result);
+    const verifiedByTeam = this.#buildTeamVerifiedStamp(outcome.result, root);
     const usage = this.#buildMultiCallUsage(outcome.agentCalls, outcome.usage, outcome.costUsd);
     const baseText = formatAutopilotOutcome(outcome);
     chat.push({
@@ -1313,13 +1333,14 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     const options = await this.#agents.askAutopilotOptions(root);
     if (!options) return;
     const when = { repeat: picked.repeat, ...time };
+    const setupCommands = options.setupCommands ?? [];
     const schedule: Schedule = {
       id: crypto.randomUUID(),
       goal,
       ...when,
       budgetMinutes: options.budgetMinutes,
       ...(options.setupCommands !== undefined ? { setupCommands: options.setupCommands } : {}),
-      checks: options.checks,
+      checks: [...setupCommands, ...options.checks.filter((c) => !setupCommands.includes(c))],
       approvedScripts: options.approvedScripts,
       uiCheck: options.uiCheck,
       nextRun: nextRunAfter(when, Date.now()),
@@ -1353,10 +1374,11 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       await this.#run(chat, { text: schedule.goal }, async (turn) => {
         // Stored before the work, so that a crash cannot start it twice.
         await advance();
+        const setupSet = new Set(schedule.setupCommands ?? []);
         const options: AutopilotOptions = {
           budgetMinutes: schedule.budgetMinutes,
           ...(schedule.setupCommands !== undefined ? { setupCommands: schedule.setupCommands } : {}),
-          checks: schedule.checks,
+          checks: schedule.setupCommands ? schedule.checks.filter((c) => !setupSet.has(c)) : schedule.checks,
           approvedScripts: schedule.approvedScripts,
           uiCheck: schedule.uiCheck ?? null,
           unattended: true,
@@ -1420,11 +1442,16 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     const slug = normalizeWorkflowSlug(rawSlug);
     if (!slug) return;
 
-    const targetDir =
-      scope === "project" && projectRoot
-        ? path.join(projectRoot, PROJECT_WORKFLOWS_DIR)
-        : userDir!;
-    const targetFile = path.join(targetDir, `${slug}.md`);
+    const targetFile = resolveSafeWorkflowFile(
+      {
+        projectRoot,
+        projectTrusted: vscode.workspace.isTrusted !== false,
+        userDir: userDir,
+      },
+      scope,
+      slug,
+    );
+    const targetDir = path.dirname(targetFile);
     if (fs.existsSync(targetFile)) {
       const answer = await vscode.window.showWarningMessage(
         tr`Đã có quy trình "/${slug}". Ghi đè tệp hiện tại?`,
@@ -1436,10 +1463,16 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     const lastUserText = this.#chat.messages
       .findLast((m) => m.role === "user" && !m.text.trim().startsWith("/"))
       ?.text.trim();
-    const starterBody =
-      lastUserText && lastUserText.length >= 20
+    const safeStarter =
+      lastUserText &&
+      lastUserText.length >= 20 &&
+      !noteHoldsSecret(lastUserText) &&
+      scanFilesForLeakedSecrets([{ path: targetFile, content: lastUserText }]).length === 0
         ? lastUserText
-        : tr("Viết yêu cầu chi tiết cho AI tại đây. Dùng $ARGUMENTS ở chỗ muốn chèn phần gõ thêm sau lệnh.");
+        : undefined;
+    const starterBody =
+      safeStarter ??
+      tr("Viết yêu cầu chi tiết cho AI tại đây. Dùng $ARGUMENTS ở chỗ muốn chèn phần gõ thêm sau lệnh.");
     await fs.promises.mkdir(targetDir, { recursive: true });
     await fs.promises.writeFile(targetFile, `# ${title}\n\n${starterBody}\n`, "utf8");
     await this.refresh();
@@ -1496,7 +1529,20 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       tr("Xóa"),
     );
     if (confirm !== tr("Xóa")) return;
-    await fs.promises.rm(wf.filePath, { force: true });
+    const safePath = resolveSafeWorkflowFile(
+      {
+        projectRoot: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? null,
+        projectTrusted: vscode.workspace.isTrusted !== false,
+        userDir: this.#userWorkflowsDir,
+      },
+      wf.scope,
+      wf.slug,
+    );
+    const stat = fs.lstatSync(safePath, { throwIfNoEntry: false });
+    if (!stat || stat.isSymbolicLink() || !stat.isFile()) {
+      throw new Error(tr("Đường dẫn quy trình không hợp lệ hoặc đi qua liên kết."));
+    }
+    await fs.promises.rm(safePath, { force: true });
     await this.refresh();
     void vscode.window.showInformationMessage(tr`Đã xóa quy trình "/${wf.slug}".`);
   }
@@ -1549,16 +1595,16 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
 
   #enqueueTeamWrite(work: () => Promise<void>, fromBoard = false): Promise<void> {
     this.#pendingBoardWrites++;
-    const run = this.#teamBoardWrites.then(work);
-    this.#teamBoardWrites = run.catch(() => {});
-    return run
-      .then(async () => {
-        if (this.#pendingBoardWrites === 1) {
+    const settled = this.#teamBoardWrites.then(work).then(
+      async () => {
+        this.#pendingBoardWrites--;
+        if (this.#pendingBoardWrites === 0) {
           this.#teamBoardPanel?.refresh(fromBoard);
           await this.refresh();
         }
-      })
-      .catch((err: unknown) => {
+      },
+      (err: unknown) => {
+        this.#pendingBoardWrites--;
         if (fromBoard && this.#teamBoardPanel?.isOpen) {
           this.#teamBoardPanel.showError(
             tr("Chưa lưu được cài đặt đội AI. Kiểm tra tệp settings.json rồi thử lại."),
@@ -1566,10 +1612,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
           return;
         }
         throw err;
-      })
-      .finally(() => {
-        this.#pendingBoardWrites--;
-      });
+      },
+    );
+    this.#teamBoardWrites = settled.catch(() => {});
+    return settled;
   }
 
   async #writeAgentSettingsDiff(before: AgentSettings, after: AgentSettings): Promise<void> {
@@ -1704,6 +1750,13 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   }
 
   async #remember(chat: ChatSession, note: string): Promise<void> {
+    if (noteHoldsSecret(note)) {
+      chat.push({
+        role: "system",
+        text: tr("Ghi chú có dấu hiệu chứa khóa bí mật nên app chưa lưu. Hãy xóa phần nhạy cảm rồi thử lại."),
+      });
+      return;
+    }
     const root = this.#agentRoot();
     const change = addToMemory(root, [note]);
     if (!change) {
@@ -1986,6 +2039,20 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     return requiredPaths.length > 0 && requiredPaths.every((p) => applied.has(p));
   }
 
+  #appliedFilesUnchanged(root: string, chat: ChatSession, msg: SidebarChatMessage): boolean {
+    const requiredPaths = msg.changes
+      ? msg.changes.filter((c) => !c.binary).map((c) => c.path)
+      : (msg.files ?? []).map((f) => f.path);
+    if (requiredPaths.length === 0) return false;
+    const { entries, lost } = this.#undoOf(chat, msg);
+    if (lost.length > 0) return false;
+    const byPath = new Map(entries.map((e) => [e.path, e]));
+    return requiredPaths.every((p) => {
+      const entry = byPath.get(p);
+      return Boolean(entry && entry.afterHash !== null && hashFile(path.join(root, p)) === entry.afterHash);
+    });
+  }
+
   /** Files that Chat proposes. They are whole files, so they are compared with what is there now. */
   async #applyFiles(
     chat: ChatSession,
@@ -2011,6 +2078,9 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   ): Promise<void> {
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     if (!root) throw new Error(tr("Hãy mở một thư mục trước."));
+    if (selected.length > 0) {
+      await this.#stopPostApplyForRoot(root, tr("Đã dừng vì có thay đổi mới."));
+    }
     const result = await applyChanges(root, selected);
     if (result.undo.length > 0) {
       const { entries, lost } = this.#undoOf(chat, msg);
@@ -2028,16 +2098,17 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     }
     if (result.applied.length > 0) {
       void vscode.window.showInformationMessage(tr`Đã áp dụng ${result.applied.length} tệp.`);
-      this.#stopPostApplyForRoot(root, tr("Đã dừng vì có thay đổi mới."));
     }
 
     let postApplyToStart: PostApplyConfig | null = null;
+    let standingConfig: PostApplyConfig | undefined;
     if (
       result.applied.length > 0 &&
       this.#isPostApplyCheckEnabled() &&
       vscode.workspace.isTrusted !== false
     ) {
       const savedConfig = readPostApplyConfig(this.#workspaceState);
+      standingConfig = savedConfig ?? undefined;
       const allClean =
         this.#allMessageChangesApplied(chat, msg) &&
         result.conflicts.length === 0 &&
@@ -2052,8 +2123,11 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
           }
         }
       } else if (msg.verifiedByTeam) {
-        if (allClean) {
-          const filtered = shouldSkipRedundantTeamChecks(savedConfig, msg.verifiedByTeam, true);
+        if (allClean && this.#appliedFilesUnchanged(root, chat, msg)) {
+          const filtered = shouldSkipRedundantTeamChecks(savedConfig, msg.verifiedByTeam, true, {
+            currentScripts: this.#readRootScripts(root),
+            currentSite: findSite(root),
+          });
           if (filtered.skipAll) {
             delete msg.postApply;
           } else if (byUser) {
@@ -2078,7 +2152,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     await this.#saveChatHistory();
     await this.refresh();
     if (postApplyToStart) {
-      void this.#startPostApply(root, chat, msg, postApplyToStart);
+      void this.#startPostApply(root, chat, msg, postApplyToStart, standingConfig);
     }
   }
 
@@ -2087,11 +2161,13 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     chat: ChatSession,
     msg: SidebarChatMessage,
     config: PostApplyConfig,
+    standingConfig?: PostApplyConfig,
   ): Promise<void> {
-    this.#stopPostApplyForRoot(root, tr("Đã dừng vì có thay đổi mới."));
+    await this.#stopPostApplyForRoot(root, tr("Đã dừng vì có thay đổi mới."));
     const abort = new AbortController();
     const runEntry: ActivePostApplyRun = { abort, chat, message: msg };
     this.#postApplyRuns.set(root, runEntry);
+    this.#latestPostApplyRun.set(msg, runEntry);
     msg.postApply = {
       state: "running",
       activeStep: config.commands[0] ?? "UI Check",
@@ -2099,39 +2175,48 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     };
     await this.refresh();
 
-    try {
-      const existingOrigin = (await this.#preview?.activeOriginFor(root)) ?? null;
-      const report = await runPostApplyCheck({
-        root,
-        config,
-        signal: abort.signal,
-        appliedFiles: [...chat.appliedPaths(msg)],
-        existingOrigin,
-        onUpdate: (partial) => {
-          if (this.#postApplyRuns.get(root) !== runEntry) return;
-          msg.postApply = partial;
-          void this.refresh();
-        },
-        onApproveConfig: async (updated) => {
-          await savePostApplyConfig(this.#workspaceState, updated);
-        },
-      });
-      if (this.#postApplyRuns.get(root) === runEntry) {
-        this.#postApplyRuns.delete(root);
+    const execute = async (): Promise<void> => {
+      try {
+        const existingOrigin = (await this.#preview?.activeOriginFor(root)) ?? null;
+        const report = await runPostApplyCheck({
+          root,
+          config,
+          signal: abort.signal,
+          appliedFiles: [...chat.appliedPaths(msg)],
+          existingOrigin,
+          onUpdate: (partial) => {
+            if (this.#postApplyRuns.get(root) !== runEntry || this.#latestPostApplyRun.get(msg) !== runEntry) return;
+            msg.postApply = partial;
+            void this.refresh();
+          },
+          onApproveConfig: async (updated) => {
+            const base = readPostApplyConfig(this.#workspaceState) ?? standingConfig ?? config;
+            await savePostApplyConfig(this.#workspaceState, {
+              ...base,
+              approvedScripts: updated.approvedScripts,
+              ...(config.site !== null || updated.site !== null ? { site: updated.site } : {}),
+            });
+          },
+        });
+        if (this.#postApplyRuns.get(root) === runEntry) {
+          this.#postApplyRuns.delete(root);
+        }
+        if (this.#latestPostApplyRun.get(msg) !== runEntry || !chat.messages.includes(msg)) return;
+        if (abort.signal.aborted && runEntry.stopReason) {
+          msg.postApply = { ...report, state: "done", reason: runEntry.stopReason };
+        } else if (msg.postApply !== undefined) {
+          msg.postApply = report;
+        }
+        await this.#saveChatHistory();
+        await this.refresh();
+      } catch {
+        if (this.#postApplyRuns.get(root) === runEntry) {
+          this.#postApplyRuns.delete(root);
+        }
       }
-      if (!chat.messages.includes(msg)) return;
-      if (abort.signal.aborted && runEntry.stopReason) {
-        msg.postApply = { ...report, state: "done", reason: runEntry.stopReason };
-      } else if (msg.postApply !== undefined) {
-        msg.postApply = report;
-      }
-      await this.#saveChatHistory();
-      await this.refresh();
-    } catch {
-      if (this.#postApplyRuns.get(root) === runEntry) {
-        this.#postApplyRuns.delete(root);
-      }
-    }
+    };
+    runEntry.done = execute();
+    await runEntry.done;
   }
 
   /** `shown` stands in the chat for a prompt that has instructions for the AI around the user's own words. */
@@ -2349,11 +2434,18 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     await this.#offerSignedInAi(turn);
     this.#showProgress(turn.chat, tr("Đang viết 3 tệp đặc tả theo quyết định của bạn"));
     const { engine } = readAgentSettings();
+    const targetIdx = turn.chat.messages.indexOf(targetMsg);
+    const origUser = turn.chat.messages
+      .slice(0, targetIdx >= 0 ? targetIdx : turn.chat.messages.length)
+      .findLast((m) => m.role === "user" && m.sent?.length);
+    const attached = origUser?.sent?.length ? describeAttachments(origUser.sent, [], root) : null;
     const out = await this.#agents.writeMeetingSpec({
       engine,
       root,
       record,
       decisions,
+      images: attached?.images.length ? attached.images : undefined,
+      attachmentsText: attached?.text || undefined,
       signal: turn.signal,
       onProgress: (line) => this.#showProgress(turn.chat, line),
       onText: this.#showStream(turn.chat),
@@ -2389,13 +2481,17 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       }
       return;
     }
-    const targetIdx = turn.chat.messages.indexOf(targetMsg);
+    const completeDraft = out.files.length >= SPEC_PARTS.length;
     if (targetIdx >= 0) {
-      const writtenRecord: MeetingRecord = { ...record, state: "written", decisions };
+      const nextRecord: MeetingRecord = {
+        ...record,
+        state: completeDraft ? "written" : "waiting",
+        decisions,
+      };
       turn.chat.messages[targetIdx] = {
         ...targetMsg,
-        meeting: writtenRecord,
-        text: summarizeMeetingText(writtenRecord, decisions),
+        meeting: nextRecord,
+        text: summarizeMeetingText(nextRecord, decisions),
       };
     }
     turn.chat.push({
@@ -2404,6 +2500,12 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       files: out.files,
       ...(usage ? { usage } : {}),
     });
+    if (!completeDraft) {
+      turn.chat.push({
+        role: "system",
+        text: tr("AI chưa viết đủ cả 3 tệp đặc tả. Cuộc họp vẫn mở để bạn bấm viết lại nếu cần."),
+      });
+    }
     if (out.dropped.length > 0) {
       turn.chat.push({
         role: "system",
@@ -2435,6 +2537,12 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         await this.refresh();
       }
       await this.#offerSignedInAi(sent);
+      if (sent.spec && sent.specMode === "meeting" && !chat.pendingMeeting) {
+        return this.#runMeetingRound(
+          { ...sent, prompt: expandedPrompt, isWorkflow: true },
+          { round: 1, requestText: expandedPrompt },
+        );
+      }
       return this.#answerExpanded({ ...sent, prompt: expandedPrompt, isWorkflow: true });
     }
 
@@ -2443,7 +2551,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       if (pendingMsg?.meeting) {
         const pendingRecord = pendingMsg.meeting;
         const clean = sanitizeMeetingDecisions(sent.meetingDecisions, pendingRecord.summary);
-        const combinedNote = [clean.note, sent.prompt].filter(Boolean).join("\n").slice(0, 500);
+        const combinedNote = [clean.note, sent.prompt].filter(Boolean).join("\n").slice(0, 1_500);
         const decisions: MeetingDecisions = combinedNote ? { ...clean, note: combinedNote } : clean;
         return this.#runMeetingRound(sent, {
           round: pendingRecord.round + 1,

@@ -894,6 +894,59 @@ test("Meeting: buildMeetingSpecPrompt, filterMeetingSpecFiles, and mixed CLI + A
   });
   assert.equal(pureCli.costUsd, undefined);
 
+  // Mixing a local (Ollama) seat with a cloud CLI that omits usage must strip local: true
+  const localSeat: TeamMember = {
+    backend: {
+      id: "api-custom",
+      label: "Ollama",
+      isolateReads: false,
+      async run() {
+        return {
+          status: "ok",
+          text: "",
+          structured: { recommendation: "Local plan", reuse: [], concerns: [], questions: [] },
+          deniedTools: [],
+          usage: { inputTokens: 200, outputTokens: 50, local: true },
+        };
+      },
+    },
+  };
+  const cliNoUsage: TeamMember = {
+    backend: {
+      id: "claude-code",
+      label: "Claude Code",
+      isolateReads: true,
+      async run(req) {
+        if (req.instructions.includes("MEETING CHAIR")) {
+          return {
+            status: "ok",
+            text: "",
+            structured: { agreed: ["All good"], topics: [], questionsForUser: [] },
+            deniedTools: [],
+          };
+        }
+        return {
+          status: "ok",
+          text: "",
+          structured: { recommendation: "CLI plan", reuse: [], concerns: [], questions: [] },
+          deniedTools: [],
+        };
+      },
+    },
+  };
+  const mixedLocalAndCli = await runMeeting({
+    request: "Mixed local + CLI",
+    copy: fakeCopy(),
+    seats: { planner: cliNoUsage, coder: localSeat, reviewer: cliNoUsage },
+    sameModel: false,
+    projectContext: "",
+    hooks: defaultHooks(),
+    signal: new AbortController().signal,
+  });
+  assert.equal(mixedLocalAndCli.status, "ready");
+  assert.equal(mixedLocalAndCli.usage?.local, undefined);
+  assert.equal(mixedLocalAndCli.usage?.inputTokens, 200);
+
   // Spec prompt places answered items in decisions and left-blank items under "## Câu hỏi còn mở" / "## Open Questions"
   const decisions: MeetingDecisions = {
     picks: { t1: "a" },
@@ -927,4 +980,103 @@ test("Meeting: buildMeetingSpecPrompt, filterMeetingSpecFiles, and mixed CLI + A
     ".vibecode/specs/extra.md",
     ".github/workflows/deploy.yml",
   ]);
+});
+
+test("Meeting: preserves debate conditions in agreedAfterDebate and carries priorDecisions across rounds", async () => {
+  let plannerCalls = 0;
+  let capturedRound2Prompt = "";
+  const planner = makeMember("claude-code", "Planner", async (req) => {
+    plannerCalls++;
+    if (plannerCalls === 1) {
+      return {
+        status: "ok",
+        text: JSON.stringify({ recommendation: "Allow public", reuse: [], concerns: [], questions: [] }),
+        deniedTools: [],
+      };
+    }
+    if (plannerCalls === 2) {
+      return {
+        status: "ok",
+        text: JSON.stringify({
+          agreed: [],
+          topics: [
+            {
+              id: "t1",
+              question: "Should export endpoint require auth?",
+              options: [
+                { id: "a", text: "Require auth", backedBy: ["tech", "risk"] },
+                { id: "b", text: "Allow public", backedBy: ["product"] },
+              ],
+            },
+          ],
+          questionsForUser: [],
+        }),
+        deniedTools: [],
+      };
+    }
+    if (plannerCalls === 3) {
+      return {
+        status: "ok",
+        text: JSON.stringify({
+          stances: [{ topicId: "t1", optionId: "a", reason: "Agreed if rate-limited per IP" }],
+        }),
+        deniedTools: [],
+      };
+    }
+    if (plannerCalls === 4) {
+      return {
+        status: "ok",
+        text: JSON.stringify({ recommendation: "ok", reuse: [], concerns: [], questions: [] }),
+        deniedTools: [],
+      };
+    }
+    capturedRound2Prompt = req.prompt;
+    return {
+      status: "ok",
+      text: JSON.stringify({ agreed: ["Keep CSV format"], topics: [], questionsForUser: [] }),
+      deniedTools: [],
+    };
+  });
+  const coder = makeMember("codex", "Coder", async () => ({
+    status: "ok",
+    text: JSON.stringify({ recommendation: "Protect export endpoint", reuse: [], concerns: [], questions: [] }),
+    deniedTools: [],
+  }));
+  const reviewer = makeMember("antigravity", "Reviewer", async () => ({
+    status: "ok",
+    text: JSON.stringify({ recommendation: "Rate limit export endpoint", reuse: [], concerns: [], questions: [] }),
+    deniedTools: [],
+  }));
+
+  const round1 = await runMeeting({
+    request: "Build CSV export",
+    copy: fakeCopy(),
+    seats: { planner, coder, reviewer },
+    sameModel: false,
+    projectContext: "",
+    hooks: defaultHooks(),
+    signal: new AbortController().signal,
+  });
+  assert.equal(round1.status, "ready");
+  assert.ok(round1.record.summary);
+  assert.equal(round1.record.summary.agreedAfterDebate.length, 1);
+  assert.match(round1.record.summary.agreedAfterDebate[0], /Agreed if rate-limited per IP/);
+
+  const round2 = await runMeeting({
+    request: "Build CSV export",
+    copy: fakeCopy(),
+    previous: { record: round1.record, decisions: { picks: {}, answers: {}, note: "Also support UTF-8 BOM" } },
+    seats: { planner, coder, reviewer },
+    sameModel: false,
+    projectContext: "",
+    hooks: defaultHooks(),
+    signal: new AbortController().signal,
+  });
+  assert.equal(round2.status, "ready");
+  assert.match(capturedRound2Prompt, /Agreed if rate-limited per IP/);
+  assert.ok(round2.record.priorDecisions?.some((d) => d.includes("Agreed if rate-limited per IP")));
+
+  const specPrompt = buildMeetingSpecPrompt(round2.record, { picks: {}, answers: {} }, "");
+  assert.match(specPrompt, /Settled decisions from earlier rounds:/);
+  assert.match(specPrompt, /Agreed if rate-limited per IP/);
 });

@@ -72,6 +72,10 @@ export interface TeamVerifiedStamp {
   readonly passedCommands: readonly string[];
   /** True when TeamOutcome.uiCheck ran (status === "passed" || status === "problems"). */
   readonly uiChecked: boolean;
+  /** Snapshot of scriptsOf(package.json) in the workspace when the Team/Autopilot run completed. */
+  readonly approvedScripts?: string;
+  /** Snapshot of findSite(root) in the workspace when the Team/Autopilot run completed. */
+  readonly site?: SiteSource | null;
 }
 
 export interface RunPostApplyCheckOptions {
@@ -254,13 +258,36 @@ export function shouldSkipRedundantTeamChecks(
   config: PostApplyConfig,
   stamp: TeamVerifiedStamp | undefined,
   allChangesApplied: boolean,
+  live?: { readonly currentScripts: string; readonly currentSite: SiteSource | null },
 ): { readonly commands: readonly string[]; readonly site: SiteSource | null; readonly skipAll: boolean } {
   if (!stamp || !allChangesApplied) {
     return { commands: [...config.commands], site: config.site, skipAll: false };
   }
   const passed = new Set(stamp.passedCommands);
-  const commands = config.commands.filter((cmd) => !passed.has(cmd));
-  const site = config.site && stamp.uiChecked ? null : config.site;
+  const scriptsMatch =
+    !live ||
+    (stamp.approvedScripts !== undefined &&
+      live.currentScripts === stamp.approvedScripts &&
+      live.currentScripts === config.approvedScripts);
+  const commands = config.commands.filter((cmd) => {
+    const canSkip = passed.has(cmd) && (!isPackageManagerCommand(cmd) || scriptsMatch);
+    return !canSkip;
+  });
+  let site = config.site;
+  if (config.site && stamp.uiChecked) {
+    if (!live) {
+      site = null;
+    } else {
+      const siteMatches =
+        stamp.site !== undefined &&
+        sameSite(stamp.site, config.site) &&
+        sameSite(live.currentSite, config.site);
+      const siteScriptsOk = !(config.site.kind === "dev" && isPackageManagerCommand(config.site.command)) || scriptsMatch;
+      if (siteMatches && siteScriptsOk) {
+        site = null;
+      }
+    }
+  }
   return { commands, site, skipAll: commands.length === 0 && site === null };
 }
 
@@ -380,6 +407,32 @@ export async function runPostApplyCheck(opts: RunPostApplyCheckOptions): Promise
       completed.push({ command, result: "stopped" });
       break;
     }
+    if (isPackageManagerCommand(command)) {
+      const latestPkg = readPackageJson(opts.root);
+      const latestScripts = scriptsOf(latestPkg);
+      if (latestScripts !== activeConfig.approvedScripts) {
+        const approveBtn = tr("Chạy và lưu duyệt");
+        const skipBtn = tr("Bỏ qua lần này");
+        const answer = await askInTurn(() =>
+          vscode.window.showWarningMessage(
+            tr("Lệnh trong package.json đã thay đổi kể từ lần bạn duyệt. Vẫn chạy kiểm tra?"),
+            { modal: true, detail: `${command}\n\n${describePackageScripts(latestPkg)}` },
+            approveBtn,
+            skipBtn,
+          ),
+        );
+        if (opts.signal.aborted) {
+          completed.push({ command, result: "stopped" });
+          break;
+        }
+        if (answer !== approveBtn) {
+          completed.push({ command, result: "not-started" });
+          break;
+        }
+        activeConfig = { ...activeConfig, approvedScripts: latestScripts };
+        await opts.onApproveConfig?.(activeConfig);
+      }
+    }
     opts.onUpdate?.({ state: "running", activeStep: command, checks: [...completed] });
     const cf = command.trim().startsWith("cf ") ? resolveCfCommand({ dir: opts.root, root: opts.root }) : null;
     if (cf?.source === "missing") {
@@ -452,23 +505,60 @@ export async function runPostApplyCheck(opts: RunPostApplyCheckOptions): Promise
       if (!liveSite) {
         uiCheck = uiNotRun(tr("Không còn trang nào để mở trong kết quả."));
       } else {
-        const cf =
-          liveSite.kind === "dev" && liveSite.command.startsWith("cf ")
-            ? resolveCfCommand({ dir: opts.root, root: opts.root })
-            : null;
-        if (cf?.source === "missing") {
-          uiCheck = uiNotRun(tr("Chưa có lệnh cf của Cloudflare để mở trang."));
-        } else {
-          uiCheck = await runUiCheck({
-            dir: opts.root,
-            site: liveSite,
-            env: cf?.env,
-            targetLabel: "project",
-            pages: opts.pages ?? [],
-            browserPath,
-            signal: opts.signal,
-            onProgress,
-          });
+        let launchSite: SiteSource | null = liveSite;
+        const driftedSite = !sameSite(activeConfig.site, liveSite);
+        const latestPkg = liveSite.kind === "dev" && isPackageManagerCommand(liveSite.command) ? readPackageJson(opts.root) : null;
+        const latestScripts = latestPkg !== null ? scriptsOf(latestPkg) : activeConfig.approvedScripts;
+        const driftedScripts = latestPkg !== null && latestScripts !== activeConfig.approvedScripts;
+        if (driftedSite || driftedScripts) {
+          const approveBtn = tr("Chạy và lưu duyệt");
+          const skipBtn = tr("Bỏ qua lần này");
+          const detailLines = [describeSiteLabel(liveSite)];
+          if (driftedScripts && latestPkg !== null) detailLines.push("", describePackageScripts(latestPkg));
+          const answer = await askInTurn(() =>
+            vscode.window.showWarningMessage(
+              driftedScripts
+                ? tr("Lệnh trong package.json đã thay đổi kể từ lần bạn duyệt. Vẫn chạy kiểm tra?")
+                : tr("Trang web hoặc lệnh mở trang đã khác lần bạn duyệt. Vẫn mở?"),
+              { modal: true, detail: detailLines.join("\n") },
+              approveBtn,
+              skipBtn,
+            ),
+          );
+          if (opts.signal.aborted) {
+            launchSite = null;
+            uiCheck = uiNotRun(tr("Đã dừng kiểm tra."));
+          } else if (answer === approveBtn) {
+            activeConfig = {
+              ...activeConfig,
+              site: liveSite,
+              ...(driftedScripts ? { approvedScripts: latestScripts } : {}),
+            };
+            await opts.onApproveConfig?.(activeConfig);
+          } else {
+            launchSite = null;
+            uiCheck = uiNotRun(tr("Đã bỏ qua mở trang vì trang web đã thay đổi."));
+          }
+        }
+        if (launchSite) {
+          const cf =
+            launchSite.kind === "dev" && launchSite.command.startsWith("cf ")
+              ? resolveCfCommand({ dir: opts.root, root: opts.root })
+              : null;
+          if (cf?.source === "missing") {
+            uiCheck = uiNotRun(tr("Chưa có lệnh cf của Cloudflare để mở trang."));
+          } else {
+            uiCheck = await runUiCheck({
+              dir: opts.root,
+              site: launchSite,
+              env: cf?.env,
+              targetLabel: "project",
+              pages: opts.pages ?? [],
+              browserPath,
+              signal: opts.signal,
+              onProgress,
+            });
+          }
         }
       }
     }
@@ -537,10 +627,52 @@ export function serializePostApplyReport(report: PostApplyReport | undefined): P
       return candidate;
     }
   }
+  const compactFallback: PostApplyReport = {
+    state: report.state,
+    ...(report.reason ? { reason: report.reason.slice(0, 160) } : {}),
+    checks: report.checks.slice(0, 8).map((c) => ({ command: c.command.slice(0, 100), result: c.result })),
+    ...(report.failure
+      ? {
+          failure: {
+            id: report.failure.id.slice(0, 64),
+            command: report.failure.command.slice(0, 100),
+            exitCode: report.failure.exitCode,
+            preview: report.failure.preview.slice(0, 160),
+            output: "",
+          },
+        }
+      : {}),
+    ...(report.uiCheck
+      ? {
+          uiCheck: {
+            status: report.uiCheck.status,
+            ...(report.uiCheck.reason ? { reason: report.uiCheck.reason.slice(0, 120) } : {}),
+            pages: [],
+            skipped: [],
+            findings: [],
+          },
+        }
+      : {}),
+  };
+  if (Buffer.byteLength(JSON.stringify(compactFallback), "utf8") <= MAX_SERIALIZED_REPORT_BYTES) {
+    return compactFallback;
+  }
   return {
     state: report.state,
-    ...(report.reason ? { reason: report.reason.slice(0, 200) } : {}),
-    checks: report.checks.slice(0, 8).map((c) => ({ command: c.command.slice(0, 120), result: c.result })),
+    ...(report.reason ? { reason: report.reason.slice(0, 120) } : {}),
+    checks: report.checks.slice(0, 6).map((c) => ({ command: c.command.slice(0, 80), result: c.result })),
+    ...(report.failure
+      ? {
+          failure: {
+            id: report.failure.id.slice(0, 40),
+            command: report.failure.command.slice(0, 80),
+            exitCode: report.failure.exitCode,
+            preview: report.failure.preview.slice(0, 80),
+            output: "",
+          },
+        }
+      : {}),
+    ...(report.uiCheck ? { uiCheck: { status: report.uiCheck.status, pages: [], skipped: [], findings: [] } } : {}),
   };
 }
 
