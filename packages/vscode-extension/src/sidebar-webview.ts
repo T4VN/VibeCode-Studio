@@ -1771,6 +1771,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       color: var(--vb-muted);
     }
     .vb-git-line svg { flex: none; }
+    .vb-git-line .vb-pill-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .vb-git-line .vb-mode-btn { flex: none; margin-left: auto; }
     .vb-pill-x {
       min-width: 24px;
@@ -1889,11 +1890,13 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     }
     .vb-composer-tools {
       display: flex;
-      flex: 1 0 auto;
+      flex: 1 1 auto;
+      flex-wrap: wrap;
+      min-width: 0;
       align-items: center;
       gap: 3px;
     }
-    .vb-composer-tools .vb-send-btn { margin-left: auto; }
+    .vb-composer-end { display: flex; align-items: center; gap: 6px; margin-left: auto; }
     .vb-mode-btn { white-space: nowrap; }
     .vb-model-badge { min-width: 0; max-width: 100%; flex: 0 1 auto; }
     .vb-model-badge span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -2216,11 +2219,16 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               ${renderAddMenu(Boolean(state.strixOptIn), en)}
               <button type="button" class="vb-mode-btn vb-model-badge" data-action="pickModel" title="${en ? "Switch AI & model" : "Đổi AI và model"}"><span>${escapeHtml(modelBadge(state))} ▾</span></button>
               ${renderMenu("setEffort", svgIcon("gauge", 12), en ? "Thinking level" : "Mức suy nghĩ", getEffortChoices(en), state.agentSettings.effort ?? "", "")}
-              ${renderMenu("setPersona", svgIcon(state.persona === "teach" ? "graduation" : "sparkle", 12), en ? "Response style" : "Cách trả lời", personaChoices, state.persona, "dev")}
               <div class="vb-composer-tools">
                 ${
                   state.activeTab === "vibe"
                     ? renderMenu("setRunMode", svgIcon("layers", 12), en ? "Execution mode" : "Cách làm việc", runModeChoices, state.runMode)
+                    : ""
+                }
+                <div class="vb-composer-end">
+                ${
+                  state.activeTab === "spec" || state.runMode === "chat"
+                    ? renderMenu("setPermission", svgIcon("shield", 12), en ? "What the AI may do with files" : "Quyền sửa tệp của AI", getPermissionChoices(en), state.agentSettings.chatPermission ?? "ask")
                     : ""
                 }
                 ${
@@ -2229,16 +2237,13 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
                     : ""
                 }
                 <button type="submit" class="vb-send-btn" aria-label="${en ? "Send message" : "Gửi tin nhắn"}" title="${state.isBusy ? (en ? "Send when this answer is done" : "Gửi khi câu trả lời này xong") : en ? "Send" : "Gửi"}">${svgIcon("arrowUp", 14)}</button>
+                </div>
               </div>
             </div>
           </form>
           <div class="vb-git-line">
             ${svgIcon("git", 11)} <span id="vb-git" class="vb-pill-text" title="${escapeHtml(state.gitSummary.split(": ")[0] ?? "")}">${escapeHtml(state.gitSummary.split(": ")[0] ?? "")}</span>
-            ${
-              state.activeTab === "spec" || state.runMode === "chat"
-                ? renderMenu("setPermission", svgIcon("shield", 12), en ? "What the AI may do with files" : "Quyền sửa tệp của AI", getPermissionChoices(en), state.agentSettings.chatPermission ?? "ask")
-                : ""
-            }
+            ${renderMenu("setPersona", svgIcon(state.persona === "teach" ? "graduation" : "sparkle", 12), en ? "Response style" : "Cách trả lời", personaChoices, state.persona)}
           </div>
         </div>`
       : state.activeTab === "settings"

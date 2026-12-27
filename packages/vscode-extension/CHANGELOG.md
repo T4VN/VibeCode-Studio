@@ -14,7 +14,7 @@ All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code 
 ### Changed
 - **Preview:** It now runs the `dev` command of your project, runs `cf dev`, or opens plain pages, whichever fits. The page opens beside the chat at the address the server really uses, and closing the terminal stops the server. Plain pages load again when you save a file.
 - **Undo after a Restart:** Applied changes can still be undone after you close and open the app.
-- **Permission Button:** What the AI may do with files is now at the bottom right, under the chat box.
+- **Chat Box:** What the AI may do with files is now next to the send button, and Vibe / Teach is at the bottom right, under the box.
 - **Teach:** It now always gives the whole files to apply, and explains them after that. Team follows it too.
 - **Codex in Chat:** It remembers the conversation, so you no longer pay for the same history with each message.
 - **Cloudflare:** The app uses an installed `cf` and asks before it installs anything.

@@ -116,7 +116,7 @@ npm run start:desktop
 
 ### Ô nhập yêu cầu
 
-Các nhãn phía trên ô nhập cho biết ngữ cảnh hiện tại: file đang mở và số lỗi trong dự án nếu có. Nhánh Git nằm ngay bên dưới khung chat, quyền sửa tệp của AI nằm bên phải cùng dòng. Bấm các nút để mở danh sách chọn:
+Các nhãn phía trên ô nhập cho biết ngữ cảnh hiện tại: file đang mở và số lỗi trong dự án nếu có. Nhánh Git nằm ngay bên dưới khung chat, nút **Vibe / Teach** nằm bên phải cùng dòng. Quyền sửa tệp của AI nằm cạnh nút gửi. Bấm các nút để mở danh sách chọn:
 
 | Nút | Tác dụng |
 |---|---|
@@ -128,7 +128,7 @@ Các nhãn phía trên ô nhập cho biết ngữ cảnh hiện tại: file đan
 
 ![Chế độ Teach được bật ở ô nhập và thanh trạng thái](images/huong-dan/che-do-day.png)
 
-Nút mức suy nghĩ và nút **Vibe / Teach** chỉ hiện biểu tượng khi đang ở lựa chọn mặc định. Model Antigravity có sẵn mức trong tên, ví dụ (High), thì giữ mức của model đó.
+Nút mức suy nghĩ chỉ hiện biểu tượng khi đang ở lựa chọn mặc định. Model Antigravity có sẵn mức trong tên, ví dụ (High), thì giữ mức của model đó.
 
 ![Menu mở ra khi bấm dấu cộng](images/huong-dan/chat-them.png)
 
