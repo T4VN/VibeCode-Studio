@@ -1,8 +1,8 @@
 import os from "node:os";
 import { DEFAULT_CUSTOM_AI_URL, type AiProviderId, tr } from "@vibecode/studio-ui";
-import { locateCli } from "./cli-locator.ts";
+import { askAcpAgent, locateCli } from "./cli-locator.ts";
 import { JsonLineReader, runProcess } from "./cli-process.ts";
-import type { CliAgentId } from "./types.ts";
+import { isAcpAgentId, type CliAgentId } from "./types.ts";
 
 export interface AgentModel {
   /** What the AI wants to be given as its model. */
@@ -73,7 +73,7 @@ const LIST_REQUESTS = {
   codex: {
     args: ["app-server"],
     stdin: jsonLines(
-      { id: 0, method: "initialize", params: { clientInfo: { name: "vibecode", version: "1.0.3" } } },
+      { id: 0, method: "initialize", params: { clientInfo: { name: "vibecode", version: "1.2.0" } } },
       { method: "initialized" },
       { id: 1, method: "model/list", params: {} },
     ),
@@ -81,9 +81,17 @@ const LIST_REQUESTS = {
 } as const;
 
 /** The models that the signed-in account can use. Null when the CLI cannot tell. No AI call is made. */
-export async function listCliModels(id: CliAgentId, configuredPath = ""): Promise<AgentModel[] | null> {
+export async function listCliModels(
+  id: CliAgentId,
+  configuredPath = "",
+  acpArgs: readonly string[] = [],
+): Promise<AgentModel[] | null> {
   const command = locateCli(id, configuredPath);
   if (!command) return null;
+  if (isAcpAgentId(id)) {
+    const models = clean((await askAcpAgent(id, command, acpArgs)).models);
+    return models.length ? models : null;
+  }
   const common = { command, cwd: os.homedir(), timeoutMs: LIST_TIMEOUT_MS };
   let models: AgentModel[] | null = null;
   if (id === "antigravity") {

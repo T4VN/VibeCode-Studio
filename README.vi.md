@@ -24,7 +24,7 @@
 
 ## Vì sao chọn Vibecode Studio?
 
-- **Dùng AI bạn đã trả tiền.** Dùng gói Claude, ChatGPT hoặc Google qua CLI chính thức (Claude Code, Codex, Antigravity), API key của bạn (Gemini, OpenAI, Claude), hoặc Ollama trên máy.
+- **Dùng AI bạn đã trả tiền.** Dùng gói Claude, ChatGPT hoặc Google qua CLI chính thức (Claude Code, Codex, Antigravity, và đang thử nghiệm Grok Build, OpenCode cùng AI khác hỗ trợ ACP), API key của bạn (Gemini, OpenAI, Claude), hoặc Ollama trên máy.
 - **Bạn luôn quyết định.** Team và Autopilot làm trong bản sao tạm. Bạn xem khác biệt rồi mới bấm Áp dụng. Không ưng thì hoàn tác.
 - **Không qua máy chủ trung gian.** Yêu cầu đi thẳng từ máy bạn tới nhà cung cấp AI. API key lưu trong kho bí mật của hệ điều hành, và phần gửi dữ liệu sử dụng của trình soạn thảo đã được tắt.
 - **Trình soạn thảo quen thuộc.** Dựa trên Code-OSS / VSCodium, dùng extension từ Open VSX.
@@ -51,7 +51,7 @@ code --install-extension t4vn.vibecode-studio
 
 1. Mở thư mục dự án.
 2. Bấm biểu tượng cây xương rồng bên trái, hoặc nhấn `Ctrl+Alt+I`.
-3. Trong tab **Cài đặt**, chọn gói AI, nhập API key hoặc dùng Ollama.
+3. Bấm biểu tượng bánh răng ở đầu khung để mở **Cài đặt**, rồi chọn gói AI, nhập API key hoặc dùng Ollama.
 4. Viết điều bạn muốn, xem thay đổi, rồi bấm **Áp dụng**.
 
 Không cần tài khoản T4VN để dùng AI.
@@ -62,12 +62,15 @@ Không cần tài khoản T4VN để dùng AI.
 
 | | |
 |---|---|
-| **Chat** | Hỏi về code hoặc sửa việc nhỏ, thay đổi nào cũng có bản so sánh |
+| **Chat** | Hỏi về code hoặc sửa việc nhỏ, thay đổi nào cũng có bản so sánh. Dán ảnh chụp màn hình và tệp, nhắc tệp bằng `@`, chạy nhiều cuộc trò chuyện cùng lúc |
+| **Bạn chọn quyền của AI** | Chỉ lập kế hoạch, hỏi trước mỗi thay đổi, hoặc tự áp dụng và có nút hoàn tác |
+| **Đặc tả** | Thống nhất yêu cầu trước, rồi giao từng việc cho AI. Có thể tạo từ đoạn code đang chọn hoặc nhánh Git |
 | **Team** | Planner, Coder và Reviewer chia nhau làm. Bạn có thể thêm vai trò và cách kiểm tra riêng |
 | **Autopilot** | Giao một mục tiêu để đội tự làm lâu hơn, ngay lúc này hoặc theo lịch. Bạn là người áp dụng kết quả |
 | **Dev và Teach** | Trả lời gọn cho người đã quen, hoặc giải thích từng bước cho người học |
 | **Đăng web** | Cloudflare, Vercel, Netlify hoặc GitHub Pages bằng tài khoản của bạn. App quét khóa bí mật trước |
 | **Debug và Git** | Tạo cấu hình `F5`, sửa lỗi được báo và viết nội dung commit |
+| **Tất cả lệnh** | Gõ `/` trong ô chat để tìm mọi việc app làm được |
 | **Tự động hóa** | Việc chạy định kỳ trên mạng, và quy trình n8n chạy trên máy bạn |
 | **UI Check** (tùy chọn) | Mở thử web bằng trình duyệt ẩn và báo lỗi trang |
 | **Quét bảo mật** | Tìm lỗi phổ biến ngay trên máy, không gọi AI |

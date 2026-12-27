@@ -6,6 +6,8 @@
 | Ngày | 2026-12-24 |
 | Phạm vi | `packages/vscode-extension` (bản Desktop). Bản Web không đổi |
 
+> **Cập nhật 1.2.0 (2026-12-27):** Chat đã chạy thật với Claude Code và Antigravity. Grok Build, OpenCode và agent tùy chọn chạy qua Agent Client Protocol (`acp-backend.ts`), luôn trong bản sao tạm. Codex, Grok Build và OpenCode chưa thử với tài khoản thật. Chat có quyền **Tự áp dụng** (có hoàn tác); Team và Autopilot vẫn chờ người dùng bấm Áp dụng.
+
 ## 1. Tóm tắt
 
 1. Người dùng Desktop dùng được gói đăng ký sẵn có qua **Claude Code, Codex và Antigravity CLI**. API key và Ollama vẫn giữ nguyên.

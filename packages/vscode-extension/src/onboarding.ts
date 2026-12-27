@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
 import { currentUiLanguage, type UiLanguage } from "./i18n.ts";
-import { pageColorsCss, svgIcon } from "./webview-ui-kit.ts";
+import { guideUrl, pageColorsCss, svgIcon } from "./webview-ui-kit.ts";
 
 export type OnboardingTrack = "beginner" | "pro";
 
@@ -302,6 +302,7 @@ export function buildOnboardingPanelHtml(
     gap: 12px;
     flex-wrap: wrap;
   }
+  .footer-note a { color: var(--vb-accent-text); }
   .footer-note {
     margin: 0;
     font-size: 13px;
@@ -435,8 +436,8 @@ export function buildOnboardingPanelHtml(
               <span class="feature-check">${checkSvg}</span>
               <span>${
                 en
-                  ? "Fast inline diffs, F5 Auto-Debug, Vibecode Specs &amp; Strix Security"
-                  : "Diff gọn nhanh, F5 Auto-Debug, Vibecode Specs &amp; Strix Security"
+                  ? "Fast inline diffs, F5 Auto-Debug, Vibecode Specs &amp; Security check"
+                  : "Diff gọn nhanh, F5 Auto-Debug, Vibecode Specs &amp; Check bảo mật"
               }</span>
             </li>
             <li class="feature-item">
@@ -467,7 +468,7 @@ export function buildOnboardingPanelHtml(
           en
             ? 'You can reopen this screen anytime via the <kbd class="help-key">?</kbd> button at the top of the Vibecode sidebar.'
             : 'Bạn luôn có thể mở lại màn hình này bằng nút <kbd class="help-key">?</kbd> ở góc trên khung Vibecode.'
-        }</p>
+        } <a href="${guideUrl(en)}">${en ? "Read the guide on the website" : "Xem hướng dẫn trên website"}</a></p>
         <button type="button" class="skip-btn" id="skip-btn">${en ? "Not now" : "Để sau"}</button>
       </footer>
     </div>

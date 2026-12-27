@@ -1,5 +1,5 @@
 export type { DeployFile } from "./types.ts";
-export { scanFilesForLeakedSecrets } from "./security.ts";
+export { hideSecrets, scanFilesForLeakedSecrets } from "./security.ts";
 export { toSlug } from "./slug.ts";
 export { buildCfVicodeProjectBundle, buildCronWorkerFiles, CF_DEV_DEPENDENCIES } from "./cloudflare.ts";
 export type { DeployProviderId, DeployProviderSpec } from "./providers.ts";

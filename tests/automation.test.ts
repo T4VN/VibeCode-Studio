@@ -118,11 +118,18 @@ test("n8n: the API key only goes to the address it was saved for", async () => {
   }) as typeof fetch;
   await assert.rejects(listN8nWorkflows("https://n8n.example.com", "k1", redirecting), /chuyển hướng/);
   assert.deepEqual(modes, ["manual"]);
+
+  const refuse = (status: number, message: string) => (async () => Response.json({ message }, { status })) as typeof fetch;
+  await assert.rejects(listN8nWorkflows("https://n8n.example.com", "k1", refuse(401, "Unauthorized")), /không nhận API key/);
+  const noAccount = 'Cannot publish workflow: 1 node have configuration issues:\n\nNode "Cập nhật":\n  - Missing required credential: githubApi';
+  await assert.rejects(listN8nWorkflows("https://n8n.example.com", "k1", refuse(400, noAccount)), /bước Cập nhật cần tài khoản/);
 });
 
 test("n8n on this computer: own port, only reachable from here, container data is checked", () => {
   const env = buildN8nStartEnv(5680, null);
-  assert.deepEqual(env, { N8N_LISTEN_ADDRESS: "127.0.0.1", N8N_PORT: "5680" });
+  const zone = process.env.GENERIC_TIMEZONE || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  assert.deepEqual(env, { N8N_LISTEN_ADDRESS: "127.0.0.1", N8N_PORT: "5680", GENERIC_TIMEZONE: zone });
+  assert.ok(buildN8nDockerRunCommand("linux").includes(` -e GENERIC_TIMEZONE=${zone} `));
   assert.ok(buildN8nStartEnv(5678, path.join("tools", "n8n")).PATH.startsWith(`tools${path.delimiter}`));
   assert.equal(portOfUrl("http://localhost:5680"), 5680);
   assert.equal(portOfUrl("http://localhost"), 80);
@@ -159,8 +166,6 @@ test("News template: a message that was refused is sent again, in the form the s
   assert.deepEqual(buildNotification("https://hooks.slack.com/x", "hi"), { text: "hi" });
 
   const db = new DatabaseSync(":memory:");
-  const files = CLOUDFLARE_CRON_TEMPLATES.find((x) => x.id === NEWS_ID)!.files;
-  db.exec(files.find((f) => f.path.endsWith(".sql"))!.content);
   const prepare = (sql: string) => {
     let args: any[] = [];
     const statement = {
@@ -195,6 +200,9 @@ test("Cloudflare Cron templates and wrangler parser work cleanly without hardcod
     for (const f of tpl.files) {
       assert.doesNotMatch(f.path, /\.\./);
     }
+    // A first run in `cf dev` has no migrations behind it, so the job makes its own tables.
+    assert.match(tpl.files.find((f) => f.path.endsWith("src/index.ts"))!.content, /CREATE TABLE IF NOT EXISTS[\s\S]*TABLES\.map/);
+    assert.doesNotMatch(tpl.files.find((f) => f.path.endsWith("README.md"))!.content, /migrations/);
   }
   assert.deepEqual(extractCrons('[triggers]\ncrons = ["0 */1 * * *", "0 1 * * *"]\n'), [
     "0 */1 * * *",
@@ -204,6 +212,8 @@ test("Cloudflare Cron templates and wrangler parser work cleanly without hardcod
     "*/15 * * * *",
   ]);
   assert.match(buildN8nGeneratorPrompt("Giá vàng mỗi ngày, gửi đơn"), /workflows\/gia-vang-moi-ngay-gui-don\.n8n\.json/);
+  assert.match(buildN8nGeneratorPrompt("x", "Asia/Ho_Chi_Minh"), /"timezone": "Asia\/Ho_Chi_Minh"/);
+  assert.match(buildN8nGeneratorPrompt("x"), /NEVER use \$env/);
   assert.deepEqual(extractCrons('triggers: [\n  // triggers.scheduled({ schedule: "9 9 * * *" }),\n  triggers.scheduled({ schedule: "0 1 * * MON" }),\n],'), ["0 1 * * MON"]);
   assert.deepEqual(extractCrons("triggers: { crons: ['5 4 * * *'] }"), ["5 4 * * *"]);
   for (const template of CLOUDFLARE_CRON_TEMPLATES) {

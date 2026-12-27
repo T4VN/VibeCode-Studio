@@ -15,7 +15,7 @@ const vsixPath = path.join(
   "packages",
   "vscode-extension",
   "build",
-  "vibecode-studio-1.0.3.vsix",
+  "vibecode-studio-1.2.0.vsix",
 );
 const staleVsixPath = path.join(
   rootDir,
@@ -678,7 +678,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     await new Promise((r) => setTimeout(r, 30));
     assert.match(renderedHtml, /Nhánh main, 2 tệp chưa commit/);
     assert.match(renderedHtml, /1 lỗi, cảnh báo/);
-    assert.match(renderedHtml, /<span id="vb-file">src\/index\.ts<\/span>/);
+    assert.match(renderedHtml, /<span id="vb-file" class="vb-pill-text">src\/index\.ts<\/span>/);
     editorChanged?.();
     assert.deepEqual(postedToSidebar.at(-1), { type: "activeFile", text: "src/index.ts" }, "The file label follows the editor");
     assert.match(renderedHtml, /body\.vscode-light/, "The panel needs its own colours in light themes");
@@ -704,7 +704,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     // 3b0. Switch to Specs tab and verify Vibecode Spec Planner + Create Vibecode Spec button
     await onMessageCb?.({ type: "switchTab", tab: "spec" });
     await new Promise((r) => setTimeout(r, 30));
-    assert.match(renderedHtml, /Viết đặc tả/);
+    assert.match(renderedHtml, /Mô tả tính năng cần viết đặc tả/);
     assert.match(renderedHtml, /data-action="newSpec"/);
     assert.match(renderedHtml, /Tạo đặc tả mới/);
     const editsBeforeNewSpec = appliedEdits.length;
@@ -1134,7 +1134,13 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     assert.equal(secretMap.size, 0);
 
     // 4b. Verify first-launch Beginner/Pro OnboardingPanel Webview & interactive 4-step sidebar guide
-    assert.match(renderedHtml, /data-action="openOnboarding"/);
+    const titleButtons: { command: string }[] = JSON.parse(readFileSync(new URL("../packages/vscode-extension/package.json", import.meta.url), "utf8")).contributes.menus["view/title"];
+    for (const command of ["vibecode.startOnboarding", "vibecode.openSettings"]) {
+      assert.ok(titleButtons.some((b) => b.command === command) && registeredCommands.has(command));
+    }
+    await registeredCommands.get("vibecode.openSettings")!();
+    assert.match(renderedHtml, /class="vb-page-bar"><b>Cài đặt.*href="https:\/\/vibecode\.t4vn\.com\/guide"/s);
+    await onMessageCb?.({ type: "switchTab", tab: "vibe" });
     const initialOnboardingPanels = createdWebviewPanels.filter(
       (p) => p.viewType === "vibecode.onboarding",
     );
@@ -1512,7 +1518,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     assert.match(reloadedHtml, /<span>Assistant<\/span>/);
     assert.match(reloadedHtml, /<span>Specs<\/span>/);
     assert.match(reloadedHtml, /<span>Deploy<\/span>/);
-    assert.match(reloadedHtml, /<span>Settings<\/span>/);
+    assert.match(reloadedHtml, /<span>Deploy<\/span>/);
     assert.match(reloadedHtml, /What would you like to build\?/);
     assert.ok(
       statusItems.some((item) => item.text.includes("Sign in to T4VN")),
@@ -1526,6 +1532,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     // Settings tab exposes #vb-ui-language selector in English mode
     await reloadedOnMsg?.({ type: "switchTab", tab: "settings" });
     await new Promise((r) => setTimeout(r, 30));
+    assert.match(reloadedHtml, /vb-page-bar"><b>Settings<.*href="https:\/\/vibecode\.t4vn\.com\/en\/guide"/s);
     assert.match(reloadedHtml, /id="vb-ui-language"/);
     assert.match(reloadedHtml, /Interface language/);
 
@@ -1553,7 +1560,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
   }
 
   // 8. Verify .vsix packaging & Code-OSS assemble-distro --verify
-  assert.equal(existsSync(vsixPath), true, "Expected vibecode-studio-1.0.3.vsix to exist");
+  assert.equal(existsSync(vsixPath), true, "Expected vibecode-studio-1.2.0.vsix to exist");
   assert.equal(existsSync(staleVsixPath), false, "Expected stale vibecode-studio-1.0.0.vsix to be removed");
   const verifyOut = execFileSync(
     process.execPath,
@@ -1632,7 +1639,7 @@ test("VS Code Marketplace & Open VSX package compliance (package.json, optional 
   }
 
   assert.equal(pkg.name, "vibecode-studio");
-  assert.equal(pkg.version, "1.0.3");
+  assert.equal(pkg.version, "1.2.0");
   assert.equal(pkg.publisher, "t4vn");
   assert.equal(pkg.displayName, "%displayName%");
   assert.equal(nlsEn.displayName, "Vibecode Studio - AI Coding, Teach, Debug & Deploy (T4VN)");
@@ -1725,7 +1732,7 @@ test("VS Code Marketplace & Open VSX package compliance (package.json, optional 
   const manifestXml = vsixEntries.get("extension.vsixmanifest")!.toString("utf8");
   assert.match(
     manifestXml,
-    /<Identity Language="en-US" Id="vibecode-studio" Version="1\.0\.3" Publisher="t4vn"\/>/,
+    /<Identity Language="en-US" Id="vibecode-studio" Version="1\.2\.0" Publisher="t4vn"\/>/,
   );
   assert.match(
     manifestXml,
@@ -1828,7 +1835,6 @@ test("Extension webviews enforce responsive narrow-sidebar/split-pane CSS, WCAG 
 
   assert.match(sidebarChat, /@media \(max-width: 295px\)/);
   assert.match(sidebarChat, /aria-label="Cuộc trò chuyện mới"/);
-  assert.match(sidebarChat, /aria-label="Mở lại hướng dẫn ban đầu"/);
   assert.match(sidebarChat, /aria-label="Gửi tin nhắn"/);
   assert.match(sidebarChat, /id="vb-prompt"[^>]*aria-label="/);
   assert.match(sidebarChat, /!e\.isComposing && e\.keyCode !== 229/);

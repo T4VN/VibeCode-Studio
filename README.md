@@ -22,11 +22,11 @@ An AI team plans, codes and reviews in a safe copy of your project. Nothing chan
 
 ![Vibecode Studio after the AI team added a cart to a coffee shop site: the changed files on the left, the code on the right](docs/images/en/team-applied.png)
 
-<sub>The app is in English, or in Vietnamese on a Vietnamese computer. You can change this in the settings tab.</sub>
+<sub>The app is in English, or in Vietnamese on a Vietnamese computer. You can change this in the settings.</sub>
 
 ## Why Vibecode Studio?
 
-- **Use the AI you already pay for.** Sign in with your Claude, ChatGPT or Google plan through the official CLIs (Claude Code, Codex, Antigravity), use your own API key (Gemini, OpenAI, Claude), or run Ollama on your computer.
+- **Use the AI you already pay for.** Sign in with your Claude, ChatGPT or Google plan through the official CLIs (Claude Code, Codex, Antigravity, and as an experiment Grok Build, OpenCode and other ACP agents), use your own API key (Gemini, OpenAI, Claude), or run Ollama on your computer.
 - **You stay in control.** Team and Autopilot work in a temporary copy. You read the diff, then click Apply. Changed your mind? Undo it.
 - **No server in the middle.** Requests go straight from your computer to your AI provider. API keys are kept in the operating system's secret storage, and editor telemetry is turned off.
 - **A familiar editor.** Built on Code-OSS / VSCodium, with extensions from Open VSX.
@@ -53,7 +53,7 @@ code --install-extension t4vn.vibecode-studio
 
 1. Open a project folder.
 2. Click the cactus icon on the left, or press `Ctrl+Alt+I`.
-3. In the settings tab, choose your AI plan, enter an API key, or use Ollama.
+3. Click the gear icon at the top of the panel, then choose your AI plan, enter an API key, or use Ollama.
 4. Write what you want, look at the changes, and click Apply.
 
 You do not need a T4VN account to use AI.
@@ -64,12 +64,15 @@ You do not need a T4VN account to use AI.
 
 | | |
 |---|---|
-| **Chat** | Ask about your code or fix something small, with a diff for every change |
+| **Chat** | Ask about your code or fix something small, with a diff for every change. Paste screenshots and files, name project files with `@`, and run several chats at the same time |
+| **You choose the freedom** | Plan only, ask before each change, or accept edits with undo |
+| **Specs** | Agree on requirements first, then hand the AI one task at a time. Specs can also come from selected code or a Git branch |
 | **Team** | A Planner, a Coder and a Reviewer share the work. Add your own roles and checks |
 | **Autopilot** | Give a goal and let the team work for longer, now or on a schedule. You apply the result |
 | **Dev and Teach** | Short answers for professionals, or step-by-step explanations for learners |
 | **Deploy** | Cloudflare, Vercel, Netlify or GitHub Pages, with your own account. The app scans for secret keys first |
 | **Debug and Git** | Creates the `F5` setup, fixes reported problems and writes commit messages |
+| **All commands** | Type `/` in the chat box to search everything the app can do |
 | **Automation** | Scheduled jobs that run online, and n8n workflows that run on your computer |
 | **UI Check** (optional) | Opens your site in a hidden browser and reports page errors |
 | **Security scan** | Finds common weaknesses on your computer, without calling AI |

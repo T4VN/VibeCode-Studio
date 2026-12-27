@@ -21,7 +21,14 @@ export type UiIconName =
   | "stop"
   | "refresh"
   | "folder"
-  | "help";
+  | "help"
+  | "history"
+  | "undo"
+  | "paperclip"
+  | "shield"
+  | "gauge"
+  | "trash"
+  | "image";
 
 const ICON_PATHS: Record<UiIconName, string> = {
   sparkle:
@@ -51,6 +58,13 @@ const ICON_PATHS: Record<UiIconName, string> = {
   refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
   folder: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
   help: '<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+  history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><polyline points="3 3 3 8 8 8"/><polyline points="12 7 12 12 15.5 14"/>',
+  undo: '<polyline points="9 14 4 9 9 4"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
+  paperclip: '<path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  gauge: '<path d="M4 18a9 9 0 1 1 16 0"/><line x1="12" y1="14" x2="16" y2="9"/>',
+  trash: '<polyline points="3 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
 };
 
 export {
@@ -59,6 +73,9 @@ export {
   renderRichChatMarkdown,
   stripVibeFileBlocks,
 } from "@vibecode/studio-ui";
+
+/** The guide on the website, in the language of the page that links to it. */
+export const guideUrl = (en: boolean): string => `https://vibecode.t4vn.com/${en ? "en/" : ""}guide`;
 
 export function svgIcon(name: UiIconName, size = 14): string {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
@@ -69,6 +86,7 @@ const APP_COLORS_CSS = `
     :root {
       color-scheme: light dark;
       --vb-bg: var(--vscode-sideBar-background, #202020);
+      --vb-rail: #272b2a;
       --vb-surface: #252826;
       --vb-surface-soft: #202321;
       --vb-field: #161717;
@@ -89,6 +107,7 @@ const APP_COLORS_CSS = `
       --vb-muted: #a1a1aa;
       --vb-ok: #3fb950;
       --vb-ok-soft: rgba(63, 185, 80, 0.16);
+      --vb-warn: #e3b341;
       --vb-danger: #ff7b72;
       --vb-danger-soft: rgba(248, 81, 73, 0.14);
       --vb-danger-border: rgba(248, 81, 73, 0.45);
@@ -97,6 +116,7 @@ const APP_COLORS_CSS = `
     }
     body.vscode-light, body.vscode-high-contrast-light {
       --vb-bg: var(--vscode-sideBar-background, #ffffff);
+      --vb-rail: #d3dfd9;
       --vb-surface: #ffffff;
       --vb-surface-soft: #f3f8f5;
       --vb-field: #ffffff;
@@ -115,6 +135,7 @@ const APP_COLORS_CSS = `
       --vb-muted: #52635b;
       --vb-ok: #116329;
       --vb-ok-soft: rgba(17, 99, 41, 0.11);
+      --vb-warn: #7d5700;
       --vb-danger: #c4291c;
       --vb-danger-soft: rgba(196, 41, 28, 0.10);
       --vb-danger-border: rgba(196, 41, 28, 0.42);
@@ -140,6 +161,7 @@ const THEME_COLORS_CSS = `
     :root {
       color-scheme: light dark;
       --vb-bg: var(--vscode-sideBar-background);
+      --vb-rail: var(--vscode-editorGroupHeader-tabsBackground, var(--vscode-sideBar-background));
       --vb-surface: var(--vscode-editorWidget-background);
       --vb-surface-soft: color-mix(in srgb, var(--vscode-foreground) 5%, transparent);
       --vb-field: var(--vscode-input-background);
@@ -160,6 +182,7 @@ const THEME_COLORS_CSS = `
       --vb-muted: var(--vscode-descriptionForeground);
       --vb-ok: var(--vscode-testing-iconPassed);
       --vb-ok-soft: color-mix(in srgb, var(--vb-ok) 16%, transparent);
+      --vb-warn: var(--vscode-editorWarning-foreground);
       --vb-danger: var(--vscode-errorForeground);
       --vb-danger-soft: color-mix(in srgb, var(--vb-danger) 14%, transparent);
       --vb-danger-border: color-mix(in srgb, var(--vb-danger) 45%, transparent);

@@ -16,8 +16,8 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Usage limit reached",
   "Chưa có AI nào sẵn sàng":
     "No AI is ready yet",
-  "Đăng nhập một AI hoặc nhập API key trong tab Cài đặt.":
-    "Sign in to an AI or enter an API key in the Settings tab.",
+  "Đăng nhập một AI hoặc nhập API key trong phần Cài đặt.":
+    "Sign in to an AI or enter an API key in Settings.",
   "Chọn AI và model để trả lời. Gõ để lọc.":
     "Choose the AI and model that answer. Type to filter.",
   "Cài hoặc cập nhật {0}?":
@@ -516,6 +516,10 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "An n8n address on the network must start with https://. Only localhost may use http://.",
   "Địa chỉ n8n phải bắt đầu bằng https:// hoặc http://localhost.":
     "The n8n address must start with https:// or http://localhost.",
+  "n8n không nhận API key này. Hãy tạo key mới trong n8n rồi nhập lại.":
+    "n8n did not accept this API key. Create a new key in n8n and enter it again.",
+  "Chưa bật được: bước {0} cần tài khoản đăng nhập. Hãy bấm Mở n8n, chọn tài khoản cho bước đó rồi bật lại.":
+    "Not turned on yet: the step {0} needs an account to sign in with. Click Open n8n, choose an account for that step, then turn it on again.",
   "Tệp quy trình không phải JSON hợp lệ.":
     "The workflow file is not valid JSON.",
   "Tệp quy trình phải là một đối tượng JSON.":
@@ -1230,10 +1234,280 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "GitHub Actions only runs schedules at least 5 minutes apart. Choose a less frequent schedule.",
   "{0}: có {1}":
     "{0}: contains {1}",
-  "# {0}\n\nChạy các lệnh dưới đây trong thư mục này.\n\n1. Cài thư viện: `npm install`\n2. Tạo tệp `.env` với các giá trị sau. Tệp này chỉ nằm trên máy bạn, đừng đưa lên Git:\n\n   ```text\n{1}\n   ```\n\n3. Chạy thử: `npx cf dev`, rồi mở địa chỉ nó hiện ra, thêm `/cdn-cgi/local/scheduled` ở cuối.\n4. Đăng nhập Cloudflare: `npx cf auth login`\n5. Đưa lên mạng kèm các giá trị bí mật: `npx cf deploy --secrets-file .env`\n6. Tạo bảng dữ liệu, chỉ cần làm một lần. Lấy ID của database `{2}` bằng `npx cf d1 list`, rồi chạy `npx cf d1 migrations apply <ID>`\n{3}":
-    "# {0}\n\nRun the commands below in this folder.\n\n1. Install the libraries: `npm install`\n2. Create the file `.env` with these values. It stays on your computer, do not put it in Git:\n\n   ```text\n{1}\n   ```\n\n3. Try it: `npx cf dev`, then open the address it shows with `/cdn-cgi/local/scheduled` at the end.\n4. Sign in to Cloudflare: `npx cf auth login`\n5. Deploy with the secret values: `npx cf deploy --secrets-file .env`\n6. Create the data tables, only once. Get the ID of the database `{2}` with `npx cf d1 list`, then run `npx cf d1 migrations apply <ID>`\n{3}",
+  "# {0}\n\nChạy các lệnh dưới đây trong thư mục này.\n\n1. Cài thư viện: `npm install`\n2. Tạo tệp `.env` với các giá trị sau. Tệp này chỉ nằm trên máy bạn, đừng đưa lên Git:\n\n   ```text\n{1}\n   ```\n\n3. Chạy thử: `npx cf dev`, rồi mở địa chỉ nó hiện ra, thêm `/cdn-cgi/local/scheduled` ở cuối.\n4. Đăng nhập Cloudflare: `npx cf auth login`\n5. Đưa lên mạng kèm các giá trị bí mật: `npx cf deploy --secrets-file .env`\n{2}":
+    "# {0}\n\nRun the commands below in this folder.\n\n1. Install the libraries: `npm install`\n2. Create the file `.env` with these values. It stays on your computer, do not put it in Git:\n\n   ```text\n{1}\n   ```\n\n3. Try it: `npx cf dev`, then open the address it shows with `/cdn-cgi/local/scheduled` at the end.\n4. Sign in to Cloudflare: `npx cf auth login`\n5. Deploy with the secret values: `npx cf deploy --secrets-file .env`\n{2}",
   "Muốn nhận tin qua Telegram hoặc Discord: thêm `NOTIFY_WEBHOOK_URL=` vào `.env`, rồi bỏ dấu `//` trước dòng `NOTIFY_WEBHOOK_URL` trong `cloudflare.config.ts`.":
     "To get news on Telegram or Discord: add `NOTIFY_WEBHOOK_URL=` to `.env`, then remove the `//` before the `NOTIFY_WEBHOOK_URL` line in `cloudflare.config.ts`.",
   "Với Discord, dán địa chỉ webhook của kênh. Với Telegram, dùng":
     "For Discord, paste the webhook address of the channel. For Telegram, use `https://api.telegram.org/bot<TOKEN>/sendMessage?chat_id=<ID>`.",
+  "Các tệp trong một tin nhắn lớn quá. Hãy bỏ bớt hoặc chia thành nhiều tin nhắn.":
+    "The files in one message are too large. Remove some, or split them over several messages.",
+  "Chỉ gửi được tệp trên máy này.":
+    "Only files on this computer can be sent.",
+  "Không gửi {0} vì tệp này thường chứa khóa bí mật.":
+    "{0} is not sent, because this file usually holds secret keys.",
+  "{0} lớn hơn 3,5 MB. Hãy thu nhỏ ảnh rồi gửi lại.":
+    "{0} is larger than 3.5 MB. Make the image smaller and send it again.",
+  "{0} lớn hơn 200 KB. Hãy chép tệp vào dự án rồi nhắc tới bằng @.":
+    "{0} is larger than 200 KB. Copy the file into the project and mention it with @.",
+  "{0} không phải ảnh (PNG, JPEG, GIF, WebP) hoặc tệp văn bản.":
+    "{0} is not an image (PNG, JPEG, GIF, WebP) or a text file.",
+  "Không gửi {0} vì trong tệp có vẻ có khóa bí mật.":
+    "{0} is not sent, because it seems to contain a secret key.",
+  "Mỗi tin nhắn gửi được tối đa {0} tệp.":
+    "A message can have at most {0} {0|file|files}.",
+  "{0} quá lớn để gửi.":
+    "{0} is too large to send.",
+  "Cuộc trò chuyện mới":
+    "New conversation",
+  "Không khôi phục lại được. Các tệp đã áp dụng vẫn giữ nguyên.":
+    "This cannot be undone. Files that were applied stay as they are.",
+  "Quay lại và khôi phục tệp":
+    "Go back and restore files",
+  "Chỉ quay lại trong chat":
+    "Go back in the chat only",
+  "Quay lại":
+    "Go back",
+  "Quay lại trước tin nhắn này?":
+    "Go back to before this message?",
+  "Tin nhắn này và mọi thứ sau nó sẽ rời khỏi chat. Bạn có thể khôi phục cả các tệp đã áp dụng từ đó tới nay.":
+    "This message and everything after it leave the chat. You can also restore the files that were applied since then.",
+  "Tin nhắn này và mọi thứ sau nó sẽ rời khỏi chat. Tệp trong dự án giữ nguyên.":
+    "This message and everything after it leave the chat. The files in the project stay as they are.",
+  "Mở chat":
+    "Open chat",
+  "Hãy xem các tệp gửi kèm.":
+    "Please look at the attached files.",
+  "Làm theo kế hoạch trên.":
+    "Do the plan above.",
+  "Gửi kèm":
+    "Attach",
+  "Chọn ảnh hoặc tệp để gửi kèm":
+    "Choose images or files to attach",
+  "Xóa cuộc trò chuyện \"{0}\"?":
+    "Delete the chat \"{0}\"?",
+  "Kế hoạch đang chờ bạn duyệt: {0}":
+    "A plan is waiting for your approval: {0}",
+  "Đang có {0} cuộc trò chuyện cùng chạy. Hãy đợi hoặc dừng bớt một cuộc.":
+    "{0} {0|chat is|chats are} working at the same time. Wait, or stop one of them.",
+  "Chưa làm xong: {0}":
+    "Not finished: {0}",
+  "Đã làm xong: {0}":
+    "Finished: {0}",
+  "Dự án có cấu hình OpenCode riêng, có thể cho phép chạy lệnh. Hãy chọn AI khác cho dự án này.":
+    "The project has its own OpenCode settings, which could allow commands. Choose another AI for this project.",
+  "Tham số của AI này tắt bước xin phép nên app không chạy. Hãy sửa trong Cài đặt.":
+    "The arguments of this AI turn off its permission step, so the app does not start it. Change them in the settings.",
+  "AI không trả lời khi khởi động.":
+    "The AI did not answer when it was started.",
+  "Chương trình dừng với mã lỗi {0}.":
+    "The program stopped with error code {0}.",
+  "{0} đã tự dừng.":
+    "{0} stopped by itself.",
+  "AI đang chờ bạn trả lời một câu hỏi.":
+    "The AI is waiting for your answer to a question.",
+  "{0} đã hết lượt. {1} làm thay, thử lại {2} sau {3}":
+    "{0} has used up its limit. {1} takes over, {2} is tried again after {3}",
+  "{0} đã có lượt lại và làm tiếp":
+    "{0} has quota again and goes on",
+  "# Yêu cầu\n\n## R1. Tên yêu cầu\n\nLà [người dùng], tôi muốn [việc cần làm] để [lợi ích].\n\nTiêu chí nghiệm thu:\n\n- Khi [tình huống], thì [kết quả].\n- Khi [nhập sai hoặc để trống], thì [thông báo].\n":
+    "# Requirements\n\n## R1. Name of the requirement\n\nAs [a user], I want [to do something] so that [benefit].\n\nAcceptance criteria:\n\n- When [situation], then [result].\n- When [the input is wrong or empty], then [message].\n",
+  "# Thiết kế\n\n## Các phần chính\n\n## Dữ liệu\n\n## Bảo mật\n\n## Cách kiểm tra\n":
+    "# Design\n\n## Main parts\n\n## Data\n\n## Security\n\n## How it is tested\n",
+  "# Việc cần làm\n\n- [ ] [Việc đầu tiên] (R1)\n- [ ] [Viết test cho R1] (R1)\n":
+    "# Tasks\n\n- [ ] [The first task] (R1)\n- [ ] [Write tests for R1] (R1)\n",
+  "Danh sách việc vừa thay đổi. Hãy thử lại.":
+    "The task list has just changed. Try again.",
+  "Sửa lỗi: {0}":
+    "Fix: {0}",
+  "Chỗ cần xem: `{0}`, dòng {1}":
+    "Where: `{0}`, line {1}",
+  "Đoạn này bắt đầu bằng: `{0}`":
+    "It starts with: `{0}`",
+  "Đúng ra phải: {0}":
+    "Expected: {0}",
+  "# Việc cần làm":
+    "# Tasks",
+  "Máy chưa cài Git.":
+    "Git is not installed on this computer.",
+  "Dự án này chưa dùng Git hoặc chưa có commit nào.":
+    "This project does not use Git yet, or has no commit.",
+  "Nhánh này và {0} không có điểm chung.":
+    "This branch and {0} have nothing in common.",
+  "Nhánh này chưa có thay đổi nào so với {0}.":
+    "This branch has no changes compared with {0}.",
+  "Làm việc này trong đặc tả: {0}":
+    "Do this task from the spec: {0}",
+  "Thêm hoặc đổi gì đó ở đoạn này":
+    "Add or change something here",
+  "Lỗi cần sửa":
+    "Bug",
+  "Đoạn này đang chạy sai":
+    "This code does the wrong thing",
+  "Thêm đoạn code này vào đặc tả":
+    "Add this code to the spec",
+  "Lỗi gì đang xảy ra?":
+    "What goes wrong?",
+  "Cần làm gì với đoạn này?":
+    "What should be done here?",
+  "Hãy viết vài chữ.":
+    "Write a few words.",
+  "Đúng ra phải thế nào? Có thể để trống.":
+    "What should happen instead? You can leave this empty.",
+  "Đã thêm vào danh sách việc trong tab Đặc tả.":
+    "Added to the task list in the Specs tab.",
+  "Làm luôn":
+    "Do It Now",
+  "Xem danh sách":
+    "Show the List",
+  "Cần có thêm một nhánh Git để so sánh.":
+    "There is no other Git branch to compare with.",
+  "So nhánh {0} với nhánh nào?":
+    "Compare branch {0} with which branch?",
+  "Thay đổi có vẻ chứa khóa bí mật, nên app chỉ gửi tên tệp và lời commit cho AI.":
+    "The change seems to hold a secret key, so only file names and commit messages are sent to the AI.",
+  "Viết đặc tả từ nhánh {0}, so với {1}":
+    "Write a spec from branch {0}, compared with {1}",
+  "Tất cả commit":
+    "All commits",
+  "Ghi những gì mới kể từ đâu?":
+    "What is new since when?",
+  "Chưa có commit nào mới kể từ {0}.":
+    "There are no new commits since {0}.",
+  "Đang viết ghi chú phát hành":
+    "Writing the release notes",
+  "AI chưa viết được: {0}":
+    "The AI could not write it: {0}",
+  "Đây là bản nháp chưa lưu. Hãy đọc lại, rồi chép vào nơi bạn cần.":
+    "This is a draft that is not saved. Read it, then copy it to where you need it.",
+  "Hãy sửa ba tệp mẫu này. Đặc tả mới và AI sẽ viết theo mẫu của bạn.":
+    "Edit these three templates. New specs and the AI will follow them.",
+  "Hãy mở một tệp của dự án và bôi đen đoạn code trước.":
+    "Open a file of the project and select the code first.",
+  "Tệp này không nằm trong dự án đang mở.":
+    "This file is not in the open project.",
+  "Trò chuyện":
+    "Chat",
+  "Ghi điều mọi AI cần nhớ về dự án này":
+    "Write down what every AI must know about this project",
+  "@ nhắc tới tệp":
+    "@ name a file",
+  "Chọn tệp hoặc thư mục để AI xem":
+    "Choose a file or folder for the AI to look at",
+  "Gửi kèm ảnh hoặc tệp":
+    "Attach images or files",
+  "Hoặc dán bằng Ctrl+V, kéo thả vào ô chat":
+    "Or paste with Ctrl+V, or drop them on the message box",
+  "Chat mới":
+    "New chat",
+  "Mở tab mới, chat cũ vẫn còn":
+    "Opens a new tab and keeps the old chat",
+  "Đổi AI và model":
+    "Switch AI and model",
+  "Chọn AI trả lời trong chat":
+    "Choose the AI that answers in chat",
+  "Đổi cách trả lời":
+    "Change the answer style",
+  "Trả lời gọn, hoặc giải thích từng bước":
+    "Short answers, or step by step",
+  "Code":
+    "Code",
+  "Giải thích đoạn đang chọn":
+    "Explain the selected code",
+  "Bôi đen code trong tệp trước":
+    "Select code in a file first",
+  "Sửa lỗi đang báo":
+    "Fix reported problems",
+  "Gửi các lỗi trong dự án cho AI sửa":
+    "Gives the problems of the project to the AI",
+  "Cho tệp đang mở":
+    "For the open file",
+  "Thiết lập chạy thử":
+    "Set up debugging",
+  "Tạo cấu hình để nhấn F5 là chạy":
+    "Makes the settings, so that F5 runs the project",
+  "Chạy dự án và bắt lỗi":
+    "Runs the project and catches errors",
+  "Tạo đặc tả mới":
+    "Create a new spec",
+  "Yêu cầu, thiết kế và việc cần làm":
+    "Requirements, design and tasks",
+  "Thêm đoạn đang chọn vào đặc tả":
+    "Add the selected code to the spec",
+  "Thành việc cần làm hoặc lỗi cần sửa":
+    "As a task or a bug",
+  "Viết đặc tả từ nhánh Git":
+    "Write a spec from a Git branch",
+  "Cho phần code đã làm rồi":
+    "For code that exists already",
+  "Dùng mẫu đặc tả của riêng bạn":
+    "Use your own spec templates",
+  "Đặc tả mới viết theo đề mục của bạn":
+    "New specs follow your headings",
+  "Git và đăng web":
+    "Git and publishing",
+  "Viết lời commit":
+    "Write a commit message",
+  "AI đọc thay đổi rồi điền sẵn":
+    "The AI reads the changes and fills it in",
+  "Viết ghi chú phát hành":
+    "Write release notes",
+  "Có gì mới cho người dùng, lấy từ các commit":
+    "What is new for users, from the commits",
+  "Xem thử website":
+    "Preview the website",
+  "Mở trang web trên máy bạn":
+    "Opens the page on your computer",
+  "Trang chính sách, luật và SEO":
+    "Policy pages, law and SEO",
+  "Quét bảo mật nhanh":
+    "Quick security scan",
+  "Chạy trên máy, không dùng AI":
+    "Runs on your computer, without AI",
+  "Đưa web lên mạng":
+    "Put the website online",
+  "Mở tab Đăng web":
+    "Opens the Deploy tab",
+  "Tự động hóa":
+    "Automation",
+  "Đặt lịch cho Autopilot":
+    "Schedule Autopilot",
+  "AI tự làm vào giờ bạn chọn":
+    "The AI works at the time you choose",
+  "Quy trình n8n":
+    "n8n workflows",
+  "Tạo bằng AI, đưa lên n8n và bật":
+    "Create with AI, send to n8n and turn on",
+  "Lịch chạy trên mạng":
+    "Online schedules",
+  "Cron job trên Cloudflare, chạy cả khi tắt máy":
+    "Cron jobs on Cloudflare that run when your computer is off",
+  "Dự án và cài đặt":
+    "Project and settings",
+  "Mở ghi chú dự án":
+    "Open the project notes",
+  "Xem và sửa những điều AI đang nhớ":
+    "See and edit what the AI remembers",
+  "Cài đặt":
+    "Settings",
+  "AI, tài khoản, đội AI và dự án":
+    "AI, accounts, the AI team and the project",
+  "Khi không dùng tài khoản có sẵn":
+    "When you do not use an account you have",
+  "Kiểm tra kết nối AI":
+    "Test the AI connection",
+  "Thử API key đang dùng":
+    "Tries the API key in use",
+  "Màn hình chào mừng":
+    "Welcome screen",
+  "Chọn lại cách làm việc":
+    "Choose again how you like to work",
+  "Hướng dẫn":
+    "Guide",
+  "Mở trang hướng dẫn trên website":
+    "Opens the guide on the website",
+  "Góp ý":
+    "Feedback",
+  "Gửi lỗi hoặc ý tưởng cho T4VN":
+    "Send a bug or an idea to T4VN",
 };

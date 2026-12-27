@@ -4,6 +4,11 @@ import path from "node:path";
 const KILL_GRACE_MS = 3_000;
 const MAX_LINE_CHARS = 32 * 1024 * 1024;
 
+export interface ProcessInput {
+  write(text: string): void;
+  end(): void;
+}
+
 export interface ProcessRequest {
   readonly command: string;
   readonly args: readonly string[];
@@ -11,6 +16,8 @@ export interface ProcessRequest {
   readonly stdin?: string;
   /** For a program that ends together with its input. Stop it with `signal` once it has answered. */
   readonly keepStdinOpen?: boolean;
+  /** For a conversation: the input stays open and the caller writes and ends it. */
+  readonly onStart?: (input: ProcessInput) => void;
   readonly timeoutMs: number;
   readonly signal?: AbortSignal;
   /** Only for commands the user has read and approved word for word. */
@@ -105,7 +112,12 @@ export function runProcess(req: ProcessRequest): Promise<ProcessResult> {
     child.stdin.on("error", () => {
       // The program may exit without reading its input.
     });
-    if (req.keepStdinOpen) child.stdin.write(req.stdin ?? "");
+    if (req.onStart) {
+      req.onStart({
+        write: (text) => void (child.stdin.writable && child.stdin.write(text)),
+        end: () => void child.stdin.end(),
+      });
+    } else if (req.keepStdinOpen) child.stdin.write(req.stdin ?? "");
     else child.stdin.end(req.stdin ?? "");
   });
 }

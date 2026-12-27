@@ -54,8 +54,9 @@ export function sanitizeRelativeWorkspacePath(relPath: string): string | null {
   const clean = trimmed.replace(/^\/+/, "");
   if (
     !clean ||
-    clean.split("/").some((seg) => seg === ".." || seg === ".") ||
-    /(?:^|\/)\.git(?:\/|$)/i.test(clean)
+    // Windows ignores dots and spaces at the end of a name, ":" opens another stream of a file or folder,
+    // and "GIT~1" is the short name of ".git".
+    clean.split("/").some((seg) => /[. ]$/.test(seg) || seg.includes(":") || /^(\.git|git~\d+)$/i.test(seg))
   ) {
     return null;
   }

@@ -31,7 +31,11 @@
   },
   "linkProtectionTrustedDomains": [
     "https://account.t4vn.com",
-    "https://t4vn.com"
+    "https://t4vn.com",
+    "https://vibecode.t4vn.com"
+  ],
+  "trustedExtensionProtocolHandlers": [
+    "t4vn.vibecode-studio"
   ],
   "enableTelemetry": false,
   "telemetryOptInUrl": null,

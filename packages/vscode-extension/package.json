@@ -3,7 +3,7 @@
   "publisher": "t4vn",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "1.0.3",
+  "version": "1.2.0",
   "license": "MIT",
   "homepage": "https://vibecode.t4vn.com",
   "repository": {
@@ -111,7 +111,13 @@
     "commands": [
       {
         "command": "vibecode.startOnboarding",
-        "title": "%cmd.startOnboarding%"
+        "title": "%cmd.startOnboarding%",
+        "icon": "$(question)"
+      },
+      {
+        "command": "vibecode.openSettings",
+        "title": "%cmd.openSettings%",
+        "icon": "$(gear)"
       },
       {
         "command": "vibecode.login",
@@ -188,8 +194,16 @@
         "title": "%cmd.scaffoldCfVicode%"
       },
       {
+        "command": "vibecode.showCommands",
+        "title": "%cmd.showCommands%"
+      },
+      {
         "command": "vibecode.newSpec",
         "title": "%cmd.newSpec%"
+      },
+      {
+        "command": "vibecode.addToSpec",
+        "title": "%cmd.addToSpec%"
       },
       {
         "command": "vibecode.installExtensionPack",
@@ -219,6 +233,11 @@
         {
           "command": "vibecode.generateTests",
           "group": "vibecode@3"
+        },
+        {
+          "command": "vibecode.addToSpec",
+          "when": "editorHasSelection && resourceScheme == file",
+          "group": "vibecode@4"
         }
       ],
       "view/title": [
@@ -231,6 +250,16 @@
           "command": "vibecode.configureApiKey",
           "when": "view == vibecode.sidebarView",
           "group": "navigation@2"
+        },
+        {
+          "command": "vibecode.startOnboarding",
+          "when": "view == vibecode.sidebarView",
+          "group": "navigation@3"
+        },
+        {
+          "command": "vibecode.openSettings",
+          "when": "view == vibecode.sidebarView",
+          "group": "navigation@4"
         }
       ],
       "scm/title": [
@@ -309,11 +338,49 @@
             "api",
             "claude-code",
             "codex",
-            "antigravity"
+            "antigravity",
+            "grok",
+            "opencode",
+            "acp"
           ],
           "default": "api",
           "scope": "application",
           "description": "%config.engine%"
+        },
+        "vibecode.chatPermission": {
+          "type": "string",
+          "enum": [
+            "plan",
+            "ask",
+            "accept"
+          ],
+          "enumDescriptions": [
+            "%config.chatPermission.plan%",
+            "%config.chatPermission.ask%",
+            "%config.chatPermission.accept%"
+          ],
+          "default": "ask",
+          "scope": "application",
+          "description": "%config.chatPermission%"
+        },
+        "vibecode.notifications": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "%config.notifications%"
+        },
+        "vibecode.agents.effort": {
+          "type": "string",
+          "enum": [
+            "",
+            "low",
+            "medium",
+            "high",
+            "max"
+          ],
+          "default": "",
+          "scope": "application",
+          "description": "%config.agents.effort%"
         },
         "vibecode.agents.planner": {
           "type": "string",
@@ -322,6 +389,9 @@
             "claude-code",
             "codex",
             "antigravity",
+            "grok",
+            "opencode",
+            "acp",
             "api-gemini",
             "api-openai",
             "api-claude",
@@ -338,6 +408,9 @@
             "claude-code",
             "codex",
             "antigravity",
+            "grok",
+            "opencode",
+            "acp",
             "api-gemini",
             "api-openai",
             "api-claude",
@@ -360,6 +433,9 @@
             "claude-code",
             "codex",
             "antigravity",
+            "grok",
+            "opencode",
+            "acp",
             "api-gemini",
             "api-openai",
             "api-claude",
@@ -435,6 +511,9 @@
               "claude-code",
               "codex",
               "antigravity",
+              "grok",
+              "opencode",
+              "acp",
               "api-gemini",
               "api-openai",
               "api-claude",
@@ -463,6 +542,33 @@
           "default": "",
           "scope": "machine",
           "description": "%config.agents.antigravityPath%"
+        },
+        "vibecode.agents.grokPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "%config.agents.grokPath%"
+        },
+        "vibecode.agents.opencodePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "%config.agents.opencodePath%"
+        },
+        "vibecode.agents.acpPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "%config.agents.acpPath%"
+        },
+        "vibecode.agents.acpArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "machine",
+          "description": "%config.agents.acpArgs%"
         },
         "vibecode.agents.customRoles": {
           "type": "array",

@@ -27,6 +27,15 @@ export class AiRequestError extends Error {
   }
 }
 
+export interface AiImage {
+  readonly mimeType: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+  /** Base64, without a "data:" start. */
+  readonly data: string;
+}
+
+/** How long a model thinks before it answers. */
+export type AiEffort = "low" | "medium" | "high" | "max";
+
 export interface StreamAiRequest {
   readonly provider: AiProviderId;
   readonly apiKey?: string;
@@ -35,6 +44,9 @@ export interface StreamAiRequest {
   readonly customBaseUrl?: string;
   readonly systemPrompt: string;
   readonly userPrompt: string;
+  readonly images?: readonly AiImage[];
+  /** Left out for the model's own default. A model that does not know it answers without it. */
+  readonly effort?: AiEffort;
   readonly onToken?: (chunk: string) => void;
   /** Called once, after the last token. */
   readonly onFinish?: (reason: AiFinishReason) => void;
@@ -141,6 +153,16 @@ const FINISH_REASONS: Readonly<Record<string, AiFinishReason>> = {
 
 export async function streamAiGeneration(req: StreamAiRequest): Promise<string> {
   const fetchFn = req.fetchImpl ?? ((input, init) => fetch(input, init));
+  const images = req.images ?? [];
+  /** Which levels exist differs from model to model, and the providers have no list of them. */
+  const post = async (url: string, headers: Record<string, string>, body: object, effort: object): Promise<Response> => {
+    const send = (content: object) =>
+      fetchFn(url, { method: "POST", headers, signal: req.signal, body: JSON.stringify(content) });
+    if (!req.effort) return send(body);
+    const res = await send({ ...body, ...effort });
+    if (res.status !== 400 && res.status !== 422) return res;
+    return send(body);
+  };
   let fullText = "";
   let finish: AiFinishReason = "unknown";
   const setFinish = (reason: unknown) => {
@@ -160,18 +182,23 @@ export async function streamAiGeneration(req: StreamAiRequest): Promise<string> 
   if (req.provider === "gemini") {
     const model = req.model ?? DEFAULT_AI_MODELS.gemini;
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
-    const res = await fetchFn(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": req.apiKey ?? "",
-      },
-      signal: req.signal,
-      body: JSON.stringify({
+    const res = await post(
+      endpoint,
+      { "Content-Type": "application/json", "x-goog-api-key": req.apiKey ?? "" },
+      {
         systemInstruction: { parts: [{ text: req.systemPrompt }] },
-        contents: [{ role: "user", parts: [{ text: req.userPrompt }] }],
-      }),
-    });
+        contents: [
+          {
+            role: "user",
+            parts: [
+              ...images.map((image) => ({ inlineData: { mimeType: image.mimeType, data: image.data } })),
+              { text: req.userPrompt },
+            ],
+          },
+        ],
+      },
+      { generationConfig: { thinkingConfig: { thinkingLevel: req.effort === "max" ? "HIGH" : req.effort?.toUpperCase() } } },
+    );
     await readSseLines(await openStream(res, "Gemini"), (data) => {
       const { candidates, promptFeedback } = data as {
         candidates?: Array<{
@@ -189,23 +216,36 @@ export async function streamAiGeneration(req: StreamAiRequest): Promise<string> 
 
   if (req.provider === "claude") {
     const model = req.model ?? DEFAULT_AI_MODELS.claude;
-    const res = await fetchFn("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
+    const res = await post(
+      "https://api.anthropic.com/v1/messages",
+      {
         "Content-Type": "application/json",
         "x-api-key": req.apiKey ?? "",
         "anthropic-version": "2023-06-01",
         "anthropic-dangerous-direct-browser-access": "true",
       },
-      signal: req.signal,
-      body: JSON.stringify({
+      {
         model,
         max_tokens: CLAUDE_MAX_OUTPUT_TOKENS,
         stream: true,
         system: req.systemPrompt,
-        messages: [{ role: "user", content: req.userPrompt }],
-      }),
-    });
+        messages: [
+          {
+            role: "user",
+            content: images.length
+              ? [
+                  ...images.map((image) => ({
+                    type: "image",
+                    source: { type: "base64", media_type: image.mimeType, data: image.data },
+                  })),
+                  { type: "text", text: req.userPrompt },
+                ]
+              : req.userPrompt,
+          },
+        ],
+      },
+      { output_config: { effort: req.effort } },
+    );
     await readSseLines(await openStream(res, "Anthropic"), (data) => {
       const { type, delta } = data as {
         type?: string;
@@ -232,19 +272,30 @@ export async function streamAiGeneration(req: StreamAiRequest): Promise<string> 
   } else if (req.provider === "custom") {
     headers.Authorization = "Bearer ollama";
   }
-  const res = await fetchFn(endpoint, {
-    method: "POST",
+  const res = await post(
+    endpoint,
     headers,
-    signal: req.signal,
-    body: JSON.stringify({
+    {
       model,
       stream: true,
       messages: [
         { role: "system", content: req.systemPrompt },
-        { role: "user", content: req.userPrompt },
+        {
+          role: "user",
+          content: images.length
+            ? [
+                ...images.map((image) => ({
+                  type: "image_url",
+                  image_url: { url: `data:${image.mimeType};base64,${image.data}` },
+                })),
+                { type: "text", text: req.userPrompt },
+              ]
+            : req.userPrompt,
+        },
       ],
-    }),
-  });
+    },
+    { reasoning_effort: req.effort },
+  );
   await readSseLines(await openStream(res, "OpenAI-compatible"), (data) => {
     const { choices } = data as {
       choices?: Array<{ delta?: { content?: string }; finish_reason?: string | null }>;
