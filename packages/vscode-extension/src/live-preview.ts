@@ -144,7 +144,8 @@ export class LivePreview implements vscode.Disposable {
       write(`> ${command}\n`);
       const site = await startDevServer({ command, dir: root, env, signal: stop.signal, startMs: START_MS, maxMs: NO_LIMIT_MS, onOutput: write });
       stop.signal.addEventListener("abort", () => void site.close());
-      void site.ended.then(() => {
+      void site.ended.then(({ ending, exitCode }) => {
+        if (ending === "exit" && exitCode && !stop.signal.aborted) this.#report({ command, exitCode, output });
         write(`\n${tr("Máy chủ xem thử đã dừng.")}\n`);
         if (this.#running?.site === site) this.#running = null;
         if (stop.signal.aborted) endTab(true);

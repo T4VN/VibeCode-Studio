@@ -24,7 +24,11 @@ const DEPLOY_SECRET_SCAN_GLOBS = [
   "**/*.{ts,tsx,js,jsx,mjs,cjs,vue,svelte,astro,json,map,toml,yml,yaml,env,html,css,xml,svg,txt,md,sh,py,go,rs,cs,php}",
   // A build puts the public values from .env.production and the like into the pages.
   "**/.env*",
+  // Everything in these goes online, whatever its name is.
+  "**/{dist,build,out,.cloudflare/output,.vercel/output}/**",
 ];
+/** No key can be read out of these as text. */
+const MEDIA_FILE = /\.(?:png|jpe?g|gif|webp|avif|ico|bmp|woff2?|ttf|otf|eot|mp[34]|webm|ogg|wav|mov|pdf|zip|gz|br|wasm)$/i;
 const DEPLOY_SECRET_SCAN_EXCLUDE =
   "**/{node_modules,.git,.wrangler,.cloudflare/state,.vercel/cache,target,bin,obj,.venv,.next/cache}/**";
 const MAX_SECRET_SCAN_FILES = 5_000;
@@ -286,7 +290,7 @@ export async function scanWorkspaceForDeploySecrets(
       vscode.workspace.findFiles(glob, DEPLOY_SECRET_SCAN_EXCLUDE, maxFiles + 1),
     ),
   );
-  const uris = [...new Map(found.flat().map((uri) => [uri.toString(), uri])).values()];
+  const uris = [...new Map(found.flat().map((uri) => [uri.toString(), uri])).values()].filter((uri) => !MEDIA_FILE.test(uri.path));
   const findings: string[] = [];
   const skipped: string[] = [];
   const decoder = new TextDecoder();

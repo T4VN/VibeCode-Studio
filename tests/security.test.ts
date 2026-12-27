@@ -102,9 +102,20 @@ test("a long text made to look like a key does not hold up the scan", () => {
   assert.ok(performance.now() - start < 3_000);
 });
 
+test("the whole private key is hidden, not only its first line", () => {
+  const [begin, end] = ["BEGIN", "END"].map((word) => `-----${word} RSA PRIVATE KEY-----`);
+  const body = "MIIEowIBAAKCAQEA7bq".repeat(4);
+  for (const key of [`${begin}\n${body}\n${body}\n${end}`, `${begin}\\n${body}\\n${end}`, `${begin}\n${body}`]) {
+    const hidden = hideSecrets(`KEY="${key}"\nNEXT=1`);
+    assert.doesNotMatch(hidden, /MIIE|PRIVATE KEY-----/);
+    if (key.includes(end)) assert.match(hidden, /NEXT=1/);
+  }
+});
+
 test("grep finds the same new keys as the app", (t) => {
   // It has no list of examples, but must not stop at public keys.
   const lines = [...newKeys.map(([, key]) => key), ...notKeys.slice(-4)];
+  for (const [, most] of SECRET_GREP_PATTERN.matchAll(/\{\d+,(\d+)\}/g)) assert.ok(Number(most) <= 255, "grep on a Mac refuses more");
   const { error, stdout } = spawnSync("grep", ["-nE", "-e", SECRET_GREP_PATTERN], { input: lines.join("\n"), encoding: "utf8" });
   if (error) return t.skip("grep is not installed");
   assert.deepEqual(stdout.trim().split("\n").map((line) => Number.parseInt(line, 10)), newKeys.map((_, i) => i + 1));

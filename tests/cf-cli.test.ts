@@ -129,6 +129,8 @@ test("Missing libraries are found, with the command and the scripts that would r
   fs.rmSync(lock);
   write(path.join(root, ".pnp.cjs"), "");
   assert.deepEqual(inspectPackageDependencies(app, root).missing, []);
+  write(path.join(app, "package-lock.json"), "{}");
+  assert.deepEqual(inspectPackageDependencies(app, root).missing, ["vite"], "npm does not use the packages of the project around it");
 });
 
 test("runCf: nothing is installed or run without a yes", async (t) => {

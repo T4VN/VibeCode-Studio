@@ -96,6 +96,12 @@ export class ChatSession {
     return this.undo.has(message) || this.savedUndo.has(message);
   }
 
+  /** Restored files can be applied again. The others keep their mark, also without anything left to undo. */
+  markUndone(message: SidebarChatMessage, restored: readonly string[]): void {
+    const shown = this.shownMessages()[this.messages.indexOf(message)];
+    message.applied = shown?.applied?.filter((file) => !restored.includes(file));
+  }
+
   forgetUndo(message: SidebarChatMessage): void {
     this.undo.delete(message);
     this.savedUndo.delete(message);
@@ -284,11 +290,14 @@ export async function saveChats(store: ChatStore | undefined, chats: readonly Ch
     if (room < 0 || others.length >= MAX_SAVED_CHATS - 1) break;
     others.push(saved);
   }
-  await store.update(CHAT_HISTORY_KEY, messages.length > 0 ? messages : undefined);
-  await store.update(
-    CHAT_LIST_KEY,
-    messages.length > 0 || others.length > 0
-      ? { current: { id: current.id, title: current.title, updatedAt: current.updatedAt, openedAt: current.openedAt }, others }
-      : undefined,
-  );
+  // Both at once: the editor then writes them together, so messages never end up under the name of another chat.
+  await Promise.all([
+    store.update(CHAT_HISTORY_KEY, messages.length > 0 ? messages : undefined),
+    store.update(
+      CHAT_LIST_KEY,
+      messages.length > 0 || others.length > 0
+        ? { current: { id: current.id, title: current.title, updatedAt: current.updatedAt, openedAt: current.openedAt }, others }
+        : undefined,
+    ),
+  ]);
 }

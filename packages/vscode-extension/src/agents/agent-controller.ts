@@ -44,6 +44,7 @@ import { readSiteRulesPrompt } from "../site-rules.ts";
 import { addToMemory, readMemoryPrompt } from "./project-memory.ts";
 import { findBrowser } from "./browser.ts";
 import { findSite, type SiteSource } from "./site-server.ts";
+import { resolveCfCommand } from "../cf-cli.ts";
 import { runUiCheck, uiNotRun, type UiCheckReport } from "./ui-check.ts";
 import { isTeamTemplateId, TEAM_TEMPLATES, type TeamTemplateId } from "./team-templates.ts";
 import {
@@ -693,13 +694,19 @@ export class AgentController {
     }
     await this.closeChatCopy(chatId);
     signal.throwIfAborted();
-    const idle = [...this.#chatCopies].filter(([, c]) => !c.busy).map(([id]) => id);
-    for (const id of idle.slice(0, Math.max(0, this.#chatCopies.size - MAX_CHAT_COPIES + 1))) await this.closeChatCopy(id);
+    await this.#closeIdleCopies(MAX_CHAT_COPIES - 1);
     const copy = await this.#createCopy(root, signal);
     if (!copy) return null;
     const opened: ChatCopy = { copy, busy: true };
     this.#chatCopies.set(chatId, opened);
+    await this.#closeIdleCopies(MAX_CHAT_COPIES); // Other chats can have started at the same time.
     return opened;
+  }
+
+  /** The oldest go first. */
+  async #closeIdleCopies(keep: number): Promise<void> {
+    const idle = [...this.#chatCopies].filter(([, c]) => !c.busy).map(([id]) => id);
+    for (const id of idle.slice(0, Math.max(0, this.#chatCopies.size - keep))) await this.closeChatCopy(id);
   }
 
   /** Call it when a chat is closed. A copy in use goes away after the answer. */
@@ -1083,9 +1090,12 @@ export class AgentController {
         return uiNotRun(tr("AI đã sửa các lệnh trong package.json và bạn chưa đồng ý chạy."));
       }
     }
+    const cf = site.kind === "dev" && site.command.startsWith("cf ") ? resolveCfCommand({ dir: copy.dir, root: copy.dir }) : null;
+    if (cf?.source === "missing") return uiNotRun(tr("Chưa có lệnh cf của Cloudflare để mở trang."));
     return runUiCheck({
       dir: copy.dir,
       site,
+      env: cf?.env,
       pages: outcome.plan?.pages ?? [],
       browserPath: configuredBrowserPath(),
       signal: run.signal,

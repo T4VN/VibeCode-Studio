@@ -29,6 +29,8 @@ export const UNDO_LIMITS = {
   fileBytes: 5 * 1024 * 1024,
   totalBytes: 50 * 1024 * 1024,
   messages: 40,
+  /** The names and hashes of one message. They are stored with the chats, which have little room. */
+  listChars: 100_000,
 };
 
 const HASH = /^[0-9a-f]{64}$/;
@@ -78,7 +80,7 @@ export class UndoStore {
     this.#dir = storageDir && path.join(storageDir, "undo-files");
   }
 
-  /** Null when none of the files can be kept. */
+  /** Null when none of the files can be kept, or when there are too many of them. */
   save(entries: readonly UndoEntry[], alreadyLost: readonly string[] = []): SavedUndo | null {
     if (!this.#dir) return null;
     const saved: SavedUndoEntry[] = [];
@@ -96,7 +98,8 @@ export class UndoStore {
         skipped.push(file); // A full disk must not stop the change itself.
       }
     }
-    return saved.length > 0 ? { entries: saved, skipped } : null;
+    const undo: SavedUndo = { entries: saved, skipped };
+    return saved.length > 0 && JSON.stringify(undo).length <= UNDO_LIMITS.listChars ? undo : null;
   }
 
   #write(hash: string, data: Uint8Array): void {

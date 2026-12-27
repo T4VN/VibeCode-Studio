@@ -103,6 +103,7 @@ test("UI Check: finds how to open the site", (t) => {
   assert.deepEqual(findSite(site(t, { "cloudflare.config.ts": "", "index.html": "" })), { kind: "dev", command: "cf dev" });
   assert.deepEqual(findSite(site(t, { "src/public/index.html": "" })), { kind: "static", dir: "src/public" });
   assert.deepEqual(findSite(site(t, { "public/index.html": "" })), { kind: "static", dir: "public" });
+  assert.deepEqual(findSite(site(t, { src: "a file", "public/index.html": "" })), { kind: "static", dir: "public" });
   assert.equal(findSite(site(t, { "public/index.html": "", "package.json": "{}" })), null, "raw material for a build");
   const linked = site(t, { "main.py": "", "../elsewhere/index.html": "" });
   fs.symlinkSync(path.join(linked, "..", "elsewhere"), path.join(linked, "public"), "junction");

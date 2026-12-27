@@ -3,7 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import path from "node:path";
-import { runProcess } from "./cli-process.ts";
+import { runProcess, type ProcessResult } from "./cli-process.ts";
 import { isSecretFile } from "./workspace-copy.ts";
 
 /** Opens the site of a temporary copy, only for this computer. */
@@ -49,7 +49,7 @@ export function findSite(dir: string): SiteSource | null {
   // Links in the pages start at the folder that goes online. A linked folder could lead out of the project.
   const isFolder = (name: string): boolean => fs.lstatSync(path.join(dir, name), { throwIfNoEntry: false })?.isDirectory() ?? false;
   // With a package.json, "public" is often only raw material for a build.
-  const publicDir = (has("package.json") ? ["src/public"] : ["src/public", "public"]).find((name) => has(`${name}/index.html`) && isFolder(path.dirname(name)) && isFolder(name));
+  const publicDir = (has("package.json") ? ["src/public"] : ["src/public", "public"]).find((name) => isFolder(path.dirname(name)) && isFolder(name) && has(`${name}/index.html`));
   return publicDir ? { kind: "static", dir: publicDir } : null;
 }
 
@@ -194,7 +194,7 @@ export interface DevServerOptions {
 }
 
 /** Runs the approved `dev` command and waits until the address it prints answers. */
-export async function startDevServer(opts: DevServerOptions): Promise<RunningSite & { readonly ended: Promise<void> }> {
+export async function startDevServer(opts: DevServerOptions): Promise<RunningSite & { readonly ended: Promise<ProcessResult> }> {
   const stop = new AbortController();
   let output = "";
   let ended: { readonly exitCode: number | null } | null = null;
@@ -214,6 +214,7 @@ export async function startDevServer(opts: DevServerOptions): Promise<RunningSit
     onStderr: collect,
   }).then((result) => {
     ended = result;
+    return result;
   });
   const close = async (): Promise<void> => {
     stop.abort();
@@ -231,7 +232,9 @@ export async function startDevServer(opts: DevServerOptions): Promise<RunningSit
         throw new SiteNotReady(tr`Lệnh ${opts.command} đã dừng trước khi mở được web.${last ? ` ${last}` : ""}`, (ended as { exitCode: number | null }).exitCode);
       }
       for (const origin of found.filter((o) => known.includes(o))) {
-        if (await answers(origin)) return { origin, close, ended: running };
+        if (!(await answers(origin))) continue;
+        opts.signal.throwIfAborted(); // Stopped while the page was asked for.
+        return { origin, close, ended: running };
       }
       known = found;
       await new Promise((resolve) => setTimeout(resolve, 300));

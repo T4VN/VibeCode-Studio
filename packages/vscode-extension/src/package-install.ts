@@ -67,8 +67,8 @@ export function inspectPackageDependencies(dir: string, root: string): Dependenc
   const locks = folders.flatMap((d) => LOCK_FILES.filter(([file]) => fs.existsSync(path.join(d, file))));
   const runner = locks[0]?.[1] ?? "npm";
   return {
-    // Yarn can keep the packages in files of its own, without node_modules.
-    missing: has(".pnp.cjs") ? [] : names.filter((name) => !modules.some((m) => fs.existsSync(path.join(m, name, "package.json")))),
+    // Yarn and pnpm can keep the packages in files of their own, without node_modules. npm cannot.
+    missing: locks[0]?.[1] !== "npm" && has(".pnp.cjs") ? [] : names.filter((name) => !modules.some((m) => fs.existsSync(path.join(m, name, "package.json")))),
     command: `${runner} install`,
     scripts: INSTALL_SCRIPTS.filter((name) => typeof pkg.scripts?.[name] === "string"),
   };

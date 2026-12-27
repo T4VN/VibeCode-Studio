@@ -216,7 +216,7 @@ Dùng Chat để hỏi, giải thích hoặc sửa việc nhỏ.
 
 ![Bản so sánh thay đổi mở trong vùng soạn thảo](images/huong-dan/xem-diff.png)
 
-5. Bấm **✓ Áp dụng** cho từng file, hoặc **Áp dụng tất cả** nếu có nhiều file. App lưu file ngay và ghi **Đã áp dụng** trên khung. Muốn quay lại thì bấm **Hoàn tác** trên khung. Nút này vẫn dùng được sau khi đóng rồi mở lại app, trừ tệp chứa khóa bí mật và tệp lớn hơn 5 MB: app không lưu bản cũ của chúng, và sẽ nêu tên trước khi khôi phục phần còn lại.
+5. Bấm **✓ Áp dụng** cho từng file, hoặc **Áp dụng tất cả** nếu có nhiều file. App lưu file ngay và ghi **Đã áp dụng** trên khung. Muốn quay lại thì bấm **Hoàn tác** trên khung. Nút này vẫn dùng được sau khi đóng rồi mở lại app, trừ tệp chứa khóa bí mật và tệp lớn hơn 5 MB: app không lưu bản cũ của chúng, và sẽ nêu tên trước khi khôi phục phần còn lại. App giữ bản cũ của 40 lần áp dụng gần nhất, tối đa 50 MB mỗi dự án. Lần áp dụng có hàng trăm tệp chỉ hoàn tác được tới khi bạn đóng app.
 
 Khi AI đang làm, nút gửi đổi thành nút **Dừng** (hình vuông). Bấm vào đó để dừng giữa chừng.
 

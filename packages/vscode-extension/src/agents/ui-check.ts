@@ -51,6 +51,8 @@ export interface UiCheckRequest {
   /** Besides the start page, which is always opened. */
   readonly pages: readonly string[];
   readonly browserPath?: string;
+  /** Where the command of the site is found, when a plain shell would not find it. */
+  readonly env?: Readonly<Record<string, string>>;
   readonly signal: AbortSignal;
   readonly onProgress: (line: string) => void;
   readonly limits?: Partial<UiCheckLimits>;
@@ -320,7 +322,7 @@ export async function runUiCheck(req: UiCheckRequest): Promise<UiCheckReport> {
       req.site.kind === "static"
         ? await serveStatic(path.join(req.dir, req.site.dir ?? ""))
         : await startDevServer({
-            command: req.site.command, dir: req.dir, signal, startMs: limits.startMs, maxMs: limits.totalMs + 10_000,
+            command: req.site.command, dir: req.dir, env: req.env, signal, startMs: limits.startMs, maxMs: limits.totalMs + 10_000,
           });
     signal.throwIfAborted();
     browser = await Browser.launch(found, signal);

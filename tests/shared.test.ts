@@ -402,6 +402,9 @@ test("Strix Security integration: 0-token local SAST, opt-in prompt and CLI comm
   assert.match(md, /my-dragged-folder/);
   assert.match(md, /CWE-89/);
 
+  // A key that the cut would split is hidden before.
+  const cutKey = buildWorkspaceSecurityContext([{ path: "src/App.vue", content: `${"x".repeat(3_950)} ${"postgres"}://app:${"S3cret".repeat(6)}@db.example.com` }]);
+  assert.doesNotMatch(cutKey, /S3cret/);
   const ctxSnap = buildWorkspaceSecurityContext(
     [
       { path: "readme.md", content: "docs" },

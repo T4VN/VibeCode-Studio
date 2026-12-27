@@ -1,4 +1,4 @@
-import { scanFilesForLeakedSecrets, tr } from "@vibecode/deployers";
+import { hideSecrets, scanFilesForLeakedSecrets, tr } from "@vibecode/deployers";
 import type { VirtualFile } from "../types.ts";
 
 export type StrixSeverity = "critical" | "high" | "medium";
@@ -279,7 +279,8 @@ export function buildWorkspaceSecurityContext(
   for (const f of ranked) {
     if (used >= maxTotalChars) break;
     const budget = Math.min(4_000, maxTotalChars - used);
-    const snippet = f.content.slice(0, budget);
+    // Before the cut: half a key is not found any more.
+    const snippet = hideSecrets(f.content).slice(0, budget);
     chunks.push(`--- FILE: ${f.path} ---\n${snippet}`);
     used += snippet.length;
   }

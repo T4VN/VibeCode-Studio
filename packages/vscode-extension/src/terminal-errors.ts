@@ -12,7 +12,8 @@ export class TerminalErrorTracker implements vscode.Disposable {
   readonly #outputs = new Map<vscode.TerminalShellExecution, { text: string }>();
   /** What the failure on screen came from, so that it goes away when that works again. */
   #source: unknown = null;
-  #lastSeen = 0;
+  /** The last error a shell told about. */
+  #lastError = { exitCode: 0, at: 0 };
 
   constructor(onChange: (failure: TerminalFailure | null) => void) {
     this.#onChange = onChange;
@@ -47,11 +48,11 @@ export class TerminalErrorTracker implements vscode.Disposable {
     const output = this.#outputs.get(execution)?.text ?? "";
     this.#outputs.delete(execution);
     if (exitCode === undefined) return;
-    this.#lastSeen = Date.now();
     if (exitCode === 0) {
       this.worksAgain(terminal);
       return;
     }
+    this.#lastError = { exitCode, at: Date.now() };
     const command = execution.commandLine.value;
     if (stoppedByUser(exitCode, output) || NOT_AN_ERROR.test(command) || SETUP.test(command)) return;
     if (execution.cwd && !vscode.workspace.getWorkspaceFolder(execution.cwd)) return;
@@ -63,7 +64,8 @@ export class TerminalErrorTracker implements vscode.Disposable {
     const { task } = execution;
     const source = `task ${task?.name}`;
     if (exitCode === 0) this.worksAgain(source);
-    if (!task || !exitCode || stoppedByUser(exitCode, "") || this.#lastSeen >= at - 300) return;
+    const isKnown = this.#lastError.exitCode === exitCode && this.#lastError.at >= at - 300;
+    if (!task || !exitCode || stoppedByUser(exitCode, "") || isKnown) return;
     const shell = task.execution as { commandLine?: string; command?: string | { value: string }; args?: (string | { value: string })[] } | undefined;
     const word = (part: string | { value: string } | undefined) => (typeof part === "string" ? part : part?.value ?? "");
     const command = shell?.commandLine ?? [word(shell?.command), ...(shell?.args ?? []).map(word)].join(" ").trim();

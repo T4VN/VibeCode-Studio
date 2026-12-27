@@ -44,6 +44,7 @@ export class ProjectStarters {
     if (!starter) return;
     const folder = openFolder() ?? (await this.#chooseFolder(starter));
     if (!folder) return;
+    if (this.#working) throw new Error(tr("App đang tạo một dự án khác. Hãy đợi xong rồi thử lại."));
     await this.#state.update(PENDING_KEY, { id: starter.id, folder, at: Date.now() } satisfies PendingStarter);
     if (openFolder()) await this.resume();
     else await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(folder), false);

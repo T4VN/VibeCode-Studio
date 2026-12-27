@@ -433,6 +433,8 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "Hãy tin cậy thư mục này để tạo \"{0}\".": "Trust this folder to create \"{0}\".",
   "Xem lựa chọn": "Show options",
   "Đã tạo \"{0}\".": "Created \"{0}\".",
+  "Chưa có lệnh cf của Cloudflare để mở trang.": "Cloudflare's cf command is not there to open the page.",
+  "App đang tạo một dự án khác. Hãy đợi xong rồi thử lại.": "The app is creating another project. Wait until it is done, then try again.",
   "Bật quy tắc cửa hàng": "Turn on shop rules",
   "Chọn nơi lưu dự án": "Choose where to save it",
   "Đặt tên thư mục cho dự án mới": "Name the folder of the new project",

@@ -206,7 +206,7 @@ export interface SidebarChatMessage {
   readonly text: string;
   readonly files?: readonly VirtualFile[];
   /** Paths in `files` or `changes` that the user already applied. */
-  readonly applied?: readonly string[];
+  applied?: readonly string[];
   /** Result of a Team run. These are applied with conflict checks and can be undone. */
   readonly changes?: readonly FileChange[];
   /** The proposed files were too big to keep after a restart. */
@@ -2612,6 +2612,13 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           save({ menu: null }); // At once: the page may be drawn again before the menu says that it closed.
           menu.hidePopover();
         });
+      });
+
+      const choices = [...document.querySelectorAll(".vb-clarify input")];
+      const choiceKey = chatId + [...document.querySelectorAll(".vb-clarify legend")].map((el) => el.textContent).join("|");
+      choices.forEach((el, i) => {
+        if (saved().choices?.key === choiceKey) el.checked = saved().choices.checked.includes(i);
+        el.addEventListener("change", () => save({ choices: { key: choiceKey, checked: choices.flatMap((c, n) => (c.checked ? [n] : [])) } }));
       });
 
       document.querySelectorAll("[data-tab]").forEach((el) => {

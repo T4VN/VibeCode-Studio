@@ -1424,10 +1424,11 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
           }),
         );
       }) as unknown as typeof origFindFilesForStrix;
+      vscodeMock.workspace.fs.stat = (async () => ({ size: 40 })) as unknown as typeof origStatForStrix;
       await onMessageCb?.({ type: "strixLocalSast" });
-      await new Promise((r) => setTimeout(r, 30));
+      await new Promise((r) => setTimeout(r, 200));
       assert.ok(seenFindLimits.includes(2_001), "Expected one file more than the limit, to notice when there are too many");
-      assert.match(renderedHtml, /chỉ quét \d+ tệp ưu tiên hàng đầu/);
+      assert.match(renderedHtml, /chỉ quét 2000 tệp ưu tiên hàng đầu/);
 
       vscodeMock.workspace.findFiles = (async () => [MockUri.from({ scheme: "file", path: "/ws/src/bundle.js" })]) as unknown as typeof origFindFilesForStrix;
       vscodeMock.workspace.fs.stat = (async () => ({ size: 2 * 1024 * 1024 })) as unknown as typeof origStatForStrix;
@@ -1518,7 +1519,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       },
     });
     await new Promise((r) => setTimeout(r, 30));
-    assert.match(reloadedHtml, /chỉ quét \d+ tệp ưu tiên hàng đầu/, "Reloaded sidebar must restore persisted chat thread");
+    assert.match(reloadedHtml, /chỉ quét 2000 tệp ưu tiên hàng đầu/, "Reloaded sidebar must restore persisted chat thread");
 
     // Clearing chat wipes both in-memory messages and vibecode.chatHistory.v1
     await reloadedOnMsg?.({ type: "clearChat" });

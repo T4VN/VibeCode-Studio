@@ -129,6 +129,7 @@ const { suggestChecks } = await import(`${SRC}/agents/agent-controller.ts`);
 const { buildNotifyCommand } = await import(`${SRC}/notify.ts`);
 const { readProjectRulesPrompt } = await import(`${SRC}/agents/project-memory.ts`);
 const { UNDO_LIMITS, UndoStore } = await import(`${SRC}/agents/undo-store.ts`);
+const { WorkspaceCopy } = await import(`${SRC}/agents/workspace-copy.ts`);
 const { addAttachment, createAttachment, describeAttachments, rankNames, readMentions } = await import(`${SRC}/attachments.ts`);
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
@@ -636,6 +637,38 @@ test("Chat: applied files can be undone after a restart, and secret ones are nam
   assert.deepEqual(fs.readdirSync(stored), []);
 });
 
+test("Chat: restored files can be applied again after a restart", async (t) => {
+  const app = await start(t, { "a.txt": "cũ" });
+  app.post({ type: "sendPrompt", prompt: "sửa" });
+  (await app.call(1)).end(vibeFile("a.txt", "mới"));
+  await app.idle();
+  app.post({ type: "applyAll", msgIndex: 1 });
+  await until("the new text", () => app.read("a.txt")?.trim() === "mới" && /data-action="undoChanges"/.test(app.chatText()));
+  const again = await start(t, {}, app.store);
+  assert.doesNotMatch(again.chatText(), /data-action="applyFile"/);
+  again.post({ type: "undoChanges", msgIndex: 1 });
+  await until("the button to apply", () => again.read("a.txt") === "cũ" && /data-action="applyFile"/.test(again.chatText()));
+});
+
+test("Chat copy: follows a change that keeps size and time, and asks again when the project has grown", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-copy-test-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const project = path.join(dir, "project");
+  const file = path.join(project, "a.txt");
+  fs.mkdirSync(project);
+  fs.writeFileSync(file, "old");
+  const { atime, mtime } = fs.statSync(file);
+  const copy = await WorkspaceCopy.create({ root: project, baseDir: path.join(dir, "copies"), maxBytes: 100 });
+  await new Promise((r) => setTimeout(r, 30));
+  fs.writeFileSync(file, "new");
+  fs.utimesSync(file, atime, mtime);
+  await copy.sync();
+  assert.equal(fs.readFileSync(path.join(copy.dir, "a.txt"), "utf8"), "new");
+  fs.writeFileSync(path.join(project, "big.txt"), "x".repeat(200));
+  await assert.rejects(copy.sync(), /Dự án có 2 tệp/);
+  await copy.dispose();
+});
+
 test("Undo store: limits, damage and clean-up", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-undo-test-"));
   const limit = UNDO_LIMITS.messages;
@@ -644,6 +677,9 @@ test("Undo store: limits, damage and clean-up", () => {
     const files = path.join(dir, "undo-files");
     const entry = (name: string, before: string | null) => ({ path: name, before: before === null ? null : Buffer.from(before), afterHash: null });
     assert.equal(store.save([entry(".env", "K=1")]), null);
+    const many = (count: number) => Array.from({ length: count }, (_, i) => ({ ...entry(`src/page-${i}.ts`, null), afterHash: "a".repeat(64) }));
+    assert.ok(store.save(many(100)));
+    assert.equal(store.save(many(2_000)), null, "too long a list for the chat history");
     const [older, newer] = [{}, {}];
     const chat = {
       updatedAt: 1,

@@ -49,7 +49,13 @@ export function readProjectRulesPrompt(root: string): string {
     const file = path.join(root, name);
     const stat = fs.lstatSync(file, { throwIfNoEntry: false });
     if (!stat?.isFile() || stat.size > MAX_RULES_FILE_BYTES) return [];
-    const text = decodeText(fs.readFileSync(file))?.replaceAll("\r\n", "\n").trim();
+    let data: Buffer;
+    try {
+      data = fs.readFileSync(file);
+    } catch {
+      return []; // Locked by another program. The answer can do without it.
+    }
+    const text = decodeText(data)?.replaceAll("\r\n", "\n").trim();
     if (!text || room <= 0 || scanFilesForLeakedSecrets([{ path: name, content: text }]).length > 0) return [];
     const kept = text.length > room ? `${text.slice(0, room).replace(/\n[^\n]*$/, "")}\n[The file goes on]` : text;
     room -= kept.length;

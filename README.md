@@ -66,7 +66,7 @@ You do not need a T4VN account to use AI.
 |---|---|
 | **Chat** | Ask about your code or fix something small, with a diff for every change. Paste screenshots and files, name project files with `@`, and run several chats at the same time |
 | **You choose the freedom** | Plan only, ask before each change, or accept edits with undo |
-| **Templates** | Start with a personal page, a React app or an online shop that works at once |
+| **Templates** | Start with a personal page, a React app or a sample online shop, ready to run |
 | **Specs** | Agree on requirements first, then hand the AI one task at a time. Specs can also come from selected code or a Git branch |
 | **Team** | A Planner, a Coder and a Reviewer share the work. Add your own roles and checks |
 | **Autopilot** | Give a goal and let the team work for longer, now or on a schedule. You apply the result |

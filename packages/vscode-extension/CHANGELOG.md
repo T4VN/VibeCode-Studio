@@ -14,7 +14,7 @@ All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code 
 
 ### Changed
 - **Preview:** It now runs the `dev` command of your project, runs `cf dev`, or opens plain pages, whichever fits. The page opens beside the chat at the address the server really uses, and closing the terminal stops the server. Plain pages load again when you save a file.
-- **Undo after a Restart:** Applied changes can still be undone after you close and open the app.
+- **Undo after a Restart:** Applied changes can still be undone after you close and open the app. The app keeps the last 40 changes, up to 50 MB, but not files with keys or files over 5 MB.
 - **Model Menu:** The long list is now a short menu in the chat box: the models of the AI in use, more models and your other AIs. Choose a model, then how long it thinks.
 - **Chat Box:** Chat / Team / Autopilot and what the AI may do with files are now next to the send button, and Vibe / Teach is at the bottom right, under the box. Send and Stop are one button: it stops the answer, and sends as soon as you write something. The empty box says what `@` and `/` do.
 - **Welcome Screen:** The two ways of working are now tabs that show which one is in use, Vibe or Teach. They follow the same setting as the chat box and the status bar, which now says Vibe instead of Dev.
@@ -23,10 +23,10 @@ All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code 
 - **Cloudflare:** The app uses an installed `cf` and asks before it installs anything.
 
 ### Security
-- **What Was Checked Goes Online:** Cloudflare and Vercel projects are built on your computer, the built files are scanned for keys, and exactly those files are published.
+- **What Was Checked Goes Online:** Vercel projects and Cloudflare projects with a `cloudflare.config.ts` are built on your computer, the built files are scanned for keys, and those files are published. For other Cloudflare projects your own build is scanned first, and `cf` can build again.
 - **Secret Files in Every Chat:** `.env` and key files stay out of every chat, also for file names, reported problems and attached files.
 - **Preview of Plain Pages:** Live Server let other computers on the same network open the project. The app now uses its own server, which only this computer can reach.
-- **More Keys Found:** The scanner knows more kinds of keys and now reads the whole project.
+- **More Keys Found:** The scanner knows more kinds of keys. Before a deploy it reads the code, settings and built files of the project, up to 5,000 files of 5 MB, and says what it left out.
 - **More Files in the AI Security Check:** The AI now also gets `.jsx`, `.vue`, `.svelte` and `.astro` files.
 
 ### Fixed

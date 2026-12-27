@@ -289,15 +289,18 @@ async function forEachLimit<T>(items: readonly T[], fn: (item: T) => Promise<voi
   if (failed) throw failed.reason;
 }
 
-export interface CreateCopyOptions {
-  readonly root: string;
-  /** Folder owned by the extension that holds all copies. */
-  readonly baseDir: string;
-  readonly signal?: AbortSignal;
+interface CopyLimits {
   /** Set after the user agreed to copy a large project. */
   readonly allowLarge?: boolean;
   readonly maxBytes?: number;
   readonly maxFiles?: number;
+}
+
+export interface CreateCopyOptions extends CopyLimits {
+  readonly root: string;
+  /** Folder owned by the extension that holds all copies. */
+  readonly baseDir: string;
+  readonly signal?: AbortSignal;
 }
 
 /** True for the same path, ignoring case, and when one is a folder that contains the other. */
@@ -317,6 +320,14 @@ interface BaseFile {
 interface ListedFile {
   readonly path: string;
   readonly stat: fs.Stats;
+}
+
+function refuseTooLarge(files: readonly ListedFile[], limits: CopyLimits): void {
+  const bytes = files.reduce((sum, { stat }) => sum + stat.size, 0);
+  if (limits.allowLarge) return;
+  if (files.length > (limits.maxFiles ?? DEFAULT_MAX_FILES) || bytes > (limits.maxBytes ?? DEFAULT_MAX_BYTES)) {
+    throw new ProjectTooLargeError(files.length, bytes);
+  }
 }
 
 /** The files of the project that an agent may see. */
@@ -362,12 +373,16 @@ export class WorkspaceCopy {
   readonly #keepDirs: ReadonlySet<string>;
   /** Files that came from the project. One that .gitignore names now would not be found in the copy. */
   #copied: ReadonlySet<string>;
+  /** When each original last changed in any way. A program can set the usual time of a file back, but not this one. */
+  readonly #changedAt = new Map<string, number>();
+  readonly #limits: CopyLimits;
 
-  private constructor(root: string, container: string, baseline: ReadonlyMap<string, BaseFile>) {
+  private constructor(root: string, container: string, baseline: ReadonlyMap<string, BaseFile>, limits: CopyLimits) {
     this.root = root;
     this.dir = path.join(container, "project");
     this.#container = container;
     this.#baseline = baseline;
+    this.#limits = limits;
     this.#copied = new Set(baseline.keys());
     const keepDirs = new Set<string>();
     for (const file of baseline.keys()) {
@@ -381,13 +396,7 @@ export class WorkspaceCopy {
   static async create(opts: CreateCopyOptions): Promise<WorkspaceCopy> {
     const { root, baseDir, signal } = opts;
     const files = await listForCopy(root);
-    const bytes = files.reduce((sum, { stat }) => sum + stat.size, 0);
-    if (
-      !opts.allowLarge &&
-      (files.length > (opts.maxFiles ?? DEFAULT_MAX_FILES) || bytes > (opts.maxBytes ?? DEFAULT_MAX_BYTES))
-    ) {
-      throw new ProjectTooLargeError(files.length, bytes);
-    }
+    refuseTooLarge(files, opts);
 
     const container = await createContainer(baseDir);
     const dir = path.join(container, "project");
@@ -398,7 +407,9 @@ export class WorkspaceCopy {
         const data = await copyFile(root, dir, file);
         baseline.set(file.path, { hash: hashContent(data), binary: decodeText(data) === null });
       });
-      return new WorkspaceCopy(root, container, baseline);
+      const copy = new WorkspaceCopy(root, container, baseline, opts);
+      for (const { path: file, stat } of files) copy.#changedAt.set(file, stat.ctimeMs);
+      return copy;
     } catch (err) {
       await fs.promises.rm(container, { recursive: true, force: true });
       throw err;
@@ -411,6 +422,7 @@ export class WorkspaceCopy {
    */
   async sync(signal?: AbortSignal): Promise<void> {
     const files = await listForCopy(this.root);
+    refuseTooLarge(files, this.#limits); // It can have grown since the user agreed to the copy.
     const wanted = new Set(files.map((file) => file.path));
     for (const file of new Set([...this.#copied, ...(await walkProject(this.dir, this.#keepDirs))])) {
       if (!wanted.has(file)) await fs.promises.rm(path.join(this.dir, file), { force: true });
@@ -422,8 +434,12 @@ export class WorkspaceCopy {
       if (!(await isPlain(file.path))) throw new Error(tr`Không chép ${file.path} vì đường dẫn đi qua một liên kết.`);
       const copied = await fs.promises.lstat(path.join(this.dir, file.path)).catch(() => null);
       // Setting a time can round it a little.
-      const same = copied?.isFile() && copied.size === file.stat.size && Math.abs(copied.mtimeMs - file.stat.mtimeMs) < 1;
-      if (!same) await copyFile(this.root, this.dir, file);
+      const same =
+        copied?.isFile() && copied.size === file.stat.size && Math.abs(copied.mtimeMs - file.stat.mtimeMs) < 1 &&
+        this.#changedAt.get(file.path) === file.stat.ctimeMs;
+      if (same) return;
+      await copyFile(this.root, this.dir, file);
+      this.#changedAt.set(file.path, file.stat.ctimeMs);
     });
   }
 
@@ -437,7 +453,7 @@ export class WorkspaceCopy {
         filter: (source) => !signal?.aborted && !ALWAYS_SKIPPED_DIRS.has(path.basename(source)),
       });
       signal?.throwIfAborted();
-      return new WorkspaceCopy(this.root, container, this.#baseline);
+      return new WorkspaceCopy(this.root, container, this.#baseline, this.#limits);
     } catch (err) {
       await fs.promises.rm(container, { recursive: true, force: true });
       throw err;

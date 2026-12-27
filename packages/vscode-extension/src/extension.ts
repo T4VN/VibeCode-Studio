@@ -1,6 +1,6 @@
 import path from "node:path";
 import * as vscode from "vscode";
-import { DEPLOY_PROVIDERS, hideSecrets, isDeployProviderId, scanFilesForLeakedSecrets } from "@vibecode/deployers";
+import { DEPLOY_PROVIDERS, isDeployProviderId, scanFilesForLeakedSecrets } from "@vibecode/deployers";
 import {
   DEFAULT_AI_MODELS,
   DEFAULT_CUSTOM_AI_URL,
@@ -533,6 +533,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     }
     const left = await undoChanges(root, entries);
     if (!left) return false;
+    chat.markUndone(message, entries.filter((entry) => !left.includes(entry)).map((entry) => entry.path));
     if (left.length > 0) {
       this.#keepUndo(chat, message, left, lost);
       void vscode.window.showWarningMessage(
@@ -1247,6 +1248,11 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     return missing.join() === this.#installLater ? [] : missing;
   }
 
+  /** The result of the check holds texts. */
+  async languageChanged(): Promise<void> {
+    if (this.#machine) await this.checkMachine();
+  }
+
   async checkMachine(show = false): Promise<void> {
     if (show) await this.openTab("settings");
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
@@ -1534,7 +1540,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     const localSast = runStrixForTurn ? runLocalStrixSastScan(scannedForStrix) : null;
     const secSnapshot =
       runStrixForTurn && scannedForStrix.length > 0
-        ? `\n\nWORKSPACE SOURCE SNAPSHOT FOR SECURITY AUDIT:\n${hideSecrets(buildWorkspaceSecurityContext(scannedForStrix, localSast))}`
+        ? `\n\nWORKSPACE SOURCE SNAPSHOT FOR SECURITY AUDIT:\n${buildWorkspaceSecurityContext(scannedForStrix, localSast)}`
         : "";
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     const systemPrompt = [
@@ -2455,6 +2461,7 @@ export function activate(context: vscode.ExtensionContext): void {
       if (e.affectsConfiguration("vibecode.uiLanguage")) {
         void n8nViewProvider.refresh();
         void cronViewProvider.refresh();
+        void sidebarProvider.languageChanged();
       }
     }),
   );
@@ -2654,9 +2661,11 @@ export function activate(context: vscode.ExtensionContext): void {
   reg("vibecode.livePreview", async () => {
     try {
       const message = await preview.open();
-      terminalErrors.worksAgain("app");
-      // The built-in browser hides the page while a notification is over it.
-      if (message) vscode.window.setStatusBarMessage(message, 8000);
+      if (message) {
+        terminalErrors.worksAgain("app");
+        // The built-in browser hides the page while a notification is over it.
+        vscode.window.setStatusBarMessage(message, 8000);
+      }
     } catch (err) {
       void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
     }

@@ -105,6 +105,17 @@ test("Preview: a server that stops early is reported, an untrusted project never
   assert.deepEqual(state.terminals.map((tab) => tab.closed), [true, false]);
 });
 
+test("Preview: a server that fails later is reported too", async (t) => {
+  project(t, DEV(`${SERVER}\nsetTimeout(() => { console.error("Error: lost"); process.exit(4); }, 2_500);`));
+  const failures: { exitCode: number; output: string }[] = [];
+  const preview = new LivePreview((f: (typeof failures)[0]) => failures.push(f));
+  t.after(() => preview.dispose());
+  assert.match(await preview.open(), /Đã mở xem thử/);
+  for (let i = 0; i < 200 && !failures.length; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(failures[0]?.exitCode, 4);
+  assert.match(failures[0].output, /Error: lost/);
+});
+
 test("Preview: missing libraries are asked about, plain pages need no command", async (t) => {
   project(t, { "package.json": JSON.stringify({ scripts: { dev: "vite" }, devDependencies: { vite: "8" } }) });
   const preview = new LivePreview(() => {});
@@ -207,6 +218,11 @@ test("Terminal errors: what shows a card, and what takes it away", async (t) => 
   task("cf build");
   await wait(350);
   assert.equal(shown[2]?.command, "cf build");
+  task("cf build");
+  await run("pwd", 0);
+  await wait(350);
+  assert.equal(shown.length, 4, "another command does not hide the error of a task");
+  shown.pop();
   task("cf build");
   await run("cf build", 2, "with its output");
   await wait(350);

@@ -39,10 +39,10 @@ const SECRET_PATTERNS: readonly SecretPattern[] = [
   },
   { name: "Supabase Secret Key", regex: /\b(?:sbp_[a-f0-9]{40}|sb_secret_[A-Za-z0-9_-]{20,})/g },
   // "service_role" in base64, at each of its three positions. The public "anon" key does not match.
-  // The lengths have a limit, or a long text without an end would take minutes.
+  // The lengths have a limit, or a long text without an end would take minutes. grep on a Mac allows 255.
   {
     name: "Supabase Service Role JWT",
-    regex: /\beyJ[A-Za-z0-9_-]{10,200}\.eyJ[A-Za-z0-9_-]{0,400}(?:c2VydmljZV9yb2xl|NlcnZpY2Vfcm9sZ|zZXJ2aWNlX3JvbGU)[A-Za-z0-9_-]{0,400}\.[A-Za-z0-9_-]{20,}/g,
+    regex: /\beyJ[A-Za-z0-9_-]{10,200}\.eyJ[A-Za-z0-9_-]{0,255}(?:c2VydmljZV9yb2xl|NlcnZpY2Vfcm9sZ|zZXJ2aWNlX3JvbGU)[A-Za-z0-9_-]{0,255}\.[A-Za-z0-9_-]{20,}/g,
   },
   { name: "Telegram Bot Token", regex: /\b[0-9]{8,10}:AA[A-Za-z0-9_-]{33}/g },
   // A bot token starts with the number of the bot in base64, so only a few letters can stand at each place.
@@ -73,9 +73,13 @@ export function scanFilesForLeakedSecrets(files: readonly DeployFile[]): string[
   return findings;
 }
 
+/** The scan needs only the first line of a private key, but the key itself is in the lines after it. */
+const PRIVATE_KEY_BLOCK =
+  /-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----(?:[\s\S]{0,20000}?-----END [A-Z ]*PRIVATE KEY-----|[A-Za-z0-9+/=\s\\]*)/g;
+
 /** For code that an AI should look at: the keys in it are replaced, the code around them stays. */
 export function hideSecrets(text: string): string {
-  return SECRET_PATTERNS.reduce((out, { name, regex }) => out.replace(regex, `[${name} hidden]`), text);
+  return SECRET_PATTERNS.reduce((out, { name, regex }) => out.replace(regex, `[${name} hidden]`), text.replace(PRIVATE_KEY_BLOCK, "[Private Key Block hidden]"));
 }
 
 /**
