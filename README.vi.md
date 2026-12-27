@@ -68,7 +68,7 @@ Không cần tài khoản T4VN để dùng AI.
 | **Đặc tả** | Thống nhất yêu cầu trước, rồi giao từng việc cho AI. Có thể tạo từ đoạn code đang chọn hoặc nhánh Git |
 | **Team** | Planner, Coder và Reviewer chia nhau làm. Bạn có thể thêm vai trò và cách kiểm tra riêng |
 | **Autopilot** | Giao một mục tiêu để đội tự làm lâu hơn, ngay lúc này hoặc theo lịch. Bạn là người áp dụng kết quả |
-| **Dev và Teach** | Trả lời gọn cho người đã quen, hoặc giải thích từng bước cho người học |
+| **Vibe và Teach** | Trả lời gọn cho người đã quen, hoặc giải thích từng bước cho người học |
 | **Đăng web** | Cloudflare, Vercel, Netlify hoặc GitHub Pages bằng tài khoản của bạn. App quét khóa bí mật trước |
 | **Xem thử** | Chạy dự án và mở trang ngay cạnh khung chat. Lệnh nào báo lỗi thì bấm một nút để nhờ AI sửa |
 | **Debug và Git** | Tạo cấu hình `F5`, sửa lỗi được báo và viết nội dung commit |

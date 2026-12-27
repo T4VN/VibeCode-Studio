@@ -14,7 +14,7 @@
   "cmd.logout": "Vibecode: Đăng xuất",
   "cmd.configureApiKey": "Vibecode: Nhập API key",
   "cmd.wipeApiKeys": "Vibecode: Xóa mọi API key đã lưu",
-  "cmd.toggleTeachMode": "Vibecode: Đổi giữa Dev và Teach",
+  "cmd.toggleTeachMode": "Vibecode: Đổi giữa Vibe và Teach",
   "cmd.openMemory": "Vibecode: Mở ghi chú dự án",
   "cmd.checkWebsite": "Vibecode: Kiểm tra website (luật, chính sách và SEO)",
   "cmd.addSchedule": "Vibecode: Đặt lịch chạy Autopilot",

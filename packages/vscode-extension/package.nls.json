@@ -14,7 +14,7 @@
   "cmd.logout": "Vibecode: Sign out",
   "cmd.configureApiKey": "Vibecode: Enter API Key",
   "cmd.wipeApiKeys": "Vibecode: Clear All Saved API Keys",
-  "cmd.toggleTeachMode": "Vibecode: Switch Between Dev and Teach",
+  "cmd.toggleTeachMode": "Vibecode: Switch Between Vibe and Teach",
   "cmd.openMemory": "Vibecode: Open Project Notes",
   "cmd.checkWebsite": "Vibecode: Check Website (Law, Policies & SEO)",
   "cmd.addSchedule": "Vibecode: Schedule Autopilot Run",

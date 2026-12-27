@@ -70,7 +70,7 @@ You do not need a T4VN account to use AI.
 | **Specs** | Agree on requirements first, then hand the AI one task at a time. Specs can also come from selected code or a Git branch |
 | **Team** | A Planner, a Coder and a Reviewer share the work. Add your own roles and checks |
 | **Autopilot** | Give a goal and let the team work for longer, now or on a schedule. You apply the result |
-| **Dev and Teach** | Short answers for professionals, or step-by-step explanations for learners |
+| **Vibe and Teach** | Short answers for professionals, or step-by-step explanations for learners |
 | **Deploy** | Cloudflare, Vercel, Netlify or GitHub Pages, with your own account. The app scans for secret keys first |
 | **Preview** | Runs your project and opens it beside the chat. When a command fails, one click asks the AI to fix it |
 | **Debug and Git** | Creates the `F5` setup, fixes reported problems and writes commit messages |
