@@ -1242,7 +1242,17 @@ async function pickChecks(dir: string): Promise<PickedChecks | null> {
     : null;
 }
 
-function suggestChecks(dir: string, runsDevServer: boolean): { command: string; source: string }[] {
+function hasPackages(packageJson: string): boolean {
+  try {
+    const pkg = JSON.parse(packageJson) as { dependencies?: object; devDependencies?: object };
+    return Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** The commands offered to check what a team made. The user picks from them. */
+export function suggestChecks(dir: string, runsDevServer: boolean): { command: string; source: string }[] {
   const names = fs.readdirSync(dir);
   const packageJson = readPackageJson(dir) ?? "";
   const tasks = detectProjectTasks(
@@ -1260,11 +1270,10 @@ function suggestChecks(dir: string, runsDevServer: boolean): { command: string; 
   ];
   const install = installs.find(([lock]) => names.includes(lock));
   if (!names.includes("package.json")) return tasks;
-  if (install && (runsDevServer || tasks.some((t) => t.command.startsWith("npm ")))) {
-    return [{ command: install[1], source: tr`${install[0]} (cài thư viện trong bản sao tạm)` }, ...tasks];
-  }
-  // Without a lock file only the dev server needs it, and a new lock file must not end up in the changes.
-  return runsDevServer
-    ? [{ command: "npm install --no-package-lock", source: tr("package.json (cài thư viện trong bản sao tạm)") }, ...tasks]
-    : tasks;
+  const needsPackages = runsDevServer || tasks.some((t) => t.command.startsWith("npm "));
+  if (!needsPackages) return tasks;
+  if (install) return [{ command: install[1], source: tr`${install[0]} (cài thư viện trong bản sao tạm)` }, ...tasks];
+  if (!runsDevServer && !hasPackages(packageJson)) return tasks;
+  // A new lock file must not end up in the changes.
+  return [{ command: "npm install --no-package-lock", source: tr("package.json (cài thư viện trong bản sao tạm)") }, ...tasks];
 }

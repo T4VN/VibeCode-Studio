@@ -125,6 +125,7 @@ registerHooks({
 const SRC = "../packages/vscode-extension/src";
 const { activate, deactivate } = await import(`${SRC}/extension.ts`);
 const { askInTurn, inTurnOf } = await import(`${SRC}/chat-session.ts`);
+const { suggestChecks } = await import(`${SRC}/agents/agent-controller.ts`);
 const { buildNotifyCommand } = await import(`${SRC}/notify.ts`);
 const { readProjectRulesPrompt } = await import(`${SRC}/agents/project-memory.ts`);
 const { UNDO_LIMITS, UndoStore } = await import(`${SRC}/agents/undo-store.ts`);
@@ -799,4 +800,22 @@ test("Chat: a short request in an empty project gets quick questions, and never 
   await app.idle();
   assert.equal(app.calls.length, 9);
   assert.match(app.calls[8].system, /app\.js/);
+});
+
+test("checks of a team install the libraries first, also without a lock file", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-checks-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const commands = (pkg: object, runsDevServer = false): string[] => {
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify(pkg));
+    return suggestChecks(dir, runsDevServer).map((c: { command: string }) => c.command);
+  };
+  const scripts = { test: "vitest run", build: "vite build" };
+  const devDependencies = { vitest: "^3" };
+  const install = "npm install --no-package-lock";
+  assert.deepEqual(commands({ scripts, devDependencies }), [install, "npm run test"]);
+  assert.deepEqual(commands({ scripts: { test: "node --test" } }), ["npm run test"], "nothing to install");
+  assert.deepEqual(commands({ devDependencies }), [], "nothing to check");
+  assert.deepEqual(commands({ devDependencies }, true), [install]);
+  fs.writeFileSync(path.join(dir, "package-lock.json"), "{}");
+  assert.deepEqual(commands({ scripts, devDependencies }), ["npm ci", "npm run test"]);
 });

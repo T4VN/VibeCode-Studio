@@ -29,6 +29,9 @@ All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code 
 - **More Keys Found:** The scanner knows more kinds of keys and now reads the whole project.
 - **More Files in the AI Security Check:** The AI now also gets `.jsx`, `.vue`, `.svelte` and `.astro` files.
 
+### Fixed
+- **Team Checks without a Lock File:** Team now offers to install the libraries before the tests of a project that has no lock file yet. Before, such tests always failed.
+
 ## [1.2.0] - 2026-12-27
 
 ### Added
