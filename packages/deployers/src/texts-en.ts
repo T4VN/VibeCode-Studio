@@ -14,12 +14,6 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Could not connect to the AI provider.",
   "Đã hết hạn mức":
     "Usage limit reached",
-  "Chưa có AI nào sẵn sàng":
-    "No AI is ready yet",
-  "Đăng nhập một AI hoặc nhập API key trong phần Cài đặt.":
-    "Sign in to an AI or enter an API key in Settings.",
-  "Chọn AI và model để trả lời. Gõ để lọc.":
-    "Choose the AI and model that answer. Type to filter.",
   "Cài hoặc cập nhật {0}?":
     "Install or update {0}?",
   "App sẽ tải và chạy bộ cài chính thức trong terminal:\n\n{0}\n\n{1} có điều khoản riêng và cần tài khoản của bạn.":

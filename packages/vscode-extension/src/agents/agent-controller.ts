@@ -449,48 +449,8 @@ export class AgentController {
     return listApiModels(provider, await this.#getKey(provider), customUrl);
   }
 
-  /** Lets the user choose who answers and with which model, from what their accounts and keys offer. */
-  async pickModel(): Promise<void> {
-    const cfg = vscode.workspace.getConfiguration("vibecode");
-    const { engine } = readAgentSettings();
-    const current: AgentId = engine === "api" ? apiAgentOf(cfg.get<string>("provider")) : engine;
-    const currentModel = this.#member(current).model ?? "";
-    type Item = vscode.QuickPickItem & { readonly agent?: AgentId; readonly model?: string };
-    const load = async (): Promise<Item[]> => {
-      if (this.#statuses.size === 0) await this.refreshStatuses();
-      if (this.#models.size === 0) await this.refreshModels();
-      const items: Item[] = [];
-      for (const agent of [...CLI_AGENT_IDS, ...API_AGENT_IDS]) {
-        const models = this.#models.get(agent) ?? [];
-        const ready = isCliAgentId(agent)
-          ? this.#statuses.get(agent)?.auth === "signed-in"
-          : models.length > 0 || Boolean(await this.#getKey(providerOf(agent)));
-        if (!ready) continue;
-        const fallback = isCliAgentId(agent) ? "" : DEFAULT_AI_MODELS[providerOf(agent)];
-        const choices = [
-          ...(isCliAgentId(agent) || models.length === 0 ? [{ id: fallback, name: fallback || autoModelLabel(labelOf(agent), models) }] : []),
-          ...models,
-        ];
-        items.push({ label: labelOf(agent), kind: vscode.QuickPickItemKind.Separator });
-        for (const { id: model, name } of choices) {
-          const inUse = agent === current && model === currentModel;
-          items.push({
-            label: `${inUse ? "$(check) " : ""}${name}`,
-            description: [labelOf(agent), name === model ? "" : model].filter(Boolean).join(" · "),
-            agent,
-            model,
-          });
-        }
-      }
-      return items.length ? items : [{ label: tr("Chưa có AI nào sẵn sàng"), detail: tr("Đăng nhập một AI hoặc nhập API key trong phần Cài đặt.") }];
-    };
-    const picked = await vscode.window.showQuickPick(load(), {
-      placeHolder: tr("Chọn AI và model để trả lời. Gõ để lọc."),
-      matchOnDescription: true,
-      ignoreFocusOut: true, // The first list takes a few seconds.
-    });
-    if (!picked?.agent) return;
-    const { agent, model = "" } = picked;
+  /** Who answers from now on, and with which model. Without a model the AI decides. */
+  async chooseModel(agent: AgentId, model: string): Promise<void> {
     await saveEngine(agent, model);
     this.#resting.delete(agent); // The user wants this one now.
     this.#onStatusChange();

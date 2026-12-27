@@ -116,19 +116,19 @@ npm run start:desktop
 
 ### Ô nhập yêu cầu
 
-Các nhãn phía trên ô nhập cho biết ngữ cảnh hiện tại: file đang mở và số lỗi trong dự án nếu có. Nhánh Git nằm ngay bên dưới khung chat, nút **Vibe / Teach** nằm bên phải cùng dòng. Quyền sửa tệp của AI nằm cạnh nút gửi. Bấm các nút để mở danh sách chọn:
+Các nhãn phía trên ô nhập cho biết ngữ cảnh hiện tại: file đang mở và số lỗi trong dự án nếu có. Nhánh Git nằm ngay bên dưới khung chat, nút **Vibe / Teach** nằm bên phải cùng dòng. Cách làm việc (**Chat / Team / Autopilot**) và quyền sửa tệp của AI nằm cạnh nút gửi. Bấm các nút để mở danh sách chọn:
 
 | Nút | Tác dụng |
 |---|---|
 | **Chat / Team / Autopilot** | Chọn cách làm việc: một AI trả lời, nhiều AI cùng làm, hoặc cả đội tự làm một mục tiêu dài |
 | **+** | Thêm vào tin nhắn: ảnh hoặc tệp, tệp trong dự án (`@`), tất cả lệnh (`/`) và **Check bảo mật** |
-| **Hỏi tôi / Tự áp dụng / Chỉ lập kế hoạch** | AI được làm gì với tệp khi bạn Chat ([mục 5](#chọn-quyền-sửa-tệp)) |
-| **Tự động / Thấp / Vừa / Cao / Tối đa** | AI nghĩ kỹ tới mức nào. Mức cao chậm hơn và tốn nhiều hạn mức hơn |
+| **Ask / Accept / Plan** | AI được làm gì với tệp khi bạn Chat ([mục 5](#chọn-quyền-sửa-tệp)) |
+| **Tên AI hoặc model** | Đổi AI, model và mức suy nghĩ. Mức cao chậm hơn và tốn nhiều hạn mức hơn |
 | **Vibe / Teach** | Vibe (tức Dev) trả lời gọn; Teach vẫn đưa đủ file để bạn áp dụng, rồi giải thích từng bước bằng lời dễ hiểu. Team cũng viết kế hoạch và nhận xét theo cách đó |
 
 ![Chế độ Teach được bật ở ô nhập và thanh trạng thái](images/huong-dan/che-do-day.png)
 
-Nút mức suy nghĩ chỉ hiện biểu tượng khi đang ở lựa chọn mặc định. Model Antigravity có sẵn mức trong tên, ví dụ (High), thì giữ mức của model đó.
+Menu model hiện các model của AI đang dùng trước, phần còn lại nằm trong **Model khác**. Rê chuột hoặc bấm vào một model rồi chọn mức suy nghĩ ở khung bên cạnh, ví dụ **Vừa** hoặc **Cao**. Mục **AI khác** ở cuối là các AI khác đã kết nối.
 
 ![Menu mở ra khi bấm dấu cộng](images/huong-dan/chat-them.png)
 
@@ -155,7 +155,7 @@ Muốn biết máy đã đủ công cụ để làm web chưa, mở **Kiểm tra
 3. Bấm **Nhập API key**, chọn nhà cung cấp và dán key vào ô hiện ra.
 4. Bấm **Thử kết nối** để kiểm tra.
 
-Muốn đổi nhanh, bấm tên AI ngay dưới ô chat. Bảng chọn gồm model của mọi tài khoản và API key đang dùng được. AI chưa kết nối sẽ không hiện.
+Muốn đổi nhanh, bấm tên AI hoặc model ngay trong khung chat. Menu gồm model của mọi tài khoản và API key đang dùng được. AI chưa kết nối sẽ không hiện.
 
 ![Chọn nhà cung cấp để lưu key](images/huong-dan/nhap-api-key.png)
 
@@ -261,9 +261,9 @@ Khi bạn đang dùng chương trình khác, app báo qua thông báo của máy
 
 | Chọn | AI làm gì |
 |---|---|
-| **Chỉ lập kế hoạch** | Xem dự án và viết kế hoạch, không đề xuất tệp. Ưng thì bấm **Làm theo kế hoạch này** |
-| **Hỏi tôi** (mặc định) | Đề xuất tệp để bạn xem và tự bấm áp dụng |
-| **Tự áp dụng** | Áp dụng ngay khi trả lời xong, có nút **Hoàn tác**. Tệp thường chứa khóa bí mật và tệp có thể tự chạy lệnh (như `.vscode/tasks.json`) vẫn chờ bạn |
+| **Plan only** | Xem dự án và viết kế hoạch, không đề xuất tệp. Ưng thì bấm **Làm theo kế hoạch này** |
+| **Ask me** (mặc định) | Đề xuất tệp để bạn xem và tự bấm áp dụng |
+| **Accept edits** | Áp dụng ngay khi trả lời xong, có nút **Hoàn tác**. Tệp thường chứa khóa bí mật và tệp có thể tự chạy lệnh (như `.vscode/tasks.json`) vẫn chờ bạn |
 
 Lựa chọn này dành cho Chat và tab Đặc tả. Team và Autopilot luôn chờ bạn bấm **Áp dụng**.
 

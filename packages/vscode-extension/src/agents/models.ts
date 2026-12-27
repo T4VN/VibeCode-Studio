@@ -18,6 +18,36 @@ export function autoModelLabel(agentName: string, models: readonly AgentModel[] 
   return tr`Để ${agentName} tự chọn${own ? tr` (đang là ${own})` : ""}`;
 }
 
+/** Thinking levels that can be part of a model's own name, from the shortest thinking to the longest. */
+export const MODEL_LEVELS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export type ModelLevel = (typeof MODEL_LEVELS)[number];
+
+/** One model in the menu. With levels, the AI lists it once per level, and choosing a level chooses the id. */
+export interface ModelFamily {
+  readonly name: string;
+  readonly models: readonly { readonly id: string; readonly level?: ModelLevel }[];
+}
+
+/** "Gemini X (High)" and "Gemini X (Low)" are one model with two levels. The order of the list is kept. */
+export function groupModels(models: readonly AgentModel[]): ModelFamily[] {
+  const families = new Map<string, { name: string; models: { id: string; level?: ModelLevel }[] }>();
+  for (const { id, name } of models) {
+    const [, base, word = ""] = /^(.+) \((\w+)\)$/.exec(name) ?? [];
+    const level = MODEL_LEVELS.find((l) => l === word.toLowerCase());
+    // The id has to say it too: "(Max)" alone could be part of the name.
+    const ofFamily = base && level && id.endsWith(`-${level}`);
+    const key = ofFamily ? `${id.slice(0, -level.length)}|${base}` : id;
+    const family = families.get(key) ?? { name: ofFamily ? base : name, models: [] };
+    family.models.push(ofFamily ? { id, level } : { id });
+    families.set(key, family);
+  }
+  return [...families.values()].map((family) =>
+    family.models.length === 1
+      ? { name: models.find((m) => m.id === family.models[0].id)?.name ?? family.name, models: [{ id: family.models[0].id }] }
+      : { ...family, models: family.models.sort((a, b) => MODEL_LEVELS.indexOf(a.level!) - MODEL_LEVELS.indexOf(b.level!)) },
+  );
+}
+
 const LIST_TIMEOUT_MS = 20_000;
 /** A leading dash would be read as an option by the CLI. */
 const MODEL_ID_RE = /^\w[\w.:/@+[\]-]{0,79}$/;

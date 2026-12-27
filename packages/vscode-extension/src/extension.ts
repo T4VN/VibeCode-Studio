@@ -1605,7 +1605,22 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         break;
       }
       case "pickModel": {
-        await this.#agents.pickModel();
+        if (this.#activeTab !== "vibe" && this.#activeTab !== "spec") this.#activeTab = "vibe";
+        await this.refresh();
+        void this.#view?.webview.postMessage({ type: "openModelMenu" });
+        break;
+      }
+      case "loadModels": {
+        if (!this.#agents.statuses.length) await this.#agents.refreshStatuses();
+        break;
+      }
+      case "setModel": {
+        const [agent, model = "", effort] = String(msg.value ?? "").split("|");
+        // Models with levels of their own come without one: the general setting stays.
+        if (effort !== undefined) {
+          await vscode.workspace.getConfiguration("vibecode").update("agents.effort", AI_EFFORTS.find((e) => e === effort) ?? "", vscode.ConfigurationTarget.Global);
+        }
+        if (isAgentId(agent)) await this.#agents.chooseModel(agent, model.slice(0, 80));
         break;
       }
       case "saveAgents": {
@@ -1976,12 +1991,6 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       case "setPermission": {
         if (!CHAT_PERMISSIONS.some((mode) => mode === msg.value)) break;
         await vscode.workspace.getConfiguration("vibecode").update("chatPermission", msg.value, vscode.ConfigurationTarget.Global);
-        await this.refresh();
-        break;
-      }
-      case "setEffort": {
-        const level = AI_EFFORTS.find((e) => e === msg.value) ?? "";
-        await vscode.workspace.getConfiguration("vibecode").update("agents.effort", level, vscode.ConfigurationTarget.Global);
         await this.refresh();
         break;
       }

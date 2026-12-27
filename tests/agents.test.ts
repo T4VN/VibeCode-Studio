@@ -750,6 +750,17 @@ test("Models: only what the account or key offers, without unusable names", asyn
     readCliModels("codex", { id: 1, result: { data: [{ id: "a", model: "gpt-a", displayName: "GPT A" }, { id: "b", hidden: true }] } }),
     [{ id: "gpt-a", name: "GPT A" }],
   );
+  const { groupModels } = await import("../packages/vscode-extension/src/agents/models.ts");
+  assert.deepEqual(
+    groupModels([
+      { id: "gemini-x-high", name: "Gemini X (High)" }, { id: "gemini-x-xhigh", name: "Gemini X (XHigh)" }, { id: "gemini-x-low", name: "Gemini X (Low)" },
+      { id: "gemini-y-medium", name: "Gemini Y (Medium)" }, { id: "gpt-codex-max", name: "GPT Codex Max" }, { id: "opus", name: "Opus" },
+    ]),
+    [
+      { name: "Gemini X", models: [{ id: "gemini-x-low", level: "low" }, { id: "gemini-x-high", level: "high" }, { id: "gemini-x-xhigh", level: "xhigh" }] },
+      { name: "Gemini Y (Medium)", models: [{ id: "gemini-y-medium" }] }, { name: "GPT Codex Max", models: [{ id: "gpt-codex-max" }] }, { name: "Opus", models: [{ id: "opus" }] },
+    ],
+  );
   assert.deepEqual(readAgyModels("Fetching available models...\r\ngemini-x\tGemini X (High)\r\n"), [{ id: "gemini-x", name: "Gemini X (High)" }]);
 
   const seen: { url: string; init?: RequestInit }[] = [];
