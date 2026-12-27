@@ -472,7 +472,7 @@ Khi thay đổi có vẻ chứa khóa bí mật, app chỉ gửi tên file và l
 | **Thiết lập F5** | Nhận diện loại dự án, ghi `.vscode/launch.json` và `tasks.json` |
 | **Chạy (F5)** | Chạy debug |
 | **Viết lời commit bằng AI** | Viết nội dung commit |
-| **Xem thử** | Mở bằng Live Server nếu đã cài, nếu không thì chạy `cf dev` |
+| **Xem thử** | Tự chọn cách mở hợp với dự án: chạy lệnh `dev` trong `package.json`, chạy `cf dev` với dự án Cloudflare, hoặc mở thẳng trang có `index.html`. Dự án thiếu thư viện thì app hỏi trước khi cài. Trang mở ngay cạnh khung chat, dừng bằng Ctrl+C trong terminal **Vibecode Preview** |
 | **Chạy trên máy** | Chạy thử dự án trên máy theo nền tảng đã chọn |
 | **Đăng nhập** | Đăng nhập nền tảng đã chọn trong terminal |
 | **Tạo cấu hình** | Tạo tệp cấu hình cho nền tảng đã chọn |
@@ -487,6 +487,10 @@ App hỗ trợ **Cloudflare, Vercel, Netlify** và **GitHub Pages**. Chọn nề
 Trước khi đưa lên, app quét khóa bí mật trong cả code và thư mục đã build. App chỉ dừng lại hỏi khi thấy khóa hoặc có tệp chưa quét được. Nếu không có gì, dự án lên mạng **ngay khi bấm** và người khác có thể xem được, nên hãy kiểm tra kỹ trước.
 
 Khi tạo tệp có sẵn trong dự án, app hỏi bạn muốn **Giữ tệp cũ** hay **Ghi đè**. `package.json` không bao giờ bị ghi đè: nếu thiếu gói, app cho biết lệnh cài thêm.
+
+### Khi một lệnh trong terminal báo lỗi
+
+Một thẻ nhỏ hiện ngay trên ô nhập yêu cầu, có tên lệnh, mã lỗi và dòng lỗi chính. Bấm **Nhờ AI sửa** để gửi lỗi đó cho AI, hoặc ✕ để ẩn. App che khóa bí mật trong log và chỉ gửi khi bạn bấm. Lệnh bạn tự dừng bằng Ctrl+C không hiện thẻ. Chạy lại lệnh đó mà thành công thì thẻ tự mất.
 
 ## 13. Lịch chạy tự động trên mạng
 

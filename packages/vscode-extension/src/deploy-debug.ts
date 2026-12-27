@@ -68,7 +68,7 @@ interface CfSetup {
  * Finds Cloudflare's `cf`. It never downloads anything without asking: neither the packages of the
  * project nor `cf` itself. Null when `cf` cannot run now.
  */
-async function prepareCf(dir: vscode.Uri | undefined, needsPackages = true): Promise<CfSetup | null> {
+export async function prepareCf(dir: vscode.Uri | undefined, needsPackages = true): Promise<CfSetup | null> {
   // The config of the project is code, and cf runs it.
   if (vscode.workspace.isTrusted === false) {
     throw new Error(tr("Hãy xác nhận tin cậy thư mục này trước khi chạy lệnh Cloudflare."));

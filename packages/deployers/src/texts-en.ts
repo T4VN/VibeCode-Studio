@@ -419,6 +419,15 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "Trong terminal, hãy chọn tài khoản và dự án của bạn. Chỉ cần làm một lần. Xong thì bấm Đưa lên mạng lại.":
     "Choose your account and project in the terminal. You only do this once. Then click Deploy again.",
   "Chọn dự án trên Vercel": "Choose a Vercel project",
+  "Chưa mở được trang: {0}": "The page did not open: {0}",
+  "Lệnh báo lỗi (mã {0}): {1}": "Command failed (code {0}): {1}",
+  "Ẩn thông báo lỗi này": "Dismiss this error",
+  "Chưa thấy trang web để mở. Dự án cần có index.html, lệnh dev trong package.json, hoặc cloudflare.config.ts.":
+    "No website was found to open. The project needs index.html, a dev script in package.json, or cloudflare.config.ts.",
+  "Hãy xác nhận tin cậy thư mục này trước khi chạy dự án.": "Trust this folder before you run the project.",
+  "Lệnh {0} bị lỗi.": "The command {0} failed.",
+  "Máy chủ xem thử đã dừng.": "The preview server has stopped.",
+  "Đã mở xem thử: {0}": "Preview opened: {0}",
   "Đã áp dụng {0} tệp ở phiên trước": "{0} {0|file|files} applied in an earlier session",
   "Không còn bản lưu cũ của {0} để hoàn tác.": "The old version of {0} is no longer saved, so it cannot be undone.",
   "Có tệp không khôi phục được.": "Some files cannot be restored.",
@@ -783,8 +792,6 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Could not read Git",
   "Đã mở xem thử bằng Live Server.":
     "Opened the preview with Live Server.",
-  "Chưa cài Live Server, đang chạy `npx cf dev` trong terminal.":
-    "Live Server is not installed, so `npx cf dev` is running in the terminal.",
   "Hãy xác nhận tin cậy thư mục này trước khi cho AI chạy.":
     "Confirm that you trust this folder before letting an AI run.",
   "Đã hủy lượt chạy.":

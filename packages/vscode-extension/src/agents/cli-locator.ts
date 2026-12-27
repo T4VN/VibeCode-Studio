@@ -323,7 +323,7 @@ function asRecord(value: unknown): JsonRecord | null {
     : null;
 }
 
-function looksLikeToken(raw: string): boolean {
+export function looksLikeToken(raw: string): boolean {
   const clean = raw.trim().replace(/^["'`(<[]+|["'`.)>\],;:!?]+$/g, "");
   if (!clean) return false;
   if (SECRET_TOKEN_RE.test(clean)) return true;

@@ -1279,6 +1279,7 @@ function suggestChecks(dir: string, runsDevServer: boolean): { command: string; 
     ["yarn.lock", "yarn install --frozen-lockfile"],
   ];
   const install = installs.find(([lock]) => names.includes(lock));
+  if (!names.includes("package.json")) return tasks;
   if (install && (runsDevServer || tasks.some((t) => t.command.startsWith("npm ")))) {
     return [{ command: install[1], source: tr`${install[0]} (cài thư viện trong bản sao tạm)` }, ...tasks];
   }

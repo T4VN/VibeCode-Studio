@@ -1377,9 +1377,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     await registeredCommands.get("vibecode.toggleTeachMode")!();
     assert.equal(configMap.get("vibecode.persona"), "teach");
 
-    // 6. Verify LiveServer delegation & 1-click extension install
-    await registeredCommands.get("vibecode.livePreview")!();
-    assert.ok(executedCommands.some((c) => c.cmd === "extension.liveServer.goOnline"));
+    // 6. 1-click extension install (tests/preview.test.ts has the preview)
 
     await registeredCommands.get("vibecode.installExtensionPack")!();
     assert.ok(

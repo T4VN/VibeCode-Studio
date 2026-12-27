@@ -11,7 +11,7 @@ import { isSecretFile } from "./workspace-copy.ts";
 export type SiteSource =
   | { readonly kind: "dev"; readonly command: string }
   /** Plain files. No command of the project runs. */
-  | { readonly kind: "static" };
+  | { readonly kind: "static"; /** Where index.html is, when it is not in the project folder itself. */ readonly dir?: string };
 
 export interface RunningSite {
   readonly origin: string;
@@ -20,7 +20,14 @@ export interface RunningSite {
 }
 
 /** Why the site could not be opened, in words for the user. */
-export class SiteNotReady extends Error {}
+export class SiteNotReady extends Error {
+  /** Null when the server still ran. */
+  readonly exitCode: number | null;
+  constructor(message: string, exitCode: number | null = null) {
+    super(message);
+    this.exitCode = exitCode;
+  }
+}
 
 /** Null when the project has no site that this version can open. */
 export function findSite(dir: string): SiteSource | null {
@@ -37,7 +44,13 @@ export function findSite(dir: string): SiteSource | null {
   } catch {
     // No package.json, or one that cannot be read.
   }
-  return has("index.html") ? { kind: "static" } : null;
+  if (has("cloudflare.config.ts")) return { kind: "dev", command: "cf dev" };
+  if (has("index.html")) return { kind: "static" };
+  // Links in the pages start at the folder that goes online. A linked folder could lead out of the project.
+  const isFolder = (name: string): boolean => fs.lstatSync(path.join(dir, name), { throwIfNoEntry: false })?.isDirectory() ?? false;
+  // With a package.json, "public" is often only raw material for a build.
+  const publicDir = (has("package.json") ? ["src/public"] : ["src/public", "public"]).find((name) => has(`${name}/index.html`) && isFolder(path.dirname(name)) && isFolder(name));
+  return publicDir ? { kind: "static", dir: publicDir } : null;
 }
 
 const TYPES: Readonly<Record<string, string>> = {
@@ -144,7 +157,7 @@ export function readLocalOrigins(output: string): string[] {
   return [...new Set(origins)];
 }
 
-const answers = (origin: string): Promise<boolean> =>
+export const answers = (origin: string): Promise<boolean> =>
   new Promise((resolve) => {
     const { get } = origin.startsWith("https:") ? https : http;
     const request = get(origin, { timeout: 5_000 }, (res) => {
@@ -161,14 +174,17 @@ export interface DevServerOptions {
   readonly signal: AbortSignal;
   readonly startMs: number;
   readonly maxMs: number;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly onOutput?: (text: string) => void;
 }
 
 /** Runs the approved `dev` command and waits until the address it prints answers. */
-export async function startDevServer(opts: DevServerOptions): Promise<RunningSite> {
+export async function startDevServer(opts: DevServerOptions): Promise<RunningSite & { readonly ended: Promise<void> }> {
   const stop = new AbortController();
   let output = "";
-  let ended = false;
+  let ended: { readonly exitCode: number | null } | null = null;
   const collect = (chunk: string): void => {
+    opts.onOutput?.(chunk);
     output = (output + chunk).slice(-40_000);
   };
   const running = runProcess({
@@ -176,13 +192,13 @@ export async function startDevServer(opts: DevServerOptions): Promise<RunningSit
     args: [],
     shell: true,
     cwd: opts.dir,
-    env: { BROWSER: "none" },
+    env: { ...opts.env, BROWSER: "none" },
     timeoutMs: opts.maxMs,
     signal: stop.signal,
     onStdout: collect,
     onStderr: collect,
-  }).finally(() => {
-    ended = true;
+  }).then((result) => {
+    ended = result;
   });
   const close = async (): Promise<void> => {
     stop.abort();
@@ -197,10 +213,10 @@ export async function startDevServer(opts: DevServerOptions): Promise<RunningSit
       const found = readLocalOrigins(output);
       if (ended) {
         const last = output.replace(ANSI, "").trim().split(/\r?\n/).at(-1)?.trim().slice(0, 200);
-        throw new SiteNotReady(tr`Lệnh ${opts.command} đã dừng trước khi mở được web.${last ? ` ${last}` : ""}`);
+        throw new SiteNotReady(tr`Lệnh ${opts.command} đã dừng trước khi mở được web.${last ? ` ${last}` : ""}`, (ended as { exitCode: number | null }).exitCode);
       }
       for (const origin of found.filter((o) => known.includes(o))) {
-        if (await answers(origin)) return { origin, close };
+        if (await answers(origin)) return { origin, close, ended: running };
       }
       known = found;
       await new Promise((resolve) => setTimeout(resolve, 300));

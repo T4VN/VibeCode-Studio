@@ -490,7 +490,6 @@ export interface IdeSystemPromptOptions {
   readonly fileList: readonly string[];
   readonly activeFile?: VirtualFile | null;
   readonly attachedFiles?: readonly VirtualFile[];
-  readonly lastTerminalOutput?: string;
   readonly diagnostics?: readonly IdeDiagnosticItem[];
   readonly gitSummary?: string;
 }
@@ -547,17 +546,13 @@ export function buildIdeSystemPrompt(opts: IdeSystemPromptOptions): string {
 
   const gitSnippet = opts.gitSummary ? `\nGit Context:\n${opts.gitSummary}` : "";
 
-  const terminalSnippet = opts.lastTerminalOutput
-    ? `\nRecent Terminal Output:\n\`\`\`\n${opts.lastTerminalOutput.slice(-2500)}\n\`\`\``
-    : "";
-
   return `You are Vibecode Studio's Senior Software Engineering AI Assistant.
 Workspace: ${opts.workspaceName}
 ${personaInstruction}
 ${modeInstruction}
 
 Workspace Files:
-${opts.fileList.slice(0, 80).join("\n")}${gitSnippet}${diagnosticsSnippet}${activeSnippet}${attachedSnippet}${terminalSnippet}
+${opts.fileList.slice(0, 80).join("\n")}${gitSnippet}${diagnosticsSnippet}${activeSnippet}${attachedSnippet}
 
 OUTPUT FORMAT:
 Whenever you create or update files, wrap each complete file in:

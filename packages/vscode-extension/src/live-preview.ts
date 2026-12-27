@@ -1,0 +1,141 @@
+import path from "node:path";
+import * as vscode from "vscode";
+import { tr } from "@vibecode/studio-ui";
+import { runProcess } from "./agents/cli-process.ts";
+import { answers, findSite, serveStatic, SiteNotReady, startDevServer, type RunningSite } from "./agents/site-server.ts";
+import { prepareCf } from "./deploy-debug.ts";
+import { confirmInstall, inspectPackageDependencies } from "./package-install.ts";
+import type { RawFailure } from "./terminal-failure.ts";
+
+/** The first start of a dev server can build the whole project. */
+const START_MS = 90_000;
+/** As long as a timer can wait, about 24 days. */
+const NO_LIMIT_MS = 2_147_483_647;
+
+/** Opens the site of the open folder. One at a time, and the same one again while it still runs. */
+export class LivePreview implements vscode.Disposable {
+  readonly #report: (failure: RawFailure) => void;
+  #running: { readonly root: string; readonly site: RunningSite } | null = null;
+  #opening: Promise<string> | null = null;
+
+  constructor(report: (failure: RawFailure) => void) {
+    this.#report = report;
+  }
+
+  /** What to tell the user. Empty when they stopped it. */
+  open(): Promise<string> {
+    return (this.#opening ??= this.#open().finally(() => (this.#opening = null)));
+  }
+
+  async #open(): Promise<string> {
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    if (!root) throw new Error(tr("Hãy mở một thư mục trước."));
+    if (this.#running?.root === root && (await answers(this.#running.site.origin))) return this.#show(this.#running.site.origin);
+    await this.#close();
+    const found = findSite(root);
+    if (!found) {
+      throw new Error(tr("Chưa thấy trang web để mở. Dự án cần có index.html, lệnh dev trong package.json, hoặc cloudflare.config.ts."));
+    }
+    if (found.kind === "static") {
+      if (!found.dir && vscode.extensions.getExtension("ritwickdey.LiveServer")) {
+        await vscode.commands.executeCommand("extension.liveServer.goOnline");
+        return tr("Đã mở xem thử bằng Live Server.");
+      }
+      const site = await serveStatic(path.join(root, found.dir ?? ""));
+      this.#running = { root, site };
+      return this.#show(site.origin);
+    }
+    if (vscode.workspace.isTrusted === false) {
+      throw new Error(tr("Hãy xác nhận tin cậy thư mục này trước khi chạy dự án."));
+    }
+    let install: string | undefined;
+    let env: Record<string, string> | undefined;
+    if (found.command.startsWith("cf ")) {
+      const cf = await prepareCf(vscode.Uri.file(root));
+      if (!cf) return "";
+      ({ install, env } = cf);
+    } else {
+      const packages = inspectPackageDependencies(root, root);
+      const answer = packages.missing.length ? await confirmInstall(packages, true) : "skip";
+      if (!answer) return "";
+      if (answer === "install") install = packages.command;
+    }
+    const site = await this.#start(root, found.command, install, env);
+    if (!site) return "";
+    this.#running = { root, site };
+    return this.#show(site.origin);
+  }
+
+  /** The user sees what the server writes, and stops it with Ctrl+C or by closing the terminal. */
+  async #start(root: string, command: string, install: string | undefined, env: Record<string, string> | undefined): Promise<RunningSite | null> {
+    const stop = new AbortController();
+    const written = new vscode.EventEmitter<string>();
+    const closed = new vscode.EventEmitter<void>();
+    let output = "";
+    const write = (text: string): void => {
+      output = (output + text).slice(-16_000);
+      written.fire(text.replace(/\r?\n/g, "\r\n"));
+    };
+    const terminal = vscode.window.createTerminal({
+      name: "Vibecode Preview",
+      pty: {
+        onDidWrite: written.event,
+        onDidClose: closed.event,
+        open: () => {},
+        close: () => stop.abort(),
+        handleInput: (data: string) => {
+          if (data.includes("\u0003")) stop.abort();
+        },
+      },
+    });
+    terminal.show(true);
+    // Text that comes before the terminal is open would be lost.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    let step = install ?? command;
+    try {
+      if (install) {
+        write(`> ${install}\n`);
+        const { ending, exitCode } = await runProcess({
+          command: install, args: [], shell: true, cwd: root, env, timeoutMs: NO_LIMIT_MS, signal: stop.signal, onStdout: write, onStderr: write,
+        });
+        if (ending !== "exit" || exitCode !== 0) throw new SiteNotReady(tr`Lệnh ${install} bị lỗi.`, exitCode);
+        step = command;
+      }
+      write(`> ${command}\n`);
+      const site = await startDevServer({ command, dir: root, env, signal: stop.signal, startMs: START_MS, maxMs: NO_LIMIT_MS, onOutput: write });
+      stop.signal.addEventListener("abort", () => void site.close());
+      void site.ended.then(() => {
+        write(`\n${tr("Máy chủ xem thử đã dừng.")}\n`);
+        if (this.#running?.site === site) this.#running = null;
+      });
+      return site;
+    } catch (err) {
+      if (stop.signal.aborted) {
+        write(`\n${tr("Máy chủ xem thử đã dừng.")}\n`);
+        return null;
+      }
+      if (err instanceof SiteNotReady) this.#report({ command: step, exitCode: err.exitCode, output });
+      terminal.show(true);
+      throw err;
+    }
+  }
+
+  async #show(url: string): Promise<string> {
+    try {
+      await vscode.commands.executeCommand("simpleBrowser.show", url);
+    } catch {
+      await vscode.env.openExternal(vscode.Uri.parse(url));
+    }
+    return tr`Đã mở xem thử: ${url}`;
+  }
+
+  async #close(): Promise<void> {
+    const running = this.#running;
+    this.#running = null;
+    await running?.site.close();
+  }
+
+  dispose(): void {
+    void this.#close();
+  }
+}

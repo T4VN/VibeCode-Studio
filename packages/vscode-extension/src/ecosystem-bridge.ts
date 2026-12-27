@@ -98,25 +98,6 @@ export function readVscodeGitContext(): VscodeGitContext {
   }
 }
 
-export async function triggerLivePreviewOrFallback(
-  runInTerminal: (name: string, command: string) => void,
-): Promise<{ mode: "live-server" | "cf-dev"; message: string }> {
-  const liveServer = vscode.extensions.getExtension("ritwickdey.LiveServer");
-  if (liveServer) {
-    await vscode.commands.executeCommand("extension.liveServer.goOnline");
-    return {
-      mode: "live-server",
-      message: tr("Đã mở xem thử bằng Live Server."),
-    };
-  }
-
-  runInTerminal("Vibecode Preview (cf dev)", "npx cf dev");
-  return {
-    mode: "cf-dev",
-    message: tr("Chưa cài Live Server, đang chạy `npx cf dev` trong terminal."),
-  };
-}
-
 export async function installExtensionOrPack(
   packOrExtId: CuratedExtensionItem["pack"] | "all" | string,
 ): Promise<string[]> {

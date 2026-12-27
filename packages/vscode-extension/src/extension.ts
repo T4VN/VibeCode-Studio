@@ -37,6 +37,9 @@ import {
 import { describeFailure } from "./agents/api-backend.ts";
 import { canRunByItself, hashFile, isSecretFile } from "./agents/workspace-copy.ts";
 import { applyChanges, undoChanges, type UndoEntry } from "./agents/change-apply.ts";
+import { LivePreview } from "./live-preview.ts";
+import { TerminalErrorTracker } from "./terminal-errors.ts";
+import { buildFixPrompt, describeTerminalFailure, type TerminalFailure } from "./terminal-failure.ts";
 import { mergeUndo, UndoStore } from "./agents/undo-store.ts";
 import { CLI_INFO } from "./agents/cli-locator.ts";
 import {
@@ -130,7 +133,6 @@ import {
   inspectInstalledEcosystem,
   installExtensionOrPack,
   readVscodeGitContext,
-  triggerLivePreviewOrFallback,
 } from "./ecosystem-bridge.ts";
 import { FeedbackForm } from "./feedback.ts";
 import {
@@ -154,6 +156,7 @@ import {
   buildSidebarHtml,
   noFileLabel,
   formatLiveStreamPreview,
+  renderTerminalFailure,
   type RunMode,
   type SidebarChatMessage,
   type SidebarTabId,
@@ -277,6 +280,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   /** The chat on screen. */
   #chat: ChatSession;
   #strixOptIn = false;
+  #terminalFailure: TerminalFailure | null = null;
   #runMode: RunMode = "chat";
   #attaching: Promise<void> = Promise.resolve();
   /** Put into the message box when the page is built the next time. */
@@ -610,6 +614,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         .filter((c) => c === chat || c.messages.length > 0)
         .sort((a, b) => b.updatedAt - a.updatedAt)
         .map((c) => ({ id: c.id, title: c.title, updatedAt: c.updatedAt, openedAt: c.openedAt, status: c.status, unread: c.unread, hasProposal: c.hasProposal })),
+      terminalFailure: this.#terminalFailure,
       attachments: listAttachments(chat.attachments),
       queue: chat.queue.map((q) => ({ id: q.id, text: q.text, files: q.attachments.length })),
       streamText: formatLiveStreamPreview(chat.streamText, currentUiLanguage()),
@@ -1174,6 +1179,11 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   /** Changes only the label: rebuilding the page would move the chat and close open menus. */
   showActiveFile(): void {
     void this.#view?.webview.postMessage({ type: "activeFile", text: readActiveFilePath() ?? noFileLabel(currentUiLanguage() === "en") });
+  }
+
+  showTerminalFailure(failure: TerminalFailure | null): void {
+    this.#terminalFailure = failure;
+    void this.#view?.webview.postMessage({ type: "terminalFailure", html: renderTerminalFailure(failure) });
   }
 
   /** Changes only the label, like showActiveFile. */
@@ -1967,6 +1977,17 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         await vscode.commands.executeCommand("vibecode.startDebugging");
         break;
       }
+      case "fixTerminalError": {
+        const failure = this.#terminalFailure;
+        if (!failure || failure.id !== msg.value) break;
+        this.showTerminalFailure(null);
+        await this.runPrompt(buildFixPrompt(failure), "vibe", describeTerminalFailure(failure));
+        break;
+      }
+      case "dismissTerminalError": {
+        this.showTerminalFailure(null);
+        break;
+      }
       case "livePreview": {
         await vscode.commands.executeCommand("vibecode.livePreview");
         break;
@@ -2438,9 +2459,17 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   });
 
+  const terminalErrors = new TerminalErrorTracker((failure) => sidebarProvider.showTerminalFailure(failure));
+  const preview = new LivePreview((failure) => terminalErrors.report(failure));
+  context.subscriptions.push(terminalErrors, preview);
   reg("vibecode.livePreview", async () => {
-    const result = await triggerLivePreviewOrFallback(runInVibecodeTerminal);
-    void vscode.window.showInformationMessage(result.message);
+    try {
+      const message = await preview.open();
+      terminalErrors.worksAgain("app");
+      if (message) void vscode.window.showInformationMessage(message);
+    } catch (err) {
+      void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
+    }
   });
 
   reg("vibecode.cfDev", async () => {

@@ -318,7 +318,7 @@ export async function runUiCheck(req: UiCheckRequest): Promise<UiCheckReport> {
     req.onProgress(tr("UI Check · đang mở web trong bản sao tạm"));
     site =
       req.site.kind === "static"
-        ? await serveStatic(req.dir)
+        ? await serveStatic(path.join(req.dir, req.site.dir ?? ""))
         : await startDevServer({
             command: req.site.command, dir: req.dir, signal, startMs: limits.startMs, maxMs: limits.totalMs + 10_000,
           });

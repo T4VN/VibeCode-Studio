@@ -31,6 +31,7 @@ import {
   type ApiAgentId,
   type CliAgentId,
 } from "./agents/types.ts";
+import { describeTerminalFailure, type TerminalFailure } from "./terminal-failure.ts";
 import type { SavedUndo } from "./agents/undo-store.ts";
 import type { FileChange } from "./agents/workspace-copy.ts";
 import type { Attachment } from "./attachments.ts";
@@ -268,6 +269,8 @@ export interface SidebarWebviewState {
   readonly spec?: SpecState | null;
   readonly hasWorkspaceFolder: boolean;
   readonly undoableMessages: readonly number[];
+  /** A command that failed in a terminal, until the user deals with it. */
+  readonly terminalFailure?: TerminalFailure | null;
   /** Kind of website the Vietnam law and SEO rules are on for, or null. */
   readonly siteRules: SiteCategory | null;
   readonly siteRegion: SiteRegion;
@@ -318,6 +321,16 @@ function renderSpec(state: SidebarWebviewState, en: boolean): string {
         ${spec ? tool("newSpec", "plus", en ? "Create New Spec" : "Tạo đặc tả mới", en ? "Asks before it replaces the current one" : "Hỏi trước khi thay đặc tả hiện tại") : ""}
       </div>
     </details>`;
+}
+
+/** Also sent alone, so that the page is not built again while the user writes. */
+export function renderTerminalFailure(failure: TerminalFailure | null | undefined): string {
+  if (!failure) return "";
+  return `<div class="vb-terminal-failure" role="status">
+      <div class="vb-terminal-failure-text"><b>${escapeHtml(describeTerminalFailure(failure))}</b>${failure.preview ? `<small>${escapeHtml(failure.preview)}</small>` : ""}</div>
+      <button type="button" class="vb-btn-sm vb-btn-primary" data-action="fixTerminalError" data-value="${failure.id}">${tr("Nhờ AI sửa")}</button>
+      <button type="button" class="vb-pill-x" data-action="dismissTerminalError" aria-label="${tr("Ẩn thông báo lỗi này")}">✕</button>
+    </div>`;
 }
 
 function renderOnboardingGuide(state: SidebarWebviewState, en: boolean): string {
@@ -1692,6 +1705,11 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     }
     .vb-pill-x:hover { color: var(--vb-bright); }
     .vb-pill-text { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    .vb-terminal-failure { display: flex; align-items: center; gap: 8px; margin: 0 10px 8px; padding: 7px 9px; border-radius: 9px; border: 1px solid var(--vb-danger-border); background: var(--vb-danger-soft); font-size: 12.5px; }
+    .vb-terminal-failure-text { flex: 1; min-width: 0; }
+    .vb-terminal-failure-text > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .vb-terminal-failure-text small { color: var(--vb-muted); }
+    .vb-terminal-failure .vb-btn-sm { flex: none; }
     .vb-queue { display: flex; flex-direction: column; gap: 4px; }
     .vb-queue .vb-ctx-pill .vb-pill-text { flex: 1; }
     .vb-mentions {
@@ -2081,6 +2099,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     }
   </div>
 
+  <div id="vb-terminal-failure">${renderTerminalFailure(state.terminalFailure)}</div>
   ${
     isChatTab
       ? `<div class="vb-composer-wrap">
@@ -2423,6 +2442,10 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         }
         if (msg && msg.type === "attachments") {
           showAttachments(msg.items);
+          return;
+        }
+        if (msg && msg.type === "terminalFailure") {
+          document.getElementById("vb-terminal-failure").innerHTML = msg.html;
           return;
         }
         if (msg && msg.type === "fileNames") {
