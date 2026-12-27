@@ -35,9 +35,9 @@ test("DEPLOY_PROVIDER_IDS, DEPLOY_PROVIDERS, and isDeployProviderId cover all 4 
     DEPLOY_PROVIDERS.cloudflare.freeTierNote,
     "Free Workers + Pages + D1 + R2 + minute/hourly Cron",
   );
-  assert.equal(DEPLOY_PROVIDERS.cloudflare.loginCommand, "npx cf auth login");
-  assert.equal(DEPLOY_PROVIDERS.cloudflare.devCommand, "npx cf dev");
-  assert.equal(DEPLOY_PROVIDERS.cloudflare.deployCommand, "npx cf deploy");
+  assert.equal(DEPLOY_PROVIDERS.cloudflare.loginCommand, "cf auth login");
+  assert.equal(DEPLOY_PROVIDERS.cloudflare.devCommand, "cf dev");
+  assert.equal(DEPLOY_PROVIDERS.cloudflare.deployCommand, "cf deploy --prebuilt");
   assert.equal(DEPLOY_PROVIDERS.cloudflare.configHint, "cloudflare.config.ts");
 
   assert.equal(DEPLOY_PROVIDERS.vercel.label, "Vercel");
@@ -48,7 +48,7 @@ test("DEPLOY_PROVIDER_IDS, DEPLOY_PROVIDERS, and isDeployProviderId cover all 4 
   );
   assert.equal(DEPLOY_PROVIDERS.vercel.loginCommand, "npx vercel login");
   assert.equal(DEPLOY_PROVIDERS.vercel.devCommand, "npx vercel dev");
-  assert.equal(DEPLOY_PROVIDERS.vercel.deployCommand, "npx vercel --prod");
+  assert.equal(DEPLOY_PROVIDERS.vercel.deployCommand, "npx vercel deploy --prebuilt --prod");
   assert.equal(DEPLOY_PROVIDERS.vercel.configHint, "vercel.json");
 
   assert.equal(DEPLOY_PROVIDERS.netlify.label, "Netlify");

@@ -7,7 +7,7 @@ import {
   parseCronSchedule,
   type DeployProviderId,
 } from "@vibecode/deployers";
-import { confirmDeploy, runCf } from "../deploy-debug.ts";
+import { deployProject, runCf } from "../deploy-debug.ts";
 import { createProjectFiles, describeCreatedFiles } from "../diff-apply.ts";
 import { escapeHtml, pageColorsCss, svgIcon } from "../webview-ui-kit.ts";
 import {
@@ -161,8 +161,7 @@ export class VibecodeCronViewProvider implements vscode.WebviewViewProvider {
       }
       case "deployCron": {
         const project = await this.#chooseCronProject(tr("Đưa lịch nào lên mạng?"));
-        if (!project || !(await confirmDeploy(DEPLOY_PROVIDERS.cloudflare.label))) return;
-        await runCf(`${tr("Vibecode đưa lịch lên mạng")} (${project.label})`, "deploy", project.uri);
+        if (project) await deployProject("cloudflare", `${tr("Vibecode đưa lịch lên mạng")} (${project.label})`, project.uri);
         return;
       }
     }

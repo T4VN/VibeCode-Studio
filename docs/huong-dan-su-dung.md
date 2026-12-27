@@ -476,13 +476,13 @@ Khi thay đổi có vẻ chứa khóa bí mật, app chỉ gửi tên file và l
 | **Chạy trên máy** | Chạy thử dự án trên máy theo nền tảng đã chọn |
 | **Đăng nhập** | Đăng nhập nền tảng đã chọn trong terminal |
 | **Tạo cấu hình** | Tạo tệp cấu hình cho nền tảng đã chọn |
-| **Đưa lên mạng** | Quét khóa bí mật rồi đưa dự án lên nền tảng đã chọn |
+| **Đưa lên mạng** | Build trên máy, quét khóa bí mật, rồi đưa đúng bản vừa build lên nền tảng đã chọn |
 | **Tạo khung dự án** | Tạo bộ khung dự án Cloudflare |
 | **Quét nhanh, không AI** | Quét bảo mật trên máy, không gọi AI, tối đa 2.000 tệp code |
 | **Quét sâu bằng Strix** | Quét sâu bằng Strix, cần Docker và có thể tốn token |
 | **Cài phần còn thiếu** | Cài các extension gợi ý còn thiếu |
 
-App hỗ trợ **Cloudflare, Vercel, Netlify** và **GitHub Pages**. Chọn nền tảng, bấm **Đăng nhập** trước, rồi mới bấm **Đưa lên mạng**. Với Cloudflare, Vercel và Netlify, app build trước rồi quét kết quả. Dự án chưa cài thư viện thì app bỏ qua bước build với Cloudflare và Vercel. Với GitHub Pages, GitHub tự quét lại và không đăng trang nếu thấy khóa bí mật.
+App hỗ trợ **Cloudflare, Vercel, Netlify** và **GitHub Pages**. Chọn nền tảng, bấm **Đăng nhập** trước, rồi mới bấm **Đưa lên mạng**. Với Cloudflare, Vercel và Netlify, app build trên máy bạn, quét kết quả, rồi đưa đúng bản đó lên. Dự án Cloudflare không có `cloudflare.config.ts` thì công cụ `cf` tự build lại khi đưa lên. Lần đầu dùng Vercel, app mở terminal để bạn chọn dự án trên Vercel; chọn xong thì bấm **Đưa lên mạng** lại. Với GitHub Pages, GitHub tự quét lại và không đăng trang nếu thấy khóa bí mật.
 
 Trước khi đưa lên, app quét khóa bí mật trong cả code và thư mục đã build. App chỉ dừng lại hỏi khi thấy khóa hoặc có tệp chưa quét được. Nếu không có gì, dự án lên mạng **ngay khi bấm** và người khác có thể xem được, nên hãy kiểm tra kỹ trước.
 
@@ -496,7 +496,7 @@ Biểu tượng **đồng hồ** ở cột ngoài cùng bên trái tạo các vi
 - **Nhờ AI tạo:** chọn giờ chạy, viết việc cần làm, rồi để AI viết code.
 - **Chỉ xuất tệp lịch, không dùng AI:** tạo tệp lịch cho Cloudflare, Vercel, Netlify hoặc GitHub Actions. GitHub Actions chỉ nhận lịch cách nhau từ 5 phút.
 - **Chạy thử:** mở máy chủ thử bằng `cf dev`. Khi terminal hiện địa chỉ `localhost`, mở địa chỉ đó và thêm `/cdn-cgi/local/scheduled` để chạy lịch ngay một lần.
-- **Đưa lên mạng:** quét khóa bí mật, rồi chạy `cf deploy` trong thư mục của lịch.
+- **Đưa lên mạng:** build bằng `cf build`, quét khóa bí mật, rồi đưa đúng bản đó lên, tất cả trong thư mục của lịch.
 - **Khi còn thiếu:** nếu dự án chưa cài thư viện hoặc máy chưa có công cụ `cf`, app hiện đúng lệnh cài và chỉ chạy khi bạn đồng ý.
 
 Giờ trong biểu thức cron là giờ **UTC**, chậm hơn Việt Nam 7 tiếng: 8:00 sáng ở Việt Nam là `0 1 * * *`. Nếu biểu thức sai, app báo lỗi chứ không tự đổi sang giờ khác.

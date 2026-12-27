@@ -414,6 +414,11 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "UI Check failed: {0}",
   "Dự án có {0} tệp ({1} MB).":
     "The project has {0} {0|file|files} ({1} MB).",
+  "Hãy xác nhận tin cậy thư mục này trước khi đưa lên mạng.": "Trust this folder before you put it online.",
+  "Thư mục này chưa gắn với dự án nào trên Vercel.": "This folder is not linked to a project on Vercel yet.",
+  "Trong terminal, hãy chọn tài khoản và dự án của bạn. Chỉ cần làm một lần. Xong thì bấm Đưa lên mạng lại.":
+    "Choose your account and project in the terminal. You only do this once. Then click Deploy again.",
+  "Chọn dự án trên Vercel": "Choose a Vercel project",
   "Đã áp dụng {0} tệp ở phiên trước": "{0} {0|file|files} applied in an earlier session",
   "Không còn bản lưu cũ của {0} để hoàn tác.": "The old version of {0} is no longer saved, so it cannot be undone.",
   "Có tệp không khôi phục được.": "Some files cannot be restored.",

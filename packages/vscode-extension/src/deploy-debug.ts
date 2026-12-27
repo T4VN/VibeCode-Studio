@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import * as vscode from "vscode";
 import {
@@ -25,7 +26,7 @@ const DEPLOY_SECRET_SCAN_GLOBS = [
   "**/.env*",
 ];
 const DEPLOY_SECRET_SCAN_EXCLUDE =
-  "**/{node_modules,.git,.wrangler,target,bin,obj,.venv,.next/cache}/**";
+  "**/{node_modules,.git,.wrangler,.cloudflare/state,.vercel/cache,target,bin,obj,.venv,.next/cache}/**";
 const MAX_SECRET_SCAN_FILES = 5_000;
 const MAX_SECRET_SCAN_BYTES = 5 * 1024 * 1024;
 const SECRET_SCAN_BATCH = 16;
@@ -57,11 +58,17 @@ export function runInVibecodeTerminal(
 
 const INSTALL_CF_COMMAND = "npm install -g cf";
 
+interface CfSetup {
+  /** The user said yes to installing the packages of the project first. */
+  readonly install?: string;
+  readonly env?: Record<string, string>;
+}
+
 /**
- * Runs Cloudflare's `cf` in a terminal. It never downloads anything without asking: neither the
- * packages of the project nor `cf` itself. False when nothing was started.
+ * Finds Cloudflare's `cf`. It never downloads anything without asking: neither the packages of the
+ * project nor `cf` itself. Null when `cf` cannot run now.
  */
-export async function runCf(name: string, args: string, dir = vscode.workspace.workspaceFolders?.[0]?.uri): Promise<boolean> {
+async function prepareCf(dir: vscode.Uri | undefined, needsPackages = true): Promise<CfSetup | null> {
   // The config of the project is code, and cf runs it.
   if (vscode.workspace.isTrusted === false) {
     throw new Error(tr("Hãy xác nhận tin cậy thư mục này trước khi chạy lệnh Cloudflare."));
@@ -75,21 +82,33 @@ export async function runCf(name: string, args: string, dir = vscode.workspace.w
       tr("Cài"),
     );
     if (answer === tr("Cài")) runInVibecodeTerminal("Install cf", INSTALL_CF_COMMAND);
-    return false;
+    return null;
   }
-  const command = [`cf ${args}`];
-  const packages = project && inspectPackageDependencies(project.dir, project.root);
-  if (packages?.missing.length) {
+  let install: string | undefined;
+  const packages = project && (needsPackages || cf.source === "missing") && inspectPackageDependencies(project.dir, project.root);
+  if (packages && packages.missing.length > 0) {
     const answer = await confirmInstall(packages, cf.source !== "missing");
-    if (!answer) return false;
-    if (answer === "install") command.unshift(packages.command);
+    if (!answer) return null;
+    if (answer === "install") install = packages.command;
   }
   // Not installed yet: the install puts it in one of these.
   const env =
     cf.source === "missing"
       ? project && withPathFirst(nodeModulesDirs(project.dir, project.root).map((modules) => path.join(modules, ".bin")))
       : cf.env;
-  runInVibecodeTerminal(name, command, { cwd: dir, env });
+  return { install, env };
+}
+
+/** Runs `cf` in a terminal. False when nothing was started. */
+export async function runCf(
+  name: string,
+  args: string,
+  dir = vscode.workspace.workspaceFolders?.[0]?.uri,
+  needsPackages = true,
+): Promise<boolean> {
+  const setup = await prepareCf(dir, needsPackages);
+  if (!setup) return false;
+  runInVibecodeTerminal(name, [...(setup.install ? [setup.install] : []), `cf ${args}`], { cwd: dir, env: setup.env });
   return true;
 }
 
@@ -248,9 +267,12 @@ export interface DeploySecretScan {
 /** Values that a build copies into the pages. The rest of a .env file stays on this computer, so a key there is fine. */
 const PUBLIC_ENV_LINE = /^\s*(?:export\s+)?(?:VITE|PUBLIC|NEXT_PUBLIC|NUXT_PUBLIC|REACT_APP|VUE_APP|GATSBY|EXPO_PUBLIC)_/;
 
+/** Everything in here goes online as it is. */
+const BUILT_OUTPUT = /(^|\/)(dist|build|out|public|\.cloudflare\/output|\.vercel\/output)\//;
+
 /** What of a file can go online. */
 function deployedPart(path: string, content: string): string {
-  const isOwnEnv = /(^|\/)\.env[^/]*$/.test(path) && !/(^|\/)(dist|build|out|public)\//.test(path);
+  const isOwnEnv = /(^|\/)\.env[^/]*$/.test(path) && !BUILT_OUTPUT.test(path);
   return isOwnEnv ? content.split("\n").filter((line) => PUBLIC_ENV_LINE.test(line)).join("\n") : content;
 }
 
@@ -334,46 +356,101 @@ async function missingCfPackages(root: vscode.Uri): Promise<string[]> {
   }
 }
 
-export function runDeployProviderLogin(provider: DeployProviderId): void {
+export async function runDeployProviderLogin(provider: DeployProviderId): Promise<void> {
   const spec = DEPLOY_PROVIDERS[provider];
+  if (provider === "cloudflare") {
+    await runCf(`Vibecode ${spec.label} Login`, "auth login", undefined, false);
+    return;
+  }
   runInVibecodeTerminal(`Vibecode ${spec.label} Login`, spec.loginCommand);
 }
 
-export function runDeployProviderDev(provider: DeployProviderId): void {
+export async function runDeployProviderDev(provider: DeployProviderId): Promise<void> {
   const spec = DEPLOY_PROVIDERS[provider];
+  if (provider === "cloudflare") {
+    await runCf(`Vibecode ${spec.label} Dev`, "dev");
+    return;
+  }
   runInVibecodeTerminal(`Vibecode ${spec.label} Dev`, spec.devCommand);
 }
 
-export async function runDeployProviderProd(provider: DeployProviderId): Promise<boolean> {
-  const spec = DEPLOY_PROVIDERS[provider];
-  const folder = vscode.workspace.workspaceFolders?.[0];
-  const buildCommand = spec.buildCommand ?? (folder ? await ownBuildCommand(folder.uri, provider) : undefined);
-  if (folder && buildCommand && !(await runBuild(folder, buildCommand))) {
-    throw new Error(tr`Build bị lỗi nên chưa đưa lên ${spec.label}. Xem chi tiết trong terminal.`);
+/** The build runs here and is checked for keys, and then exactly that goes online. */
+interface DeployPlan {
+  /** Run one after the other. The first one that fails stops everything. */
+  readonly build: readonly string[];
+  readonly deploy: string;
+  readonly env?: Record<string, string>;
+}
+
+/** Null when something has to be set up first, which the user was told. */
+async function planDeploy(provider: DeployProviderId, dir: vscode.Uri | undefined): Promise<DeployPlan | null> {
+  const { label, buildCommand, deployCommand } = DEPLOY_PROVIDERS[provider];
+  if (provider === "cloudflare") {
+    const setup = await prepareCf(dir);
+    if (!setup) return null;
+    const canBuildAhead = dir && fs.existsSync(path.join(dir.fsPath, "cloudflare.config.ts"));
+    // Without the config, cf finds out by itself what the project is, and builds what it needs.
+    const own = dir && !canBuildAhead ? ownBuildCommand(dir.fsPath, setup.install !== undefined) : undefined;
+    const build = canBuildAhead ? buildCommand : own;
+    return {
+      build: [setup.install, build].filter((command) => command !== undefined),
+      deploy: canBuildAhead ? deployCommand : "cf deploy",
+      env: setup.env,
+    };
   }
-  if (!(await confirmDeploy(spec.label))) return false;
-  runInVibecodeTerminal(`Vibecode ${spec.label} Deploy`, spec.deployCommand, { cwd: folder?.uri });
+  if (provider === "vercel" && dir && !process.env.VERCEL_PROJECT_ID && !fs.existsSync(path.join(dir.fsPath, ".vercel", "project.json"))) {
+    const link = tr("Chọn dự án trên Vercel");
+    const answer = await vscode.window.showInformationMessage(
+      tr("Thư mục này chưa gắn với dự án nào trên Vercel."),
+      { modal: true, detail: tr("Trong terminal, hãy chọn tài khoản và dự án của bạn. Chỉ cần làm một lần. Xong thì bấm Đưa lên mạng lại.") },
+      link,
+    );
+    if (answer === link) runInVibecodeTerminal(`Vibecode ${label} Link`, "npx vercel link", { cwd: dir });
+    return null;
+  }
+  // GitHub builds on its own computer, and its workflow looks for keys there.
+  return { build: buildCommand ? [buildCommand] : [], deploy: deployCommand };
+}
+
+/** Every button that puts a project online. False when nothing was started. */
+export async function deployProject(provider: DeployProviderId, name: string, dir?: vscode.Uri): Promise<boolean> {
+  const { label } = DEPLOY_PROVIDERS[provider];
+  const folder = (dir && vscode.workspace.getWorkspaceFolder(dir)) ?? vscode.workspace.workspaceFolders?.[0];
+  const cwd = dir ?? folder?.uri;
+  if (vscode.workspace.isTrusted === false) {
+    throw new Error(tr("Hãy xác nhận tin cậy thư mục này trước khi đưa lên mạng."));
+  }
+  const plan = await planDeploy(provider, cwd);
+  if (!plan) return false;
+  for (const command of folder ? plan.build : []) {
+    if (!(await runBuild(folder!, command, { cwd: cwd?.fsPath, env: plan.env }))) {
+      throw new Error(tr`Build bị lỗi nên chưa đưa lên ${label}. Xem chi tiết trong terminal.`);
+    }
+  }
+  if (!(await confirmDeploy(label))) return false;
+  runInVibecodeTerminal(name, plan.deploy, { cwd, env: plan.env });
   return true;
 }
 
+export const runDeployProviderProd = (provider: DeployProviderId): Promise<boolean> =>
+  deployProject(provider, `Vibecode ${DEPLOY_PROVIDERS[provider].label} Deploy`);
+
 /** The project's own build, so that a key it puts into the pages is found before they go online. */
-async function ownBuildCommand(root: vscode.Uri, provider: DeployProviderId): Promise<string | undefined> {
-  // GitHub builds on its own computer, and its workflow looks for keys there.
-  if (provider === "github-pages") return undefined;
+function ownBuildCommand(dir: string, willInstall: boolean): string | undefined {
   try {
-    const { scripts } = JSON.parse(new TextDecoder().decode(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(root, "package.json"))));
+    const { scripts } = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8").replace(/^\uFEFF/, ""));
     if (typeof scripts?.build !== "string") return undefined;
-    // Nothing is installed here: only the provider can build it.
-    await vscode.workspace.fs.stat(vscode.Uri.joinPath(root, "node_modules"));
-    return "npm run build";
+    // Without its packages only the provider can build it.
+    if (!willInstall && !fs.existsSync(path.join(dir, "node_modules"))) return undefined;
+    return `${inspectPackageDependencies(dir, dir).command.split(" ")[0]} run build`;
   } catch {
     return undefined;
   }
 }
 
 /** Waits for the build, so that what it wrote can be checked for secret keys. */
-async function runBuild(folder: vscode.WorkspaceFolder, command: string): Promise<boolean> {
-  const task = new vscode.Task({ type: "shell" }, folder, tr("Build trước khi đưa lên mạng"), "Vibecode", new vscode.ShellExecution(command));
+async function runBuild(folder: vscode.WorkspaceFolder, command: string, options: vscode.ShellExecutionOptions): Promise<boolean> {
+  const task = new vscode.Task({ type: "shell" }, folder, tr("Build trước khi đưa lên mạng"), "Vibecode", new vscode.ShellExecution(command, options));
   return new Promise((resolve, reject) => {
     let execution: vscode.TaskExecution | undefined;
     const ended = vscode.tasks.onDidEndTask((e) => {

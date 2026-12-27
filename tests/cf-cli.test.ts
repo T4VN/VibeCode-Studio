@@ -6,7 +6,7 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 
 interface Asked { message: string; detail: string; buttons: string[] }
-const vscodeState = globalThis as { cfTest?: { trusted: boolean; answer?: string; asked: Asked[]; terminals: { cwd?: { fsPath: string }; env?: Record<string, string>; lines: string[] }[] } };
+const vscodeState = globalThis as { cfTest?: { trusted: boolean; answer?: string; asked: Asked[]; terminals: { cwd?: { fsPath: string }; env?: Record<string, string>; lines: string[] }[]; builds?: { command: string; cwd?: string; env?: Record<string, string> }[]; exitCode?: number; files?: string[] } };
 registerHooks({
   resolve: (name, context, next) =>
     name === "vscode"
@@ -18,7 +18,21 @@ registerHooks({
               showWarningMessage: ask, showInformationMessage: ask,
               createTerminal: (options) => { const lines = []; state().terminals.push({ ...options, lines }); return { show() {}, dispose() {}, sendText: (line) => lines.push(line) }; },
             };
-            export const workspace = { get isTrusted() { return state().trusted; }, workspaceFolders: [], getWorkspaceFolder: () => undefined };
+            const { readFileSync, statSync } = process.getBuiltinModule("node:fs");
+            export const workspace = {
+              get isTrusted() { return state().trusted; }, get workspaceFolders() { return state().builds ? [{}] : []; }, getWorkspaceFolder: (uri) => state().builds && { uri },
+              findFiles: async () => (state().files ?? []).map((fsPath) => ({ fsPath, toString: () => fsPath })),
+              asRelativePath: (uri) => uri.fsPath.replaceAll("\\\\", "/"),
+              fs: { stat: async (uri) => statSync(uri.fsPath), readFile: async (uri) => readFileSync(uri.fsPath) },
+            };
+            export class ShellExecution { constructor(command, options) { Object.assign(this, { command, ...options }); } }
+            export class Task { constructor(_type, _scope, _name, _source, execution) { this.execution = execution; } }
+            const ended = [];
+            export const tasks = {
+              onDidEndTask: () => ({ dispose() {} }),
+              onDidEndTaskProcess: (cb) => { ended.push(cb); return { dispose: () => ended.splice(ended.indexOf(cb), 1) }; },
+              executeTask: async ({ execution }) => { state().builds.push(execution); setTimeout(() => [...ended].forEach((cb) => cb({ execution, exitCode: state().exitCode ?? 0 })), 1); return execution; },
+            };
             export class EventEmitter {}
             export default {};`)}`,
           shortCircuit: true,
@@ -27,7 +41,7 @@ registerHooks({
 });
 const { resolveCfCommand } = await import("../packages/vscode-extension/src/cf-cli.ts");
 const { inspectPackageDependencies } = await import("../packages/vscode-extension/src/package-install.ts");
-const { runCf } = await import("../packages/vscode-extension/src/deploy-debug.ts");
+const { deployProject, runCf } = await import("../packages/vscode-extension/src/deploy-debug.ts");
 
 const CF = process.platform === "win32" ? "cf.cmd" : "cf";
 
@@ -143,4 +157,51 @@ test("runCf: nothing is installed or run without a yes", async (t) => {
   const ready = await run();
   assert.equal(ready.asked.length, 0);
   assert.deepEqual(ready.terminals[0].lines, ["cf dev"]);
+});
+
+test("Deploy: build here, check what was built, then put exactly that online", async (t) => {
+  const dir = folder(t);
+  const bin = path.join(dir, "bin");
+  write(path.join(bin, CF));
+  const project = path.join(dir, "project");
+  write(path.join(project, "cloudflare.config.ts"), "export default {};");
+  const PATH = process.env.PATH;
+  process.env.PATH = bin;
+  t.after(() => (process.env.PATH = PATH));
+  const uri = { fsPath: project, toString: () => project } as never;
+  const run = async (provider: "cloudflare" | "vercel" | "github-pages", more: Partial<NonNullable<typeof vscodeState.cfTest>> = {}) => {
+    const state = (vscodeState.cfTest = { trusted: true, asked: [], terminals: [], builds: [], ...more });
+    const started = await deployProject(provider, "Test", uri).catch((err: Error) => err.message);
+    return { ...state, started, commands: state.builds!.map((b) => b.command), lines: state.terminals.flatMap((term) => term.lines) };
+  };
+
+  const cloudflare = await run("cloudflare");
+  assert.deepEqual([cloudflare.commands, cloudflare.lines], [["cf build"], ["cf deploy --prebuilt"]]);
+  assert.equal(cloudflare.builds![0].cwd, project);
+  assert.match(String((await run("cloudflare", { trusted: false })).started), /tin cậy/);
+  const failed = await run("cloudflare", { exitCode: 1 });
+  assert.match(String(failed.started), /Build bị lỗi/);
+  assert.deepEqual(failed.lines, []);
+
+  // A .env inside the built files goes online whole, so a private value counts there.
+  const env = write(path.join(project, ".cloudflare", "output", "v1", ".env"), `PRIVATE=${"AKIA"}IOSFODNN7EXAMPLE`);
+  const leaked = await run("cloudflare", { files: [env] });
+  assert.equal(leaked.started, false);
+  assert.match(leaked.asked[0].message, /lộ khóa/);
+  assert.deepEqual(leaked.lines, []);
+
+  // Without the config, cf decides itself. The packages come first, in the same check.
+  fs.rmSync(path.join(project, "cloudflare.config.ts"));
+  assert.deepEqual((await run("cloudflare")).lines, ["cf deploy"]);
+  write(path.join(project, "package.json"), JSON.stringify({ scripts: { build: "vite build" }, dependencies: { hono: "4" } }));
+  write(path.join(project, "pnpm-lock.yaml"), "");
+  const own = await run("cloudflare", { answer: "Cài thư viện" });
+  assert.deepEqual([own.commands, own.lines], [["pnpm install", "pnpm run build"], ["cf deploy"]]);
+
+  const unlinked = await run("vercel", { answer: "Chọn dự án trên Vercel" });
+  assert.deepEqual([unlinked.started, unlinked.commands, unlinked.lines], [false, [], ["npx vercel link"]]);
+  write(path.join(project, ".vercel", "project.json"), "{}");
+  const vercel = await run("vercel");
+  assert.deepEqual([vercel.commands, vercel.lines], [["npx vercel build --prod --yes"], ["npx vercel deploy --prebuilt --prod"]]);
+  assert.deepEqual((await run("github-pages")).commands, []);
 });

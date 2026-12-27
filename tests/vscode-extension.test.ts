@@ -825,7 +825,11 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     const origReadFile = vscodeMock.workspace.fs.readFile;
     const origWarn = vscodeMock.window.showWarningMessage;
     const warnCalls: unknown[][] = [];
+    const deployCfDir = mkdtempSync(path.join(tmpdir(), "vibecode-cf-"));
+    writeFileSync(path.join(deployCfDir, process.platform === "win32" ? "cf.cmd" : "cf"), "#!/bin/sh\n", { mode: 0o755 });
+    const pathBeforeDeploy = process.env.PATH;
     try {
+      process.env.PATH = deployCfDir;
       const fakeAws = "AKIA" + "IOSFODNN7EXAMPLE";
       vscodeMock.workspace.fs.readFile = async () => Buffer.from(`KEY=${fakeAws}\n`);
       vscodeMock.window.showWarningMessage = async (...args: unknown[]) => {
@@ -863,6 +867,8 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     } finally {
       vscodeMock.workspace.fs.readFile = origReadFile;
       vscodeMock.window.showWarningMessage = origWarn;
+      process.env.PATH = pathBeforeDeploy;
+      rmSync(deployCfDir, { recursive: true, force: true });
     }
 
     await onMessageCb?.({ type: "installSingleExt", extId: "eamodio.gitlens" });

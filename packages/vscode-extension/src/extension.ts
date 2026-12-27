@@ -1982,7 +1982,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         const provider = isDeployProviderId(msg.provider)
           ? msg.provider
           : getConfiguredDeployProvider();
-        runDeployProviderLogin(provider);
+        await runDeployProviderLogin(provider);
         break;
       }
       case "deployInitConfig": {
@@ -2002,7 +2002,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         const provider = isDeployProviderId(msg.provider)
           ? msg.provider
           : getConfiguredDeployProvider();
-        runDeployProviderDev(provider);
+        await runDeployProviderDev(provider);
         break;
       }
       case "deployProd": {
