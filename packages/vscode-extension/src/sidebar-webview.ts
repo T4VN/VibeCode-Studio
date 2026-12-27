@@ -661,7 +661,8 @@ function renderModelMenu(state: SidebarWebviewState, en: boolean): string {
     !state.cliStatuses.length ? `${line}<div class="vb-menu-title" role="status">${en ? "Looking for your AIs..." : "Đang tìm các AI của bạn..."}</div>` : connected.length ? "" : `${line}<button type="button" class="vb-menu-item vb-menu-row" role="menuitem" data-tab="settings">${check(false)}<b>${en ? "Connect an AI" : "Kết nối một AI"}</b></button>`,
   ].join("");
 
-  const name = using.family?.name ?? using.model;
+  // Until the menu has loaded the names, only the id is known, such as "opus".
+  const name = using.family?.name ?? using.model.replace(/^[a-z]+$/, (id) => id[0].toUpperCase() + id.slice(1));
   const level = using.level || effort ? levelNow : "";
   const title = `${en ? "AI, model and thinking level" : "AI, model và mức suy nghĩ"}: ${[agentName(using.agent), name, level].filter(Boolean).join(" · ")}`;
   return `<button type="button" class="vb-mode-btn vb-model-badge" popovertarget="vb-menu-model" aria-haspopup="menu" aria-label="${escapeHtml(title)}" title="${escapeHtml(title)}"><span>${escapeHtml(name || agentName(using.agent))}${level ? ` <small>${escapeHtml(level)}</small>` : ""} ▾</span></button><div id="vb-menu-model" class="vb-menu" ${state.cliStatuses.length ? "" : "data-loading"} role="menu" aria-label="${en ? "AI, model and thinking level" : "AI, model và mức suy nghĩ"}" popover>${root}</div>`;
