@@ -2,6 +2,29 @@
 
 All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code extension are documented in this file.
 
+## [1.3.0] - 2026-12-27
+
+### Added
+- **Start from a Template:** An empty project offers a personal page, a React app or an online shop, in English or Vietnamese. What only you know, such as your address, is marked for you to fill in.
+- **Quick Questions:** When the first request in an empty project is short, the AI can ask up to three questions with ready answers. You can skip them, or turn them off with `vibecode.clarifyShortPrompts`.
+- **Failed Commands:** When a command in the terminal fails, a card above the chat box offers **Fix with AI**. Secret keys in the output are hidden, and nothing is sent without your click.
+- **Install Libraries:** A card says how many libraries of the project are missing. It shows the exact command and installs only after your yes.
+- **Check This Computer:** Settings shows whether Node.js, Git, Cloudflare's `cf` and a browser are there, with the official download pages. The app installs nothing by itself.
+
+### Changed
+- **Preview:** It now runs the `dev` command of your project, runs `cf dev`, or opens plain pages, whichever fits. The page opens beside the chat at the address the server really uses, and closing the terminal stops the server. Plain pages load again when you save a file.
+- **Undo after a Restart:** Applied changes can still be undone after you close and open the app.
+- **Permission Button:** What the AI may do with files is now at the bottom right, under the chat box.
+- **Teach:** It now always gives the whole files to apply, and explains them after that. Team follows it too.
+- **Codex in Chat:** It remembers the conversation, so you no longer pay for the same history with each message.
+- **Cloudflare:** The app uses an installed `cf` and asks before it installs anything.
+
+### Security
+- **What Was Checked Goes Online:** Cloudflare and Vercel projects are built on your computer, the built files are scanned for keys, and exactly those files are published.
+- **Secret Files in Every Chat:** `.env` and key files stay out of every chat, also for file names, reported problems and attached files.
+- **Preview of Plain Pages:** Live Server let other computers on the same network open the project. The app now uses its own server, which only this computer can reach.
+- **More Keys Found:** The scanner knows more kinds of keys and now reads the whole project.
+
 ## [1.2.0] - 2026-12-27
 
 ### Added

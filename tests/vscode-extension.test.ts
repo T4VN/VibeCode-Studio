@@ -16,7 +16,7 @@ const vsixPath = path.join(
   "packages",
   "vscode-extension",
   "build",
-  "vibecode-studio-1.2.0.vsix",
+  "vibecode-studio-1.3.0.vsix",
 );
 const staleVsixPath = path.join(
   rootDir,
@@ -1575,7 +1575,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
   }
 
   // 8. Verify .vsix packaging & Code-OSS assemble-distro --verify
-  assert.equal(existsSync(vsixPath), true, "Expected vibecode-studio-1.2.0.vsix to exist");
+  assert.equal(existsSync(vsixPath), true, "Expected vibecode-studio-1.3.0.vsix to exist");
   assert.equal(existsSync(staleVsixPath), false, "Expected stale vibecode-studio-1.0.0.vsix to be removed");
   const verifyOut = execFileSync(
     process.execPath,
@@ -1654,7 +1654,7 @@ test("VS Code Marketplace & Open VSX package compliance (package.json, optional 
   }
 
   assert.equal(pkg.name, "vibecode-studio");
-  assert.equal(pkg.version, "1.2.0");
+  assert.equal(pkg.version, "1.3.0");
   assert.equal(pkg.publisher, "t4vn");
   assert.equal(pkg.displayName, "%displayName%");
   assert.equal(nlsEn.displayName, "Vibecode Studio - AI Coding, Teach, Debug & Deploy (T4VN)");
@@ -1747,7 +1747,7 @@ test("VS Code Marketplace & Open VSX package compliance (package.json, optional 
   const manifestXml = vsixEntries.get("extension.vsixmanifest")!.toString("utf8");
   assert.match(
     manifestXml,
-    /<Identity Language="en-US" Id="vibecode-studio" Version="1\.2\.0" Publisher="t4vn"\/>/,
+    /<Identity Language="en-US" Id="vibecode-studio" Version="1\.3\.0" Publisher="t4vn"\/>/,
   );
   assert.match(
     manifestXml,

@@ -64,11 +64,13 @@ Không cần tài khoản T4VN để dùng AI.
 |---|---|
 | **Chat** | Hỏi về code hoặc sửa việc nhỏ, thay đổi nào cũng có bản so sánh. Dán ảnh chụp màn hình và tệp, nhắc tệp bằng `@`, chạy nhiều cuộc trò chuyện cùng lúc |
 | **Bạn chọn quyền của AI** | Chỉ lập kế hoạch, hỏi trước mỗi thay đổi, hoặc tự áp dụng và có nút hoàn tác |
+| **Mẫu dựng sẵn** | Bắt đầu với trang giới thiệu, web app React hoặc cửa hàng online chạy được ngay |
 | **Đặc tả** | Thống nhất yêu cầu trước, rồi giao từng việc cho AI. Có thể tạo từ đoạn code đang chọn hoặc nhánh Git |
 | **Team** | Planner, Coder và Reviewer chia nhau làm. Bạn có thể thêm vai trò và cách kiểm tra riêng |
 | **Autopilot** | Giao một mục tiêu để đội tự làm lâu hơn, ngay lúc này hoặc theo lịch. Bạn là người áp dụng kết quả |
 | **Dev và Teach** | Trả lời gọn cho người đã quen, hoặc giải thích từng bước cho người học |
 | **Đăng web** | Cloudflare, Vercel, Netlify hoặc GitHub Pages bằng tài khoản của bạn. App quét khóa bí mật trước |
+| **Xem thử** | Chạy dự án và mở trang ngay cạnh khung chat. Lệnh nào báo lỗi thì bấm một nút để nhờ AI sửa |
 | **Debug và Git** | Tạo cấu hình `F5`, sửa lỗi được báo và viết nội dung commit |
 | **Tất cả lệnh** | Gõ `/` trong ô chat để tìm mọi việc app làm được |
 | **Tự động hóa** | Việc chạy định kỳ trên mạng, và quy trình n8n chạy trên máy bạn |
