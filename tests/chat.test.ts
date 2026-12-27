@@ -664,6 +664,17 @@ test("Chat copy: follows a change that keeps size and time, and asks again when 
   fs.utimesSync(file, atime, mtime);
   await copy.sync();
   assert.equal(fs.readFileSync(path.join(copy.dir, "a.txt"), "utf8"), "new");
+  // A folder of the copy that became a link leads to files that are not ours to delete.
+  const outside = path.join(dir, "outside");
+  fs.mkdirSync(path.join(project, "sub"));
+  fs.writeFileSync(path.join(project, "sub", "b.txt"), "b");
+  await copy.sync();
+  fs.cpSync(path.join(copy.dir, "sub"), outside, { recursive: true });
+  fs.rmSync(path.join(copy.dir, "sub"), { recursive: true });
+  fs.symlinkSync(outside, path.join(copy.dir, "sub"), "junction");
+  fs.rmSync(path.join(project, "sub"), { recursive: true });
+  await assert.rejects(copy.sync(), /liên kết/);
+  assert.equal(fs.readFileSync(path.join(outside, "b.txt"), "utf8"), "b");
   fs.writeFileSync(path.join(project, "big.txt"), "x".repeat(200));
   await assert.rejects(copy.sync(), /Dự án có 2 tệp/);
   await copy.dispose();

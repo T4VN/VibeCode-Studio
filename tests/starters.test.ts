@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { registerHooks } from "node:module";
 import os from "node:os";
@@ -61,6 +62,7 @@ registerHooks({
 const SRC = "../packages/vscode-extension/src";
 const { isEmptyFolder, ProjectStarters } = await import(`${SRC}/project-starters.ts`);
 const { checkMachine, nodeState } = await import(`${SRC}/machine-check.ts`);
+const { locateNodeBinary } = await import(`${SRC}/automation/n8n-runtime.ts`);
 const { isShortRequest } = await import(`${SRC}/clarify.ts`);
 
 const VIETNAMESE = /[ăâđêôơưàáảãạèéẻẽẹìíỉĩịòóỏõọùúủũụỳýỷỹỵ]/i;
@@ -167,7 +169,8 @@ test("Computer check: versions, and a cf of the project", async (t) => {
   const { dir } = setup(t);
   const tools = await checkMachine(path.join(dir, "no-browser.exe"));
   assert.deepEqual(tools.map((tool: { id: string }) => tool.id), ["node", "git", "cf", "browser"]);
-  assert.equal(tools[0].found, process.versions.node);
+  const inUse = spawnSync(locateNodeBinary(), ["--version"], { encoding: "utf8" }).stdout.trim().slice(1);
+  assert.equal(tools[0].found, inUse, "the one on PATH, which can be another than the one of this test");
   assert.equal(tools[3].state, "missing");
   assert.deepEqual(fs.readdirSync(dir), []);
 });

@@ -424,14 +424,20 @@ export class WorkspaceCopy {
     const files = await listForCopy(this.root);
     refuseTooLarge(files, this.#limits); // It can have grown since the user agreed to the copy.
     const wanted = new Set(files.map((file) => file.path));
+    // An agent can have put a link in place of a folder. Deleting through it would reach real files.
+    const isPlain = linkGuard(this.dir);
+    const refuseLink = async (file: string): Promise<void> => {
+      if (!(await isPlain(file))) throw new Error(tr`Không chép ${file} vì đường dẫn đi qua một liên kết.`);
+    };
     for (const file of new Set([...this.#copied, ...(await walkProject(this.dir, this.#keepDirs))])) {
-      if (!wanted.has(file)) await fs.promises.rm(path.join(this.dir, file), { force: true });
+      if (wanted.has(file)) continue;
+      await refuseLink(file);
+      await fs.promises.rm(path.join(this.dir, file), { force: true });
     }
     this.#copied = wanted;
-    const isPlain = linkGuard(this.dir);
     await forEachLimit(files, async (file) => {
       signal?.throwIfAborted();
-      if (!(await isPlain(file.path))) throw new Error(tr`Không chép ${file.path} vì đường dẫn đi qua một liên kết.`);
+      await refuseLink(file.path);
       const copied = await fs.promises.lstat(path.join(this.dir, file.path)).catch(() => null);
       // Setting a time can round it a little.
       const same =
