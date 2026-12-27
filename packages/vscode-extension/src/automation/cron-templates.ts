@@ -16,7 +16,7 @@ function templateReadme(title: string, secrets: readonly string[], notes: readon
     path: "README.md",
     content: tr`# ${tr(title)}
 
-Chạy các lệnh dưới đây trong thư mục này. Nếu gõ \`cf\` mà máy báo chưa có, hãy cài một lần bằng \`npm install -g cf\` (hoặc bấm **Chạy thử** và **Đưa lên mạng** trong khung **Cloudflare Cron** của app).
+Chạy các lệnh dưới đây trong thư mục này. Nếu gõ \`cf\` mà máy báo chưa có, hãy cài một lần bằng \`npm install -g cf\`. Bước 3 cũng có thể bấm **Chạy thử** trong khung **Cloudflare Cron** của app. Lần đưa lên mạng đầu tiên hãy dùng lệnh ở bước 5, vì nút **Đưa lên mạng** không gửi kèm tệp \`.env\`.
 
 1. Cài thư viện: \`npm install\`
 2. Tạo tệp \`.env\` với các giá trị sau. Tệp này chỉ nằm trên máy bạn, đừng đưa lên Git:

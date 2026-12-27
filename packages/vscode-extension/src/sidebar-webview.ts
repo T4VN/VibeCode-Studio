@@ -2525,8 +2525,11 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         const keep = () => save({ menu: menu.matches(":popover-open") ? { id: menu.id, way: openRows().map((row) => row.dataset.menuOpen), at: Date.now() } : null });
         const wasOpen = () => saved().menu?.id === menu.id && Date.now() - saved().menu.at < 30_000;
         const hasSubs = Boolean(menu.querySelector(".vb-submenu"));
+        let stillOpen;
         menu.addEventListener("beforetoggle", (e) => {
+          clearInterval(stillOpen);
           if (e.newState !== "open") save({ menu: null });
+          else stillOpen = setInterval(keep, 10_000); // Someone can read a list for longer than wasOpen() looks back.
         });
         menu.addEventListener("toggle", (e) => {
           if (e.newState !== "open") return keep();
@@ -2603,7 +2606,8 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           shown[(shown.indexOf(here) + step + shown.length) % shown.length].focus();
         });
         window.addEventListener("resize", () => menu.matches(":popover-open") && menu.hidePopover()); // Its place was measured for the old size.
-        if ((hasSubs || menu.id === "vb-menu-model") && wasOpen()) menu.showPopover();
+        // Every menu: the list of chats is also drawn again, each time an AI finishes.
+        if (wasOpen()) menu.showPopover();
         menu.addEventListener("click", () => {
           save({ menu: null }); // At once: the page may be drawn again before the menu says that it closed.
           menu.hidePopover();
