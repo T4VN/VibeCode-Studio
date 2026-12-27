@@ -75,7 +75,9 @@ export async function prepareCf(dir: vscode.Uri | undefined, needsPackages = tru
   }
   const project = dir && { dir: dir.fsPath, root: vscode.workspace.getWorkspaceFolder(dir)?.uri.fsPath ?? dir.fsPath };
   const cf = resolveCfCommand(project);
-  if (cf.source === "missing" && !cf.declared) {
+  const packages = project && (needsPackages || cf.source === "missing") ? inspectPackageDependencies(project.dir, project.root) : undefined;
+  // Installing the packages of the project only helps when cf is one that is missing. With Yarn's own files, it is not.
+  if (cf.source === "missing" && !(cf.declared && packages?.missing.includes("cf"))) {
     const answer = await vscode.window.showInformationMessage(
       tr("Máy chưa có công cụ cf của Cloudflare. Cài bây giờ?"),
       { modal: true, detail: tr`App sẽ cài công cụ chính thức của Cloudflare bằng lệnh:\n\n${INSTALL_CF_COMMAND}\n\nCài xong, hãy bấm lại nút vừa rồi.` },
@@ -85,7 +87,6 @@ export async function prepareCf(dir: vscode.Uri | undefined, needsPackages = tru
     return null;
   }
   let install: string | undefined;
-  const packages = project && (needsPackages || cf.source === "missing") && inspectPackageDependencies(project.dir, project.root);
   if (packages && packages.missing.length > 0) {
     const answer = await confirmInstall(packages, cf.source !== "missing");
     if (!answer) return null;

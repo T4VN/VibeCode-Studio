@@ -1235,6 +1235,7 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Quick security scan: {0}/100. No findings in {1} {1|file|files}.",
   "Quét bảo mật nhanh: {0}/100, quét {1} tệp, có {2} điểm cần xem:\n{3}":
     "Quick security scan: {0}/100, {1} {1|file|files} scanned, {2} {2|finding|findings}:\n{3}",
+  "Lưu ý: chưa quét {0} tệp lớn hơn 1 MB: {1}": "Note: files larger than 1 MB were not scanned ({0}): {1}",
   "Lưu ý: dự án có quá nhiều tệp nên chỉ quét {0} tệp ưu tiên hàng đầu.":
     "Note: the project has too many files, so only the {0} most important ones were scanned.",
   "Dự án còn thiếu {0} thư viện. Cài bây giờ?":

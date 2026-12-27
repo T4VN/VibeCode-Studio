@@ -17,6 +17,8 @@ const INSTALL_SCRIPTS = [
   "preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare",
 ];
 
+const LOCK_FILES = [["pnpm-lock.yaml", "pnpm"], ["yarn.lock", "yarn"], ["package-lock.json", "npm"]] as const;
+
 /** Also follows links, so that a link cannot lead out of the folder. */
 export function isInside(file: string, root: string): boolean {
   try {
@@ -61,7 +63,9 @@ export function inspectPackageDependencies(dir: string, root: string): Dependenc
   const has = (file: string): boolean => folders.some((d) => fs.existsSync(path.join(d, file)));
   const modules = nodeModulesDirs(dir, root);
   const names = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
-  const runner = has("pnpm-lock.yaml") ? "pnpm" : has("yarn.lock") ? "yarn" : "npm";
+  // The nearest lock file counts: a project can lie inside another one that uses something else.
+  const locks = folders.flatMap((d) => LOCK_FILES.filter(([file]) => fs.existsSync(path.join(d, file))));
+  const runner = locks[0]?.[1] ?? "npm";
   return {
     // Yarn can keep the packages in files of its own, without node_modules.
     missing: has(".pnp.cjs") ? [] : names.filter((name) => !modules.some((m) => fs.existsSync(path.join(m, name, "package.json")))),

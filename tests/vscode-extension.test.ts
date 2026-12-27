@@ -1413,6 +1413,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     // 7c. The local scan reads far more than the 30 files of before, and says so when it had to choose
     const origFindFilesForStrix = vscodeMock.workspace.findFiles;
     const seenFindLimits: Array<number | undefined> = [];
+    const origStatForStrix = vscodeMock.workspace.fs.stat;
     try {
       vscodeMock.workspace.findFiles = (async (_glob: string, _excl: string, maxResults?: number) => {
         seenFindLimits.push(maxResults);
@@ -1427,8 +1428,15 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       await new Promise((r) => setTimeout(r, 30));
       assert.ok(seenFindLimits.includes(2_001), "Expected one file more than the limit, to notice when there are too many");
       assert.match(renderedHtml, /chỉ quét \d+ tệp ưu tiên hàng đầu/);
+
+      vscodeMock.workspace.findFiles = (async () => [MockUri.from({ scheme: "file", path: "/ws/src/bundle.js" })]) as unknown as typeof origFindFilesForStrix;
+      vscodeMock.workspace.fs.stat = (async () => ({ size: 2 * 1024 * 1024 })) as unknown as typeof origStatForStrix;
+      await onMessageCb?.({ type: "strixLocalSast" });
+      await new Promise((r) => setTimeout(r, 30));
+      assert.match(renderedHtml, /chưa quét 1 tệp lớn hơn 1 MB: \S*bundle\.js/);
     } finally {
       vscodeMock.workspace.findFiles = origFindFilesForStrix;
+      vscodeMock.workspace.fs.stat = origStatForStrix;
     }
 
     // 7d. Verify workspace chat history persistence across reload + clearChat wipe + < 256 KB cap

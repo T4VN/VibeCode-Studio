@@ -202,16 +202,27 @@ function selectPriorityStrixUris(
   return { selected: ranked.slice(0, limit), truncated: true };
 }
 
+interface StrixFiles {
+  readonly files: VirtualFile[];
+  readonly truncated: boolean;
+  /** Not read because of their size. */
+  readonly tooLarge: readonly string[];
+}
+
 /** The code that the local security scan looks at. Without secret files: keys belong there, and an AI can get this text. */
-async function readFilesForStrix(): Promise<{ files: VirtualFile[]; truncated: boolean }> {
+async function readFilesForStrix(): Promise<StrixFiles> {
   const uris = await vscode.workspace.findFiles(STRIX_SCAN_GLOB, STRIX_SCAN_EXCLUDE, STRIX_FILE_LIMIT + 1);
   const { selected, truncated } = selectPriorityStrixUris(uris, STRIX_FILE_LIMIT);
   const decoder = new TextDecoder();
+  const tooLarge: string[] = [];
   const read = async (uri: vscode.Uri): Promise<VirtualFile[]> => {
     const path = vscode.workspace.asRelativePath(uri, false);
     if (isSecretFile(path)) return [];
     try {
-      if ((await vscode.workspace.fs.stat(uri)).size > STRIX_MAX_FILE_BYTES) return [];
+      if ((await vscode.workspace.fs.stat(uri)).size > STRIX_MAX_FILE_BYTES) {
+        tooLarge.push(path);
+        return [];
+      }
       return [{ path, content: decoder.decode(await vscode.workspace.fs.readFile(uri)) }];
     } catch {
       return []; // Locked, or gone by now.
@@ -221,11 +232,23 @@ async function readFilesForStrix(): Promise<{ files: VirtualFile[]; truncated: b
   for (let i = 0; i < selected.length; i += STRIX_READ_BATCH) {
     files.push(...(await Promise.all(selected.slice(i, i + STRIX_READ_BATCH).map(read))).flat());
   }
-  return { files, truncated };
+  return { files, truncated, tooLarge };
 }
 
-const strixLimitNote = (truncated: boolean, count: number): string =>
-  truncated ? tr`Lưu ý: dự án có quá nhiều tệp nên chỉ quét ${count} tệp ưu tiên hàng đầu.` : "";
+const firstNames = (names: readonly string[]): string => `${names.slice(0, 5).join(", ")}${names.length > 5 ? "..." : ""}`;
+
+/** What the scan left out, so that no result looks more complete than it is. */
+const strixLimitNote = ({ files, truncated, tooLarge }: StrixFiles): string =>
+  [
+    truncated ? tr`Lưu ý: dự án có quá nhiều tệp nên chỉ quét ${files.length} tệp ưu tiên hàng đầu.` : "",
+    tooLarge.length ? tr`Lưu ý: chưa quét ${tooLarge.length} tệp lớn hơn 1 MB: ${firstNames(tooLarge)}` : "",
+  ].filter(Boolean).join(" ");
+
+/** The same for the AI. */
+const strixLimitPrompt = ({ truncated, tooLarge }: StrixFiles): string =>
+  truncated || tooLarge.length
+    ? `\n\nThe local scan is incomplete, so say that in your answer.${truncated ? " The project has too many files." : ""}${tooLarge.length ? ` Not scanned because of their size: ${firstNames(tooLarge)}` : ""}`
+    : "";
 
 function getConfig() {
   const cfg = vscode.workspace.getConfiguration("vibecode");
@@ -1446,10 +1469,11 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     const folderName = vscode.workspace.workspaceFolders?.[0]?.name || "workspace";
 
     const mode = turn.spec ? "chat" : turn.mode;
-    const securityContext = async (): Promise<string> =>
-      runStrixForTurn
-        ? buildStrixSecurityPromptAddon(runLocalStrixSastScan((await readFilesForStrix()).files))
-        : "";
+    const securityContext = async (): Promise<string> => {
+      if (!runStrixForTurn) return "";
+      const scan = await readFilesForStrix();
+      return buildStrixSecurityPromptAddon(runLocalStrixSastScan(scan.files)) + strixLimitPrompt(scan);
+    };
     if (mode === "autopilot") {
       const options = await this.#agents.askAutopilotOptions(this.#agentRoot());
       if (!options || signal.aborted) {
@@ -1465,9 +1489,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
 
     if (!apiKey && cfg.provider !== "custom") {
       if (runStrixForTurn) {
-        const { files: scanned, truncated } = await readFilesForStrix();
+        const scan = await readFilesForStrix();
+        const scanned = scan.files;
         const report = runLocalStrixSastScan(scanned);
-        const note = strixLimitNote(truncated, scanned.length);
+        const note = strixLimitNote(scan);
         const capNotice = note && `\n\n> ${note}`;
         chat.push({
           role: "assistant",
@@ -1504,7 +1529,8 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       diagnostics,
       gitSummary: gitCtx.summary,
     });
-    const scannedForStrix = runStrixForTurn ? (await readFilesForStrix()).files : [];
+    const strixScan = runStrixForTurn ? await readFilesForStrix() : null;
+    const scannedForStrix = strixScan?.files ?? [];
     const localSast = runStrixForTurn ? runLocalStrixSastScan(scannedForStrix) : null;
     const secSnapshot =
       runStrixForTurn && scannedForStrix.length > 0
@@ -1517,7 +1543,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       root ? readProjectRulesPrompt(root) : "",
       root ? readMemoryPrompt(root) : "",
       root && turn.spec ? specContext(root) : "",
-      runStrixForTurn ? `${buildStrixSecurityPromptAddon(localSast)}${secSnapshot}` : "",
+      runStrixForTurn ? `${buildStrixSecurityPromptAddon(localSast)}${strixScan ? strixLimitPrompt(strixScan) : ""}${secSnapshot}` : "",
       turn.permission === "plan" ? PLAN_ONLY_RULE : "",
     ]
       .filter(Boolean)
@@ -1873,7 +1899,8 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         break;
       }
       case "strixLocalSast": {
-        const { files, truncated } = await readFilesForStrix();
+        const scan = await readFilesForStrix();
+        const { files } = scan;
         const report = runLocalStrixSastScan(files);
         const top = report.findings
           .slice(0, 15)
@@ -1883,7 +1910,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
           report.findings.length === 0
             ? tr`Quét bảo mật nhanh: ${report.score}/100. Không thấy lỗi nào trong ${files.length} tệp.`
             : tr`Quét bảo mật nhanh: ${report.score}/100, quét ${files.length} tệp, có ${report.findings.length} điểm cần xem:\n${top}`,
-          strixLimitNote(truncated, files.length),
+          strixLimitNote(scan),
         ].filter(Boolean).join("\n\n");
         this.#activeTab = "vibe";
         this.#chat.push({ role: "system", text: summary });

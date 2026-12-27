@@ -31,6 +31,7 @@ All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code 
 
 ### Fixed
 - **Team Checks without a Lock File:** Team now offers to install the libraries before the tests of a project that has no lock file yet. Before, such tests always failed.
+- **Quick Security Scan:** The result now names files that were too large to scan.
 
 ## [1.2.0] - 2026-12-27
 

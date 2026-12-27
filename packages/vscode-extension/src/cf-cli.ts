@@ -41,13 +41,10 @@ function isCloudflareCf(file: string): boolean {
   }
 }
 
-/** Relative PATH entries are left out, so a file inside the opened project can never be picked. */
-function pathDirs(env: NodeJS.ProcessEnv): string[] {
-  return (env.PATH ?? env.Path ?? "")
+const pathEntries = (env: NodeJS.ProcessEnv): string[] =>
+  (env.PATH ?? env.Path ?? "")
     .split(path.delimiter)
-    .map((dir) => dir.trim().replace(/^"|"$/g, ""))
-    .filter((dir) => path.isAbsolute(dir));
-}
+    .map((dir) => dir.trim().replace(/^"|"$/g, ""));
 
 /** An editor that is already open does not see PATH changes made by an installer. */
 function usualInstallDirs(env: NodeJS.ProcessEnv): string[] {
@@ -77,10 +74,13 @@ export function resolveCfCommand(
   env: NodeJS.ProcessEnv = process.env,
 ): CfResolution {
   const file = isWindows ? "cf.cmd" : "cf";
-  const onPath = pathDirs(env);
+  const entries = pathEntries(env);
+  // Relative PATH entries are left out, so a file inside the opened project can never be picked.
+  const onPath = entries.filter((entry) => path.isAbsolute(entry));
   const dir = [...onPath, ...usualInstallDirs(env)].find((d) => isCloudflareCf(path.join(d, file)));
   if (dir) {
-    const startsHere = onPath.find((d) => ["cf", "cf.cmd", "cf.exe"].some((name) => isFile(path.join(d, name)))) === dir;
+    // The terminal does look in relative entries, and there they are folders of the project.
+    const startsHere = onPath.length === entries.length && onPath.find((d) => ["cf", "cf.cmd", "cf.exe"].some((name) => isFile(path.join(d, name)))) === dir;
     return { source: "global", binaryPath: path.join(dir, file), ...(startsHere ? {} : { env: withPathFirst([dir], env) }) };
   }
   if (!project) return { source: "missing", declared: false };

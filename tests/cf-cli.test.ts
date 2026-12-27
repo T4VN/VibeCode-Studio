@@ -66,7 +66,11 @@ test("cf: the installed command first, and never one from a relative PATH entry"
   const bin = path.join(dir, "bin");
   write(path.join(bin, CF));
   const found = resolveCfCommand(undefined, noCf(dir, ["bin", ".", bin].join(path.delimiter)));
-  assert.deepEqual(found, { source: "global", binaryPath: path.join(bin, CF) });
+  assert.ok(found.source === "global");
+  assert.equal(found.binaryPath, path.join(bin, CF));
+  // The terminal does look in relative entries, so the folder of the chosen one comes first there.
+  assert.ok(found.env?.PATH.startsWith(bin + path.delimiter));
+  assert.deepEqual(resolveCfCommand(undefined, noCf(dir, bin)), { source: "global", binaryPath: path.join(bin, CF) });
 });
 
 test("cf: Cloud Foundry's program of the same name is passed over", (t) => {
@@ -120,6 +124,9 @@ test("Missing libraries are found, with the command and the scripts that would r
   write(path.join(root, "node_modules", "@a", "b", "package.json"), "{}");
   write(path.join(root, "pnpm-lock.yaml"), "");
   assert.deepEqual(inspectPackageDependencies(app, root), { missing: ["vite"], command: "pnpm install", scripts: ["postinstall"] });
+  const lock = write(path.join(app, "package-lock.json"), "{}");
+  assert.equal(inspectPackageDependencies(app, root).command, "npm install", "the nearest lock file counts");
+  fs.rmSync(lock);
   write(path.join(root, ".pnp.cjs"), "");
   assert.deepEqual(inspectPackageDependencies(app, root).missing, []);
 });
@@ -157,6 +164,29 @@ test("runCf: nothing is installed or run without a yes", async (t) => {
   const ready = await run();
   assert.equal(ready.asked.length, 0);
   assert.deepEqual(ready.terminals[0].lines, ["cf dev"]);
+});
+
+test("runCf: a cf that no install of the project would bring is offered for the computer", { skip: ownCf }, async (t) => {
+  const dir = folder(t);
+  write(path.join(dir, "package.json"), JSON.stringify({ devDependencies: { cf: "1" } }));
+  const before = { PATH: process.env.PATH, APPDATA: process.env.APPDATA, LOCALAPPDATA: process.env.LOCALAPPDATA };
+  Object.assign(process.env, { PATH: dir, APPDATA: dir, LOCALAPPDATA: dir });
+  t.after(() => {
+    for (const [name, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  const run = async (answer: string) => {
+    const state = (vscodeState.cfTest = { trusted: true, answer, asked: [], terminals: [] });
+    return { ...state, started: await runCf("Test", "dev", { fsPath: dir, toString: () => dir } as never) };
+  };
+  assert.deepEqual((await run("Cài thư viện")).terminals[0].lines, ["npm install", "cf dev"]);
+  // Yarn keeps the packages in files of its own, where a plain "cf" is not found.
+  write(path.join(dir, ".pnp.cjs"), "");
+  const yarn = await run("Cài");
+  assert.equal(yarn.started, false);
+  assert.deepEqual(yarn.terminals[0].lines, ["npm install -g cf"]);
 });
 
 test("Deploy: build here, check what was built, then put exactly that online", async (t) => {
