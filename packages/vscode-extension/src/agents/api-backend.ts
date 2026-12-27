@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   AiRequestError,
+  DEFAULT_AI_MODELS,
   DEFAULT_CUSTOM_AI_URL,
   streamAiGeneration,
   type AiFinishReason,
@@ -9,7 +10,8 @@ import {
   tr,
 } from "@vibecode/studio-ui";
 import { classifyAgentError, parseStructured } from "./backends.ts";
-import { API_AGENT_LABELS, type AgentBackend, type AgentErrorKind, type AgentResult } from "./types.ts";
+import { API_AGENT_LABELS, type AgentBackend, type AgentErrorKind, type AgentResult, type AgentUsage } from "./types.ts";
+import { addAgentUsage, estimateApiCostUsd } from "./usage.ts";
 import { decodeText, isSecretFile, listProjectFiles } from "./workspace-copy.ts";
 
 /**
@@ -277,6 +279,19 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
       const timeout = AbortSignal.timeout(req.timeoutMs);
       const signal = AbortSignal.any([req.signal, timeout]);
       const base = { deniedTools: [] as string[] };
+      let totalUsage: AgentUsage | undefined;
+      const effectiveModel = req.model ?? DEFAULT_AI_MODELS[opts.provider];
+      const withUsage = (result: AgentResult): AgentResult => {
+        if (!totalUsage) return result;
+        const costUsd = totalUsage.local
+          ? undefined
+          : (estimateApiCostUsd(opts.provider, effectiveModel, totalUsage) ?? undefined);
+        return {
+          ...result,
+          usage: totalUsage,
+          ...(costUsd !== undefined ? { costUsd } : {}),
+        };
+      };
       try {
         const apiKey = await opts.getKey();
         if (!apiKey && opts.provider !== "custom") {
@@ -314,6 +329,9 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
             fetchImpl,
             signal,
             onToken: (delta) => onEvent({ type: "text", delta }),
+            onUsage: (u) => {
+              totalUsage = addAgentUsage(totalUsage, u);
+            },
             onFinish: (reason) => {
               finish = reason;
             },
@@ -377,7 +395,7 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
 
           if (req.outputSchema) {
             const structured = parseStructured(undefined, text);
-            if (structured !== undefined) return { ...base, status: "ok", text, structured };
+            if (structured !== undefined) return withUsage({ ...base, status: "ok", text, structured });
             if (last || reminded) {
               throw new ApiAgentError(tr`${label} không trả lời đúng định dạng cần thiết.`);
             }
@@ -393,28 +411,28 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
               continue;
             }
             for (const target of applyEdits(req.cwd, edits)) onEvent({ type: "tool", name: "Write", target });
-            return { ...base, status: "ok", text: edits.prose };
+            return withUsage({ ...base, status: "ok", text: edits.prose });
           }
-          return { ...base, status: "ok", text };
+          return withUsage({ ...base, status: "ok", text });
         }
       } catch (err) {
-        if (req.signal.aborted) return { ...base, status: "cancelled", text: "" };
+        if (req.signal.aborted) return withUsage({ ...base, status: "cancelled", text: "" });
         if (timeout.aborted) {
-          return {
+          return withUsage({
             ...base,
             status: "timeout",
             text: "",
             errorMessage: tr`${label} chưa làm xong sau ${Math.round(req.timeoutMs / 60_000)} phút.`,
-          };
+          });
         }
         const failure = describeFailure(err, label, opts.provider, url);
-        return {
+        return withUsage({
           ...base,
           status: "failed",
           text: "",
           errorKind: failure.kind,
           errorMessage: failure.message,
-        };
+        });
       }
     },
   };

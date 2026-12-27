@@ -2,6 +2,30 @@
 
 All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code extension are documented in this file.
 
+## [1.4.0] - 2026-12-27
+
+### Added
+- **Spec Meeting Mode (`Solo / Meeting`):** In the **Specs** tab, switch from **Solo** (one AI writes the spec right away) to **Meeting** so three read-only roles (**Product**, **Engineering**, **Risk**) inspect the project in parallel, the Chair summarizes agreements and real trade-offs, and differing roles debate once before pausing for your decision. Unanswered questions stay under **Open Questions** instead of being invented, and **Write spec** proposes `.vibecode/specs/{requirements,design,tasks}.md` for review with Undo.
+- **AI Role Board (`vibecode.openTeamBoard`):** Replaced the long role form in the left sidebar with a compact team summary and a right-pane **AI Role Board** supporting Pointer Events drag-and-drop, click and `Alt + Arrow` keyboard controls, parallel Team/Meeting seat labels, specialist roles across three stages, fallback ordering, and instant auto-save.
+- **Post-Apply Checks (`vibecode.postApplyCheck`, `vibecode.configurePostApplyChecks`):** Choose commands (tests, typecheck, lint, or **UI Check**) approved per folder in workspace storage to verify your real project after clicking **Apply**. Reuses an active **Live Preview** server when available, leaves chat unlocked while running, and offers **Fix with AI** only for failed terminal commands.
+- **Smart Project Note Suggestions (`vibecode.suggestMemory`):** Locally detects conventions you repeat across turns in Chat (with zero extra AI calls) and routes Team/Autopilot `learned` notes into an editable card below the answer so you can adjust the wording before clicking **Save to notes** (`.vibecode/memory.md`).
+- **Custom `/workflow-name` Commands (`vibecode.createWorkflow`, `vibecode.manageWorkflows`):** Save recurring prompts as Markdown files for **This project** (`.vibecode/workflows/*.md`) or **This computer**, invoke them from the `/` command menu with `$ARGUMENTS` and `@file` mentions, and edit or delete them anytime.
+- **Usage & Estimated Cost Footer (`vibecode.showUsage`):** Reads token usage from Gemini, Claude, and OpenAI-compatible SSE streams (with session-cached 3-step `400`/`422` fallback that preserves `reasoning_effort` on custom servers), sums usage across Chat, `api-backend`, CLI, ACP, Team, Autopilot, and Meeting runs, and displays token counts, public-price estimates (`MODEL_PRICES_REVIEWED`), or CLI-reported quota below each answer.
+
+### Changed
+- **Faster Team & Autopilot Retests:** Separated library installation (`npm ci`, `pnpm install --frozen-lockfile`, `yarn install --frozen-lockfile`, `npm install --no-package-lock`) from check commands in temporary copies so `node_modules` is reused across fix rounds and Autopilot rounds unless a `package.json` or lockfile changes.
+- **Focused Re-review & Project Rules in Multi-Agent Runs:** Follow-up reviews receive the previous round's high-severity issues to verify fixes cleanly, and every Team, Autopilot, and Meeting role now receives `AGENTS.md` / `CLAUDE.md` rules via `readProjectRulesPrompt()`.
+- **Persistent Applied Badges & Pinned Meetings:** `UndoStore.prune()` and missing undo blobs preserve `"Applied"` file badges on older messages, and active waiting **Meeting** cards stay pinned in chat storage even past the 40-message or 240 KB history cap.
+- **Independent Chat AI Selection:** Saving the primary **Answering AI** in Settings no longer overwrites Team role assignments, toggles, or fallback lists.
+
+### Security
+- **Three-Layer Path Normalization & `alwaysAsks()`:** Normalized relative paths across `parseVibeFilesFromResponse()`, `canRunByItself()`, `alwaysAsks()`, and `sanitizeRelativeWorkspacePath()` so non-canonical paths (such as `.github//workflows/a.yml`, `./.vscode//tasks.json`, or nested `.git`) cannot bypass review. Under **Accept edits**, `.vibecode/memory.md`, `.vibecode/workflows/**`, and all root or nested AI instruction files (`AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`) always wait for your click.
+- **Post-Apply Approval Guards:** Checks never auto-run after **Accept edits** writes files without a click, re-prompt in a modal whenever `package.json` scripts or the website open command changed since approval, and never expose **UI Check** page text to any AI prompt.
+- **Double Secret Filtering for Notes & Workflows:** Candidate project notes are checked with `noteHoldsSecret()` both before showing the suggestion card and again after user edits, and custom workflow files containing secret keys or symlinks are refused before reaching any AI.
+
+### Fixed
+- **Dotfiles in AI Responses:** `parseVibeFilesFromResponse()` now keeps legitimate `.gitignore` and `.github/*` proposals instead of dropping every path starting with `.git`, while blocking `.git` and `GIT~N` segments at any folder depth.
+
 ## [1.3.0] - 2026-12-27
 
 ### Added

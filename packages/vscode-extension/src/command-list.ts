@@ -1,4 +1,5 @@
 import { tr } from "@vibecode/studio-ui";
+import type { WorkflowSummary } from "./workflows.ts";
 
 /** Everything a user can start from the "/" list of the message box, in one place. */
 export interface CommandEntry {
@@ -19,7 +20,7 @@ export interface CommandGroup {
   readonly items: readonly CommandEntry[];
 }
 
-export function listCommands(): CommandGroup[] {
+export function listCommands(workflows: readonly WorkflowSummary[] = []): CommandGroup[] {
   return [
     {
       title: tr("Trò chuyện"),
@@ -32,6 +33,21 @@ export function listCommands(): CommandGroup[] {
         { id: "teach", name: tr("Đổi cách trả lời"), hint: tr("Trả lời gọn, hoặc giải thích từng bước"), command: "vibecode.toggleTeachMode" },
       ],
     },
+    ...(workflows.length > 0
+      ? [
+          {
+            title: tr("Quy trình của bạn"),
+            items: workflows.map(
+              (wf): CommandEntry => ({
+                id: `workflow:${wf.slug}`,
+                name: `/${wf.slug}`,
+                hint: `${wf.title} · ${wf.scope === "project" ? tr("dự án này") : tr("máy này")}`,
+                insert: `/${wf.slug} `,
+              }),
+            ),
+          },
+        ]
+      : []),
     {
       title: tr("Code"),
       items: [
@@ -66,6 +82,8 @@ export function listCommands(): CommandGroup[] {
     {
       title: tr("Tự động hóa"),
       items: [
+        { id: "workflow-new", name: tr("Lưu quy trình riêng (/lệnh)"), hint: tr("Biến yêu cầu hay dùng thành lệnh /tên-riêng"), command: "vibecode.createWorkflow" },
+        { id: "workflow-manage", name: tr("Quản lý quy trình riêng"), hint: tr("Mở sửa hoặc xóa các lệnh /tên-riêng"), command: "vibecode.manageWorkflows" },
         { id: "schedule", name: tr("Đặt lịch cho Autopilot"), hint: tr("AI tự làm vào giờ bạn chọn"), command: "vibecode.addSchedule" },
         { id: "n8n", name: tr("Quy trình n8n"), hint: tr("Tạo bằng AI, đưa lên n8n và bật"), command: "vibecode.n8nView.focus" },
         { id: "cron", name: tr("Lịch chạy trên mạng"), hint: tr("Cron job trên Cloudflare, chạy cả khi tắt máy"), command: "vibecode.cronView.focus" },
@@ -74,6 +92,8 @@ export function listCommands(): CommandGroup[] {
     {
       title: tr("Dự án và cài đặt"),
       items: [
+        { id: "team-board", name: tr("Bàn phân vai AI"), hint: tr("Phân vai cho Team, Autopilot và Meeting"), command: "vibecode.openTeamBoard" },
+        { id: "post-apply-checks", name: tr("Kiểm tra sau khi áp dụng"), hint: tr("Chọn lệnh tự kiểm tra dự án sau khi áp dụng tệp"), command: "vibecode.configurePostApplyChecks" },
         { id: "memory", name: tr("Mở ghi chú dự án"), hint: tr("Xem và sửa những điều AI đang nhớ"), command: "vibecode.openMemory" },
         { id: "settings", name: tr("Cài đặt"), hint: tr("AI, tài khoản, đội AI và dự án"), command: "vibecode.openSettings" },
         { id: "api-key", name: tr("Nhập API key"), hint: tr("Khi không dùng tài khoản có sẵn"), command: "vibecode.configureApiKey" },
@@ -87,5 +107,5 @@ export function listCommands(): CommandGroup[] {
   ];
 }
 
-export const findCommand = (id: unknown): CommandEntry | undefined =>
-  listCommands().flatMap((group) => group.items).find((item) => item.id === id);
+export const findCommand = (id: unknown, workflows: readonly WorkflowSummary[] = []): CommandEntry | undefined =>
+  listCommands(workflows).flatMap((group) => group.items).find((item) => item.id === id);

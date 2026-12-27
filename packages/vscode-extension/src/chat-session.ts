@@ -2,10 +2,14 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { Attachment } from "./attachments.ts";
 import type { AppliedChanges } from "./agents/change-apply.ts";
+import { sanitizeMeetingRecord, type SpecRunMode } from "./agents/meeting.ts";
+import { parseMemorySuggestion, serializeMemorySuggestion } from "./agents/project-memory.ts";
 import type { AgentId } from "./agents/types.ts";
 import { parseSavedUndo, type SavedUndo } from "./agents/undo-store.ts";
+import { parseMessageUsage, serializeMessageUsage } from "./agents/usage.ts";
 import type { ClarifyQuestion } from "./clarify.ts";
 import type { FileChange } from "./agents/workspace-copy.ts";
+import { parsePostApplyReport, serializePostApplyReport } from "./post-apply-check.ts";
 import type { RunMode, SidebarChatMessage } from "./sidebar-webview.ts";
 
 /** The chat on screen. It was the only one before 1.2.0, so its place and form stay the same. */
@@ -28,6 +32,7 @@ export interface QueuedMessage {
   readonly attachments: readonly Attachment[];
   readonly mode: RunMode;
   readonly spec: boolean;
+  readonly specMode?: SpecRunMode;
 }
 
 /** What a chat is doing, for the list of chats. */
@@ -96,15 +101,33 @@ export class ChatSession {
     return this.undo.has(message) || this.savedUndo.has(message);
   }
 
+  /** Every path currently applied for `message`, uniting `message.applied` with in-memory and disk undo state. */
+  appliedPaths(message: SidebarChatMessage): ReadonlySet<string> {
+    if (!this.canUndo(message)) return new Set(message.applied ?? []);
+    const saved = this.savedUndo.get(message);
+    const paths = [...(this.undo.get(message) ?? []), ...(saved?.entries ?? [])].map((entry) => entry.path);
+    return new Set([...(message.applied ?? []), ...paths, ...(saved?.skipped ?? [])]);
+  }
+
   /** Restored files can be applied again. The others keep their mark, also without anything left to undo. */
   markUndone(message: SidebarChatMessage, restored: readonly string[]): void {
     const shown = this.shownMessages()[this.messages.indexOf(message)];
     message.applied = shown?.applied?.filter((file) => !restored.includes(file));
   }
 
-  forgetUndo(message: SidebarChatMessage): void {
+  forgetUndo(message: SidebarChatMessage, keepApplied = false): void {
+    if (keepApplied) {
+      const paths = [...this.appliedPaths(message)];
+      if (paths.length > 0) message.applied = paths;
+    }
     this.undo.delete(message);
     this.savedUndo.delete(message);
+  }
+
+  /** The latest message with a meeting record, only while it is still waiting for the user's decision. */
+  get pendingMeeting(): SidebarChatMessage | undefined {
+    const last = this.messages.findLast((m) => Boolean(m.meeting));
+    return last?.meeting?.state === "waiting" ? last : undefined;
   }
 
   get isBusy(): boolean {
@@ -114,15 +137,17 @@ export class ChatSession {
   get status(): ChatStatus {
     if (this.resolvePlan || this.clarify || this.asking > 0) return "asks";
     if (this.isBusy) return "running";
+    if (this.pendingMeeting) return "asks";
     if (this.failed) return "failed";
     return this.unread ? "new" : "seen";
   }
 
   /** The last answer proposes files that are not in the project yet. */
   get hasProposal(): boolean {
-    const last = this.shownMessages().findLast((m) => m.role === "assistant");
-    const applied = new Set(last?.applied);
-    return [...(last?.files ?? []), ...(last?.changes ?? [])].some((file) => !applied.has(file.path));
+    const last = this.messages.findLast((m) => m.role === "assistant");
+    if (!last) return false;
+    const applied = this.appliedPaths(last);
+    return [...(last.files ?? []), ...(last.changes ?? [])].some((file) => !applied.has(file.path));
   }
 
   push(message: SidebarChatMessage): void {
@@ -137,10 +162,9 @@ export class ChatSession {
       const saved = this.savedUndo.get(m);
       const { savedUndo: _old, ...message } = m;
       if (!this.canUndo(m)) return message;
-      const paths = [...(this.undo.get(m) ?? []), ...(saved?.entries ?? [])].map((entry) => entry.path);
       return {
         ...message,
-        applied: [...new Set([...(m.applied ?? []), ...paths, ...(saved?.skipped ?? [])])],
+        applied: [...this.appliedPaths(m)],
         ...(saved ? { savedUndo: saved } : {}),
       };
     });
@@ -148,34 +172,59 @@ export class ChatSession {
 }
 
 export function serializeChatHistoryForStorage(messages: readonly SidebarChatMessage[]): SidebarChatMessage[] {
-  const recent = messages
-    .filter((m) => Boolean(m.text || m.files?.length || m.changes?.length))
-    .slice(-MAX_SAVED_CHAT_MESSAGES)
-    .map((m): SidebarChatMessage => {
-      const proposed = [...(m.files ?? []), ...(m.changes ?? [])];
-      const fits = proposed.reduce((sum, f) => sum + (f.content?.length ?? 0), 0) <= MAX_SAVED_FILES_CHARS;
-      const saved = {
-        role: m.role,
-        text: m.text.slice(0, MAX_SAVED_MSG_TEXT_CHARS),
-        ...(m.action ? { action: m.action } : {}),
-        // Only the names: what was in them stays out of the storage.
-        ...(m.attached?.length ? { attached: m.attached } : {}),
-        ...(m.savedUndo ? { savedUndo: m.savedUndo } : {}),
-      };
-      if (proposed.length === 0) return saved;
-      if (!fits) return { ...saved, filesNotSaved: true };
-      return {
-        ...saved,
-        ...(m.files?.length ? { files: m.files } : {}),
-        ...(m.changes?.length ? { changes: m.changes } : {}),
-        ...(m.applied?.length ? { applied: m.applied } : {}),
-      };
-    });
+  const eligible = messages.filter((m) => Boolean(m.text || m.files?.length || m.changes?.length || m.meeting));
+  const lastMeeting = eligible.findLast((m) => Boolean(m.meeting));
+  const pinnedRaw = lastMeeting?.meeting?.state === "waiting" ? lastMeeting : undefined;
+
+  let window = eligible.slice(-MAX_SAVED_CHAT_MESSAGES);
+  if (pinnedRaw && !window.includes(pinnedRaw) && window.length > 0) {
+    window = [pinnedRaw, ...window.slice(1)];
+  }
+
+  let pinnedSaved: SidebarChatMessage | undefined;
+  const recent = window.map((m): SidebarChatMessage => {
+    const proposed = [...(m.files ?? []), ...(m.changes ?? [])];
+    const fits = proposed.reduce((sum, f) => sum + (f.content?.length ?? 0), 0) <= MAX_SAVED_FILES_CHARS;
+    const postApply = serializePostApplyReport(m.postApply);
+    const memorySuggestion = serializeMemorySuggestion(m.memorySuggestion);
+    const usage = serializeMessageUsage(m.usage);
+    const meeting = m.meeting ? sanitizeMeetingRecord(m.meeting) : undefined;
+    const saved: SidebarChatMessage = {
+      role: m.role,
+      text: m.text.slice(0, MAX_SAVED_MSG_TEXT_CHARS),
+      ...(m.action ? { action: m.action } : {}),
+      // Only the names: what was in them stays out of the storage.
+      ...(m.attached?.length ? { attached: m.attached } : {}),
+      ...(m.applied?.length ? { applied: m.applied } : {}),
+      ...(m.filesNotSaved ? { filesNotSaved: true } : {}),
+      ...(m.savedUndo ? { savedUndo: m.savedUndo } : {}),
+      ...(postApply ? { postApply } : {}),
+      ...(memorySuggestion ? { memorySuggestion } : {}),
+      ...(usage ? { usage } : {}),
+      ...(meeting ? { meeting } : {}),
+    };
+    const out: SidebarChatMessage =
+      proposed.length === 0
+        ? saved
+        : !fits
+          ? { ...saved, filesNotSaved: true }
+          : {
+              ...saved,
+              ...(m.files?.length ? { files: m.files } : {}),
+              ...(m.changes?.length ? { changes: m.changes } : {}),
+            };
+    if (m === pinnedRaw) pinnedSaved = out;
+    return out;
+  });
 
   const tooBig = () => Buffer.byteLength(JSON.stringify(recent), "utf8") > MAX_CHAT_STORAGE_BYTES;
-  while (recent.length > 1 && tooBig()) recent.shift();
+  while (recent.length > 1 && tooBig()) {
+    // Keep the active waiting meeting card alive while dropping the oldest regular messages first.
+    const dropIdx = pinnedSaved && recent[0] === pinnedSaved ? 1 : 0;
+    recent.splice(dropIdx, 1);
+  }
   if (recent.length === 1 && tooBig()) {
-    const { files, changes, applied, ...rest } = recent[0];
+    const { files, changes, ...rest } = recent[0];
     recent[0] = files || changes ? { ...rest, filesNotSaved: true } : rest;
   }
   return recent;
@@ -183,10 +232,19 @@ export function serializeChatHistoryForStorage(messages: readonly SidebarChatMes
 
 export function deserializeChatHistory(raw: unknown): SidebarChatMessage[] {
   if (!Array.isArray(raw)) return [];
+  const allItems = raw.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"));
+  const lastMeetingRaw = allItems.findLast((rec) => Boolean(rec.meeting && typeof rec.meeting === "object"));
+  const pinnedRaw =
+    lastMeetingRaw && (lastMeetingRaw.meeting as { state?: unknown }).state === "waiting"
+      ? lastMeetingRaw
+      : undefined;
+  let window = allItems.slice(-MAX_SAVED_CHAT_MESSAGES);
+  if (pinnedRaw && !window.includes(pinnedRaw) && window.length > 0) {
+    window = [pinnedRaw, ...window.slice(1)];
+  }
+
   const restored: SidebarChatMessage[] = [];
-  for (const item of raw.slice(-MAX_SAVED_CHAT_MESSAGES)) {
-    if (!item || typeof item !== "object") continue;
-    const rec = item as Record<string, unknown>;
+  for (const rec of window) {
     const role = rec.role;
     if (role !== "user" && role !== "assistant" && role !== "system") continue;
     if (typeof rec.text !== "string") continue;
@@ -194,7 +252,12 @@ export function deserializeChatHistory(raw: unknown): SidebarChatMessage[] {
       ? rec.files
           .filter(
             (f): f is { path: string; content: string } =>
-              Boolean(f && typeof f === "object" && typeof (f as { path?: unknown }).path === "string" && typeof (f as { content?: unknown }).content === "string"),
+              Boolean(
+                f &&
+                  typeof f === "object" &&
+                  typeof (f as { path?: unknown }).path === "string" &&
+                  typeof (f as { content?: unknown }).content === "string",
+              ),
           )
           .map((f) => ({ path: f.path, content: f.content }))
       : undefined;
@@ -224,6 +287,10 @@ export function deserializeChatHistory(raw: unknown): SidebarChatMessage[] {
     const applied = strings(rec.applied);
     const attached = strings(rec.attached);
     const savedUndo = parseSavedUndo(rec.savedUndo);
+    const postApply = parsePostApplyReport(rec.postApply);
+    const memorySuggestion = parseMemorySuggestion(rec.memorySuggestion);
+    const usage = parseMessageUsage(rec.usage);
+    const meeting = rec.meeting !== undefined ? sanitizeMeetingRecord(rec.meeting) : undefined;
     restored.push({
       role,
       text: rec.text,
@@ -234,6 +301,10 @@ export function deserializeChatHistory(raw: unknown): SidebarChatMessage[] {
       ...(savedUndo ? { savedUndo } : {}),
       ...(rec.filesNotSaved === true ? { filesNotSaved: true } : {}),
       ...(action ? { action } : {}),
+      ...(postApply ? { postApply } : {}),
+      ...(memorySuggestion ? { memorySuggestion } : {}),
+      ...(usage ? { usage } : {}),
+      ...(meeting ? { meeting } : {}),
     });
   }
   return restored;

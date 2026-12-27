@@ -1,5 +1,6 @@
 import { tr } from "@vibecode/studio-ui";
 import type { AutopilotOutcome, AutopilotStop } from "./autopilot.ts";
+import { noteHoldsSecret } from "./project-memory.ts";
 import type { UiCheckReport, UiFinding } from "./ui-check.ts";
 import { DECISION_NAMES, type TeamDecision, type TeamOutcome, type TeamPlan } from "./orchestrator.ts";
 
@@ -122,4 +123,20 @@ export function formatAutopilotOutcome(outcome: AutopilotOutcome): string {
   ]
     .filter(Boolean)
     .join("\n\n");
+}
+
+/** Plain-text fallback for Reviewer `learned` notes when `vibecode.suggestMemory` is turned off. */
+export function formatLearned(notes: readonly string[]): string {
+  const seen = new Set<string>();
+  const clean: string[] = [];
+  for (const raw of notes) {
+    const note = raw.replace(/\s+/g, " ").trim().slice(0, 200);
+    if (!note || noteHoldsSecret(note)) continue;
+    const norm = note.toLowerCase().replace(/[\s.]+/g, " ").trim();
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    clean.push(note);
+  }
+  if (clean.length === 0) return "";
+  return `${tr("**Điều nên nhớ về dự án:**")}\n\n${clean.map((n) => `- ${n}`).join("\n")}`;
 }

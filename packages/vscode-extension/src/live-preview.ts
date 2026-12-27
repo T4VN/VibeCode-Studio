@@ -52,6 +52,14 @@ export class LivePreview implements vscode.Disposable {
     return (this.#opening ??= this.#open().finally(() => (this.#opening = null)));
   }
 
+  /** The live address already serving `root`, or null when none is open for that folder. */
+  async activeOriginFor(root: string): Promise<string | null> {
+    if (this.#opening) await this.#opening.catch(() => "");
+    if (!this.#running || path.resolve(this.#running.root) !== path.resolve(root)) return null;
+    const { origin } = this.#running.site;
+    return (await answers(origin)) ? origin : null;
+  }
+
   async #open(): Promise<string> {
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     if (!root) throw new Error(tr("Hãy mở một thư mục trước."));

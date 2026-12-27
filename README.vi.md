@@ -63,10 +63,13 @@ Không cần tài khoản T4VN để dùng AI.
 | | |
 |---|---|
 | **Chat** | Hỏi về code hoặc sửa việc nhỏ, thay đổi nào cũng có bản so sánh. Dán ảnh chụp màn hình và tệp, nhắc tệp bằng `@`, chạy nhiều cuộc trò chuyện cùng lúc |
-| **Bạn chọn quyền của AI** | Chỉ lập kế hoạch, hỏi trước mỗi thay đổi, hoặc tự áp dụng và có nút hoàn tác |
+| **Bạn chọn quyền của AI** | Chỉ lập kế hoạch, hỏi trước mỗi thay đổi, hoặc tự áp dụng và có nút hoàn tác. Tệp bí mật, cấu hình tự chạy và tệp chỉ dẫn AI vẫn luôn chờ bạn bấm |
+| **Kiểm tra sau khi áp dụng** | Chạy bộ lệnh test, typecheck hoặc UI Check mà bạn đã duyệt riêng cho thư mục này ngay sau khi áp dụng tệp |
+| **Ghi chú dự án & `/quy-trình`** | Đề nghị lưu quy ước lặp lại vào `.vibecode/memory.md` có ô sửa câu chữ trước khi lưu, và biến yêu cầu hay dùng thành lệnh `/tên-riêng` |
+| **Token & chi phí dưới câu trả lời** | Hiện số token, chi phí API key ước tính hoặc hạn mức do CLI tự báo ngay dưới mỗi câu trả lời |
 | **Mẫu dựng sẵn** | Bắt đầu với trang giới thiệu, web app React hoặc cửa hàng online mẫu, chạy thử được ngay |
-| **Đặc tả** | Thống nhất yêu cầu trước, rồi giao từng việc cho AI. Có thể tạo từ đoạn code đang chọn hoặc nhánh Git |
-| **Team** | Planner, Coder và Reviewer chia nhau làm. Bạn có thể thêm vai trò và cách kiểm tra riêng |
+| **Đặc tả (`Solo` & `Meeting`)** | Một AI viết đặc tả ngay ở **Solo**, hoặc để ba vai Sản phẩm, Kỹ thuật, Rủi ro góp ý và phản biện một lượt ở **Meeting** để bạn chốt trước khi viết đặc tả |
+| **Team & Bàn phân vai AI** | Planner, Coder và Reviewer chia nhau làm. Kéo thả hoặc bấm chọn model, vai chuyên gia và AI dự phòng ngay trên **Bàn phân vai AI** |
 | **Autopilot** | Giao một mục tiêu để đội tự làm lâu hơn, ngay lúc này hoặc theo lịch. Bạn là người áp dụng kết quả |
 | **Vibe và Teach** | Trả lời gọn cho người đã quen, hoặc giải thích từng bước cho người học |
 | **Đăng web** | Cloudflare, Vercel, Netlify hoặc GitHub Pages bằng tài khoản của bạn. App quét khóa bí mật trước |

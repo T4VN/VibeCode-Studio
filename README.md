@@ -65,10 +65,13 @@ You do not need a T4VN account to use AI.
 | | |
 |---|---|
 | **Chat** | Ask about your code or fix something small, with a diff for every change. Paste screenshots and files, name project files with `@`, and run several chats at the same time |
-| **You choose the freedom** | Plan only, ask before each change, or accept edits with undo |
+| **You choose the freedom** | Plan only, ask before each change, or accept edits with undo. Secret files, runnable configs and AI instruction files still wait for your click |
+| **Post-apply checks** | Run the test, typecheck or UI Check commands you approved for this folder right after applying files |
+| **Project notes & `/workflows`** | Offers to save repeated conventions to `.vibecode/memory.md` after you review the wording, and turns frequent requests into reusable `/custom-name` commands |
+| **Usage & cost footer** | Shows token counts, estimated API key cost or CLI-reported quota below each answer |
 | **Templates** | Start with a personal page, a React app or a sample online shop, ready to run |
-| **Specs** | Agree on requirements first, then hand the AI one task at a time. Specs can also come from selected code or a Git branch |
-| **Team** | A Planner, a Coder and a Reviewer share the work. Add your own roles and checks |
+| **Specs (`Solo` & `Meeting`)** | Write a spec with one AI in **Solo**, or let Product, Engineering and Risk weigh in and debate once in **Meeting** so you decide trade-offs before writing the spec |
+| **Team & AI Role Board** | A Planner, a Coder and a Reviewer share the work. Assign models, specialist roles and fallbacks on the drag-and-drop **AI Role Board** |
 | **Autopilot** | Give a goal and let the team work for longer, now or on a schedule. You apply the result |
 | **Vibe and Teach** | Short answers for professionals, or step-by-step explanations for learners |
 | **Deploy** | Cloudflare, Vercel, Netlify or GitHub Pages, with your own account. The app scans for secret keys first |

@@ -7,6 +7,8 @@
 | Phạm vi | `packages/vscode-extension` (bản Desktop). Bản Web không đổi |
 
 > **Cập nhật 1.2.0 (2026-12-27):** Chat đã chạy thật với Claude Code và Antigravity. Grok Build, OpenCode và agent tùy chọn chạy qua Agent Client Protocol (`acp-backend.ts`), luôn trong bản sao tạm. Codex, Grok Build và OpenCode chưa thử với tài khoản thật. Chat có quyền **Tự áp dụng** (có hoàn tác); Team và Autopilot vẫn chờ người dùng bấm Áp dụng.
+>
+> **Cập nhật 1.4.0 (2026-12-27):** Tách lệnh cài thư viện (`setupCommands`) khỏi `checks` theo `WorkspaceCopy.dependencyFingerprint()` để vòng Retest và các vòng Autopilot kế tiếp không cài lại `node_modules` khi manifest/lockfile không đổi; truyền lỗi mức `"high"` vòng trước vào `Re-review`; nạp `readProjectRulesPrompt()` (`AGENTS.md` / `CLAUDE.md`) cho mọi vai Team và Meeting; chuyển phân vai sang **Bàn phân vai AI** (`team-board.ts`) ở khung phải; bổ sung chế độ **Meeting** chỉ-đọc ở tab Đặc tả (`agents/meeting.ts`), thẻ gợi ý ghi nhớ có ô sửa chữ (`project-memory.ts`), chốt `alwaysAsks()` cho tệp chỉ dẫn AI, và gom token + chi phí ước tính dưới câu trả lời (`agents/usage.ts`).
 
 ## 1. Tóm tắt
 
@@ -285,8 +287,12 @@ Mỗi giai đoạn là một PR riêng và dùng được độc lập.
 
 | Phần | Cách làm | Giới hạn |
 |---|---|---|
-| Bộ nhớ dự án | File `.vibecode/memory.md`, gửi cho mọi agent. Thêm bằng `/remember …`, hoặc Reviewer đề xuất và người dùng Apply | Gửi tối đa 8.000 ký tự, ưu tiên ghi chú mới |
-| Agent dự phòng | `vibecode.agents.fallback`, dùng cho Chat, Team và Autopilot | Không xoay vòng nhiều tài khoản của cùng một hãng |
+| Bộ nhớ dự án | File `.vibecode/memory.md`, gửi cho mọi agent. Thêm bằng `/remember …` hoặc từ thẻ gợi ý dưới câu trả lời (có ô sửa chữ, lọc khóa `noteHoldsSecret()`, bật/tắt qua `vibecode.suggestMemory`) | Gửi tối đa 8.000 ký tự, ưu tiên ghi chú mới; không gọi AI phụ để trích ghi chú |
+| Quy trình riêng | Tệp Markdown `.vibecode/workflows/<slug>.md` (dự án) hoặc `globalStorageUri/workflows/<slug>.md` (máy này), gọi bằng `/<slug>` trong ô chat (`workflows.ts`) | Không tự chạy lệnh shell, không nâng quyền `vibecode.chatPermission`, chặn tệp có khóa bí mật |
+| Bàn phân vai AI | `WebviewPanel` ở khung phải (`team-board.ts`), kéo-thả Pointer Events hoặc bấm/phím trên bộ khóa `vibecode.agents.*` | Vai chuyên gia ngoài `after-code` luôn bị khóa ở quyền chỉ đọc |
+| Chế độ Meeting (Đặc tả) | 3 vai (**Sản phẩm**, **Kỹ thuật**, **Rủi ro**) góp ý song song chỉ-đọc trong `WorkspaceCopy`, Chủ trì tổng hợp, các vai trái ý phản biện 1 lượt rồi chờ người dùng chốt trước khi xuất `.vibecode/specs/*.md` (`meeting.ts`) | Tối đa `MAX_MEETING_CALLS` (10) mỗi vòng kể cả AI dự phòng; luôn chờ bấm **Áp dụng** |
+| Token & chi phí | Đọc token từ SSE (`relay.ts`) và stdout CLI, tính giá tham khảo theo model (`MODEL_PRICES_REVIEWED` trong `usage.ts`), hiện dưới câu trả lời (`vibecode.showUsage`) | Chỉ là mức ước tính công khai với API key; CLI chỉ hiện thông tin tự báo |
+| Agent dự phòng | `vibecode.agents.fallback`, dùng cho Chat, Team, Autopilot và Meeting | Không xoay vòng nhiều tài khoản của cùng một hãng |
 | Mẫu đội | `vibecode.agents.template`: chuẩn, sửa lỗi, giao diện, bảo mật, test | Chưa cho người dùng tự tạo mẫu |
 | Autopilot | Team chạy nhiều vòng trong **một bản sao tạm**, tự duyệt kế hoạch, tối đa 12 vòng hoặc hết thời gian đã chọn | Script trong `package.json` bị sửa thì lệnh kiểm tra không chạy. Kết quả luôn chờ Apply |
 | Đặt lịch | Lưu trong `workspaceState`, không lưu trong dự án, để dự án tải về không cài sẵn được lịch | Chỉ chạy khi app đang mở dự án đó. Trễ quá 1 giờ thì bỏ qua. Đóng cửa sổ trước khi Apply là mất kết quả |

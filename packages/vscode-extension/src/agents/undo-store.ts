@@ -65,10 +65,10 @@ export function parseSavedUndo(raw: unknown): SavedUndo | null {
   return { entries: valid, skipped: (Array.isArray(skipped) ? skipped : []).filter((p): p is string => typeof p === "string") };
 }
 
-interface ChatWithUndo {
+interface ChatWithUndo<M extends { applied?: readonly string[] } = { applied?: readonly string[] }> {
   readonly updatedAt: number;
-  readonly messages: readonly object[];
-  readonly savedUndo: Map<object, SavedUndo>;
+  readonly messages: readonly M[];
+  readonly savedUndo: Map<M, SavedUndo>;
 }
 
 /** Everything here happens at once, so that no clean-up can come between saving a file and naming it. */
@@ -129,7 +129,7 @@ export class UndoStore {
   }
 
   /** Forgets the oldest changes beyond the limits, and deletes the files that no chat needs. */
-  prune(chats: readonly ChatWithUndo[]): void {
+  prune<M extends { applied?: readonly string[] }>(chats: readonly ChatWithUndo<M>[]): void {
     if (!this.#dir || !fs.existsSync(this.#dir)) return;
     const needed = new Set<string>();
     let messages = 0;
@@ -140,8 +140,15 @@ export class UndoStore {
         if (!undo) continue;
         messages++;
         bytes += undo.entries.reduce((sum, entry) => sum + entry.beforeBytes, 0);
-        if (messages > UNDO_LIMITS.messages || bytes > UNDO_LIMITS.totalBytes) chat.savedUndo.delete(message);
-        else for (const { beforeHash } of undo.entries) if (beforeHash) needed.add(beforeHash);
+        if (messages > UNDO_LIMITS.messages || bytes > UNDO_LIMITS.totalBytes) {
+          const paths = [...undo.entries.map((entry) => entry.path), ...undo.skipped];
+          if (paths.length > 0) {
+            message.applied = [...new Set([...(message.applied ?? []), ...paths])];
+          }
+          chat.savedUndo.delete(message);
+        } else {
+          for (const { beforeHash } of undo.entries) if (beforeHash) needed.add(beforeHash);
+        }
       }
     }
     for (const name of fs.readdirSync(this.#dir)) {

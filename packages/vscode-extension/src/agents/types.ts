@@ -66,6 +66,8 @@ export type AgentErrorKind =
 export interface AgentUsage {
   readonly inputTokens: number;
   readonly outputTokens: number;
+  readonly cachedInputTokens?: number;
+  readonly local?: boolean;
 }
 
 export interface AgentResult {
@@ -75,6 +77,7 @@ export interface AgentResult {
   readonly sessionId?: string;
   readonly deniedTools: readonly string[];
   readonly usage?: AgentUsage;
+  readonly costUsd?: number;
   readonly errorKind?: AgentErrorKind;
   readonly errorMessage?: string;
 }

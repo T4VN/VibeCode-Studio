@@ -16,24 +16,31 @@ import {
 } from "@vibecode/studio-ui";
 import type { AgentSettings, ChatPermission, CliDailyUsage } from "./agents/agent-controller.ts";
 import { CLI_INFO, type CliStatus } from "./agents/cli-locator.ts";
-import { CUSTOM_ROLE_STAGE_LABELS, PRESET_CUSTOM_ROLES } from "./agents/custom-roles.ts";
+import {
+  MEETING_ROLE_IDS,
+  type MeetingRecord,
+  type MeetingRoleId,
+  type SpecRunMode,
+} from "./agents/meeting.ts";
 import { autoModelLabel, groupModels, type AgentModel, type ModelFamily, type ModelLevel } from "./agents/models.ts";
+import type { MemorySuggestion } from "./agents/project-memory.ts";
 import type { Schedule } from "./agents/schedule.ts";
-import { TEAM_TEMPLATES } from "./agents/team-templates.ts";
+import { formatUiCheck } from "./agents/team-report.ts";
 import {
   API_AGENT_IDS,
   API_AGENT_LABELS,
   CLI_AGENT_IDS,
   isAcpAgentId,
-  isAgentId,
   isCliAgentId,
   type AgentId,
   type ApiAgentId,
   type CliAgentId,
 } from "./agents/types.ts";
+import { formatMessageUsage, MODEL_PRICES_REVIEWED, type MessageUsage } from "./agents/usage.ts";
 import { listStarters } from "@vibecode/deployers";
 import type { ClarifyQuestion } from "./clarify.ts";
 import type { MachineTool } from "./machine-check.ts";
+import type { PostApplyReport, TeamVerifiedStamp } from "./post-apply-check.ts";
 import { describeTerminalFailure, type TerminalFailure } from "./terminal-failure.ts";
 import type { SavedUndo } from "./agents/undo-store.ts";
 import type { FileChange } from "./agents/workspace-copy.ts";
@@ -43,6 +50,7 @@ import { listCommands } from "./command-list.ts";
 import type { UiLanguage, UiLanguageSetting } from "./i18n.ts";
 import type { OnboardingViewState } from "./onboarding.ts";
 import { taskKey, type SpecPart, type SpecState, type SpecTask } from "./specs.ts";
+import type { WorkflowSummary } from "./workflows.ts";
 import {
   escapeHtml,
   guideUrl,
@@ -99,6 +107,26 @@ function getRunModeChoices(en: boolean): readonly (MenuChoice & { readonly value
           value: "autopilot",
           label: "Autopilot",
           hint: "Cả đội tự làm một mục tiêu dài cho tới khi hết giờ bạn chọn.",
+        },
+      ];
+}
+
+function getSpecModeChoices(en: boolean): readonly (MenuChoice & { readonly value: SpecRunMode })[] {
+  return en
+    ? [
+        { value: "solo", label: "Solo", hint: "One AI writes the spec right away." },
+        {
+          value: "meeting",
+          label: "Meeting",
+          hint: "Three AIs weigh in and debate; you decide before the spec is written.",
+        },
+      ]
+    : [
+        { value: "solo", label: "Solo", hint: "Một AI viết đặc tả ngay." },
+        {
+          value: "meeting",
+          label: "Meeting",
+          hint: "Ba AI góp ý và phản biện, bạn chốt rồi mới viết đặc tả.",
         },
       ];
 }
@@ -173,7 +201,14 @@ export function formatLiveStreamPreview(rawText: string, lang: UiLanguage = "vi"
 }
 
 /** A button that opens its choices above it. Choosing one posts `action` with the value. */
-function renderMenu(action: string, icon: string, name: string, choices: readonly MenuChoice[], current: string): string {
+function renderMenu(
+  action: string,
+  icon: string,
+  name: string,
+  choices: readonly MenuChoice[],
+  current: string,
+  extraHtml = "",
+): string {
   const id = `vb-menu-${action}`;
   const items = choices
     .map(
@@ -182,7 +217,7 @@ function renderMenu(action: string, icon: string, name: string, choices: readonl
     )
     .join("");
   const chosen = choices.find((c) => c.value === current);
-  return `<button type="button" class="vb-mode-btn" popovertarget="${id}" aria-haspopup="menu" aria-label="${name}: ${chosen?.label ?? ""}" title="${name}: ${chosen?.label ?? ""}">${icon}<span>${chosen?.short ?? chosen?.label ?? ""} ▾</span></button><div id="${id}" class="vb-menu" role="menu" aria-label="${name}" popover>${items}</div>`;
+  return `<button type="button" class="vb-mode-btn" popovertarget="${id}" aria-haspopup="menu" aria-label="${name}: ${chosen?.label ?? ""}" title="${name}: ${chosen?.label ?? ""}">${icon}<span>${chosen?.short ?? chosen?.label ?? ""} ▾</span></button><div id="${id}" class="vb-menu" role="menu" aria-label="${name}" popover>${items}${extraHtml}</div>`;
 }
 
 /** What goes along with a message, all behind the + button. */
@@ -218,6 +253,16 @@ export interface SidebarChatMessage {
   readonly attached?: readonly string[];
   /** The same things with their content, until the editor is closed. */
   readonly sent?: readonly Attachment[];
+  /** [Part 1] Post-apply verification status & report shown below the message. */
+  postApply?: PostApplyReport;
+  /** [Part 1] Commands and UI Check already verified by a Team/Autopilot run (RAM only). */
+  readonly verifiedByTeam?: TeamVerifiedStamp;
+  /** [Part 2] Suggested project notes for .vibecode/memory.md awaiting user confirmation. */
+  memorySuggestion?: MemorySuggestion;
+  /** [Part 2] Token count, estimated API cost, or CLI-reported quota summary. */
+  readonly usage?: MessageUsage;
+  /** [Part 3] Multi-role specification meeting record and decision state. */
+  meeting?: MeetingRecord;
 }
 
 export interface SidebarChatEntry {
@@ -291,6 +336,12 @@ export interface SidebarWebviewState {
   readonly onboarding?: OnboardingViewState;
   readonly uiLanguage?: UiLanguage;
   readonly uiLanguageSetting?: UiLanguageSetting;
+  readonly postApplyCheck?: boolean;
+  readonly postApplySummary?: string;
+  readonly workflows?: readonly WorkflowSummary[];
+  readonly suggestMemory?: boolean;
+  readonly showUsage?: boolean;
+  readonly specMode?: SpecRunMode;
 }
 
 /** The task list of the spec, with a button that gives one task to the AI. */
@@ -734,30 +785,43 @@ const settingsGroup = (key: string, title: string, note: string, body: string, o
       <div class="vb-group-body">${body}</div>
     </details>`;
 
+function summarizeSidebarTeam(state: SidebarWebviewState, en: boolean): string {
+  const { engine, roles, secondaryCoder, roleModels, parallelCoders, crossAudit, customRoles } = state.agentSettings;
+  const chatAgent: AgentId = engine === "api" ? `api-${state.provider}` : engine;
+  const describeSlot = (agent: AgentId | "", pinnedModel?: string): string => {
+    if (!agent && !pinnedModel) return en ? "Same as chat AI" : "Giống AI trả lời";
+    const resolved = agent || chatAgent;
+    const modelName = pinnedModel
+      ? (state.agentModels[resolved]?.find((m) => m.id === pinnedModel)?.name ?? pinnedModel)
+      : "";
+    return modelName ? `${agentName(resolved)} (${modelName})` : agentName(resolved);
+  };
+  const planText = describeSlot(roles.planner, roleModels.planner);
+  const coder1Text = describeSlot(roles.coder, roleModels.coder);
+  const hasLane2 = (parallelCoders || crossAudit) && Boolean(secondaryCoder || roleModels.secondaryCoder);
+  const coderText = hasLane2
+    ? `${coder1Text} + ${describeSlot(secondaryCoder || roles.coder || chatAgent, roleModels.secondaryCoder)}`
+    : coder1Text;
+  const reviewText = describeSlot(roles.reviewer, roleModels.reviewer);
+  const activeCustom = customRoles.filter((r) => r.enabled).length;
+  const extra =
+    activeCustom > 0
+      ? en
+        ? `+${activeCustom} ${activeCustom === 1 ? "specialist" : "specialists"}`
+        : `+${activeCustom} vai chuyên gia`
+      : "";
+  return [
+    `${en ? "Plan" : "Lập kế hoạch"}: ${planText}`,
+    `${en ? "Code" : "Viết code"}: ${coderText}`,
+    `${en ? "Review" : "Rà soát"}: ${reviewText}`,
+    extra,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 function renderAgentSettings(state: SidebarWebviewState, en: boolean): { engine: string; groups: string } {
-  const {
-    engine,
-    roles,
-    secondaryCoder,
-    roleModels,
-    parallelCoders,
-    crossAudit,
-    decisionGate,
-    uiCheck,
-    template,
-    fallback,
-    customRoles,
-  } = state.agentSettings;
-  const agentLabel = (id: AgentId | "") => (id ? agentName(id) : en ? "Same as chat AI" : "Giống AI trả lời");
-  /** Agents without a model of their own: they use the one of the chat. */
-  const connectedAgents = (...alsoShow: string[]): Choice[] =>
-    [...CLI_AGENT_IDS, ...API_AGENT_IDS]
-      .filter((id) => isConnected(id, state) || alsoShow.includes(id))
-      .map((id) => {
-        const model = isCliAgentId(id) ? state.agentSettings.models[id] : modelOfApi(id, state);
-        const name = state.agentModels[id]?.find((m) => m.id === model)?.name ?? model;
-        return [id, [agentName(id), name].filter(Boolean).join(" · ") + (isConnected(id, state) ? "" : missingNote(id, state, en))];
-      });
+  const { engine } = state.agentSettings;
   const options = (selected: string, choices: readonly (readonly [string, string])[]) =>
     choices
       .map(
@@ -854,12 +918,8 @@ function renderAgentSettings(state: SidebarWebviewState, en: boolean): { engine:
     const all = sameAs ? [[["", sameAs] as const], ...groups] : groups;
     return `<select id="${id}">${all.map((group) => options(selected, group)).join("<hr>")}</select>`;
   };
-  const roleSelect = (role: "planner" | "coder" | "reviewer", label: string) => {
-    const model = roleModels[role] ?? "";
-    return `<div><label for="vb-role-${role}">${label}</label>${modelSelect(`vb-role-${role}`, roles[role] || (model ? engineAgent : null), model, false, en ? "Same as chat AI" : "Giống AI trả lời")}</div>`;
-  };
   const checking = shown.some((id) => !state.cliStatuses.some((s) => s.id === id));
-  const roleName = (role: "planner" | "coder") => agentLabel(roles[role]);
+  const teamSummary = summarizeSidebarTeam(state, en);
   const accounts = `<div class="vb-hero-sub">${
         en
           ? "Use your Claude, ChatGPT, or Google CLI plans directly. Vibecode never reads your sign-in tokens."
@@ -876,117 +936,10 @@ function renderAgentSettings(state: SidebarWebviewState, en: boolean): { engine:
         ${modelSelect("vb-engine", engineAgent, engine === "api" ? state.model : (state.agentSettings.models[engine] ?? ""), true)}
         ${anyConnected || CLI_AGENT_IDS.some((id) => !state.cliStatuses.some((s) => s.id === id)) ? "" : `<div class="vb-hero-sub">${en ? "No AI connected yet. Sign in or enter an API key below." : "Chưa có AI nào kết nối. Hãy đăng nhập hoặc nhập API key ở bên dưới."}</div>`}
       </div>`;
-  const team = `<div class="vb-hero-sub">${en ? "Pick a ready-made team preset, or assign roles manually below." : "Chọn một đội dựng sẵn, hoặc tự phân vai bên dưới."}</div>
+  const team = `<div class="vb-hero-sub">${escapeHtml(teamSummary)}</div>
       <button type="button" class="vb-btn" data-action="presetOpusDualAudit">${svgIcon("sparkle", 13)}<span>${en ? "Opus leads, Antigravity & Codex code" : "Opus quản lý, Antigravity và Codex viết code"}</span></button>
       <button type="button" class="vb-btn" data-action="presetClaudeAgyTeam">${svgIcon("sparkle", 13)}<span>${en ? "Claude leads, Antigravity codes" : "Claude quản lý, Antigravity viết code"}</span></button>
-      <details class="vb-more" data-keep="team">
-        <summary>${en ? "Assign team roles & workflow rules" : "Tự phân vai và quy tắc của đội"}</summary>
-      ${roleSelect("planner", en ? "Planner" : "Lập kế hoạch")}
-      ${roleSelect("coder", en ? "Primary Coder" : "Viết code")}
-      <div>
-        <label for="vb-role-secondary-coder">${en ? "Secondary Coder" : "Người viết code thứ hai"}</label>
-        ${modelSelect("vb-role-secondary-coder", secondaryCoder || (roleModels.secondaryCoder ? roles.coder || engineAgent : null), roleModels.secondaryCoder ?? "", false, en ? "Same as primary coder" : "Giống người viết code chính")}
-      </div>
-      ${roleSelect("reviewer", en ? "Reviewer" : "Rà soát")}
-      <div>
-        <label for="vb-parallel">${en ? "Parallel coding" : "Cho hai người viết code cùng lúc"}</label>
-        <select id="vb-parallel">${options(parallelCoders ? "on" : "off", [["on", en ? "When plan allows" : "Khi kế hoạch cho phép"], ["off", en ? "Off" : "Không"]])}</select>
-      </div>
-      <div>
-        <label for="vb-decision-gate">${en ? "Pre-plan conflict & reuse check" : "Kiểm tra xung đột trước khi viết"}</label>
-        <select id="vb-decision-gate">${options(decisionGate ? "on" : "off", [["on", en ? "On: reuse existing modules & warn on conflicts" : "Bật: tìm xung đột và dùng lại code có sẵn"], ["off", en ? "Off" : "Tắt"]])}</select>
-      </div>
-      <div>
-        <label for="vb-cross-audit">${en ? "Peer cross-audit" : "Hai người viết code kiểm tra chéo"}</label>
-        <select id="vb-cross-audit">${options(crossAudit ? "on" : "off", [["on", en ? "On" : "Bật"], ["off", en ? "Off" : "Tắt"]])}</select>
-      </div>
-      <div>
-        <label for="vb-ui-check">${en ? "UI Check: headless browser verification" : "UI Check: mở thử web khi làm xong"}</label>
-        <select id="vb-ui-check">${options(uiCheck ? "on" : "off", [["off", en ? "Off" : "Tắt"], ["on", en ? "On: report page errors via headless browser" : "Bật: báo lỗi trang bằng trình duyệt ẩn"]])}</select>
-      </div>
-      <div>
-        <label for="vb-template">${en ? "Team focus" : "Kiểu công việc"}</label>
-        <select id="vb-template">${options(template, Object.entries(TEAM_TEMPLATES).map(([id, t]) => [id, tr(t.label)]))}</select>
-      </div>
-      </details>
-      <details class="vb-more" data-keep="custom-roles">
-        <summary>${en ? "Custom specialist roles" : "Thêm vai trò riêng cho đội"}</summary>
-        <div class="vb-hero-sub">${en ? "Add preset specialists or create your own custom role." : "Thêm chuyên gia có sẵn hoặc tự tạo vai mới."}</div>
-        <div style="display:flex;flex-wrap:wrap;gap:4px;">
-          ${PRESET_CUSTOM_ROLES.map((p) => {
-            const added = customRoles.some((r) => r.id === p.id);
-            return `<button type="button" class="vb-btn-sm ${added ? "vb-btn-primary" : ""}" data-action="addPresetRole" data-preset="${escapeHtml(p.id)}">${added ? "✓" : "+"} ${escapeHtml(p.name)}</button>`;
-          }).join("")}
-        </div>
-        ${customRoles
-          .map(
-            (r, idx) => `<div class="vb-eco-row" style="align-items:flex-start;flex-direction:column;gap:5px;opacity:${r.enabled ? "1" : "0.6"};">
-              <div style="display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;width:100%;gap:6px;">
-                <div style="min-width:0;flex:1 1 145px;">
-                  <div class="vb-eco-name">${escapeHtml(r.name)}${r.enabled ? "" : en ? " (disabled)" : " (đang tắt)"}</div>
-                  <div class="vb-eco-id">${escapeHtml(tr(CUSTOM_ROLE_STAGE_LABELS[r.stage]))} · ${r.access === "edit" ? (en ? "Can edit files" : "Được sửa tệp") : en ? "Read-only" : "Chỉ đọc"} · ${escapeHtml(agentLabel(r.agent))}</div>
-                </div>
-                <div class="vb-file-actions" style="flex-wrap:wrap;">
-                  <button type="button" class="vb-btn-sm" data-action="toggleCustomRole" data-role-id="${escapeHtml(r.id)}">${r.enabled ? (en ? "Disable" : "Tắt") : en ? "Enable" : "Bật"}</button>
-                  <button type="button" class="vb-btn-sm" data-action="moveCustomRole" data-role-id="${escapeHtml(r.id)}" data-dir="up" aria-label="${en ? `Move role ${escapeHtml(r.name)} up` : `Chuyển vai trò ${escapeHtml(r.name)} lên`}" title="${en ? "Move up" : "Chuyển lên"}" ${idx === 0 ? "disabled" : ""}>↑</button>
-                  <button type="button" class="vb-btn-sm" data-action="moveCustomRole" data-role-id="${escapeHtml(r.id)}" data-dir="down" aria-label="${en ? `Move role ${escapeHtml(r.name)} down` : `Chuyển vai trò ${escapeHtml(r.name)} xuống`}" title="${en ? "Move down" : "Chuyển xuống"}" ${idx === customRoles.length - 1 ? "disabled" : ""}>↓</button>
-                  <button type="button" class="vb-btn-sm" data-edit-role="${escapeHtml(r.id)}">${en ? "Edit" : "Sửa"}</button>
-                  <button type="button" class="vb-btn-sm" data-action="removeCustomRole" data-role-id="${escapeHtml(r.id)}" aria-label="${en ? `Remove role ${escapeHtml(r.name)}` : `Xóa vai trò ${escapeHtml(r.name)}`}" title="${en ? "Remove role" : "Xóa vai trò"}">✕</button>
-                </div>
-              </div>
-              ${r.instructions ? `<div class="vb-eco-id" style="white-space:normal;line-height:1.35;">${escapeHtml(r.instructions.slice(0, 140))}${r.instructions.length > 140 ? "…" : ""}</div>` : ""}
-            </div>`,
-          )
-          .join("")}
-        <button type="button" class="vb-btn" id="vb-open-custom-role">${svgIcon("plus", 13)}<span>${en ? "Create Custom Role" : "Tạo vai trò mới"}</span></button>
-        <div id="vb-custom-role-form" hidden style="border:1px solid var(--vb-accent-border);border-radius:8px;padding:8px;background:var(--vb-surface-soft);display:flex;flex-direction:column;gap:6px;">
-          <input type="hidden" id="vb-cr-id" value="" />
-          <div>
-            <label for="vb-cr-name">${en ? "Role name" : "Tên vai trò"}</label>
-            <input id="vb-cr-name" placeholder="${en ? "e.g. Security Auditor" : "Ví dụ: Người viết nội dung"}" />
-          </div>
-          <div>
-            <label for="vb-cr-agent">${en ? "AI for this role" : "AI dùng cho vai này"}</label>
-            <select id="vb-cr-agent">${options("", [["", en ? "Same as chat AI" : "Giống AI trả lời"], ...connectedAgents(...customRoles.map((r) => r.agent))])}</select>
-          </div>
-          <div>
-            <label for="vb-cr-stage">${en ? "Stage" : "Khi nào làm việc"}</label>
-            <select id="vb-cr-stage">
-              <option value="before-plan">${en ? "Before planning" : "Trước khi lập kế hoạch"}</option>
-              <option value="after-code">${en ? "After coding" : "Sau khi viết code"}</option>
-              <option value="review" selected>${en ? "During review" : "Cùng lúc rà soát"}</option>
-            </select>
-          </div>
-          <div>
-            <label for="vb-cr-access">${en ? "Access" : "Quyền"}</label>
-            <select id="vb-cr-access">
-              <option value="read">${en ? "Read-only" : "Chỉ đọc"}</option>
-              <option value="edit">${en ? "Can edit files (after coding only)" : "Được sửa tệp (chỉ sau khi viết code)"}</option>
-            </select>
-          </div>
-          <div>
-            <label for="vb-cr-instructions">${en ? "Instructions" : "Hướng dẫn"}</label>
-            <textarea id="vb-cr-instructions" rows="3" placeholder="${en ? "What should this role focus on?" : "Vai này cần chú ý điều gì?"}" style="width:100%;padding:6px 8px;border-radius:7px;border:1px solid var(--vb-border-strong);background:var(--vb-field);color:var(--vb-bright);font-family:inherit;font-size:13px;resize:vertical;"></textarea>
-          </div>
-          <div class="vb-grid-2">
-            <button type="button" class="vb-btn vb-btn-primary" id="vb-cr-save">${en ? "Save Role" : "Lưu vai trò"}</button>
-            <button type="button" class="vb-btn" id="vb-cr-cancel">${en ? "Cancel" : "Hủy"}</button>
-          </div>
-        </div>
-      </details>
-      <details class="vb-more" data-keep="fallback">
-        <summary>${en ? "Fallback AI on quota exhaustion" : "AI dự phòng khi hết lượt"}</summary>
-      ${[0, 1]
-        .map(
-          (i) => `<div>
-        <label for="vb-fallback-${i}">${i === 0 ? (en ? "First fallback" : "Khi AI hết lượt thì dùng") : en ? "Second fallback" : "Sau đó dùng"}</label>
-        <select id="vb-fallback-${i}">${options(fallback[i] ?? "", [["", i === 0 ? (en ? "None, ask me" : "Không ai, hỏi tôi") : en ? "None" : "Không ai"], ...connectedAgents(fallback[i] ?? "")])}</select>
-      </div>`,
-        )
-        .join("")}
-      <div class="vb-hero-sub">${en ? "Fallback agents can read your workspace and take over automatically." : "AI dự phòng cũng xem được dự án và tự bắt đầu mà không hỏi lại."}</div>
-      </details>
-      <div class="vb-hero-sub">${en ? "Roles backed by an API key bill against that key (up to 5 requests per call)." : "Vai dùng API key sẽ tính phí vào key đó, tối đa 5 yêu cầu mỗi lượt gọi."}</div>`;
+      <button type="button" class="vb-btn vb-btn-primary" data-action="openTeamBoard">${svgIcon("layers", 13)}<span>${en ? "Customize AI Team →" : "Tùy chỉnh đội AI →"}</span></button>`;
   return {
     engine: engineCard,
     groups:
@@ -1001,8 +954,8 @@ function renderAgentSettings(state: SidebarWebviewState, en: boolean): { engine:
       renderApiKeyGroup(state, en) +
       settingsGroup(
         "ai-team",
-        en ? "AI Team (Team & Autopilot modes)" : "Đội AI (chế độ Team và Autopilot)",
-        en ? `Plan: ${roleName("planner")}. Code: ${roleName("coder")}.` : `Lập kế hoạch: ${roleName("planner")}. Viết code: ${roleName("coder")}.`,
+        en ? "AI Team (Team, Autopilot & Meeting)" : "Đội AI (Team, Autopilot và Meeting)",
+        teamSummary,
         team,
       ),
   };
@@ -1071,7 +1024,10 @@ const REPEAT_LABELS_EN: Readonly<Record<Schedule["repeat"], string>> = {
   weekly: "Weekly",
 };
 
-function renderProjectCard(schedules: readonly Schedule[], siteRules: SiteCategory | null, siteRegion: SiteRegion, en: boolean): string {
+function renderProjectCard(state: SidebarWebviewState, en: boolean): string {
+  const { schedules, siteRules, siteRegion } = state;
+  const postApplyOn = state.postApplyCheck !== false;
+  const suggestMemoryOn = state.suggestMemory !== false;
   const siteOptions = Object.entries(SITE_CATEGORY_NAMES)
     .map(([id, label]) => `<option value="${id}" ${id === siteRules ? "selected" : ""}>${escapeHtml(tr(label))}</option>`)
     .join("");
@@ -1095,11 +1051,27 @@ function renderProjectCard(schedules: readonly Schedule[], siteRules: SiteCatego
     "project",
     en ? "This Project" : "Dự án này",
     [
-      en ? "Notes, website check, schedules" : "Ghi chú, kiểm tra website, lịch chạy",
+      en ? "Notes, checks, website rules, schedules" : "Ghi chú, kiểm tra, quy tắc website, lịch chạy",
       schedules.length ? (en ? `${schedules.length} planned` : `${schedules.length} lịch đã đặt`) : "",
     ].filter(Boolean).join(" · "),
     `<div class="vb-hero-sub">${en ? "Shared project notes read by every AI. Add quickly with <code>/remember …</code> in chat." : "Ghi chú mà mọi AI đều đọc. Thêm nhanh bằng <code>/remember …</code> trong ô chat."}</div>
       <button type="button" class="vb-btn" data-action="openMemory">${en ? "Open Project Notes" : "Mở ghi chú dự án"}</button>
+      <div>
+        <label for="suggest-memory">${en ? "Offer to save repeated conventions to project notes" : "Đề nghị lưu quy ước lặp lại vào ghi chú dự án"}</label>
+        <select id="suggest-memory">
+          <option value="on" ${suggestMemoryOn ? "selected" : ""}>${en ? "On" : "Bật"}</option>
+          <option value="off" ${!suggestMemoryOn ? "selected" : ""}>${en ? "Off" : "Tắt"}</option>
+        </select>
+      </div>
+      <div>
+        <label for="post-apply-check">${en ? "Post-apply check" : "Kiểm tra sau khi áp dụng"}</label>
+        <select id="post-apply-check">
+          <option value="on" ${postApplyOn ? "selected" : ""}>${en ? "On" : "Bật"}</option>
+          <option value="off" ${!postApplyOn ? "selected" : ""}>${en ? "Off" : "Tắt"}</option>
+        </select>
+      </div>
+      <div class="vb-hero-sub">${escapeHtml(state.postApplySummary || (en ? "No post-apply checks chosen for this project yet." : "Chưa chọn lệnh kiểm tra nào cho dự án này."))}</div>
+      <button type="button" class="vb-btn" data-action="pickPostApplyChecks">${en ? "Choose checks" : "Chọn lệnh kiểm tra"}</button>
       <div>
         <label for="site-rules">${en ? "Website rules: law, policies & SEO" : "Quy tắc website: luật, chính sách và SEO"}</label>
         <select id="site-rules"><option value="">${en ? "Off" : "Tắt"}</option>${siteOptions}</select>
@@ -1114,6 +1086,356 @@ function renderProjectCard(schedules: readonly Schedule[], siteRules: SiteCatego
       ${rows}
       <button type="button" class="vb-btn" data-action="addSchedule">${en ? "Schedule Run" : "Đặt lịch chạy"}</button>`,
   );
+}
+
+const MEETING_ROLE_NAMES_EN: Readonly<Record<MeetingRoleId, string>> = {
+  product: "Product",
+  tech: "Engineering",
+  risk: "Risk",
+};
+
+const MEETING_ROLE_NAMES_VI: Readonly<Record<MeetingRoleId, string>> = {
+  product: "Sản phẩm",
+  tech: "Kỹ thuật",
+  risk: "Rủi ro",
+};
+
+function renderMeetingOpinions(meeting: MeetingRecord, msgIdx: number, openByDefault: boolean, en: boolean): string {
+  const roleNames = en ? MEETING_ROLE_NAMES_EN : MEETING_ROLE_NAMES_VI;
+  const rows = MEETING_ROLE_IDS.filter((role) => Boolean(meeting.opinions[role]))
+    .map((role) => {
+      const op = meeting.opinions[role]!;
+      const parts: string[] = [];
+      if (op.recommendation) parts.push(`<div class="vb-meeting-op-rec">${escapeHtml(op.recommendation)}</div>`);
+      if (op.reuse.length) {
+        parts.push(
+          `<div class="vb-eco-id"><b>${en ? "Reuse:" : "Dùng lại:"}</b> ${escapeHtml(op.reuse.join("; "))}</div>`,
+        );
+      }
+      if (op.concerns.length) {
+        parts.push(
+          `<div class="vb-eco-id"><b>${en ? "Concerns:" : "Lưu ý:"}</b> ${escapeHtml(op.concerns.join("; "))}</div>`,
+        );
+      }
+      if (op.questions.length) {
+        parts.push(
+          `<div class="vb-eco-id"><b>${en ? "Questions:" : "Câu hỏi:"}</b> ${escapeHtml(op.questions.join("; "))}</div>`,
+        );
+      }
+      return `<div class="vb-meeting-role-box"><div class="vb-eco-name">${escapeHtml(roleNames[role])}</div>${parts.join("")}</div>`;
+    })
+    .join("");
+  if (!rows) return "";
+  return `<details class="vb-more" data-keep="meeting-opinions-${msgIdx}" ${openByDefault ? "open" : ""}>
+      <summary>${en ? "Each role's notes" : "Góp ý của từng vai"}</summary>
+      <div class="vb-meeting-roles">${rows}</div>
+    </details>`;
+}
+
+function renderMeetingCard(meeting: MeetingRecord, msgIdx: number, isBusy: boolean, en: boolean): string {
+  const roleNames = en ? MEETING_ROLE_NAMES_EN : MEETING_ROLE_NAMES_VI;
+  const callsText = en
+    ? `${meeting.calls} AI ${meeting.calls === 1 ? "call" : "calls"}`
+    : `${meeting.calls} lượt gọi AI`;
+  const missingText = meeting.missing.length
+    ? en
+      ? `Absent: ${meeting.missing.map((r) => roleNames[r]).join(", ")}`
+      : `Vắng: ${meeting.missing.map((r) => roleNames[r]).join(", ")}`
+    : "";
+  const metaLine = [callsText, missingText].filter(Boolean).join(" · ");
+  const titleText = en ? "Meeting summary" : "Kết quả cuộc họp";
+  const disabledAttr = isBusy ? "disabled" : "";
+
+  if (meeting.state === "closed") {
+    return `<details class="vb-card vb-group vb-meeting-card" data-keep="meeting-closed-${msgIdx}" data-meeting-msg="${msgIdx}" data-meeting-round="${meeting.round}" data-meeting-state="closed">
+      <summary><span class="vb-group-title">${titleText}</span><small>${escapeHtml(metaLine)} · ${en ? "Closed" : "Đã đóng"}</small></summary>
+      <div class="vb-group-body">${renderMeetingOpinions(meeting, msgIdx, false, en)}</div>
+    </details>`;
+  }
+
+  if (meeting.state === "chair-failed") {
+    return `<div class="vb-card vb-meeting-card" data-meeting-msg="${msgIdx}" data-meeting-round="${meeting.round}" data-meeting-state="chair-failed">
+      <div class="vb-meeting-head">
+        <span class="vb-group-title">${titleText}</span>
+        <small class="vb-eco-id">${escapeHtml(metaLine)}</small>
+      </div>
+      <div class="vb-hero-sub">${en ? "Could not summarize the meeting notes." : "Chưa tổng hợp được kết quả cuộc họp."}</div>
+      ${renderMeetingOpinions(meeting, msgIdx, true, en)}
+      <div class="vb-file-actions">
+        <button type="button" class="vb-btn-sm vb-btn-primary" data-action="meetingRetryChair" data-msg="${msgIdx}" ${disabledAttr}>${en ? "Retry summary" : "Thử lại tổng hợp"}</button>
+        <button type="button" class="vb-btn-sm" data-action="meetingClose" data-msg="${msgIdx}" ${disabledAttr}>${en ? "Discard meeting" : "Bỏ cuộc họp"}</button>
+      </div>
+    </div>`;
+  }
+
+  const readOnly = meeting.state !== "waiting";
+  const summary = meeting.summary;
+  const agreed = summary?.agreed ?? [];
+  const agreedAfter = summary?.agreedAfterDebate ?? [];
+  const agreedTotal = agreed.length + agreedAfter.length;
+  const topics = summary?.topics ?? [];
+  const questions = summary?.questionsForUser ?? [];
+
+  const agreedHtml =
+    agreedTotal > 0
+      ? `<details class="vb-more" data-keep="meeting-agreed-${msgIdx}" ${!readOnly && topics.length === 0 ? "open" : ""}>
+          <summary>${en ? `Agreed (${agreedTotal})` : `Đã thống nhất (${agreedTotal})`}</summary>
+          <ul class="vb-md-list">
+            ${agreed.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}
+            ${agreedAfter
+              .map(
+                (line) =>
+                  `<li>${escapeHtml(line)} <span class="vb-accent-tag">${en ? "Agreed after debate" : "Thống nhất sau phản biện"}</span></li>`,
+              )
+              .join("")}
+          </ul>
+        </details>`
+      : "";
+
+  const topicsHtml =
+    topics.length > 0
+      ? `<div class="vb-meeting-section">
+          <div class="vb-card-title">${en ? "Needs your decision" : "Cần bạn chọn"}</div>
+          ${topics
+            .map((topic) => {
+              const picked = meeting.decisions?.picks[topic.id];
+              const opts = topic.options
+                .map((opt) => {
+                  const reasons = opt.backedBy.map((r) => {
+                    const reason = meeting.replies[r]?.stances.find(
+                      (s) => s.topicId === topic.id && s.optionId === opt.id,
+                    )?.reason;
+                    return reason ? `${roleNames[r]}: ${reason}` : roleNames[r];
+                  });
+                  return `<label class="vb-meeting-opt">
+                    <span class="vb-meeting-opt-row">
+                      <input type="radio" name="vb-meet-${msgIdx}-${escapeHtml(topic.id)}" data-meeting-pick="${escapeHtml(topic.id)}" value="${escapeHtml(opt.id)}" ${picked === opt.id ? "checked" : ""} ${readOnly ? "disabled" : ""} />
+                      <span>${escapeHtml(opt.text)}</span>
+                    </span>
+                    ${reasons.length ? `<small class="vb-meeting-reasons">${escapeHtml(reasons.join(" · "))}</small>` : ""}
+                  </label>`;
+                })
+                .join("");
+              return `<fieldset class="vb-meeting-topic" data-topic-id="${escapeHtml(topic.id)}"><legend>${escapeHtml(topic.question)}</legend>${opts}</fieldset>`;
+            })
+            .join("")}
+        </div>`
+      : "";
+
+  const questionsHtml =
+    questions.length > 0
+      ? `<div class="vb-meeting-section">
+          <div class="vb-card-title">${en ? "Questions for you" : "Câu hỏi cho bạn"}</div>
+          <div class="vb-hero-sub">${en ? "Leave blank to keep under Open Questions; AI will not guess." : "Bỏ trống sẽ ghi vào Câu hỏi còn mở, AI không tự điền."}</div>
+          ${questions
+            .map((q, qIdx) => {
+              const ans = meeting.decisions?.answers[String(qIdx)] ?? "";
+              return `<div class="vb-meeting-q">
+                <label for="vb-meet-q-${msgIdx}-${qIdx}">${escapeHtml(q)}</label>
+                <input type="text" id="vb-meet-q-${msgIdx}-${qIdx}" data-meeting-answer="${qIdx}" maxlength="400" value="${escapeHtml(ans)}" ${readOnly ? "readonly disabled" : ""} />
+              </div>`;
+            })
+            .join("")}
+        </div>`
+      : "";
+
+  const noteHtml =
+    readOnly && meeting.decisions?.note
+      ? `<div class="vb-eco-id"><b>${en ? "Your note:" : "Ghi chú thêm:"}</b> ${escapeHtml(meeting.decisions.note)}</div>`
+      : "";
+
+  const sameModelHtml =
+    !readOnly && meeting.sameModel
+      ? `<div class="vb-meeting-hint">
+          <span>${en ? "All three roles use the same AI, so their views may overlap." : "Cả ba vai đang dùng cùng một AI nên góc nhìn có thể giống nhau."}</span>
+          <button type="button" class="vb-btn-sm" data-action="openTeamBoard">${en ? "Change roles" : "Đổi phân vai"}</button>
+        </div>`
+      : "";
+
+  const statusBadge =
+    meeting.state === "written"
+      ? `<span class="vb-pill vb-pill-ok">${en ? "Spec written" : "Đã chốt đặc tả"}</span>`
+      : "";
+
+  const footerActions = !readOnly
+    ? `<div class="vb-file-actions">
+        <button type="button" class="vb-btn-sm vb-btn-primary" data-action="meetingWriteSpec" data-msg="${msgIdx}" ${disabledAttr}>${en ? "Write spec" : "Chốt thành đặc tả"}</button>
+        <button type="button" class="vb-btn-sm" data-action="meetingMoreRound" data-msg="${msgIdx}" ${disabledAttr}>${en ? "Meet another round (4 to 7 AI calls)" : "Họp thêm (4 đến 7 lượt AI)"}</button>
+        <button type="button" class="vb-btn-sm" data-action="meetingClose" data-msg="${msgIdx}" ${disabledAttr}>${en ? "Discard meeting" : "Bỏ cuộc họp"}</button>
+      </div>`
+    : "";
+
+  return `<div class="vb-card vb-meeting-card" data-meeting-msg="${msgIdx}" data-meeting-round="${meeting.round}" data-meeting-state="${meeting.state}">
+      <div class="vb-meeting-head">
+        <span class="vb-group-title">${titleText}${meeting.round > 1 ? ` #${meeting.round}` : ""}</span>
+        <span class="vb-meeting-meta"><small class="vb-eco-id">${escapeHtml(metaLine)}</small>${statusBadge}</span>
+      </div>
+      ${agreedHtml}
+      ${topicsHtml}
+      ${questionsHtml}
+      ${noteHtml}
+      ${renderMeetingOpinions(meeting, msgIdx, false, en)}
+      ${sameModelHtml}
+      ${footerActions}
+    </div>`;
+}
+
+function renderPostApplyCard(report: PostApplyReport | undefined, msgIdx: number, en: boolean): string {
+  if (!report) return "";
+  const changedNote = report.changedByChecks?.length
+    ? `<div class="vb-hero-sub">${escapeHtml(
+        en
+          ? `The checks also changed: ${report.changedByChecks.join(", ")}`
+          : `Lệnh kiểm tra đã sửa thêm: ${report.changedByChecks.join(", ")}`,
+      )}</div>`
+    : "";
+  const uiBlock = report.uiCheck
+    ? `<div class="vb-post-apply-ui">${renderRichChatMarkdown(formatUiCheck(report.uiCheck))}</div>`
+    : "";
+  const changeBtn = `<button type="button" class="vb-btn-sm" data-action="pickPostApplyChecks" data-msg="${msgIdx}">${en ? "Change checks" : "Đổi lệnh"}</button>`;
+  const runBtn = `<button type="button" class="vb-btn-sm" data-action="runPostApplyChecks" data-msg="${msgIdx}">${en ? "Run checks" : "Chạy kiểm tra"}</button>`;
+
+  if (report.state === "unconfigured") {
+    return `<div class="vb-card vb-post-apply" data-post-apply="unconfigured">
+        <div class="vb-post-apply-title">${en ? "Run checks automatically after applying files?" : "Tự kiểm tra sau khi áp dụng tệp?"}</div>
+        <div class="vb-file-actions">
+          <button type="button" class="vb-btn-sm vb-btn-primary" data-action="pickPostApplyChecks" data-msg="${msgIdx}">${en ? "Choose checks" : "Chọn lệnh kiểm tra"}</button>
+          <button type="button" class="vb-btn-sm" data-action="disablePostApplyCheck" data-msg="${msgIdx}">${en ? "Off" : "Tắt"}</button>
+        </div>
+      </div>`;
+  }
+
+  if (report.state === "ready") {
+    return `<div class="vb-card vb-post-apply" data-post-apply="ready">
+        <div class="vb-post-apply-title">${en ? "Files applied. Run the checks?" : "Đã áp dụng tệp. Chạy kiểm tra?"}</div>
+        <div class="vb-file-actions">
+          <button type="button" class="vb-btn-sm vb-btn-primary" data-action="runPostApplyChecks" data-msg="${msgIdx}">${en ? "Run checks" : "Chạy kiểm tra"}</button>
+          ${changeBtn}
+        </div>
+      </div>`;
+  }
+
+  if (report.state === "running") {
+    const step = report.activeStep ?? "";
+    return `<div class="vb-card vb-post-apply" data-post-apply="running">
+        <div class="vb-post-apply-title">${escapeHtml(en ? `Checking after apply: ${step}` : `Đang kiểm tra sau khi áp dụng: ${step}`)}</div>
+        <div class="vb-file-actions">
+          <button type="button" class="vb-btn-sm" data-action="stopPostApplyCheck" data-msg="${msgIdx}">${en ? "Stop check" : "Dừng kiểm tra"}</button>
+        </div>
+      </div>`;
+  }
+
+  if (report.state === "skipped") {
+    const reason =
+      report.reason ||
+      (en
+        ? "Checks were skipped because the scripts in package.json changed."
+        : "Chưa chạy kiểm tra vì lệnh trong package.json đã thay đổi.");
+    return `<div class="vb-card vb-post-apply" data-post-apply="skipped">
+        <div class="vb-post-apply-title">${escapeHtml(reason)}</div>
+        <div class="vb-file-actions">${runBtn}${changeBtn}</div>
+      </div>`;
+  }
+
+  if (report.failure) {
+    return `<div class="vb-card vb-post-apply vb-post-apply-error" data-post-apply="failed">
+        <div class="vb-post-apply-title">${escapeHtml(describeTerminalFailure(report.failure))}</div>
+        ${report.failure.preview ? `<pre class="vb-post-apply-preview">${escapeHtml(report.failure.preview)}</pre>` : ""}
+        ${changedNote}
+        ${uiBlock}
+        <div class="vb-file-actions">
+          <button type="button" class="vb-btn-sm vb-btn-primary" data-action="fixPostApplyError" data-msg="${msgIdx}">${tr("Nhờ AI sửa")}</button>
+          ${runBtn}
+          ${changeBtn}
+        </div>
+      </div>`;
+  }
+
+  const unfinished = report.checks.find(
+    (c) => c.result === "timeout" || c.result === "not-started" || c.result === "stopped",
+  );
+  if (unfinished || report.reason) {
+    const headline =
+      unfinished?.result === "timeout"
+        ? en
+          ? `Not finished after 10 minutes: ${unfinished.command}`
+          : `Chưa xong sau 10 phút: ${unfinished.command}`
+        : unfinished?.result === "not-started"
+          ? en
+            ? `Could not run the command: ${unfinished.command}`
+            : `Không chạy được lệnh: ${unfinished.command}`
+          : report.reason || (en ? "Checks stopped." : "Đã dừng kiểm tra.");
+    return `<div class="vb-card vb-post-apply" data-post-apply="${unfinished?.result ?? "stopped"}">
+        <div class="vb-post-apply-title">${escapeHtml(headline)}</div>
+        ${changedNote}
+        ${uiBlock}
+        <div class="vb-file-actions">${runBtn}${changeBtn}</div>
+      </div>`;
+  }
+
+  const total = report.checks.length;
+  const passed = report.checks.filter((c) => c.result === "passed").length;
+  const commandSummary =
+    total > 0
+      ? `<div class="vb-post-apply-title">${escapeHtml(
+          en
+            ? `Post-apply check: ${passed}/${total} ${total === 1 ? "command" : "commands"} passed.`
+            : `Kiểm tra sau khi áp dụng: đạt ${passed}/${total} lệnh.`,
+        )}</div>`
+      : "";
+  if (!commandSummary && !uiBlock && !changedNote) return "";
+  return `<div class="vb-card vb-post-apply" data-post-apply="passed">
+      ${commandSummary}
+      ${changedNote}
+      ${uiBlock}
+      <div class="vb-file-actions">${changeBtn}</div>
+    </div>`;
+}
+
+function renderMemorySuggestionCard(
+  suggestion: MemorySuggestion | undefined,
+  msgIdx: number,
+  suggestMemory: boolean | undefined,
+  en: boolean,
+): string {
+  if (!suggestion || !suggestion.notes.length || suggestMemory === false) return "";
+  const more = suggestion.more ?? 0;
+  return `<div class="vb-card vb-memory-suggest" data-memory-id="${escapeHtml(suggestion.id)}" data-memory-msg="${msgIdx}">
+      <div class="vb-group-title">${en ? "Save to project notes?" : "Lưu vào ghi chú dự án?"}</div>
+      <div class="vb-hero-sub">${en ? "Edit the wording if needed. Every AI will read this note in later turns." : "Sửa lại cho gọn nếu cần. Từ lượt sau mọi AI đều đọc ghi chú này."}</div>
+      <div class="vb-memory-list">
+        ${suggestion.notes
+          .slice(0, 5)
+          .map(
+            (note, idx) =>
+              `<input type="text" class="vb-memory-input" data-memory-note="${idx}" maxlength="200" value="${escapeHtml(note)}" aria-label="${en ? `Suggested note ${idx + 1}` : `Ghi chú gợi ý ${idx + 1}`}" />`,
+          )
+          .join("")}
+      </div>
+      ${more > 0 ? `<div class="vb-hero-sub">${escapeHtml(en ? `${more} more ${more === 1 ? "note" : "notes"} not shown.` : `Còn ${more} câu chưa hiện.`)}</div>` : ""}
+      <div class="vb-file-actions">
+        <button type="button" class="vb-btn-sm vb-btn-primary" data-action="saveMemorySuggestion" data-msg="${msgIdx}" data-value="${escapeHtml(suggestion.id)}">${en ? "Save to notes" : "Lưu vào ghi chú"}</button>
+        <button type="button" class="vb-btn-sm" data-action="dismissMemorySuggestion" data-msg="${msgIdx}" data-value="${escapeHtml(suggestion.id)}">${en ? "Skip" : "Bỏ qua"}</button>
+      </div>
+    </div>`;
+}
+
+function renderMessageUsageFooter(
+  usage: MessageUsage | undefined,
+  showUsage: boolean | undefined,
+  lang: UiLanguage,
+  en: boolean,
+): string {
+  if (!usage || showUsage === false) return "";
+  const line = formatMessageUsage(usage, lang);
+  if (!line) return "";
+  const tip =
+    typeof usage.costUsd === "number"
+      ? en
+        ? `Estimate from public prices as of ${MODEL_PRICES_REVIEWED}, not an actual bill.`
+        : `Ước tính theo bảng giá công khai ngày ${MODEL_PRICES_REVIEWED}, không phải hóa đơn thực tế.`
+      : "";
+  return `<div class="vb-msg-usage"${tip ? ` title="${escapeHtml(tip)}"` : ""}>${escapeHtml(line)}</div>`;
 }
 
 const CHAT_STATUS_ORDER = ["asks", "failed", "new", "running"] as const satisfies readonly ChatStatus[];
@@ -1261,10 +1583,15 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         msg.role === "assistant"
           ? renderRichChatMarkdown(msg.text)
           : `<div class="vb-plain-body">${escapeHtml(msg.text)}</div>`;
+      const meetingHtml = msg.meeting ? renderMeetingCard(msg.meeting, msgIdx, state.isBusy, en) : "";
+      const postApplyHtml = renderPostApplyCard(msg.postApply, msgIdx, en);
+      const memoryHtml = renderMemorySuggestionCard(msg.memorySuggestion, msgIdx, state.suggestMemory, en);
+      const usageHtml = renderMessageUsageFooter(msg.usage, state.showUsage, lang, en);
 
       return `<div class="vb-msg vb-msg-${msg.role}">
+        ${msg.meeting ? "" : `<div class="vb-msg-body">${bodyHtml}</div>`}
+        ${meetingHtml}
         ${editCardHtml}
-        <div class="vb-msg-body">${bodyHtml}</div>
         ${
           msg.filesNotSaved && state.undoableMessages.includes(msgIdx)
             ? `<div class="vb-edit-card"><div class="vb-edit-head">
@@ -1298,6 +1625,9 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               </div>`
             : ""
         }
+        ${postApplyHtml}
+        ${memoryHtml}
+        ${usageHtml}
       </div>`;
     })
     .join("");
@@ -2178,6 +2508,163 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       flex-wrap: wrap;
       gap: 6px;
     }
+    .vb-meeting-card {
+      border-color: var(--vb-accent-border);
+      gap: 9px;
+    }
+    .vb-meeting-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .vb-meeting-meta {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .vb-meeting-section {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      border-top: 1px solid var(--vb-border);
+      padding-top: 8px;
+    }
+    .vb-meeting-topic {
+      margin: 0;
+      padding: 8px;
+      border-radius: 9px;
+      border: 1px solid var(--vb-border);
+      background: var(--vb-surface);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+    .vb-meeting-topic legend {
+      padding: 0 4px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--vb-bright);
+    }
+    .vb-meeting-opt {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      margin: 0;
+      padding: 5px 7px;
+      border-radius: 7px;
+      border: 1px solid var(--vb-border);
+      background: var(--vb-surface-soft);
+      color: var(--vb-text);
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .vb-meeting-opt:has(:checked) {
+      border-color: var(--vb-accent-border);
+      background: var(--vb-accent-soft);
+      color: var(--vb-bright);
+    }
+    .vb-meeting-opt-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 7px;
+    }
+    .vb-meeting-opt-row input {
+      width: auto;
+      margin-top: 2px;
+      padding: 0;
+      accent-color: var(--vb-accent);
+    }
+    .vb-meeting-reasons {
+      padding-left: 20px;
+      font-size: 11.5px;
+      color: var(--vb-muted);
+      line-height: 1.4;
+    }
+    .vb-meeting-q {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .vb-meeting-roles {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .vb-meeting-role-box {
+      padding: 7px 9px;
+      border-radius: 8px;
+      border: 1px solid var(--vb-border);
+      background: var(--vb-surface);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .vb-meeting-op-rec {
+      font-size: 12.5px;
+      color: var(--vb-text);
+      line-height: 1.45;
+    }
+    .vb-meeting-hint {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      background: var(--vb-accent-soft);
+      border: 1px solid var(--vb-accent-border);
+      font-size: 12px;
+      color: var(--vb-text);
+    }
+    .vb-post-apply {
+      gap: 7px;
+    }
+    .vb-post-apply-error {
+      border-color: var(--vb-danger-border);
+      background: var(--vb-danger-soft);
+    }
+    .vb-post-apply-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--vb-bright);
+      overflow-wrap: anywhere;
+    }
+    .vb-post-apply-preview {
+      margin: 0;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--vb-border);
+      background: var(--vb-code);
+      color: var(--vb-text);
+      font-family: var(--vscode-editor-font-family, monospace);
+      font-size: 11.5px;
+      line-height: 1.4;
+      max-height: 140px;
+      overflow: auto;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .vb-post-apply-ui {
+      font-size: 12.5px;
+    }
+    .vb-memory-suggest {
+      gap: 7px;
+    }
+    .vb-memory-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .vb-msg-usage {
+      font-size: 11.5px;
+      color: var(--vb-muted);
+      line-height: 1.4;
+    }
     @media (max-width: 295px) {
       .vb-tabs { padding: 6px 5px; gap: 3px; }
       .vb-tab {
@@ -2279,9 +2766,16 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
                   <option value="en" ${langSetting === "en" ? "selected" : ""}>English</option>
                 </select>
               </div>
+              <div>
+                <label for="show-usage">${en ? "Show tokens, estimated cost or quota below answers" : "Hiện số token, chi phí ước tính hoặc hạn mức dưới câu trả lời"}</label>
+                <select id="show-usage">
+                  <option value="on" ${state.showUsage !== false ? "selected" : ""}>${en ? "On" : "Bật"}</option>
+                  <option value="off" ${state.showUsage === false ? "selected" : ""}>${en ? "Off" : "Tắt"}</option>
+                </select>
+              </div>
             </div>
             ${agentSettings.groups}
-            ${renderProjectCard(state.schedules, state.siteRules, state.siteRegion, en)}
+            ${renderProjectCard(state, en)}
             ${renderMachine(state.machine)}
             <div class="vb-card">
               <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">
@@ -2325,11 +2819,27 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               <div class="vb-composer-end">
                 ${
                   state.activeTab === "vibe"
-                    ? renderMenu("setRunMode", svgIcon("layers", 12), en ? "Execution mode" : "Cách làm việc", runModeChoices, state.runMode)
-                    : ""
+                    ? renderMenu(
+                        "setRunMode",
+                        svgIcon("layers", 12),
+                        en ? "Execution mode" : "Cách làm việc",
+                        runModeChoices,
+                        state.runMode,
+                        `<hr class="vb-menu-line"><button type="button" class="vb-menu-item" role="menuitem" data-action="openTeamBoard"><span class="vb-menu-check">${svgIcon("settings", 13)}</span><span><b>${en ? "Customize AI Team…" : "Tùy chỉnh đội AI…"}</b></span></button>`,
+                      )
+                    : state.activeTab === "spec"
+                      ? renderMenu(
+                          "setSpecMode",
+                          svgIcon("layers", 12),
+                          en ? "Spec mode" : "Chế độ đặc tả",
+                          getSpecModeChoices(en),
+                          state.specMode === "meeting" ? "meeting" : "solo",
+                          `<hr class="vb-menu-line"><button type="button" class="vb-menu-item" role="menuitem" data-action="openTeamBoard"><span class="vb-menu-check">${svgIcon("settings", 13)}</span><span><b>${en ? "Customize AI Team…" : "Tùy chỉnh đội AI…"}</b></span></button>`,
+                        )
+                      : ""
                 }
                 ${
-                  state.activeTab === "spec" || state.runMode === "chat"
+                  (state.activeTab === "spec" ? state.specMode !== "meeting" : state.runMode === "chat")
                     ? renderMenu("setPermission", svgIcon("shield", 12), en ? "What the AI may do with files" : "Quyền sửa tệp của AI", getPermissionChoices(en), state.agentSettings.chatPermission ?? "ask")
                     : ""
                 }
@@ -2438,79 +2948,82 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         });
       }
 
-      const customRolesData = ${scriptJson(state.agentSettings.customRoles)};
-      const crForm = document.getElementById("vb-custom-role-form");
-      const crId = document.getElementById("vb-cr-id");
-      const crName = document.getElementById("vb-cr-name");
-      const crAgent = document.getElementById("vb-cr-agent");
-      const crStage = document.getElementById("vb-cr-stage");
-      const crAccess = document.getElementById("vb-cr-access");
-      const crInstructions = document.getElementById("vb-cr-instructions");
-      const syncCrAccess = () => {
-        if (!crStage || !crAccess) return;
-        const canEdit = crStage.value === "after-code";
-        if (!canEdit) crAccess.value = "read";
-        crAccess.disabled = !canEdit;
-      };
-      const openCrForm = (role) => {
-        if (!crForm) return;
-        crId.value = role?.id || "";
-        crName.value = role?.name || "";
-        crAgent.value = role?.agent || "";
-        crStage.value = role?.stage || "review";
-        crAccess.value = role?.stage === "after-code" && role?.access === "edit" ? "edit" : "read";
-        crInstructions.value = role?.instructions || "";
-        syncCrAccess();
-        crForm.hidden = false;
-      };
-      const readCrForm = () => ({
-        id: crId?.value || "",
-        name: crName?.value || "",
-        agent: crAgent?.value || "",
-        stage: crStage?.value || "review",
-        access: crAccess?.value || "read",
-        instructions: crInstructions?.value || "",
-      });
-      const startCrForm = (role) => {
-        openCrForm(role);
-        crName?.focus();
-        save({ roleDraft: readCrForm() });
-      };
-      // A role that is still being written survives when the page is rebuilt.
-      if (saved().roleDraft) openCrForm(saved().roleDraft);
-      crStage?.addEventListener("change", syncCrAccess);
-      ["input", "change"].forEach((name) =>
-        crForm?.addEventListener(name, () => save({ roleDraft: readCrForm() })),
-      );
-      document.getElementById("vb-open-custom-role")?.addEventListener("click", () => startCrForm(null));
-      document.getElementById("vb-cr-cancel")?.addEventListener("click", () => {
-        if (crForm) crForm.hidden = true;
-        save({ roleDraft: null });
-      });
-      document.querySelectorAll("[data-edit-role]").forEach((el) => {
-        el.addEventListener("click", () => {
-          const found = customRolesData.find((r) => r.id === el.dataset.editRole);
-          if (found) startCrForm(found);
+      const waitingMeetingCards = [...document.querySelectorAll('.vb-meeting-card[data-meeting-state="waiting"]')];
+      const activeMeetingCard = waitingMeetingCards.at(-1) || null;
+      const meetingDraftKey = (card) =>
+        chatId + ":m:" + (card.dataset.meetingMsg || "") + ":" + (card.dataset.meetingRound || "");
+      const readMeetingDecisions = (card = activeMeetingCard, extraNote = "") => {
+        if (!card) return undefined;
+        const picks = {};
+        card.querySelectorAll("input[data-meeting-pick]:checked").forEach((el) => {
+          picks[el.dataset.meetingPick] = el.value;
         });
-      });
-      document.getElementById("vb-cr-save")?.addEventListener("click", () => {
-        const name = crName?.value?.trim() || "";
-        if (!name) {
-          crName?.focus();
-          return;
+        const answers = {};
+        card.querySelectorAll("input[data-meeting-answer]").forEach((el) => {
+          const val = el.value.trim();
+          if (val) answers[el.dataset.meetingAnswer] = val;
+        });
+        const note = extraNote.trim();
+        return note ? { picks, answers, note } : { picks, answers };
+      };
+      const saveMeetingDraft = (card) => {
+        const key = meetingDraftKey(card);
+        const rawAnswers = {};
+        card.querySelectorAll("input[data-meeting-answer]").forEach((el) => {
+          rawAnswers[el.dataset.meetingAnswer] = el.value;
+        });
+        const picks = {};
+        card.querySelectorAll("input[data-meeting-pick]:checked").forEach((el) => {
+          picks[el.dataset.meetingPick] = el.value;
+        });
+        const others = Object.entries(saved().meetingDrafts || {}).filter(([k]) => k !== key).slice(-9);
+        save({ meetingDrafts: Object.fromEntries([...others, [key, { picks, answers: rawAnswers }]]) });
+      };
+      const forgetMeetingDraft = (card) => {
+        if (!card) return;
+        const key = meetingDraftKey(card);
+        const rest = Object.entries(saved().meetingDrafts || {}).filter(([k]) => k !== key);
+        save({ meetingDrafts: Object.fromEntries(rest) });
+      };
+      waitingMeetingCards.forEach((card) => {
+        const draft = saved().meetingDrafts?.[meetingDraftKey(card)];
+        if (draft) {
+          if (draft.picks) {
+            card.querySelectorAll("input[data-meeting-pick]").forEach((el) => {
+              const chosenPick = draft.picks[el.dataset.meetingPick];
+              if (chosenPick !== undefined) el.checked = el.value === chosenPick;
+            });
+          }
+          if (draft.answers) {
+            card.querySelectorAll("input[data-meeting-answer]").forEach((el) => {
+              const ans = draft.answers[el.dataset.meetingAnswer];
+              if (typeof ans === "string") el.value = ans;
+            });
+          }
         }
-        save({ roleDraft: null });
-        post({
-          type: "saveCustomRole",
-          role: {
-            id: crId?.value || "",
-            name,
-            agent: crAgent?.value || "",
-            stage: crStage?.value || "review",
-            access: crStage?.value === "after-code" ? crAccess?.value || "read" : "read",
-            instructions: crInstructions?.value?.trim() || "",
-            enabled: true,
-          },
+        card.addEventListener("change", () => saveMeetingDraft(card));
+        card.addEventListener("input", () => saveMeetingDraft(card));
+      });
+
+      const memoryDraftKey = (id) => chatId + ":mem:" + id;
+      const forgetMemoryDraft = (id) => {
+        const key = memoryDraftKey(id);
+        const rest = Object.entries(saved().memoryDrafts || {}).filter(([k]) => k !== key);
+        save({ memoryDrafts: Object.fromEntries(rest) });
+      };
+      document.querySelectorAll(".vb-memory-suggest").forEach((card) => {
+        const id = card.dataset.memoryId || "";
+        const inputs = [...card.querySelectorAll(".vb-memory-input")];
+        const draft = saved().memoryDrafts?.[memoryDraftKey(id)];
+        if (Array.isArray(draft) && draft.length === inputs.length) {
+          inputs.forEach((el, idx) => {
+            if (typeof draft[idx] === "string") el.value = draft[idx];
+          });
+        }
+        card.addEventListener("input", () => {
+          const key = memoryDraftKey(id);
+          const others = Object.entries(saved().memoryDrafts || {}).filter(([k]) => k !== key).slice(-9);
+          save({ memoryDrafts: Object.fromEntries([...others, [key, inputs.map((el) => el.value)]]) });
         });
       });
 
@@ -2655,26 +3168,65 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
             return;
           }
           if (action === "saveAgents") {
-            const value = (id) => document.getElementById(id)?.value;
-            const picked = (id, name) => {
-              const [agent, model = ""] = (value(id) || "").split("|");
-              return { [name]: agent, [name + "Model"]: model };
-            };
+            const [engine = "", engineModel = ""] = (document.getElementById("vb-engine")?.value || "").split("|");
+            post({ type: "saveAgents", engine, engineModel });
+            forgetSettings(["vb-engine"]);
+            return;
+          }
+          if (action === "meetingWriteSpec") {
+            const card = el.closest(".vb-meeting-card");
             post({
-              type: "saveAgents",
-              ...picked("vb-engine", "engine"),
-              ...picked("vb-role-planner", "planner"),
-              ...picked("vb-role-coder", "coder"),
-              ...picked("vb-role-secondary-coder", "secondaryCoder"),
-              ...picked("vb-role-reviewer", "reviewer"),
-              uiCheck: value("vb-ui-check") === "on",
-              parallel: value("vb-parallel") === "on",
-              crossAudit: value("vb-cross-audit") !== "off",
-              decisionGate: value("vb-decision-gate") !== "off",
-              template: value("vb-template"),
-              fallback: [value("vb-fallback-0"), value("vb-fallback-1")].filter(Boolean),
+              type: "meetingWriteSpec",
+              msgIndex: Number(el.dataset.msg),
+              meetingDecisions: readMeetingDecisions(card),
             });
-            forgetSettings([...settings].map((s) => s.id).filter((id) => !["vb-provider", "vb-model", "vb-baseurl"].includes(id)));
+            return;
+          }
+          if (action === "meetingMoreRound") {
+            const card = el.closest(".vb-meeting-card");
+            const extra = document.getElementById("vb-prompt")?.value?.trim() || "";
+            post({
+              type: "meetingMoreRound",
+              msgIndex: Number(el.dataset.msg),
+              meetingDecisions: readMeetingDecisions(card, extra),
+            });
+            return;
+          }
+          if (action === "meetingClose") {
+            forgetMeetingDraft(el.closest(".vb-meeting-card"));
+            post({ type: "meetingClose", msgIndex: Number(el.dataset.msg) });
+            return;
+          }
+          if (action === "sendQueued") {
+            const decisions = readMeetingDecisions(activeMeetingCard);
+            post({
+              type: "sendQueued",
+              value: el.dataset.value,
+              ...(decisions ? { meetingDecisions: decisions } : {}),
+            });
+            return;
+          }
+          if (action === "saveMemorySuggestion") {
+            const card = el.closest(".vb-memory-suggest");
+            const notes = [...(card?.querySelectorAll(".vb-memory-input") || [])]
+              .map((inp) => inp.value.trim())
+              .filter(Boolean);
+            forgetMemoryDraft(el.dataset.value || "");
+            post({
+              type: "saveMemorySuggestion",
+              msgIndex: Number(el.dataset.msg),
+              id: el.dataset.value,
+              notes,
+            });
+            return;
+          }
+          if (action === "dismissMemorySuggestion") {
+            forgetMemoryDraft(el.dataset.value || "");
+            post({
+              type: "dismissMemorySuggestion",
+              msgIndex: Number(el.dataset.msg),
+              id: el.dataset.value,
+            });
             return;
           }
           if (action === "presetOpusDualAudit") {
@@ -2704,12 +3256,16 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       });
       document.getElementById("site-region")?.addEventListener("change", (e) => post({ type: "saveSiteRegion", value: e.target.value }));
       document.getElementById("site-rules")?.addEventListener("change", (e) => post({ type: "saveSiteRules", value: e.target.value }));
+      document.getElementById("post-apply-check")?.addEventListener("change", (e) => post({ type: "setPostApplyCheck", value: e.target.value === "on" }));
+      document.getElementById("suggest-memory")?.addEventListener("change", (e) => post({ type: "setSuggestMemory", value: e.target.value === "on" }));
+      document.getElementById("show-usage")?.addEventListener("change", (e) => post({ type: "setShowUsage", value: e.target.value === "on" }));
       document.getElementById("vb-deploy-provider")?.addEventListener("change", (e) => post({ type: "setDeployProvider", provider: e.target.value }));
       document.getElementById("vb-ui-language")?.addEventListener("change", (e) => post({ type: "setUiLanguage", value: e.target.value }));
       document.querySelectorAll("[data-quick-prompt]").forEach((el) => {
         el.addEventListener("click", () => {
           const prompt = el.dataset.quickPrompt;
-          if (prompt) post({ type: "sendPrompt", prompt });
+          const decisions = readMeetingDecisions(activeMeetingCard);
+          if (prompt) post({ type: "sendPrompt", prompt, ...(decisions ? { meetingDecisions: decisions } : {}) });
         });
       });
       document.querySelectorAll("[data-copy-code]").forEach((el) => {
@@ -2909,7 +3465,8 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         chooseMention(0);
       }
       // The list of everything the app can do, which opens after "/" in an empty box.
-      const commandGroups = ${scriptJson(listCommands())};
+      const commandGroups = ${scriptJson(listCommands(state.workflows ?? []))};
+      const workflowSlugs = new Set(${scriptJson(["remember", ...(state.workflows ?? []).map((w) => w.slug.toLowerCase())])});
       const plain = (text) => text.toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").replaceAll("\\u0111", "d");
       const runCommand = (item) => {
         closeMentions();
@@ -2984,8 +3541,9 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       const findMentions = () => {
         clearTimeout(searchTimer);
         const command = /^\\/([^\\n/]*)$/.exec(input.value);
-        // After "/remember " comes the note itself.
-        if (command && !/^remember\\s/i.test(command[1])) return showCommands(command[1]);
+        const withArgs = command && /^([^\\s]+)\\s/.exec(command[1]);
+        // After "/remember " or "/<known-workflow-slug> " comes free text and @file mentions.
+        if (command && !(withArgs && workflowSlugs.has(withArgs[1].toLowerCase()))) return showCommands(command[1]);
         mention = mentionAt();
         if (!mention) return closeMentions();
         searchTimer = setTimeout(() => mention && post({ type: "searchFiles", query: mention.query }), 120);
@@ -3080,10 +3638,11 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           if (reading) return void reading.then(() => form.requestSubmit());
           const prompt = input.value?.trim() || "";
           if (!prompt && !attached) return;
+          const decisions = readMeetingDecisions(activeMeetingCard);
           input.value = "";
           keepDraft();
           save({ sentAt: Date.now() });
-          post({ type: "sendPrompt", prompt });
+          post({ type: "sendPrompt", prompt, ...(decisions ? { meetingDecisions: decisions } : {}) });
         });
         // The second click of a double click on Send would land on Stop.
         form.addEventListener("click", (e) => {

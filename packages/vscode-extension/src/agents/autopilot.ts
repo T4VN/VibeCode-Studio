@@ -1,5 +1,7 @@
 import { tr } from "@vibecode/studio-ui";
 import type { TeamOutcome } from "./orchestrator.ts";
+import type { AgentUsage } from "./types.ts";
+import { addAgentUsage } from "./usage.ts";
 
 /**
  * Works on a long goal without the user: the team runs again and again in one temporary copy, and
@@ -25,6 +27,8 @@ export interface AutopilotOutcome {
   readonly result: TeamOutcome | null;
   readonly learned: readonly string[];
   readonly agentCalls: number;
+  readonly usage?: AgentUsage;
+  readonly costUsd?: number;
   readonly error?: string;
 }
 
@@ -48,8 +52,17 @@ export async function runAutopilot(req: AutopilotRequest): Promise<AutopilotOutc
   const learned: string[] = [];
   let last: TeamOutcome | null = null;
   let agentCalls = 0;
+  let totalUsage: AgentUsage | undefined;
+  let totalCostUsd: number | undefined;
   const end = (stop: AutopilotStop, partial: TeamOutcome | null = null, error?: string): AutopilotOutcome => ({
-    stop, rounds, result: last ?? partial, learned, agentCalls, error,
+    stop,
+    rounds,
+    result: last ?? partial,
+    learned,
+    agentCalls,
+    ...(totalUsage ? { usage: totalUsage } : {}),
+    ...(totalCostUsd !== undefined ? { costUsd: totalCostUsd } : {}),
+    error,
   });
   const interrupted = (): AutopilotStop => (req.signal.aborted ? "user" : deadline.aborted ? "time" : "agent");
 
@@ -76,6 +89,10 @@ export async function runAutopilot(req: AutopilotRequest): Promise<AutopilotOutc
       return end("failed", null, err instanceof Error ? err.message : String(err));
     }
     agentCalls += outcome.agentCalls;
+    if (outcome.usage) totalUsage = addAgentUsage(totalUsage, outcome.usage);
+    if (typeof outcome.costUsd === "number" && Number.isFinite(outcome.costUsd) && outcome.costUsd >= 0) {
+      totalCostUsd = (totalCostUsd ?? 0) + outcome.costUsd;
+    }
     if (outcome.status === "cancelled") return end(interrupted(), outcome);
     if (outcome.error) return end(signal.aborted ? interrupted() : "failed", outcome, outcome.error);
     if (!outcome.plan || outcome.plan.steps.length === 0) return end("finished");

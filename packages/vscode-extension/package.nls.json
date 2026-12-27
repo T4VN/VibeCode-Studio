@@ -90,5 +90,12 @@
   "config.agents.grokPath": "Full path of the Grok Build program, when it is not found by itself.",
   "config.agents.opencodePath": "Full path of the OpenCode program (opencode.exe on Windows), when it is not found by itself.",
   "config.agents.acpPath": "Full path of another AI program that speaks the Agent Client Protocol (ACP). Use only programs you trust: they run on your computer with your rights.",
-  "config.agents.acpArgs": "Arguments that start this program in ACP mode, for example [\"acp\"]. Arguments that turn off its permission step are refused."
+  "config.agents.acpArgs": "Arguments that start this program in ACP mode, for example [\"acp\"]. Arguments that turn off its permission step are refused.",
+  "cmd.configurePostApplyChecks": "Vibecode: Choose Post-Apply Checks",
+  "cmd.createWorkflow": "Vibecode: Save Custom Workflow (/command)",
+  "cmd.manageWorkflows": "Vibecode: Manage Custom Workflows",
+  "cmd.openTeamBoard": "Vibecode: Open AI Team Role Board",
+  "config.postApplyCheck": "Check the project after applying files, using only commands you approved for this folder.",
+  "config.suggestMemory": "Offer to save repeated conventions to project notes (.vibecode/memory.md). Always lets you edit the wording and waits for your confirmation.",
+  "config.showUsage": "Show token counts, estimated API cost, or CLI-reported quota below each answer."
 }

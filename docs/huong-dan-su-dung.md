@@ -267,9 +267,35 @@ Khi bạn đang dùng chương trình khác, app báo qua thông báo của máy
 |---|---|
 | **Plan only** | Xem dự án và viết kế hoạch, không đề xuất tệp. Ưng thì bấm **Làm theo kế hoạch này** |
 | **Ask me** (mặc định) | Đề xuất tệp để bạn xem và tự bấm áp dụng |
-| **Accept edits** | Áp dụng ngay khi trả lời xong, có nút **Hoàn tác**. Tệp thường chứa khóa bí mật và tệp có thể tự chạy lệnh (như `.vscode/tasks.json`) vẫn chờ bạn |
+| **Accept edits** | Áp dụng ngay khi trả lời xong, có nút **Hoàn tác**. Tệp thường chứa khóa bí mật, tệp có thể tự chạy lệnh (như `.vscode/tasks.json`, `.github/workflows/*`) và tệp ghi chú / quy tắc cho AI (`.vibecode/memory.md`, `.vibecode/workflows/*`, `AGENTS.md`, `CLAUDE.md`, `.cursorrules`…) vẫn luôn chờ bạn bấm |
 
-Lựa chọn này dành cho Chat và tab Đặc tả. Team và Autopilot luôn chờ bạn bấm **Áp dụng**.
+Lựa chọn này dành cho Chat và chế độ **Solo** của tab Đặc tả. Chế độ **Meeting**, Team và Autopilot luôn chờ bạn bấm **Áp dụng**.
+
+### Kiểm tra sau khi áp dụng
+
+Sau khi bạn bấm **✓ Áp dụng** hoặc **Áp dụng tất cả**, app có thể chạy ngay các lệnh kiểm tra dự án (như `npm test`, `npm run typecheck`, `cargo check`) hoặc mở **UI Check** trên thư mục thật của bạn.
+
+- Lần đầu trong một dự án có lệnh kiểm tra, một thẻ nhỏ hiện dưới câu trả lời: bấm **Chọn lệnh kiểm tra** để chọn lệnh muốn dùng cho thư mục này, hoặc bấm **Tắt** nếu không cần. Bạn cũng có thể đặt bất cứ lúc nào ở **Cài đặt > Dự án này > Chọn lệnh kiểm tra** (công tắc **Kiểm tra sau khi áp dụng**, `vibecode.postApplyCheck`).
+- Khi bạn tự bấm áp dụng đủ các tệp của tin nhắn, lệnh đã chọn chạy ngay mà không khóa ô nhập chat; bấm **Dừng kiểm tra** nếu muốn dừng. Với tệp do **Accept edits** tự ghi hoặc khi bạn mới áp dụng một phần, thẻ dừng ở nút **Chạy kiểm tra** để chờ bạn bấm.
+- Nếu lệnh dòng lệnh báo lỗi, thẻ hiện dòng lỗi chính kèm nút **Nhờ AI sửa**. Nếu `package.json` hoặc cách mở trang web thay đổi so với lần bạn duyệt trước đó, app hỏi lại (**Chạy và lưu duyệt** hoặc **Bỏ qua lần này**). Khi **Xem thử** đang chạy sẵn cùng thư mục, **UI Check** mở ngay địa chỉ đó mà không bật thêm máy chủ thứ hai.
+
+### Quy trình riêng (`/tên-riêng`)
+
+Nếu có những yêu cầu dài bạn hay gõ lặp lại (như kiểm tra trước khi tạo PR, rà soát bản dịch, viết test theo chuẩn riêng), hãy biến chúng thành lệnh `/tên-riêng`:
+
+1. Gõ `/` rồi chọn **Lưu quy trình riêng (/lệnh)** (hoặc mở danh sách lệnh `Ctrl+Shift+P` > **Vibecode: Lưu quy trình riêng (/lệnh)**).
+2. Chọn nơi lưu: **Dự án này (.vibecode/workflows)** để đi cùng mã nguồn, hoặc **Máy này (dùng cho mọi dự án)**.
+3. Đặt tên lệnh không dấu (ví dụ `kiem-tra-pr`) và tiêu đề ngắn, rồi viết yêu cầu chi tiết trong tệp `.md` vừa mở và lưu lại. Nếu viết `$ARGUMENTS` trong tệp, phần chữ bạn gõ thêm sau `/kiem-tra-pr ...` sẽ được chèn vào đúng chỗ đó.
+4. Từ lần sau, gõ `/kiem-tra-pr` trong ô chat (có thể gõ kèm `@tệp` phía sau) rồi nhấn `Enter`. Muốn sửa hoặc xóa, chọn **Quản lý quy trình riêng** (**Mở tệp để sửa** hoặc **Xóa quy trình**). App không gửi tệp quy trình nếu phát hiện có khóa bí mật bên trong.
+
+### Token, chi phí ước tính và hạn mức
+
+Dưới mỗi câu trả lời có một dòng nhỏ cho biết số token vào / ra (ví dụ `3,2k vào · 840 ra · ~$0.01`):
+
+- **Dùng API key:** giá USD là mức ước tính tham khảo theo bảng giá công khai của từng model (rê chuột vào dòng để xem ngày đối chiếu), không phải hóa đơn chính thức của nhà cung cấp.
+- **Ollama / máy chủ trên máy:** hiện `Qua máy chủ trên máy này`, không tính giá.
+- **CLI chính thức:** hiện tên CLI cùng số token hoặc hạn mức nếu chính CLI đó có báo ra. App không đọc tệp đăng nhập của CLI.
+- Muốn ẩn dòng này, tắt **Hiện token và chi phí ước tính** (`vibecode.showUsage`) trong **Cài đặt**.
 
 **Mẹo viết yêu cầu:** nói rõ file, kết quả mong muốn và điều không được đổi. Ví dụ: "Trong `menu.js`, viết gọn hàm `tongTien`, giữ nguyên kết quả."
 
@@ -283,17 +309,13 @@ Các agent làm trong một bản sao tạm. Dự án thật giữ nguyên cho t
 
 ![Cài đặt đội trong phần Cài đặt](images/huong-dan/cai-dat-team.png)
 
-Vào **Cài đặt > Đội AI**, chọn một đội dựng sẵn hoặc mở **Tự phân vai và quy tắc của đội**:
+Vào **Cài đặt > Đội AI** (hoặc mở menu **Chat / Team / Autopilot** dưới ô chat rồi chọn **Tùy chỉnh đội AI…**). Thẻ **Đội AI** bên cột trái hiện dòng tóm tắt đội hiện tại, hai nút chọn nhanh đội dựng sẵn và nút **Tùy chỉnh đội AI →** để mở **Bàn phân vai AI** rộng rãi ở khung bên phải:
 
-- **Lập kế hoạch / Viết code / Rà soát:** chọn AI và model riêng cho từng vai, ví dụ **Claude Code · Opus 5.6**, hoặc để **Giống AI trả lời**. Danh sách chỉ có AI đã đăng nhập hoặc đã có API key, với các model mà tài khoản đó dùng được.
-- **Cho hai người viết code cùng lúc:** cho phép hai coder chạy song song khi kế hoạch chia được thành các phần không trùng file.
-- **Người viết code thứ hai:** chọn AI và model cho coder thứ hai.
-- **Để Antigravity tự chọn** (tương tự với AI khác): app không chỉ định model, AI đó dùng model mặc định của nó.
-- **Kiểm tra xung đột trước khi viết:** sau khi có kế hoạch, đội xem lại code hiện có để dùng lại phần đã có và tránh làm hỏng phần khác. Tốn thêm một lượt gọi agent.
-- **Hai người viết code kiểm tra chéo:** coder thứ hai xem lại phần của coder chính.
-- **UI Check: mở thử web khi làm xong:** xem phần [UI Check](#ui-check-mở-thử-web) bên dưới. Tắt sẵn.
-- **Thêm vai trò riêng cho đội:** chọn chuyên gia có sẵn hoặc bấm **Tạo vai trò mới**. Mỗi vai có AI, lúc làm việc (trước khi lập kế hoạch, sau khi viết code, cùng lúc rà soát), quyền chỉ đọc hoặc được sửa, và viết hướng dẫn cho vai đó.
-- **Kiểu công việc:** chọn trọng tâm của đội, theo bảng dưới.
+- **Kéo thả hoặc bấm chọn:** kéo thẻ từ khay **AI đã kết nối** thả vào ghế **Lập kế hoạch** (*Họp: Sản phẩm*), **Làn 1 (Viết code chính)** (*Họp: Kỹ thuật*), **Làn 2 (Người viết thứ hai)** hoặc **Rà soát** (*Họp: Rủi ro*), hoặc bấm thẳng vào ghế để chọn AI và model (như **Claude Code · Opus 5.6** hoặc **Giống AI trả lời**). Danh sách chỉ hiện AI đã đăng nhập hoặc đã có API key.
+- **Các công tắc theo từng chặng:** **Kiểm tra xung đột và dùng lại code** ở chặng 1, **Cho hai người viết code cùng lúc** ở chặng 3, **Hai người viết kiểm tra chéo** và **UI Check bằng trình duyệt ẩn** ([xem bên dưới](#ui-check-mở-thử-web), tắt sẵn) ở chặng 4.
+- **Chuyên gia thêm:** bấm hoặc kéo thẻ chuyên gia có sẵn, hoặc bấm **Tạo vai trò mới** (**Lưu vai trò**). Dùng chuột kéo hoặc nhấn `Alt + phím mũi tên` để đổi chặng và thứ tự; chỉ chặng **3. Viết code** mới mở quyền **Được sửa tệp**, hai chặng còn lại tự khóa ở **Chỉ đọc**.
+- **AI dự phòng khi hết lượt:** kéo đổi thứ tự hoặc chọn ở hàng cuối bàn để AI kế tiếp tự vào làm thay khi AI trước hết hạn mức (để trống nếu muốn app luôn hỏi bạn trước).
+- **Kiểu công việc:** chọn trọng tâm của đội ở thanh đầu bàn, theo bảng dưới.
 
 | Kiểu | Dùng khi | Đội chú ý thêm |
 |---|---|---|
@@ -303,7 +325,7 @@ Vào **Cài đặt > Đội AI**, chọn một đội dựng sẵn hoặc mở *
 | **Bảo mật** | Việc bảo mật | Dữ liệu không tin cậy, quyền truy cập, lộ khóa |
 | **Viết test** | Viết test | Trường hợp biên, không sửa code sản phẩm để test qua |
 
-Khi bạn đổi lựa chọn, thanh **Có thay đổi chưa lưu** hiện ở phía dưới. Bấm **Lưu lựa chọn AI** để lưu, hoặc **Bỏ** để giữ như cũ.
+Mọi thay đổi trên **Bàn phân vai AI** tự lưu ngay và báo **✓ Đã lưu** (muốn quay về ban đầu thì bấm **Đặt lại mặc định**). Bấm **Xong** hoặc nhấn `Esc` để đóng bàn và quay lại đúng tab code đang mở. Ở đầu trang **Cài đặt**, khi bạn đổi **AI trả lời** chính của ô chat, thanh **Có thay đổi chưa lưu** vẫn có nút **Lưu lựa chọn AI** riêng mà không làm mất cấu hình đội đã phân vai.
 
 ### Chạy một việc
 
@@ -394,7 +416,7 @@ Bộ nhớ là file `.vibecode/memory.md`, ghi các quy ước mà mọi agent c
 
 ![File bộ nhớ dự án](images/huong-dan/bo-nho-du-an.png)
 
-Đội cũng có thể đề xuất ghi chú mới. Ghi chú đó hiện như một file thay đổi để bạn duyệt.
+- **Gợi ý lưu ghi chú:** khi bạn nhắc lại cùng một quy ước trong cuộc trò chuyện ở Chat, hoặc khi **Reviewer** của Team / Autopilot rút ra điều nên nhớ về dự án, thẻ **Lưu vào ghi chú dự án?** hiện dưới câu trả lời. Bạn có thể bấm sửa lại câu chữ ngay trên ô nhập rồi bấm **Lưu vào ghi chú**, hoặc bấm **Bỏ qua**. Việc phát hiện chạy ngay trên máy, không gọi thêm AI, và luôn chặn câu chứa dấu hiệu khóa bí mật. Muốn tắt thẻ gợi ý, gạt **Đề nghị lưu ghi chú dự án** (`vibecode.suggestMemory`) trong **Cài đặt**.
 
 **Không ghi mật khẩu hoặc khóa vào đây**, vì nội dung được gửi tới AI và có thể được commit cùng dự án.
 
@@ -464,6 +486,15 @@ Bấm **Tạo đặc tả mới** để tạo ba file trong `.vibecode/specs`:
 | `tasks.md` | Danh sách việc |
 
 Bạn cũng có thể mô tả tính năng ở ô nhập trong tab này để AI viết đặc tả. Mỗi yêu cầu có tiêu chí dạng "Khi..., thì...", nên sau này dễ kiểm tra đã làm đúng chưa.
+
+### Chế độ Solo và Meeting
+
+Nút cạnh nút gửi trong tab **Đặc tả** cho phép chọn hai cách viết đặc tả:
+
+- **Solo** (mặc định): một AI viết đặc tả ngay như thường lệ.
+- **Meeting**: ba vai **Sản phẩm**, **Kỹ thuật** và **Rủi ro** (dùng phân vai trên **Bàn phân vai AI**) đọc dự án độc lập, Chủ trì gom **Đã thống nhất** và các điểm đánh đổi thực sự, các vai trái ý phản biện một lượt, rồi hiện thẻ **Kết quả cuộc họp** để bạn tự tích chọn ở phần **Cần bạn chọn** và trả lời **Câu hỏi cho bạn** (câu bỏ trống sẽ đưa vào mục *Câu hỏi còn mở*, AI không tự bịa).
+  - Bấm **Chốt thành đặc tả** để AI xuất ba tệp trong `.vibecode/specs/` chờ bạn xem khác biệt và bấm **✓ Áp dụng** (có **Hoàn tác**).
+  - Bấm **Họp thêm (4 đến 7 lượt AI)** (hoặc gõ thêm ý bổ sung ở tab Đặc tả khi đang để **Meeting**) để họp thêm một vòng, **Thử lại tổng hợp** nếu bước Chủ trì bị ngắt, hoặc **Bỏ cuộc họp** để đóng thẻ. Nếu cả ba vai đang dùng chung một AI, nút **Đổi phân vai** trên thẻ mở nhanh **Bàn phân vai AI**.
 
 ### Làm từng việc
 
@@ -644,6 +675,12 @@ Gõ `/` khi ô chat đang trống, hoặc bấm **+** rồi chọn **Tất cả 
 | Đổi AI và model | Chọn AI trả lời trong chat |
 | Đổi cách trả lời | Trả lời gọn, hoặc giải thích từng bước |
 
+**Quy trình của bạn** *(hiện khi bạn đã tạo quy trình riêng)*
+
+| Lệnh | Tác dụng |
+|---|---|
+| `/<tên-riêng>` | Chạy quy trình Markdown bạn đã lưu cho dự án này hoặc máy này, gõ kèm chữ hoặc `@tệp` phía sau |
+
 **Code**
 
 | Lệnh | Tác dụng |
@@ -679,6 +716,8 @@ Gõ `/` khi ô chat đang trống, hoặc bấm **+** rồi chọn **Tất cả 
 
 | Lệnh | Tác dụng |
 |---|---|
+| Lưu quy trình riêng (/lệnh) | Biến yêu cầu hay dùng thành lệnh `/tên-riêng` |
+| Quản lý quy trình riêng | Mở sửa hoặc xóa các lệnh `/tên-riêng` |
 | Đặt lịch cho Autopilot | AI tự làm vào giờ bạn chọn |
 | Quy trình n8n | Tạo bằng AI, đưa lên n8n và bật |
 | Lịch chạy trên mạng | Cron job trên Cloudflare, chạy cả khi tắt máy |
@@ -687,6 +726,8 @@ Gõ `/` khi ô chat đang trống, hoặc bấm **+** rồi chọn **Tất cả 
 
 | Lệnh | Tác dụng |
 |---|---|
+| Bàn phân vai AI | Phân vai cho Team, Autopilot và Meeting |
+| Kiểm tra sau khi áp dụng | Chọn lệnh tự kiểm tra dự án sau khi áp dụng tệp |
 | Mở ghi chú dự án | Xem và sửa những điều AI đang nhớ |
 | Cài đặt | AI, tài khoản, đội AI và dự án |
 | Nhập API key | Khi không dùng tài khoản có sẵn |
