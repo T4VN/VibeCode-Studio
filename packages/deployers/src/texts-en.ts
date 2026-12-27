@@ -828,8 +828,6 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Branch {0}, no changes",
   "Không đọc được Git":
     "Could not read Git",
-  "Đã mở xem thử bằng Live Server.":
-    "Opened the preview with Live Server.",
   "Hãy xác nhận tin cậy thư mục này trước khi cho AI chạy.":
     "Confirm that you trust this folder before letting an AI run.",
   "Đã hủy lượt chạy.":

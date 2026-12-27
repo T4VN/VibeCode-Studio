@@ -59,7 +59,8 @@ export class ProjectStarters {
     if (!folder || path.relative(folder, pending.folder) !== "") return;
     const starter = listStarters().find((s) => s.id === pending.id)!;
     if (vscode.workspace.isTrusted === false) {
-      const answer = await vscode.window.showWarningMessage(tr`Hãy tin cậy thư mục này để tạo "${starter.title}".`, tr("Xem lựa chọn"));
+      // A notification hides after a few seconds, and then the empty project would look like a failure.
+      const answer = await vscode.window.showInformationMessage(tr`Hãy tin cậy thư mục này để tạo "${starter.title}".`, { modal: true }, tr("Xem lựa chọn"));
       if (answer) await vscode.commands.executeCommand("workbench.trust.manage");
       return;
     }

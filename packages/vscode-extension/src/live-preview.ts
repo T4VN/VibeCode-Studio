@@ -12,6 +12,29 @@ const START_MS = 90_000;
 /** As long as a timer can wait, about 24 days. */
 const NO_LIMIT_MS = 2_147_483_647;
 
+/** Many files can change at once, for example when the user applies what an AI wrote. */
+const RELOAD_WAIT_MS = 250;
+
+function reloadOnSave(dir: string, site: Awaited<ReturnType<typeof serveStatic>>): RunningSite {
+  const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(dir, "**/*.{html,htm,css,js,mjs,json,svg,png,jpg,jpeg,webp,gif}"));
+  let timer: NodeJS.Timeout | undefined;
+  const changed = (): void => {
+    clearTimeout(timer);
+    timer = setTimeout(() => site.reload(), RELOAD_WAIT_MS);
+  };
+  watcher.onDidChange(changed);
+  watcher.onDidCreate(changed);
+  watcher.onDidDelete(changed);
+  return {
+    origin: site.origin,
+    close: () => {
+      clearTimeout(timer);
+      watcher.dispose();
+      return site.close();
+    },
+  };
+}
+
 /** Opens the site of the open folder. One at a time, and the same one again while it still runs. */
 export class LivePreview implements vscode.Disposable {
   readonly #report: (failure: RawFailure) => void;
@@ -37,12 +60,10 @@ export class LivePreview implements vscode.Disposable {
       throw new Error(tr("Chưa thấy trang web để mở. Dự án cần có index.html, lệnh dev trong package.json, hoặc cloudflare.config.ts."));
     }
     if (found.kind === "static") {
-      if (!found.dir && vscode.extensions.getExtension("ritwickdey.LiveServer")) {
-        await vscode.commands.executeCommand("extension.liveServer.goOnline");
-        return tr("Đã mở xem thử bằng Live Server.");
-      }
-      const site = await serveStatic(path.join(root, found.dir ?? ""));
-      this.#running = { root, site };
+      // Not Live Server: it lets every computer on the network in, and opens another browser.
+      const dir = path.join(root, found.dir ?? "");
+      const site = await serveStatic(dir, { live: true });
+      this.#running = { root, site: reloadOnSave(dir, site) };
       return this.#show(site.origin);
     }
     if (vscode.workspace.isTrusted === false) {

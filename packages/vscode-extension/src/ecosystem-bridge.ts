@@ -62,7 +62,8 @@ interface GitApiRepo {
 export function readVscodeGitContext(): VscodeGitContext {
   try {
     const gitExt = vscode.extensions.getExtension("vscode.git");
-    const api = gitExt?.exports?.getAPI?.(1) as { repositories?: GitApiRepo[] } | undefined;
+    // Reading `exports` of an extension that has not started yet throws.
+    const api = gitExt?.isActive === false ? undefined : gitExt?.exports?.getAPI?.(1) as { repositories?: GitApiRepo[] } | undefined;
     const repo = api?.repositories?.[0];
     if (!repo) {
       return {

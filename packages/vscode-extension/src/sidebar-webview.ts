@@ -1765,11 +1765,13 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       display: flex;
       align-items: center;
       gap: 5px;
-      padding: 6px 8px 0;
+      min-height: 30px;
+      padding: 6px 2px 0 8px;
       font-size: 12px;
       color: var(--vb-muted);
     }
     .vb-git-line svg { flex: none; }
+    .vb-git-line .vb-mode-btn { flex: none; margin-left: auto; }
     .vb-pill-x {
       min-width: 24px;
       min-height: 24px;
@@ -2222,11 +2224,6 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
                     : ""
                 }
                 ${
-                  state.activeTab === "spec" || state.runMode === "chat"
-                    ? renderMenu("setPermission", svgIcon("shield", 12), en ? "What the AI may do with files" : "Quyền sửa tệp của AI", getPermissionChoices(en), state.agentSettings.chatPermission ?? "ask")
-                    : ""
-                }
-                ${
                   state.isBusy
                     ? `<button type="button" class="vb-btn-sm" data-action="stopGeneration" aria-label="${en ? "Stop generating response" : "Dừng tạo câu trả lời"}" title="${en ? "Stop" : "Dừng"}" style="border-color:var(--vb-danger-border);background:var(--vb-danger-soft);color:var(--vb-danger);">${svgIcon("stop", 12)}<span>${en ? "Stop" : "Dừng"}</span></button>`
                     : ""
@@ -2235,7 +2232,14 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               </div>
             </div>
           </form>
-          <div class="vb-git-line" title="${escapeHtml(state.gitSummary.split(": ")[0] ?? "")}">${svgIcon("git", 11)} <span id="vb-git" class="vb-pill-text">${escapeHtml(state.gitSummary.split(": ")[0] ?? "")}</span></div>
+          <div class="vb-git-line">
+            ${svgIcon("git", 11)} <span id="vb-git" class="vb-pill-text" title="${escapeHtml(state.gitSummary.split(": ")[0] ?? "")}">${escapeHtml(state.gitSummary.split(": ")[0] ?? "")}</span>
+            ${
+              state.activeTab === "spec" || state.runMode === "chat"
+                ? renderMenu("setPermission", svgIcon("shield", 12), en ? "What the AI may do with files" : "Quyền sửa tệp của AI", getPermissionChoices(en), state.agentSettings.chatPermission ?? "ask")
+                : ""
+            }
+          </div>
         </div>`
       : state.activeTab === "settings"
         ? `<div class="vb-save-bar" id="vb-save-bar" hidden><span>${en ? "Changes not saved" : "Có thay đổi chưa lưu"}</span><button type="button" class="vb-btn-sm" data-action="discardAgents">${en ? "Undo" : "Bỏ"}</button><button type="button" class="vb-btn-sm vb-btn-primary" data-action="saveAgents">${en ? "Save AI Selection" : "Lưu lựa chọn AI"}</button></div>`
@@ -2535,6 +2539,14 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           const label = document.getElementById(msg.type === "gitSummary" ? "vb-git" : "vb-file");
           if (label) label.textContent = msg.text;
           if (label && msg.type !== "gitSummary") label.parentElement.hidden = label.textContent === ${scriptJson(noFileLabel(en))};
+          return;
+        }
+        if (msg && msg.type === "openPart") {
+          const part = document.querySelector('details[data-keep="' + msg.part + '"]');
+          if (!part) return;
+          part.open = true;
+          save({ open: { ...saved().open, [msg.part]: true } });
+          part.scrollIntoView({ block: "start" });
           return;
         }
         if (msg && msg.type === "attachments") {

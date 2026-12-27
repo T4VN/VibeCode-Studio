@@ -67,6 +67,7 @@ const mock: Record<string, unknown> = {
     showErrorMessage: ask,
   },
   workspace: {
+    isTrusted: true,
     get workspaceFolders() {
       return [{ name: "demo", uri: uri(root) }];
     },
@@ -714,13 +715,25 @@ test("Chat: a short request in an empty project gets quick questions, and never 
   app.calls[6].end("xong");
   await app.idle();
 
+  // Choices for nothing: many AIs only work in a trusted folder.
+  mock.workspace.isTrusted = false;
+  app.post({ type: "clearChat" });
+  await app.shows("createFromTemplate");
+  app.post({ type: "sendPrompt", prompt: "làm nhạc" });
+  const straight = await app.call(8);
+  mock.workspace.isTrusted = true;
+  assert.equal(straight.prompt, "làm nhạc");
+  assert.doesNotMatch(straight.system, /"questions"/);
+  straight.end("xong");
+  await app.idle();
+
   // With code in the project the request goes straight to the AI.
   fs.writeFileSync(path.join(root, "app.js"), "1");
   app.post({ type: "clearChat" });
   await until("the usual actions", () => app.chatText().includes("Viết test cho tệp đang mở"));
   app.post({ type: "sendPrompt", prompt: "làm thêm" });
-  (await app.call(8)).end("xong");
+  (await app.call(9)).end("xong");
   await app.idle();
-  assert.equal(app.calls.length, 8);
-  assert.match(app.calls[7].system, /app\.js/);
+  assert.equal(app.calls.length, 9);
+  assert.match(app.calls[8].system, /app\.js/);
 });

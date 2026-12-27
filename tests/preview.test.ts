@@ -8,7 +8,7 @@ import test, { type TestContext } from "node:test";
 
 interface Pty { open(): void; close(): void; handleInput(data: string): void; onDidWrite(cb: (text: string) => void): void }
 const state = {
-  root: "", trusted: true, liveServer: false, answer: undefined as string | undefined,
+  root: "", trusted: true, answer: undefined as string | undefined,
   commands: [] as unknown[][], asked: [] as string[], terminals: [] as { text: string; pty: Pty }[],
   events: new EventEmitter(),
 };
@@ -29,9 +29,10 @@ registerHooks({
             };
             export const tasks = { onDidEndTaskProcess: on("task") };
             export const env = { openExternal: async () => true };
-            export const extensions = { getExtension: () => (s.liveServer ? {} : undefined) };
+            export class RelativePattern { constructor(base, pattern) { Object.assign(this, { base, pattern }); } }
             export const commands = { executeCommand: async (...args) => void s.commands.push(args) };
             export const workspace = {
+              createFileSystemWatcher: () => ({ onDidChange: on("file"), onDidCreate: on("file"), onDidDelete: on("file"), dispose: () => s.events.removeAllListeners("file") }),
               get isTrusted() { return s.trusted; }, get workspaceFolders() { return s.root ? [{ uri: { fsPath: s.root } }] : undefined; },
               getWorkspaceFolder: (uri) => (uri.fsPath.startsWith(s.root) ? {} : undefined),
             };
@@ -53,7 +54,7 @@ function project(t: TestContext, files: Record<string, string>): string {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
     fs.writeFileSync(path.join(root, name), text);
   }
-  Object.assign(state, { root, trusted: true, liveServer: false, answer: undefined, commands: [], asked: [], terminals: [] });
+  Object.assign(state, { root, trusted: true, answer: undefined, commands: [], asked: [], terminals: [] });
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   return root;
 }
@@ -107,15 +108,23 @@ test("Preview: missing libraries are asked about, plain pages need no command", 
   assert.equal(state.terminals.length, 0);
 
   project(t, { "src/public/index.html": "page", "src/public/a.css": "css" });
-  state.liveServer = true; // It would serve the project folder, where links to /a.css are broken.
   await preview.open();
   const url = String(state.commands[0][1]);
   assert.equal(await (await fetch(`${url}/a.css`)).text(), "css");
 
-  project(t, { "index.html": "page" });
-  state.liveServer = true;
+  // The page beside the chat loads again when a file is saved, and never shows a file with keys.
+  project(t, { "index.html": "<p>page</p>", ".env": "KEY=1", "server.pem": "key" });
   await preview.open();
-  assert.equal(state.commands[0][0], "extension.liveServer.goOnline");
+  const [command, page] = state.commands[0] as string[];
+  assert.equal(command, "simpleBrowser.show");
+  assert.match(await (await fetch(page)).text(), /<p>page<\/p>\s*<script src="\/\.vibecode-reload\.js">/);
+  assert.match(await (await fetch(`${page}/.vibecode-reload.js`)).text(), /location\.reload/);
+  for (const secret of [".env", "server.pem"]) assert.equal((await fetch(`${page}/${secret}`)).status, 404, secret);
+  const events = (await fetch(`${page}/.vibecode-reload`)).body!.pipeThrough(new TextDecoderStream()).getReader();
+  await events.read();
+  state.events.emit("file");
+  state.events.emit("file");
+  assert.equal((await events.read()).value, "data: changed\n\n");
   project(t, { "main.py": "" });
   await assert.rejects(preview.open(), /Chưa thấy trang web/);
   state.root = "";

@@ -1220,14 +1220,15 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     const project = root && vscode.workspace.isTrusted !== false ? { dir: root, root } : undefined;
     this.#machine = await checkMachine(configuredBrowserPath(), project);
     await this.refresh();
+    if (show) void this.#view?.webview.postMessage({ type: "openPart", part: "machine" });
   }
 
   /** The request with the user's quick choices, when it is short and starts a project. */
   async #clarify(turn: Turn): Promise<string> {
     const { chat, prompt, signal } = turn;
     const wanted =
-      this.#emptyProject && !turn.spec && turn.mode !== "autopilot" && turn.attachments.length === 0 && isShortRequest(prompt) &&
-      chat.messages.filter((m) => m.role === "user").length === 1 && chat.messages.at(-1)?.text === prompt &&
+      this.#emptyProject && vscode.workspace.isTrusted !== false && !turn.spec && turn.mode !== "autopilot" && turn.attachments.length === 0 && isShortRequest(prompt) &&
+      !chat.messages.some((m) => m.role === "assistant") && chat.messages.at(-1)?.text === prompt &&
       vscode.workspace.getConfiguration("vibecode").get<boolean>("clarifyShortPrompts") !== false;
     if (!wanted) return prompt;
     this.#showProgress(chat, tr("Đang xem có cần hỏi thêm gì không"));
@@ -2593,7 +2594,8 @@ export function activate(context: vscode.ExtensionContext): void {
     try {
       const message = await preview.open();
       terminalErrors.worksAgain("app");
-      if (message) void vscode.window.showInformationMessage(message);
+      // The built-in browser hides the page while a notification is over it.
+      if (message) vscode.window.setStatusBarMessage(message, 8000);
     } catch (err) {
       void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
     }

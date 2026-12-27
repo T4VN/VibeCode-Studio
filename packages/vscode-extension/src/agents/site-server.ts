@@ -104,9 +104,14 @@ function resolveFile(dir: string, urlPath: string): string | "folder" | null {
   return isSecretFile(path.relative(dir, file).replaceAll("\\", "/")) ? null : file;
 }
 
-export async function serveStatic(dir: string): Promise<RunningSite> {
+const RELOAD_PATH = "/.vibecode-reload";
+const RELOAD_SCRIPT = `new EventSource("${RELOAD_PATH}").onmessage = () => location.reload();`;
+
+/** With `live`, open pages load again on `reload()`. They get one small script for that. */
+export async function serveStatic(dir: string, { live = false } = {}): Promise<RunningSite & { reload(): void }> {
   const root = fs.realpathSync(dir);
   let host = "";
+  const waiting = new Set<http.ServerResponse>();
   const server = http.createServer((req, res) => {
     const end = (status: number, headers: http.OutgoingHttpHeaders = {}, body?: Buffer): void => {
       res.writeHead(status, { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...headers });
@@ -116,12 +121,21 @@ export async function serveStatic(dir: string): Promise<RunningSite> {
     if (req.headers.host !== host) return end(403);
     if (req.method !== "GET" && req.method !== "HEAD") return end(405);
     const urlPath = (req.url ?? "/").split(/[?#]/)[0];
+    if (live && urlPath === `${RELOAD_PATH}.js`) return end(200, { "Content-Type": "text/javascript" }, Buffer.from(RELOAD_SCRIPT));
+    if (live && urlPath === RELOAD_PATH) {
+      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
+      res.write("\n");
+      waiting.add(res);
+      res.on("close", () => waiting.delete(res));
+      return;
+    }
     try {
       const file = resolveFile(root, urlPath);
       if (file === "folder") return end(301, { Location: `/${urlPath.replace(/^\/+/, "")}/` });
       if (!file) return end(404);
       const type = TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream";
-      end(200, { "Content-Type": type }, req.method === "HEAD" ? undefined : fs.readFileSync(file));
+      const script = live && type.startsWith("text/html") ? `\n<script src="${RELOAD_PATH}.js"></script>\n` : "";
+      end(200, { "Content-Type": type }, req.method === "HEAD" ? undefined : Buffer.concat([fs.readFileSync(file), Buffer.from(script)]));
     } catch {
       end(500);
     }
@@ -135,6 +149,7 @@ export async function serveStatic(dir: string): Promise<RunningSite> {
   host = `127.0.0.1:${address.port}`;
   return {
     origin: `http://${host}`,
+    reload: () => waiting.forEach((page) => page.write("data: changed\n\n")),
     close: () =>
       new Promise((resolve) => {
         server.close(() => resolve());

@@ -116,7 +116,7 @@ npm run start:desktop
 
 ### Ô nhập yêu cầu
 
-Các nhãn phía trên ô nhập cho biết ngữ cảnh hiện tại: file đang mở và số lỗi trong dự án nếu có. Nhánh Git nằm ngay bên dưới khung chat. Trong khung có các nút, bấm vào để mở danh sách chọn:
+Các nhãn phía trên ô nhập cho biết ngữ cảnh hiện tại: file đang mở và số lỗi trong dự án nếu có. Nhánh Git nằm ngay bên dưới khung chat, quyền sửa tệp của AI nằm bên phải cùng dòng. Bấm các nút để mở danh sách chọn:
 
 | Nút | Tác dụng |
 |---|---|
@@ -490,7 +490,7 @@ Khi thay đổi có vẻ chứa khóa bí mật, app chỉ gửi tên file và l
 | **Thiết lập F5** | Nhận diện loại dự án, ghi `.vscode/launch.json` và `tasks.json` |
 | **Chạy (F5)** | Chạy debug |
 | **Viết lời commit bằng AI** | Viết nội dung commit |
-| **Xem thử** | Tự chọn cách mở hợp với dự án: chạy lệnh `dev` trong `package.json`, chạy `cf dev` với dự án Cloudflare, hoặc mở thẳng trang có `index.html`. Dự án thiếu thư viện thì app hỏi trước khi cài. Trang mở ngay cạnh khung chat, dừng bằng Ctrl+C trong terminal **Vibecode Preview** |
+| **Xem thử** | Tự chọn cách mở hợp với dự án: chạy lệnh `dev` trong `package.json`, chạy `cf dev` với dự án Cloudflare, hoặc mở thẳng trang có `index.html` và tự tải lại khi bạn lưu tệp. Dự án thiếu thư viện thì app hỏi trước khi cài. Trang mở ngay cạnh khung chat, dừng bằng Ctrl+C trong terminal **Vibecode Preview** |
 | **Chạy trên máy** | Chạy thử dự án trên máy theo nền tảng đã chọn |
 | **Đăng nhập** | Đăng nhập nền tảng đã chọn trong terminal |
 | **Tạo cấu hình** | Tạo tệp cấu hình cho nền tảng đã chọn |
