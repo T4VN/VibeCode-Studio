@@ -309,6 +309,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   #userPickedOnboardingStep: number | null = null;
   #keepStepOnNextRefresh = false;
   #prevAiReady = false;
+  #lookedForAgents = false;
   #prevFolderReady = false;
   #prevPromptTried = false;
 
@@ -617,6 +618,11 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       folderReady,
       promptTried,
     };
+    // The guide says if an AI is connected. Without a look, someone who is signed in would read "Not connected".
+    if (onboarding.visible && !aiReady && !this.#lookedForAgents && !this.#agents.statuses.length) {
+      this.#lookedForAgents = true;
+      void this.#agents.refreshStatuses();
+    }
 
     const chat = this.#chat;
     const draft = this.#draft;
