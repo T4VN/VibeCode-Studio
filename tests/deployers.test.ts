@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 import {
   DEPLOY_PROVIDER_IDS,
@@ -252,6 +256,50 @@ test("parseCronSchedule checks every field, knows names and shortcuts, and never
   for (const bad of ["@often", "99 * * * *", "* 24 * * *", "* * 0 * *", "* * * 13 *", "* * * * 8", "30-10 * * * *", "*/0 * * * *", "MON * * * *", "1,, * * * *"]) {
     assert.equal(parseCronSchedule(bad).ok, false, bad);
   }
+});
+
+test("Cloudflare: a plain site goes online file by file, a site with a build does not", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-site-"));
+  const before = process.cwd();
+  t.after(() => {
+    process.chdir(before);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const write = (file: string, text: string): void => {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+  };
+  // The two packages are not installed here, so small copies stand in for them.
+  write("node_modules/vite/package.json", '{"type":"module","main":"index.js"}');
+  write("node_modules/vite/index.js", "export const defineConfig = (config) => config;");
+  write("node_modules/@cloudflare/vite-plugin/package.json", '{"type":"module","main":"index.js"}');
+  write("node_modules/@cloudflare/vite-plugin/index.js", 'export const cloudflare = () => ({ name: "cloudflare" });');
+  for (const file of buildDeployConfigFiles("cloudflare", "shop")) write(file.path, file.content);
+  const plain = '<script src="main.js" defer></script>';
+  for (const file of ["contact.html", "main.js", "img/a.png", ".env", "server.pem", "README.md", ".git/a.json", "tests/a.js", "eslint.config.js"]) {
+    write(file, "x");
+  }
+  process.chdir(dir);
+  let run = 0;
+  const plugins = async (html: string) => {
+    write("index.html", html);
+    const copy = `vite.config.${++run}.ts`;
+    fs.copyFileSync(path.join(dir, "vite.config.ts"), path.join(dir, copy));
+    const loaded = await import(pathToFileURL(path.join(dir, copy)).href);
+    return loaded.default.plugins.filter(Boolean);
+  };
+
+  const [, site] = await plugins(plain);
+  const online: string[] = [];
+  const bundle = { "assets/index-1.css": {} };
+  site.generateBundle.handler.call({ emitFile: (file: { fileName: string }) => online.push(file.fileName) }, {}, bundle);
+  assert.deepEqual(online.sort(), ["contact.html", "img/a.png", "index.html", "main.js"]);
+  assert.deepEqual(bundle, {});
+
+  assert.equal((await plugins('<script type="module" src="/src/main.tsx"></script>')).length, 1);
+  assert.equal((await plugins('<script type="module" src="app.jsx"></script>')).length, 1);
+  write("package.json", '{"dependencies":{"vue":"^3"}}');
+  assert.equal((await plugins(plain)).length, 1);
 });
 
 test("existing exports remain intact (buildCfVicodeProjectBundle & scanFilesForLeakedSecrets)", () => {

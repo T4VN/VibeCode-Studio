@@ -30,6 +30,8 @@ All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code 
 - **More Files in the AI Security Check:** The AI now also gets `.jsx`, `.vue`, `.svelte` and `.astro` files.
 
 ### Fixed
+- **Plain Sites on Cloudflare:** Every page, script and picture of a site without a build now goes online. Before, only `index.html` and its styles did. For a project from an earlier version, press **Init Config** again and choose to overwrite `vite.config.ts`.
+- **React and Vue Projects on Cloudflare:** Your own Vite config is kept, and the app says what to add to it.
 - **Team Checks without a Lock File:** Team now offers to install the libraries before the tests of a project that has no lock file yet. Before, such tests always failed.
 - **Quick Security Scan:** The result now names files that were too large to scan.
 

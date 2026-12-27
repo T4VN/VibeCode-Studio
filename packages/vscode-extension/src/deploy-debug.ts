@@ -16,7 +16,7 @@ import {
   tr,
 } from "@vibecode/studio-ui";
 import { resolveCfCommand, withPathFirst } from "./cf-cli.ts";
-import { createProjectFiles, type CreatedFiles } from "./diff-apply.ts";
+import { createProjectFiles, readIfPresent, type CreatedFiles } from "./diff-apply.ts";
 import { confirmInstall, inspectPackageDependencies, nodeModulesDirs } from "./package-install.ts";
 
 /** Built files count too: they are what really goes online, with keys that the build put in. */
@@ -337,16 +337,33 @@ export async function confirmDeploy(label: string): Promise<boolean> {
 /** Null when the user cancels. */
 export async function initDeployConfigForProvider(
   provider: DeployProviderId,
-): Promise<(CreatedFiles & { readonly missing: readonly string[] }) | null> {
+): Promise<(CreatedFiles & { readonly missing: readonly string[]; readonly viteConfig?: string }) | null> {
   const folder = vscode.workspace.workspaceFolders?.[0];
   if (!folder) {
     throw new Error(tr("Hãy mở một thư mục trước."));
   }
-  const result = await createProjectFiles(buildDeployConfigFiles(provider, folder.name));
+  let files = buildDeployConfigFiles(provider, folder.name);
+  // A project with a Vite config of its own keeps it: it has the plugins of React or Vue. The one
+  // that this app wrote earlier can be replaced, because it left files of plain sites out.
+  const found = provider === "cloudflare" ? await findViteConfig(folder.uri) : undefined;
+  const ownConfig = found?.text.includes('publicDir: "src/public"') ? undefined : found;
+  if (ownConfig) files = files.filter((file) => file.path !== "vite.config.ts");
+  const result = await createProjectFiles(files);
   if (!result) return null;
+  const viteConfig = ownConfig && !ownConfig.text.includes("@cloudflare/vite-plugin") ? ownConfig.name : undefined;
   const missing =
     provider === "cloudflare" && result.kept.includes("package.json") ? await missingCfPackages(folder.uri) : [];
-  return { ...result, missing };
+  return { ...result, missing, viteConfig };
+}
+
+/** The config that Vite would use: it takes the first of these. */
+async function findViteConfig(root: vscode.Uri): Promise<{ readonly name: string; readonly text: string } | undefined> {
+  for (const ending of ["js", "mjs", "ts", "cjs", "mts", "cts"]) {
+    const name = `vite.config.${ending}`;
+    const text = await readIfPresent(vscode.Uri.joinPath(root, name));
+    if (text !== null) return { name, text };
+  }
+  return undefined;
 }
 
 /** An existing package.json is never replaced, so it can lack what the config imports. */

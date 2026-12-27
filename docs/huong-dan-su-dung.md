@@ -510,6 +510,27 @@ Trước khi đưa lên, app quét khóa bí mật trong cả code và thư mụ
 
 Khi tạo tệp có sẵn trong dự án, app hỏi bạn muốn **Giữ tệp cũ** hay **Ghi đè**. `package.json` không bao giờ bị ghi đè: nếu thiếu gói, app cho biết lệnh cài thêm.
 
+### Ví dụ: đưa trang đầu tiên lên Cloudflare
+
+Bạn cần một tài khoản Cloudflare, gói miễn phí là đủ. Ví dụ này dùng mẫu **Trang giới thiệu**; trang HTML bạn tự viết cũng làm y như vậy.
+
+1. **Mở thư mục của trang.** Tên thư mục sẽ thành tên trang trên mạng, nên đặt ngắn, không dấu, ví dụ `quan-ca-phe`.
+2. **Đăng nhập.** Mở tab **Đăng web**, chọn **Cloudflare**, bấm **Đăng nhập** rồi cho phép trên trang Cloudflare vừa mở. Máy chưa có công cụ `cf` thì app hỏi trước khi cài.
+3. **Tạo cấu hình.** Bấm **Tạo cấu hình**. App thêm bốn tệp, không sửa trang của bạn.
+4. **Đưa lên mạng.** Bấm **Đưa lên mạng**. Lần đầu app hỏi cài thư viện, chọn **Cài thư viện**. Sau đó app tự build, quét khóa bí mật rồi đưa lên.
+5. **Mở trang.** Khi terminal hiện `Deploy complete`, địa chỉ trang nằm ngay phía trên, dạng `https://ten-trang.ten-tai-khoan.workers.dev`. Giữ Ctrl rồi bấm vào địa chỉ để mở.
+
+![Terminal báo đã đưa lên xong, kèm địa chỉ trang](images/huong-dan/dua-len-mang-xong.png)
+
+![Trang mẫu đang chạy thật trên Cloudflare](images/huong-dan/trang-that-cloudflare.png)
+
+Lần sau sửa trang, chỉ cần bấm **Đưa lên mạng** lại.
+
+- **Tệp nào lên mạng:** với trang không cần build, app đưa lên mọi trang, ảnh, CSS, JavaScript và tệp JSON, TXT, PDF của dự án, đúng như bạn viết. Tệp `.env`, khóa, `package.json`, tệp `.md` và thư mục `src`, `tests` không lên mạng. Đừng để giấy tờ riêng cạnh trang web.
+- **Dự án React, Vue:** app giữ nguyên tệp cấu hình Vite của bạn và cho biết cần thêm gì vào đó.
+- **Tạo cấu hình từ bản 1.2.0 trở về trước:** trang có thể thiếu tệp JavaScript hoặc trang con khi lên mạng. Bấm **Tạo cấu hình** lại, chọn **Ghi đè**, rồi đưa lên lần nữa. **Ghi đè** cũng thay `cloudflare.config.ts` và `src/index.ts`, nên hãy lưu lại phần bạn đã tự sửa trong hai tệp đó.
+- **Dùng tên miền riêng:** thêm tên miền cho trang trong bảng điều khiển của Cloudflare. App không tự đổi tên miền hay DNS của bạn.
+
 ### Khi một lệnh trong terminal báo lỗi
 
 Một thẻ nhỏ hiện ngay trên ô nhập yêu cầu, có tên lệnh, mã lỗi và dòng lỗi chính. Bấm **Nhờ AI sửa** để gửi lỗi đó cho AI, hoặc ✕ để ẩn. App che khóa bí mật trong log và chỉ gửi khi bạn bấm. Lệnh bạn tự dừng bằng Ctrl+C không hiện thẻ. Chạy lại lệnh đó mà thành công thì thẻ tự mất.

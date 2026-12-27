@@ -2184,8 +2184,11 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         const result = await initDeployConfigForProvider(provider);
         if (!result) break;
         const install = result.missing.length ? tr` Hãy cài thêm: npm install -D ${result.missing.join(" ")}` : "";
+        const plugin = result.viteConfig
+          ? tr` Trong ${result.viteConfig}, hãy thêm cloudflare() của "@cloudflare/vite-plugin" vào plugins, hoặc nhờ AI thêm giúp.`
+          : "";
         void vscode.window.showInformationMessage(
-          tr`Cấu hình ${spec.label}: ${describeCreatedFiles(result)}${install}`,
+          tr`Cấu hình ${spec.label}: ${describeCreatedFiles(result)}${install}${plugin}`,
         );
         break;
       }

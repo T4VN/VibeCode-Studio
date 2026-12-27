@@ -927,10 +927,12 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Applied {0}. Press Ctrl+Z to undo.",
   "Đã áp dụng {0} tệp. Nhấn Ctrl+Z để hoàn tác.":
     "Applied {0} {0|file|files}. Press Ctrl+Z to undo.",
+  ' Trong {0}, hãy thêm cloudflare() của "@cloudflare/vite-plugin" vào plugins, hoặc nhờ AI thêm giúp.':
+    ' In {0}, add cloudflare() from "@cloudflare/vite-plugin" to plugins, or ask AI to add it.',
   " Hãy cài thêm: npm install -D {0}":
     " Also install: npm install -D {0}",
-  "Cấu hình {0}: {1}{2}":
-    "Configuration for {0}: {1}{2}",
+  "Cấu hình {0}: {1}{2}{3}":
+    "Configuration for {0}: {1}{2}{3}",
   "Đã lưu cài đặt AI.":
     "Saved the AI settings.",
   "Đã đăng nhập T4VN: {0}.":

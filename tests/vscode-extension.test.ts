@@ -788,7 +788,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       assert.equal(await initWith(undefined, present), "[]", "Cancel must not write anything");
       const kept = await initWith("Giữ tệp cũ", present);
       assert.match(kept, /vite\.config\.ts/);
-      assert.doesNotMatch(kept, /cloudflare\.config\.ts|package\.json/);
+      assert.doesNotMatch(kept, /\/ws\/(?:cloudflare\.config\.ts|package\.json)/);
       // Without a save the files would stay empty on disk.
       vscodeMock.workspace.openTextDocument = (async (uri: MockUri) => ({
         isDirty: true, lineCount: 0, getText: () => "", save: async () => Boolean(saved.push(uri.path)),
@@ -798,6 +798,9 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       assert.ok(saved.includes("/ws/cloudflare.config.ts") && !saved.includes("/ws/package.json"), saved.join());
       assert.match(replaced, /cloudflare\.config\.ts/);
       assert.doesNotMatch(replaced, /\/ws\/package\.json/);
+      const withOwnConfig = await initWith("Ghi đè", ["/ws/vite.config.js"]);
+      assert.match(withOwnConfig, /cloudflare\.config\.ts/);
+      assert.doesNotMatch(withOwnConfig, /\/ws\/vite\.config/, "the plugins of the project stay");
     }
 
     const termCountBeforeDeploy = terminalCommands.length;
