@@ -10,6 +10,7 @@ All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code 
 - **Failed Commands:** When a command in the terminal fails, a card above the chat box offers **Fix with AI**. Secret keys in the output are hidden, and nothing is sent without your click.
 - **Install Libraries:** A card says how many libraries of the project are missing. It shows the exact command and installs only after your yes.
 - **Check This Computer:** Settings shows whether Node.js, Git, Cloudflare's `cf` and a browser are there, with the official download pages. The app installs nothing by itself.
+- **No Key Needed to Start:** When the chosen AI has no key and you are signed in to another one on this computer, such as Claude Code, the app asks if that one should answer.
 
 ### Changed
 - **Preview:** It now runs the `dev` command of your project, runs `cf dev`, or opens plain pages, whichever fits. The page opens beside the chat at the address the server really uses, and closing the terminal stops the server. Plain pages load again when you save a file.

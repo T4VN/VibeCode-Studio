@@ -891,6 +891,14 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Vibecode is working. Stop the current run first.",
   "{0}{1}\n\n> Để AI phân tích và sửa giúp, hãy nhập API key trong **Cài đặt**. Để quét sâu bằng Docker, bấm **Quét sâu bằng Strix** trong tab **Đăng web**.":
     "{0}{1}\n\n> To have AI analyze and fix this, enter an API key in **Settings**. For a deep scan with Docker, click **Deep Strix Scan** in the **Deploy** tab.",
+  "Đang tìm các AI của bạn":
+    "Looking for your AIs",
+  "Dùng {0}":
+    "Use {0}",
+  "{0} chưa có key. Dùng AI đã đăng nhập trên máy này?":
+    "{0} has no key yet. Use an AI that is signed in on this computer?",
+  "AI bạn chọn sẽ trả lời từ tin này. Muốn đổi, bấm tên model dưới ô chat.":
+    "The AI you choose answers from this message on. To change it, click the model name under the chat box.",
   "Chưa có API key cho \"{0}\". Vào Cài đặt, bấm Nhập API key.":
     "No API key for \"{0}\" yet. In Settings, click Enter API Key.",
   "Câu trả lời bị cắt vì vượt giới hạn của model. Tệp chưa viết xong sẽ không có nút áp dụng.":

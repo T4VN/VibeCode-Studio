@@ -620,6 +620,26 @@ export class AgentController {
     return CLI_INFO[id].billingEnvVars.filter((name) => process.env[name]);
   }
 
+  /** For an AI without a key: offers those that are signed in on this computer. The chosen one answers from now on. */
+  async offerSignedIn(from: AgentId, signal: AbortSignal): Promise<CliAgentId | null> {
+    const signedIn = () => this.statuses.filter((s) => s.path && s.auth === "signed-in" && this.restingUntil(s.id) === null).map((s) => s.id);
+    // Looked at again when there is none: the user may just have signed in.
+    if (!signedIn().length) await this.refreshStatuses();
+    const ids = signedIn();
+    if (!ids.length || signal.aborted) return null;
+    notifyNeeded();
+    const use = (id: CliAgentId): string => tr`Dùng ${labelOf(id)}`;
+    const answer = await askInTurn(() => vscode.window.showInformationMessage(
+      tr`${labelOf(from)} chưa có key. Dùng AI đã đăng nhập trên máy này?`,
+      { modal: true, detail: tr("AI bạn chọn sẽ trả lời từ tin này. Muốn đổi, bấm tên model dưới ô chat.") },
+      ...ids.map(use),
+    ));
+    const id = ids.find((i) => use(i) === answer);
+    if (!id || signal.aborted) return null;
+    await this.chooseModel(id, vscode.workspace.getConfiguration("vibecode").get<Record<string, string>>("agents.models")?.[id] ?? "");
+    return id;
+  }
+
   async #confirmBilling(id: CliAgentId): Promise<boolean> {
     const info = CLI_INFO[id];
     const found = this.#unconfirmedBilling(id);

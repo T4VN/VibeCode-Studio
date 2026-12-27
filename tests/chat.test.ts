@@ -545,6 +545,46 @@ test("Chat with Codex: one copy per chat that follows the project, and the sessi
   assert.equal(fs.existsSync(reopened.cwd), false);
 });
 
+test("Chat without a key: asks to use an AI that is signed in, and keeps it only after a yes", async (t) => {
+  const app = await start(t, { "a.txt": "một" });
+  const log = path.join(root, "..", `fake-codex-${path.basename(root)}.log`);
+  const before = process.env.NODE_OPTIONS;
+  process.env.FAKE_CODEX_LOG = log;
+  process.env.NODE_OPTIONS = `--import=${pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-codex.mjs"))}`;
+  t.after(() => {
+    delete process.env.FAKE_CODEX_LOG;
+    if (before === undefined) delete process.env.NODE_OPTIONS;
+    else process.env.NODE_OPTIONS = before;
+    fs.rmSync(log, { force: true });
+  });
+  config.set("vibecode.provider", "gemini");
+  config.set("vibecode.agents.codexPath", process.execPath);
+  // Only the pretended one, whatever this computer has.
+  for (const other of ["claudeCode", "antigravity", "grok"]) config.set(`vibecode.agents.${other}Path`, "none");
+  const wait = async (what: string, check: () => unknown) => {
+    for (let i = 0; i < 5; i++) if (await until(what, check).catch(() => null)) return;
+    assert.fail(what);
+  };
+  const asked = () => warnings.filter((w) => /Dùng AI đã đăng nhập/.test(w)).length;
+
+  app.post({ type: "sendPrompt", prompt: "câu một" });
+  await wait("the reason after a no", () => /Chưa có API key/.test(app.chatText()));
+  assert.equal(asked(), 1);
+  assert.equal(config.get("vibecode.engine"), "api");
+  assert.equal(fs.existsSync(log), false, "nothing was sent");
+
+  await app.idle();
+  answer = (buttons) => buttons.find((b) => b === "Dùng Codex") ?? buttons[0]; // The other one is about billing.
+  app.post({ type: "sendPrompt", prompt: "câu hai" });
+  await wait("the answer", () => app.chatText().includes("answer 1"));
+  await app.idle();
+  assert.equal(config.get("vibecode.engine"), "codex");
+  app.post({ type: "sendPrompt", prompt: "câu ba" });
+  await wait("the next answer", () => app.chatText().includes("answer 2"));
+  assert.equal(asked(), 2, "not asked again");
+  assert.equal(app.calls.length, 0);
+});
+
 test("Chat: an undo button without its old files goes away and no longer stops a rewind", async (t) => {
   const app = await start(t, { "a.txt": "cũ" });
   app.post({ type: "sendPrompt", prompt: "sửa" });

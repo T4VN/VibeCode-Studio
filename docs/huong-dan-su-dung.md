@@ -694,7 +694,7 @@ Trên macOS, `Ctrl+Alt+I` và `Ctrl+Alt+D` đổi thành `Cmd+Alt+I` và `Cmd+Al
 
 | Hiện tượng | Cách xử lý |
 |---|---|
-| `Chưa có API key cho ...` | Bấm **Nhập API key** và chọn đúng nhà cung cấp đang dùng |
+| `Chưa có API key cho ...` | Bấm **Nhập API key** và chọn đúng nhà cung cấp đang dùng. Nếu máy đã đăng nhập một AI như Claude Code, app sẽ hỏi có dùng AI đó không |
 | `Chưa cài ...` | Cài CLI trong **Cài đặt**, rồi bấm **Kiểm tra** |
 | Đã cài CLI mà app không thấy | Khởi động lại app. Nếu vẫn không thấy, tìm `vibecode.agents` trong cài đặt chung và điền đường dẫn đầy đủ |
 | Ollama không trả lời | Kiểm tra Ollama đang chạy, đúng địa chỉ và tên model, rồi bấm **Thử kết nối** |

@@ -1234,6 +1234,19 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     if (show) void this.#view?.webview.postMessage({ type: "openPart", part: "machine" });
   }
 
+  /** Someone who is signed in to an AI should not need a key for the one that is set at first. */
+  async #offerSignedInAi({ chat, prompt, mode, spec, signal }: Turn): Promise<void> {
+    if (readAgentSettings().engine !== "api" || (mode !== "chat" && !spec)) return;
+    const { provider } = getConfig();
+    if (provider === "custom" || (await this.#secrets.getKey(provider))) return;
+    // The security check works without an AI, and the user's own list of stand-ins comes first.
+    if (this.#strixOptIn || isSecurityScanIntent(prompt) || (await this.#agents.nextFallback(new Set([apiAgentOf(provider)])))) return;
+    this.#showProgress(chat, tr("Đang tìm các AI của bạn"));
+    await this.#agents.offerSignedIn(apiAgentOf(provider), signal);
+    signal.throwIfAborted();
+    chat.progress = [];
+  }
+
   /** The request with the user's quick choices, when it is short and starts a project. */
   async #clarify(turn: Turn): Promise<string> {
     const { chat, prompt, signal } = turn;
@@ -1423,6 +1436,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     const { chat, signal } = sent;
     const note = /^\/remember\s+([\s\S]+)/i.exec(sent.prompt)?.[1];
     if (note) return this.#remember(chat, note);
+    await this.#offerSignedInAi(sent);
     const prompt = await this.#clarify(sent);
     const turn: Turn = { ...sent, prompt };
     const cfg = getConfig();

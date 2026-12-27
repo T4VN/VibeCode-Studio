@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const log = process.env.FAKE_CODEX_LOG;
+if (process.argv[1]?.endsWith("login")) process.exit(0); // "login status": signed in
 if (process.argv.includes("exec") || process.argv[1]?.endsWith("exec")) {
   const args = process.argv.slice(2);
   const cwd = args[args.indexOf("-C") + 1];
