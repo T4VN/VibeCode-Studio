@@ -214,7 +214,7 @@ Dùng Chat để hỏi, giải thích hoặc sửa việc nhỏ.
 
 5. Bấm **✓ Áp dụng** cho từng file, hoặc **Áp dụng tất cả** nếu có nhiều file. App lưu file ngay và ghi **Đã áp dụng** trên khung. Muốn quay lại thì bấm **Hoàn tác** trên khung. Nút này vẫn dùng được sau khi đóng rồi mở lại app, trừ tệp chứa khóa bí mật và tệp lớn hơn 5 MB: app không lưu bản cũ của chúng, và sẽ nêu tên trước khi khôi phục phần còn lại.
 
-Bấm **Dừng** để dừng giữa chừng.
+Khi AI đang làm, nút gửi đổi thành nút **Dừng** (hình vuông). Bấm vào đó để dừng giữa chừng.
 
 **Câu hỏi làm rõ.** Trong dự án trống, nếu yêu cầu đầu tiên còn ngắn, ví dụ "làm web bán bánh", AI có thể hỏi nhanh tối đa 3 câu để bạn bấm chọn. Bấm **Tiếp tục** để gửi, hoặc **Bỏ qua** để AI làm luôn. Bước này gọi AI thêm một lượt ngắn. Muốn tắt, tìm `vibecode.clarifyShortPrompts` trong cài đặt chung.
 
@@ -251,7 +251,7 @@ Bấm **Dừng** để dừng giữa chừng.
 
 ### Nhắn thêm khi AI đang làm
 
-Cứ gõ và gửi: tin nhắn xếp hàng phía trên ô chat và tự gửi khi AI trả lời xong. Bấm ✕ để bỏ. Nếu bạn bấm **Dừng** hoặc có lỗi, tin chờ được giữ lại để bạn tự bấm **Gửi**.
+Cứ gõ và gửi: khi ô nhập có chữ hoặc tệp, nút **Dừng** trở lại thành nút gửi. Tin nhắn xếp hàng phía trên ô chat và tự gửi khi AI trả lời xong. Bấm ✕ để bỏ. Nếu bạn bấm **Dừng** hoặc có lỗi, tin chờ được giữ lại để bạn tự bấm **Gửi**.
 
 Khi bạn đang dùng chương trình khác, app báo qua thông báo của máy lúc AI làm xong hoặc cần bạn trả lời. Tắt bằng cài đặt `vibecode.notifications`.
 

@@ -2332,10 +2332,10 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
                 }
                 ${
                   state.isBusy
-                    ? `<button type="button" class="vb-btn-sm" data-action="stopGeneration" aria-label="${en ? "Stop generating response" : "Dừng tạo câu trả lời"}" title="${en ? "Stop" : "Dừng"}" style="border-color:var(--vb-danger-border);background:var(--vb-danger-soft);color:var(--vb-danger);">${svgIcon("stop", 12)}<span>${en ? "Stop" : "Dừng"}</span></button>`
+                    ? `<button type="button" class="vb-send-btn" data-action="stopGeneration" aria-label="${en ? "Stop generating response" : "Dừng tạo câu trả lời"}" title="${en ? "Stop" : "Dừng"}">${svgIcon("stop", 14)}</button>`
                     : ""
                 }
-                <button type="submit" class="vb-send-btn" aria-label="${en ? "Send message" : "Gửi tin nhắn"}" title="${state.isBusy ? (en ? "Send when this answer is done" : "Gửi khi câu trả lời này xong") : en ? "Send" : "Gửi"}">${svgIcon("arrowUp", 14)}</button>
+                <button type="submit" class="vb-send-btn" ${state.isBusy ? "hidden" : ""} aria-label="${en ? "Send message" : "Gửi tin nhắn"}" title="${state.isBusy ? (en ? "Send when this answer is done" : "Gửi khi câu trả lời này xong") : en ? "Send" : "Gửi"}">${svgIcon("arrowUp", 14)}</button>
               </div>
             </div>
           </form>
@@ -2785,10 +2785,19 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       const input = document.getElementById("vb-prompt");
       const attachmentBox = document.getElementById("vb-attachments");
       let attached = 0;
+      // One button: it stops the answer, and sends as soon as there is something to send.
+      const stopButton = form?.querySelector('[data-action="stopGeneration"]');
+      const showSend = () => {
+        if (!stopButton || !input) return;
+        const waits = Boolean(input.value.trim() || attached);
+        stopButton.hidden = waits;
+        form.querySelector('[type="submit"]').hidden = !waits;
+      };
       function showAttachments(items) {
         if (!attachmentBox) return;
         attached = items.length;
         attachmentBox.hidden = attached === 0;
+        showSend();
         attachmentBox.replaceChildren(
           ...items.map((item) => {
             const pill = document.createElement("span");
@@ -2973,6 +2982,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         const keepDraft = () => {
           const others = Object.entries(saved().drafts || {}).filter(([id, text]) => id !== chatId && text);
           save({ drafts: Object.fromEntries([...others.slice(-20), [chatId, input.value]]) });
+          showSend();
         };
         input.value = ${scriptJson(state.draft ?? null)} ?? (saved().drafts?.[chatId] || "");
         keepDraft();
@@ -3038,8 +3048,13 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           if (!prompt && !attached) return;
           input.value = "";
           keepDraft();
+          save({ sentAt: Date.now() });
           post({ type: "sendPrompt", prompt });
         });
+        // The second click of a double click on Send would land on Stop.
+        form.addEventListener("click", (e) => {
+          if (stopButton?.contains(e.target) && Date.now() - (saved().sentAt || 0) < 600) e.stopPropagation();
+        }, true);
         if (${Boolean(state.openCommands)}) openCommands();
         // The page was built again while a list was open.
         else if (saved().typing) findMentions();
