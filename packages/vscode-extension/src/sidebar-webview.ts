@@ -2065,6 +2065,8 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       justify-content: center;
     }
     .vb-send-btn:hover { background: var(--vb-accent-hover); }
+    .vb-stop-btn { border: 1px solid var(--vb-danger-border); background: var(--vb-danger-soft); color: var(--vb-danger); }
+    .vb-stop-btn:hover { background: var(--vb-danger-soft); border-color: var(--vb-danger); }
     input, select {
       width: 100%;
       padding: 6px 8px;
@@ -2332,7 +2334,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
                 }
                 ${
                   state.isBusy
-                    ? `<button type="button" class="vb-send-btn" data-action="stopGeneration" aria-label="${en ? "Stop generating response" : "Dừng tạo câu trả lời"}" title="${en ? "Stop" : "Dừng"}">${svgIcon("stop", 14)}</button>`
+                    ? `<button type="button" class="vb-send-btn vb-stop-btn" data-action="stopGeneration" aria-label="${en ? "Stop generating response" : "Dừng tạo câu trả lời"}" title="${en ? "Stop" : "Dừng"}">${svgIcon("stop", 14)}</button>`
                     : ""
                 }
                 <button type="submit" class="vb-send-btn" ${state.isBusy ? "hidden" : ""} aria-label="${en ? "Send message" : "Gửi tin nhắn"}" title="${state.isBusy ? (en ? "Send when this answer is done" : "Gửi khi câu trả lời này xong") : en ? "Send" : "Gửi"}">${svgIcon("arrowUp", 14)}</button>

@@ -111,7 +111,7 @@ npm run start:desktop
 - **Thanh Vibecode:** có ba tab **Trợ lý**, **Đặc tả**, **Đăng web**.
 - **Bốn biểu tượng trên đầu thanh Vibecode:** mũ cử nhân đổi Vibe / Teach, chìa khóa mở phần nhập API key, dấu hỏi mở lại màn hình chào mừng, bánh răng mở **Cài đặt**. Trong **Cài đặt**, phần hay dùng nằm trên cùng, còn lại chia thành các nhóm gập, bấm vào tên nhóm để mở.
 - **Hàng tab ngay trên khung chat:** mỗi tab là một cuộc trò chuyện. Bên phải là danh sách mọi cuộc và dấu **+** để mở cuộc mới.
-- **Thanh trạng thái dưới cùng:** cho biết đang ở chế độ Dev hay Teach và đã đăng nhập T4VN chưa. Bấm vào để đổi.
+- **Thanh trạng thái dưới cùng:** cho biết đang ở chế độ Vibe hay Teach và đã đăng nhập T4VN chưa. Bấm vào để đổi.
 - **Thanh bên phải:** ẩn sẵn. Nhấn `Ctrl+Alt+B` nếu cần mở.
 
 ### Ô nhập yêu cầu
@@ -124,11 +124,15 @@ Các nhãn phía trên ô nhập cho biết ngữ cảnh hiện tại: file đan
 | **+** | Thêm vào tin nhắn: ảnh hoặc tệp, tệp trong dự án (`@`), tất cả lệnh (`/`) và **Check bảo mật** |
 | **Ask / Accept / Plan** | AI được làm gì với tệp khi bạn Chat ([mục 5](#chọn-quyền-sửa-tệp)) |
 | **Tên AI hoặc model** | Đổi AI, model và mức suy nghĩ. Mức cao chậm hơn và tốn nhiều hạn mức hơn |
-| **Vibe / Teach** | Vibe (tức Dev) trả lời gọn; Teach vẫn đưa đủ file để bạn áp dụng, rồi giải thích từng bước bằng lời dễ hiểu. Team cũng viết kế hoạch và nhận xét theo cách đó |
+| **Vibe / Teach** | Vibe trả lời gọn; Teach vẫn đưa đủ file để bạn áp dụng, rồi giải thích từng bước bằng lời dễ hiểu. Team cũng viết kế hoạch và nhận xét theo cách đó |
 
-![Chế độ Teach được bật ở ô nhập và thanh trạng thái](images/huong-dan/che-do-day.png)
+Bạn đổi Vibe / Teach ở nút này, ở thanh trạng thái hoặc trên màn hình chào mừng. Cả ba luôn hiện cùng một chế độ.
+
+![Chế độ Teach được bật ở dưới khung chat và thanh trạng thái](images/huong-dan/che-do-day.png)
 
 Menu model hiện các model của AI đang dùng trước, phần còn lại nằm trong **Model khác**. Rê chuột hoặc bấm vào một model rồi chọn mức suy nghĩ ở khung bên cạnh, ví dụ **Vừa** hoặc **Cao**. Mục **AI khác** ở cuối là các AI khác đã kết nối.
+
+![Menu model với các mức suy nghĩ mở bên cạnh](images/huong-dan/chon-model.png)
 
 ![Menu mở ra khi bấm dấu cộng](images/huong-dan/chat-them.png)
 
@@ -695,7 +699,7 @@ Trên macOS, `Ctrl+Alt+I` và `Ctrl+Alt+D` đổi thành `Cmd+Alt+I` và `Cmd+Al
 | Đã cài CLI mà app không thấy | Khởi động lại app. Nếu vẫn không thấy, tìm `vibecode.agents` trong cài đặt chung và điền đường dẫn đầy đủ |
 | Ollama không trả lời | Kiểm tra Ollama đang chạy, đúng địa chỉ và tên model, rồi bấm **Thử kết nối** |
 | `Đang có 4 cuộc trò chuyện cùng chạy` | Chờ một cuộc xong, hoặc mở nó và bấm **Dừng** |
-| `... không trả lời gì` | Gửi lại yêu cầu, hoặc đổi AI ngay dưới ô chat |
+| `... không trả lời gì` | Gửi lại yêu cầu, hoặc đổi AI ngay trong ô chat |
 | Agent hết hạn mức | Chờ hạn mức làm mới, đổi AI, hoặc đặt agent dự phòng |
 | `Chưa áp dụng vì bạn vừa sửa...` | Mở **Xem khác biệt** và ghép bằng tay |
 | `Hãy lưu hoặc đóng các tệp này trước` | Lưu hoặc đóng file được nêu, rồi hoàn tác lại |

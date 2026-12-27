@@ -251,7 +251,7 @@ async function start(t: TestContext, files: Record<string, string> = {}, store =
     post: (msg: Record<string, unknown>) => void send(msg),
     call: (n: number) => until(`request ${n}`, () => calls[n - 1]),
     shows: (text: string) => until(`the chat shows "${text}"`, () => chatText().includes(text)),
-    idle: () => until("the answer is finished", () => !html.includes('class="vb-send-btn" data-action="stopGeneration"')),
+    idle: () => until("the answer is finished", () => !html.includes('vb-stop-btn" data-action="stopGeneration"')),
     chatIds: () => [...html.matchAll(/class="vb-menu-item" data-action="openChat" data-value="([^"]+)"[^>]*>.*?<b>(.*?)<\/b><small>(.*?)<\/small>/g)].map(([, id, title, note]) => ({ id, title, note })),
     /** Title, status and whether it can be closed. */
     tabs: () => [...html.matchAll(/<div class="vb-chat-tab" (data-current)?>.*?<b>(.*?)<\/b>(?:<small[^>]*>(.*?)<\/small>)?.*?<\/div>/g)].map(([all, current, title, status]) => [title, status, /closeChat/.test(all), Boolean(current)]),
@@ -278,7 +278,7 @@ test("Chat: several chats work at the same time and stay apart, also after a res
   assert.ok(!app.posted.some((m) => m.type === "streamChunk"));
   assert.doesNotMatch(app.chatText(), /xong một/);
   // Stop takes the place of Send until something is written.
-  assert.match(app.html(), /vb-send-btn" data-action="stopGeneration"[\s\S]*?<button type="submit" class="vb-send-btn" hidden/);
+  assert.match(app.html(), /vb-stop-btn" data-action="stopGeneration"[\s\S]*?<button type="submit" class="vb-send-btn" hidden/);
 
   // Opening a chat that is working shows what is there already.
   second.write("nửa câu trả lời");
