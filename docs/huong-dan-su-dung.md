@@ -478,7 +478,7 @@ Khi thay đổi có vẻ chứa khóa bí mật, app chỉ gửi tên file và l
 | **Tạo cấu hình** | Tạo tệp cấu hình cho nền tảng đã chọn |
 | **Đưa lên mạng** | Quét khóa bí mật rồi đưa dự án lên nền tảng đã chọn |
 | **Tạo khung dự án** | Tạo bộ khung dự án Cloudflare |
-| **Quét nhanh, không AI** | Quét bảo mật trên máy, không gọi AI |
+| **Quét nhanh, không AI** | Quét bảo mật trên máy, không gọi AI, tối đa 2.000 tệp code |
 | **Quét sâu bằng Strix** | Quét sâu bằng Strix, cần Docker và có thể tốn token |
 | **Cài phần còn thiếu** | Cài các extension gợi ý còn thiếu |
 
@@ -497,6 +497,7 @@ Biểu tượng **đồng hồ** ở cột ngoài cùng bên trái tạo các vi
 - **Chỉ xuất tệp lịch, không dùng AI:** tạo tệp lịch cho Cloudflare, Vercel, Netlify hoặc GitHub Actions. GitHub Actions chỉ nhận lịch cách nhau từ 5 phút.
 - **Chạy thử:** mở máy chủ thử bằng `cf dev`. Khi terminal hiện địa chỉ `localhost`, mở địa chỉ đó và thêm `/cdn-cgi/local/scheduled` để chạy lịch ngay một lần.
 - **Đưa lên mạng:** quét khóa bí mật, rồi chạy `cf deploy` trong thư mục của lịch.
+- **Khi còn thiếu:** nếu dự án chưa cài thư viện hoặc máy chưa có công cụ `cf`, app hiện đúng lệnh cài và chỉ chạy khi bạn đồng ý.
 
 Giờ trong biểu thức cron là giờ **UTC**, chậm hơn Việt Nam 7 tiếng: 8:00 sáng ở Việt Nam là `0 1 * * *`. Nếu biểu thức sai, app báo lỗi chứ không tự đổi sang giờ khác.
 

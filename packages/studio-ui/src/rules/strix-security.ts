@@ -29,22 +29,35 @@ interface LineRule {
   readonly remediation: string;
 }
 
+const PAGE_CODE = /\.(?:html?|[mc]?js|jsx|tsx?|vue|svelte|astro)$/i;
+const SCRIPT_CODE = /\.(?:[mc]?js|jsx|tsx?|vue|svelte|astro)$/i;
+const MARKUP = /\.(?:html?|jsx|tsx|vue|svelte|astro)$/i;
+
 const STRIX_LOCAL_RULES: readonly LineRule[] = [
   {
     severity: "high",
     category: "DOM XSS",
     cwe: "CWE-79",
     pattern: /\.innerHTML\s*=\s*(?!["'`]\s*["'`])/,
-    fileFilter: /\.(?:html?|js|mjs|ts|tsx)$/i,
+    fileFilter: PAGE_CODE,
     message: "Gán trực tiếp .innerHTML dễ dẫn tới thực thi mã độc DOM XSS nếu dữ liệu chưa escape.",
     remediation: "Dùng textContent hoặc hàm escapeHtml() trước khi chèn dữ liệu động.",
+  },
+  {
+    severity: "high",
+    category: "DOM XSS",
+    cwe: "CWE-79",
+    pattern: /\bdangerouslySetInnerHTML\s*=|\sv-html\s*=|\{@html\s/,
+    fileFilter: PAGE_CODE,
+    message: "Chèn HTML thô (dangerouslySetInnerHTML, v-html, {@html}) dễ dẫn tới DOM XSS nếu dữ liệu đến từ người dùng.",
+    remediation: "Hiện dữ liệu dạng chữ thường, hoặc lọc HTML bằng DOMPurify trước khi chèn.",
   },
   {
     severity: "critical",
     category: "Code Injection",
     cwe: "CWE-95",
     pattern: /\b(?:eval|Function)\s*\(|document\.write\s*\(/,
-    fileFilter: /\.(?:html?|js|mjs|ts|tsx)$/i,
+    fileFilter: PAGE_CODE,
     message: "Sử dụng eval() / new Function() / document.write() mở bề mặt tấn công thực thi mã tùy ý.",
     remediation: "Thay bằng JSON.parse() hoặc thao tác DOM chuẩn an toàn.",
   },
@@ -53,7 +66,7 @@ const STRIX_LOCAL_RULES: readonly LineRule[] = [
     category: "XSS URI",
     cwe: "CWE-79",
     pattern: /(?:href|src)\s*=\s*["']\s*javascript:/i,
-    fileFilter: /\.(?:html?|js|ts|tsx)$/i,
+    fileFilter: PAGE_CODE,
     message: "Liên kết javascript: URI có thể bị lợi dụng để kích hoạt XSS.",
     remediation: "Dùng button hoặc addEventListener thay cho href='javascript:...'.",
   },
@@ -62,7 +75,7 @@ const STRIX_LOCAL_RULES: readonly LineRule[] = [
     category: "SQL / D1 Injection",
     cwe: "CWE-89",
     pattern: /\.(?:prepare|exec)\s*\(\s*`[^`]*\$\{/,
-    fileFilter: /\.(?:js|mjs|ts)$/i,
+    fileFilter: SCRIPT_CODE,
     message: "Nối chuỗi trực tiếp ${...} vào câu lệnh SQL/D1 tạo lỗ hổng SQL Injection.",
     remediation: "Luôn dùng tham số dấu hỏi (?) kèm .bind(...) trên Cloudflare D1.",
   },
@@ -71,6 +84,7 @@ const STRIX_LOCAL_RULES: readonly LineRule[] = [
     category: "Reverse Tabnabbing",
     cwe: "CWE-1022",
     pattern: /target\s*=\s*["']_blank["'](?![^>]*rel\s*=\s*["'][^"']*noopener)/i,
+    // Not in components: there "rel" often stands on the next line, and this reads line by line.
     fileFilter: /\.html?$/i,
     message: "Thẻ mở tab mới target='_blank' thiếu rel='noopener' có thể lộ window.opener.",
     remediation: "Thêm rel='noopener noreferrer' vào mọi thẻ <a target='_blank'>.",
@@ -80,7 +94,7 @@ const STRIX_LOCAL_RULES: readonly LineRule[] = [
     category: "Prototype Pollution",
     cwe: "CWE-1321",
     pattern: /\b__proto__\b|constructor\.prototype/,
-    fileFilter: /\.(?:js|mjs|ts)$/i,
+    fileFilter: SCRIPT_CODE,
     message: "Truy cập __proto__ / constructor.prototype có nguy cơ gây Prototype Pollution.",
     remediation: "Dùng Object.create(null), Map hoặc kiểm tra Object.hasOwn().",
   },
@@ -89,7 +103,7 @@ const STRIX_LOCAL_RULES: readonly LineRule[] = [
     category: "Mixed Content",
     cwe: "CWE-319",
     pattern: /<(?:script|iframe)\b[^>]+src\s*=\s*["']http:\/\/(?!localhost|127\.0\.0\.1)/i,
-    fileFilter: /\.html?$/i,
+    fileFilter: MARKUP,
     message: "Nhúng script/iframe qua giao thức HTTP không mã hóa (Mixed Content).",
     remediation: "Chuyển toàn bộ nguồn tài nguyên ngoài sang HTTPS.",
   },

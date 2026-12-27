@@ -1168,6 +1168,36 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Setting .innerHTML directly can lead to DOM XSS when the data is not escaped.",
   "Dùng textContent hoặc hàm escapeHtml() trước khi chèn dữ liệu động.":
     "Use textContent or escapeHtml() before inserting dynamic data.",
+  "Chèn HTML thô (dangerouslySetInnerHTML, v-html, {@html}) dễ dẫn tới DOM XSS nếu dữ liệu đến từ người dùng.":
+    "Inserting raw HTML (dangerouslySetInnerHTML, v-html, {@html}) can lead to DOM XSS when the data comes from users.",
+  "Hiện dữ liệu dạng chữ thường, hoặc lọc HTML bằng DOMPurify trước khi chèn.":
+    "Show the data as plain text, or clean the HTML with DOMPurify first.",
+  "Quét bảo mật nhanh: {0}/100. Không thấy lỗi nào trong {1} tệp.":
+    "Quick security scan: {0}/100. No findings in {1} {1|file|files}.",
+  "Quét bảo mật nhanh: {0}/100, quét {1} tệp, có {2} điểm cần xem:\n{3}":
+    "Quick security scan: {0}/100, {1} {1|file|files} scanned, {2} {2|finding|findings}:\n{3}",
+  "Lưu ý: dự án có quá nhiều tệp nên chỉ quét {0} tệp ưu tiên hàng đầu.":
+    "Note: the project has too many files, so only the {0} most important ones were scanned.",
+  "Dự án còn thiếu {0} thư viện. Cài bây giờ?":
+    "The project still needs {0} {0|library|libraries}. Install now?",
+  "App sẽ chạy lệnh này trong terminal:\n\n{0}":
+    "The app will run this command in the terminal:\n\n{0}",
+  "Thư viện được tải từ mạng và có thể chạy mã riêng khi cài.":
+    "Libraries come from the internet and can run code of their own during the install.",
+  "Dự án này cũng tự chạy script khi cài: {0}. Hãy xem chúng trong package.json nếu dự án không phải của bạn.":
+    "This project also runs scripts during the install: {0}. Look at them in package.json if the project is not yours.",
+  "Cài thư viện":
+    "Install libraries",
+  "Chạy luôn, không cài":
+    "Run without installing",
+  "Hãy xác nhận tin cậy thư mục này trước khi cài thư viện.":
+    "Confirm that you trust this folder before you install libraries.",
+  "Hãy xác nhận tin cậy thư mục này trước khi chạy lệnh Cloudflare.":
+    "Confirm that you trust this folder before you run Cloudflare commands.",
+  "Máy chưa có công cụ cf của Cloudflare. Cài bây giờ?":
+    "Cloudflare's cf tool is not on this computer. Install it now?",
+  "App sẽ cài công cụ chính thức của Cloudflare bằng lệnh:\n\n{0}\n\nCài xong, hãy bấm lại nút vừa rồi.":
+    "The app will install Cloudflare's official tool with this command:\n\n{0}\n\nWhen it is done, click the same button again.",
   "Sử dụng eval() / new Function() / document.write() mở bề mặt tấn công thực thi mã tùy ý.":
     "eval() / new Function() / document.write() can let an attacker run any code.",
   "Thay bằng JSON.parse() hoặc thao tác DOM chuẩn an toàn.":

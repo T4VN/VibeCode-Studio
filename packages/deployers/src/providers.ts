@@ -198,7 +198,7 @@ jobs:
       - name: Check for secret keys
         run: |
           if grep -rElI -e '${SECRET_GREP_PATTERN}' dist; then
-            echo "::error::These files contain a secret key, so the site was not published."
+            echo "::error::These files contain a secret key, so the site was not published. An example of a database address with a password counts too."
             exit 1
           fi
       - name: Setup Pages

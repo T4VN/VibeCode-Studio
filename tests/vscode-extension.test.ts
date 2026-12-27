@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import Module, { createRequire, registerHooks } from "node:module";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -498,6 +499,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     workspace: {
       workspaceFolders: [{ name: "demo-ws", uri: MockUri.from({ scheme: "file", path: "/ws" }) }],
       asRelativePath: (uri: MockUri) => uri.path.replace(/^\/ws\//, ""),
+      getWorkspaceFolder: () => undefined,
       getConfiguration: (section: string) => ({
         get: (key: string) => configMap.get(`${section}.${key}`),
         update: async (key: string, val: unknown) => {
@@ -1383,28 +1385,37 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     assert.ok(appliedEdits.length >= 1);
     assert.equal(debugSessions.length, 1);
 
-    // 7b. Verify vibecode.cfDev runs "npx cf dev" consistently
-    const termBeforeCfDev = terminalCommands.length;
-    await registeredCommands.get("vibecode.cfDev")!();
-    assert.equal(terminalCommands[termBeforeCfDev], "npx cf dev");
+    // 7b. vibecode.cfDev runs the installed cf (tests/cf-cli.test.ts has the other cases)
+    const cfDir = mkdtempSync(path.join(tmpdir(), "vibecode-cf-"));
+    writeFileSync(path.join(cfDir, process.platform === "win32" ? "cf.cmd" : "cf"), "#!/bin/sh\n", { mode: 0o755 });
+    const pathBefore = process.env.PATH;
+    try {
+      process.env.PATH = cfDir;
+      const termBeforeCfDev = terminalCommands.length;
+      await registeredCommands.get("vibecode.cfDev")!();
+      assert.deepEqual(terminalCommands.slice(termBeforeCfDev), ["cf dev"]);
+    } finally {
+      process.env.PATH = pathBefore;
+      rmSync(cfDir, { recursive: true, force: true });
+    }
 
-    // 7c. Verify Strix SAST queries limit + 1 (31) and appends priority truncation notice when > 30 files match
+    // 7c. The local scan reads far more than the 30 files of before, and says so when it had to choose
     const origFindFilesForStrix = vscodeMock.workspace.findFiles;
     const seenFindLimits: Array<number | undefined> = [];
     try {
       vscodeMock.workspace.findFiles = (async (_glob: string, _excl: string, maxResults?: number) => {
         seenFindLimits.push(maxResults);
-        return Array.from({ length: 31 }, (_, idx) =>
+        return Array.from({ length: 2_001 }, (_, idx) =>
           MockUri.from({
             scheme: "file",
-            path: idx === 30 ? "/ws/src/auth-handler.ts" : `/ws/src/page-${idx}.ts`,
+            path: idx === 2_000 ? "/ws/src/auth-handler.ts" : `/ws/src/page-${idx}.ts`,
           }),
         );
       }) as unknown as typeof origFindFilesForStrix;
       await onMessageCb?.({ type: "strixLocalSast" });
       await new Promise((r) => setTimeout(r, 30));
-      assert.ok(seenFindLimits.includes(31), "Expected strixLocalSast to query 30 + 1 files to detect truncation");
-      assert.match(renderedHtml, /đã quét 30 tệp ưu tiên hàng đầu/);
+      assert.ok(seenFindLimits.includes(2_001), "Expected one file more than the limit, to notice when there are too many");
+      assert.match(renderedHtml, /chỉ quét \d+ tệp ưu tiên hàng đầu/);
     } finally {
       vscodeMock.workspace.findFiles = origFindFilesForStrix;
     }
@@ -1488,7 +1499,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       },
     });
     await new Promise((r) => setTimeout(r, 30));
-    assert.match(reloadedHtml, /đã quét 30 tệp ưu tiên hàng đầu/, "Reloaded sidebar must restore persisted chat thread");
+    assert.match(reloadedHtml, /chỉ quét \d+ tệp ưu tiên hàng đầu/, "Reloaded sidebar must restore persisted chat thread");
 
     // Clearing chat wipes both in-memory messages and vibecode.chatHistory.v1
     await reloadedOnMsg?.({ type: "clearChat" });

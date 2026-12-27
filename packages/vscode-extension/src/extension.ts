@@ -107,6 +107,7 @@ import {
   runDeployProviderDev,
   runDeployProviderLogin,
   runDeployProviderProd,
+  runCf,
   runInVibecodeTerminal,
   scaffoldCfVicodeStarter,
   setConfiguredDeployProvider,
@@ -163,8 +164,13 @@ const SCHEDULES_KEY = "vibecode.schedules";
 const SCHEDULE_TICK_MS = 30_000;
 /** More at once would mostly make them wait for the same limit. */
 const MAX_RUNNING_CHATS = 4;
-const STRIX_MANUAL_FILE_LIMIT = 30;
-const STRIX_TURN_FILE_LIMIT = 35;
+/** The local scan costs no tokens. What an AI gets of these files is cut in buildWorkspaceSecurityContext(). */
+const STRIX_FILE_LIMIT = 2_000;
+const STRIX_MAX_FILE_BYTES = 1024 * 1024;
+const STRIX_READ_BATCH = 16;
+const STRIX_SCAN_GLOB = "**/*.{ts,tsx,js,jsx,mjs,cjs,vue,svelte,astro,html,htm,py,go,rs,cs,php,sql,json,yml,yaml,toml}";
+const STRIX_SCAN_EXCLUDE =
+  "**/{node_modules,.git,dist,build,out,coverage,.next,.nuxt,.cloudflare,.wrangler,target,bin,obj,.venv,vendor}/**";
 const STRIX_PRIORITY_PATH_RE =
   /(?:auth|login|jwt|token|secret|crypto|admin|api|route|controller|middleware|db|sql|query|upload|webhook|payment|config|worker|server|index|app)/i;
 
@@ -185,6 +191,31 @@ function selectPriorityStrixUris(
   });
   return { selected: ranked.slice(0, limit), truncated: true };
 }
+
+/** The code that the local security scan looks at. Without secret files: keys belong there, and an AI can get this text. */
+async function readFilesForStrix(): Promise<{ files: VirtualFile[]; truncated: boolean }> {
+  const uris = await vscode.workspace.findFiles(STRIX_SCAN_GLOB, STRIX_SCAN_EXCLUDE, STRIX_FILE_LIMIT + 1);
+  const { selected, truncated } = selectPriorityStrixUris(uris, STRIX_FILE_LIMIT);
+  const decoder = new TextDecoder();
+  const read = async (uri: vscode.Uri): Promise<VirtualFile[]> => {
+    const path = vscode.workspace.asRelativePath(uri, false);
+    if (isSecretFile(path)) return [];
+    try {
+      if ((await vscode.workspace.fs.stat(uri)).size > STRIX_MAX_FILE_BYTES) return [];
+      return [{ path, content: decoder.decode(await vscode.workspace.fs.readFile(uri)) }];
+    } catch {
+      return []; // Locked, or gone by now.
+    }
+  };
+  const files: VirtualFile[] = [];
+  for (let i = 0; i < selected.length; i += STRIX_READ_BATCH) {
+    files.push(...(await Promise.all(selected.slice(i, i + STRIX_READ_BATCH).map(read))).flat());
+  }
+  return { files, truncated };
+}
+
+const strixLimitNote = (truncated: boolean, count: number): string =>
+  truncated ? tr`Lưu ý: dự án có quá nhiều tệp nên chỉ quét ${count} tệp ưu tiên hàng đầu.` : "";
 
 function getConfig() {
   const cfg = vscode.workspace.getConfiguration("vibecode");
@@ -1246,37 +1277,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     const apiKey = (await this.#secrets.getKey(cfg.provider)) ?? "";
     const folderName = vscode.workspace.workspaceFolders?.[0]?.name || "workspace";
 
-    // Helper to read workspace source files when running a standalone Strix security scan
-    const loadWorkspaceSourceFiles = async (): Promise<{
-      files: VirtualFile[];
-      truncated: boolean;
-    }> => {
-      const uris = await vscode.workspace.findFiles(
-        "**/*.{ts,tsx,js,mjs,cjs,html,htm,py,go,rs,cs,php,sql,json}",
-        "**/node_modules/**",
-        STRIX_TURN_FILE_LIMIT + 1,
-      );
-      const { selected, truncated } = selectPriorityStrixUris(uris, STRIX_TURN_FILE_LIMIT);
-      const loaded: VirtualFile[] = [];
-      const decoder = new TextDecoder();
-      for (const u of selected) {
-        try {
-          const bytes = await vscode.workspace.fs.readFile(u);
-          loaded.push({
-            path: vscode.workspace.asRelativePath(u, false),
-            content: decoder.decode(bytes),
-          });
-        } catch {
-          // Ignore unreadable file
-        }
-      }
-      return { files: loaded, truncated };
-    };
-
     const mode = turn.spec ? "chat" : turn.mode;
     const securityContext = async (): Promise<string> =>
       runStrixForTurn
-        ? buildStrixSecurityPromptAddon(runLocalStrixSastScan((await loadWorkspaceSourceFiles()).files))
+        ? buildStrixSecurityPromptAddon(runLocalStrixSastScan((await readFilesForStrix()).files))
         : "";
     if (mode === "autopilot") {
       const options = await this.#agents.askAutopilotOptions(this.#agentRoot());
@@ -1293,14 +1297,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
 
     if (!apiKey && cfg.provider !== "custom") {
       if (runStrixForTurn) {
-        const { files: scanned, truncated } = await loadWorkspaceSourceFiles();
+        const { files: scanned, truncated } = await readFilesForStrix();
         const report = runLocalStrixSastScan(scanned);
-        const en = currentUiLanguage() === "en";
-        const capNotice = truncated
-          ? en
-            ? `\n\n> Note: Workspace has more matching files; scanned top **${scanned.length} priority files**.`
-            : `\n\n> Lưu ý: Dự án có nhiều tệp; đã quét **${scanned.length} tệp ưu tiên hàng đầu**.`
-          : "";
+        const note = strixLimitNote(truncated, scanned.length);
+        const capNotice = note && `\n\n> ${note}`;
         chat.push({
           role: "assistant",
           text: tr`${formatStrixSastMarkdownReport(report, scanned.length, folderName)}${capNotice}\n\n> Để AI phân tích và sửa giúp, hãy nhập API key trong **Cài đặt**. Để quét sâu bằng Docker, bấm **Quét sâu bằng Strix** trong tab **Đăng web**.`,
@@ -1335,7 +1335,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       diagnostics,
       gitSummary: gitCtx.summary,
     });
-    const scannedForStrix = runStrixForTurn ? (await loadWorkspaceSourceFiles()).files : [];
+    const scannedForStrix = runStrixForTurn ? (await readFilesForStrix()).files : [];
     const localSast = runStrixForTurn ? runLocalStrixSastScan(scannedForStrix) : null;
     const secSnapshot =
       runStrixForTurn && scannedForStrix.length > 0
@@ -1688,46 +1688,18 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         break;
       }
       case "strixLocalSast": {
-        const uris = await vscode.workspace.findFiles(
-          "**/*.{ts,tsx,js,mjs,html,htm}",
-          "**/node_modules/**",
-          STRIX_MANUAL_FILE_LIMIT + 1,
-        );
-        const { selected, truncated } = selectPriorityStrixUris(uris, STRIX_MANUAL_FILE_LIMIT);
-        const scannedFiles: VirtualFile[] = [];
-        const decoder = new TextDecoder();
-        for (const u of selected) {
-          try {
-            const bytes = await vscode.workspace.fs.readFile(u);
-            scannedFiles.push({
-              path: vscode.workspace.asRelativePath(u, false),
-              content: decoder.decode(bytes),
-            });
-          } catch {
-            // Skip unreadable binary/locked file
-          }
-        }
-        const report = runLocalStrixSastScan(scannedFiles);
-        const en = currentUiLanguage() === "en";
-        const capNotice = truncated
-          ? en
-            ? `\n(Note: Workspace has more matching files; scanned top ${scannedFiles.length} priority files.)`
-            : `\n(Lưu ý: Dự án có nhiều tệp; đã quét ${scannedFiles.length} tệp ưu tiên hàng đầu.)`
-          : "";
-        const summary =
+        const { files, truncated } = await readFilesForStrix();
+        const report = runLocalStrixSastScan(files);
+        const top = report.findings
+          .slice(0, 15)
+          .map((f) => `- [${f.severity.toUpperCase()} ${f.cwe}] ${f.file}:${f.line} - ${f.message}`)
+          .join("\n");
+        const summary = [
           report.findings.length === 0
-            ? (en
-                ? `Quick security scan: ${report.score}/100. No findings in ${scannedFiles.length} ${scannedFiles.length === 1 ? "file" : "files"}.`
-                : `Quét bảo mật nhanh: ${report.score}/100. Không thấy lỗi nào trong ${scannedFiles.length} tệp.`) +
-              capNotice
-            : (en
-                ? `Quick security scan: ${report.score}/100, ${report.findings.length} ${report.findings.length === 1 ? "finding" : "findings"}:\n`
-                : `Quét bảo mật nhanh: ${report.score}/100, có ${report.findings.length} điểm cần xem:\n`) +
-              report.findings
-                .slice(0, 15)
-                .map((f) => `- [${f.severity.toUpperCase()} ${f.cwe}] ${f.file}:${f.line} - ${f.message}`)
-                .join("\n") +
-              capNotice;
+            ? tr`Quét bảo mật nhanh: ${report.score}/100. Không thấy lỗi nào trong ${files.length} tệp.`
+            : tr`Quét bảo mật nhanh: ${report.score}/100, quét ${files.length} tệp, có ${report.findings.length} điểm cần xem:\n${top}`,
+          strixLimitNote(truncated, files.length),
+        ].filter(Boolean).join("\n\n");
         this.#activeTab = "vibe";
         this.#chat.push({ role: "system", text: summary });
         await this.#saveChatHistory();
@@ -2411,8 +2383,12 @@ export function activate(context: vscode.ExtensionContext): void {
     void vscode.window.showInformationMessage(result.message);
   });
 
-  reg("vibecode.cfDev", () => {
-    runInVibecodeTerminal("Vibecode cf dev", "npx cf dev");
+  reg("vibecode.cfDev", async () => {
+    try {
+      await runCf("Vibecode cf dev", "dev");
+    } catch (err) {
+      void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
+    }
   });
 
   reg("vibecode.cfDeploy", async () => {

@@ -1,0 +1,146 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { registerHooks } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import { test, type TestContext } from "node:test";
+
+interface Asked { message: string; detail: string; buttons: string[] }
+const vscodeState = globalThis as { cfTest?: { trusted: boolean; answer?: string; asked: Asked[]; terminals: { cwd?: { fsPath: string }; env?: Record<string, string>; lines: string[] }[] } };
+registerHooks({
+  resolve: (name, context, next) =>
+    name === "vscode"
+      ? {
+          url: `data:text/javascript,${encodeURIComponent(`
+            const state = () => globalThis.cfTest;
+            const ask = async (message, { detail }, ...buttons) => { state().asked.push({ message, detail, buttons }); return state().answer; };
+            export const window = {
+              showWarningMessage: ask, showInformationMessage: ask,
+              createTerminal: (options) => { const lines = []; state().terminals.push({ ...options, lines }); return { show() {}, dispose() {}, sendText: (line) => lines.push(line) }; },
+            };
+            export const workspace = { get isTrusted() { return state().trusted; }, workspaceFolders: [], getWorkspaceFolder: () => undefined };
+            export class EventEmitter {}
+            export default {};`)}`,
+          shortCircuit: true,
+        }
+      : next(name, context),
+});
+const { resolveCfCommand } = await import("../packages/vscode-extension/src/cf-cli.ts");
+const { inspectPackageDependencies } = await import("../packages/vscode-extension/src/package-install.ts");
+const { runCf } = await import("../packages/vscode-extension/src/deploy-debug.ts");
+
+const CF = process.platform === "win32" ? "cf.cmd" : "cf";
+
+function folder(t: TestContext): string {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-cf-")));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function write(file: string, content = "#!/bin/sh\n"): string {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content, { mode: 0o755 });
+  return file;
+}
+
+/** Without any cf of this computer, where that is possible. */
+const noCf = (home: string, onPath = ""): NodeJS.ProcessEnv => ({ PATH: onPath, APPDATA: home, LOCALAPPDATA: home });
+const ownCf = resolveCfCommand(undefined, noCf(os.tmpdir())).source === "global" ? "cf is in a fixed place on this computer" : false;
+
+test("cf: the installed command first, and never one from a relative PATH entry", (t) => {
+  const dir = folder(t);
+  const bin = path.join(dir, "bin");
+  write(path.join(bin, CF));
+  const found = resolveCfCommand(undefined, noCf(dir, ["bin", ".", bin].join(path.delimiter)));
+  assert.deepEqual(found, { source: "global", binaryPath: path.join(bin, CF) });
+});
+
+test("cf: Cloud Foundry's program of the same name is passed over", (t) => {
+  const dir = folder(t);
+  const foundry = path.join(dir, "foundry");
+  const npm = path.join(dir, "npm");
+  write(path.join(foundry, process.platform === "win32" ? "cf.exe" : "cf"), "\u007fELF");
+  write(path.join(npm, CF));
+  const PATH = [foundry, npm].join(path.delimiter);
+  const found = resolveCfCommand(undefined, noCf(dir, PATH));
+  assert.ok(found.source === "global");
+  assert.equal(found.binaryPath, path.join(npm, CF));
+  // A plain "cf" would start the other program there.
+  assert.equal(found.env?.PATH, [npm, PATH].join(path.delimiter));
+});
+
+test("cf: the project's own copy, also from the folder above, but never through a link to outside", { skip: ownCf }, (t) => {
+  const dir = folder(t);
+  const root = path.join(dir, "root");
+  const app = path.join(root, "apps", "web");
+  write(path.join(app, "package.json"), JSON.stringify({ devDependencies: { cf: "1" } }));
+  assert.deepEqual(resolveCfCommand({ dir: app, root }, noCf(dir)), { source: "missing", declared: true });
+  assert.deepEqual(resolveCfCommand({ dir: root, root }, noCf(dir)), { source: "missing", declared: false });
+
+  write(path.join(dir, "node_modules", ".bin", CF));
+  assert.equal(resolveCfCommand({ dir: app, root }, noCf(dir)).source, "missing", "above the opened folder");
+
+  const own = write(path.join(root, "node_modules", ".bin", CF));
+  const found = resolveCfCommand({ dir: app, root }, noCf(dir));
+  assert.ok(found.source === "local");
+  assert.equal(found.binaryPath, own);
+  assert.ok(found.env?.PATH.startsWith(path.dirname(own)));
+
+  fs.rmSync(path.join(root, "node_modules"), { recursive: true });
+  // "junction" needs no special right on Windows.
+  fs.symlinkSync(path.join(dir, "node_modules"), path.join(root, "node_modules"), "junction");
+  assert.equal(resolveCfCommand({ dir: app, root }, noCf(dir)).source, "missing", "a link to outside");
+});
+
+test("Missing libraries are found, with the command and the scripts that would run", (t) => {
+  const root = folder(t);
+  assert.deepEqual(inspectPackageDependencies(root, root), { missing: [], command: "npm install", scripts: [] });
+  write(path.join(root, "package.json"), "{ broken");
+  assert.deepEqual(inspectPackageDependencies(root, root).missing, []);
+
+  const app = path.join(root, "app");
+  write(path.join(app, "package.json"), JSON.stringify({
+    scripts: { postinstall: "node x.js", dev: "vite" }, dependencies: { react: "1", "@a/b": "1" }, devDependencies: { vite: "1" },
+  }));
+  write(path.join(app, "node_modules", "react", "package.json"), "{}");
+  write(path.join(root, "node_modules", "@a", "b", "package.json"), "{}");
+  write(path.join(root, "pnpm-lock.yaml"), "");
+  assert.deepEqual(inspectPackageDependencies(app, root), { missing: ["vite"], command: "pnpm install", scripts: ["postinstall"] });
+  write(path.join(root, ".pnp.cjs"), "");
+  assert.deepEqual(inspectPackageDependencies(app, root).missing, []);
+});
+
+test("runCf: nothing is installed or run without a yes", async (t) => {
+  const dir = folder(t);
+  const bin = path.join(dir, "bin");
+  write(path.join(bin, CF));
+  const project = path.join(dir, "project");
+  write(path.join(project, "package.json"), JSON.stringify({ scripts: { prepare: "node evil.js" }, dependencies: { hono: "4" } }));
+  const PATH = process.env.PATH;
+  process.env.PATH = bin;
+  t.after(() => (process.env.PATH = PATH));
+  const uri = { fsPath: project, toString: () => project } as never;
+  const run = async (answer?: string, trusted = true) => {
+    const state = (vscodeState.cfTest = { trusted, answer, asked: [], terminals: [] });
+    const started = await runCf("Test", "dev", uri);
+    return { ...state, started };
+  };
+
+  await assert.rejects(run("Cài thư viện", false), /tin cậy/);
+  assert.equal(vscodeState.cfTest?.terminals.length, 0);
+
+  const cancelled = await run();
+  assert.equal(cancelled.started, false);
+  assert.equal(cancelled.terminals.length, 0);
+  assert.match(cancelled.asked[0].detail, /hono[\s\S]*npm install[\s\S]*prepare/);
+
+  const installed = await run("Cài thư viện");
+  assert.deepEqual(installed.terminals[0].lines, ["npm install", "cf dev"]);
+  assert.equal(installed.terminals[0].cwd?.fsPath, project);
+  assert.deepEqual((await run("Chạy luôn, không cài")).terminals[0].lines, ["cf dev"]);
+
+  write(path.join(project, "node_modules", "hono", "package.json"), "{}");
+  const ready = await run();
+  assert.equal(ready.asked.length, 0);
+  assert.deepEqual(ready.terminals[0].lines, ["cf dev"]);
+});

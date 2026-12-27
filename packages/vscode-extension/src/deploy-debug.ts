@@ -1,3 +1,4 @@
+import path from "node:path";
 import * as vscode from "vscode";
 import {
   CF_DEV_DEPENDENCIES,
@@ -13,7 +14,9 @@ import {
   type VirtualFile,
   tr,
 } from "@vibecode/studio-ui";
+import { resolveCfCommand, withPathFirst } from "./cf-cli.ts";
 import { createProjectFiles, type CreatedFiles } from "./diff-apply.ts";
+import { confirmInstall, inspectPackageDependencies, nodeModulesDirs } from "./package-install.ts";
 
 /** Built files count too: they are what really goes online, with keys that the build put in. */
 const DEPLOY_SECRET_SCAN_GLOBS = [
@@ -50,6 +53,44 @@ export function runInVibecodeTerminal(
   }
   term.show(true);
   for (const line of typeof command === "string" ? [command] : command) term.sendText(line, true);
+}
+
+const INSTALL_CF_COMMAND = "npm install -g cf";
+
+/**
+ * Runs Cloudflare's `cf` in a terminal. It never downloads anything without asking: neither the
+ * packages of the project nor `cf` itself. False when nothing was started.
+ */
+export async function runCf(name: string, args: string, dir = vscode.workspace.workspaceFolders?.[0]?.uri): Promise<boolean> {
+  // The config of the project is code, and cf runs it.
+  if (vscode.workspace.isTrusted === false) {
+    throw new Error(tr("Hãy xác nhận tin cậy thư mục này trước khi chạy lệnh Cloudflare."));
+  }
+  const project = dir && { dir: dir.fsPath, root: vscode.workspace.getWorkspaceFolder(dir)?.uri.fsPath ?? dir.fsPath };
+  const cf = resolveCfCommand(project);
+  if (cf.source === "missing" && !cf.declared) {
+    const answer = await vscode.window.showInformationMessage(
+      tr("Máy chưa có công cụ cf của Cloudflare. Cài bây giờ?"),
+      { modal: true, detail: tr`App sẽ cài công cụ chính thức của Cloudflare bằng lệnh:\n\n${INSTALL_CF_COMMAND}\n\nCài xong, hãy bấm lại nút vừa rồi.` },
+      tr("Cài"),
+    );
+    if (answer === tr("Cài")) runInVibecodeTerminal("Install cf", INSTALL_CF_COMMAND);
+    return false;
+  }
+  const command = [`cf ${args}`];
+  const packages = project && inspectPackageDependencies(project.dir, project.root);
+  if (packages?.missing.length) {
+    const answer = await confirmInstall(packages, cf.source !== "missing");
+    if (!answer) return false;
+    if (answer === "install") command.unshift(packages.command);
+  }
+  // Not installed yet: the install puts it in one of these.
+  const env =
+    cf.source === "missing"
+      ? project && withPathFirst(nodeModulesDirs(project.dir, project.root).map((modules) => path.join(modules, ".bin")))
+      : cf.env;
+  runInVibecodeTerminal(name, command, { cwd: dir, env });
+  return true;
 }
 
 export async function collectWorkspaceFileInventory(

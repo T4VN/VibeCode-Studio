@@ -7,7 +7,7 @@ import {
   parseCronSchedule,
   type DeployProviderId,
 } from "@vibecode/deployers";
-import { confirmDeploy, runInVibecodeTerminal } from "../deploy-debug.ts";
+import { confirmDeploy, runCf } from "../deploy-debug.ts";
 import { createProjectFiles, describeCreatedFiles } from "../diff-apply.ts";
 import { escapeHtml, pageColorsCss, svgIcon } from "../webview-ui-kit.ts";
 import {
@@ -83,13 +83,6 @@ export class VibecodeCronViewProvider implements vscode.WebviewViewProvider {
     return picked?.project ?? null;
   }
 
-  async #runCf(project: CronProject, title: string, command: string): Promise<void> {
-    const installed = await vscode.workspace.fs
-      .stat(vscode.Uri.joinPath(project.uri, "node_modules"))
-      .then(() => true, () => false);
-    runInVibecodeTerminal(`${title} (${project.label})`, installed ? command : ["npm install", command], { cwd: project.uri });
-  }
-
   async refresh(): Promise<void> {
     if (!this.#view) return;
     const hasFolder = Boolean(vscode.workspace.workspaceFolders?.length);
@@ -160,7 +153,7 @@ export class VibecodeCronViewProvider implements vscode.WebviewViewProvider {
       case "testCronLocal": {
         const project = await this.#chooseCronProject(tr("Chạy thử lịch nào?"));
         if (!project) return;
-        await this.#runCf(project, tr("Vibecode chạy thử lịch"), "npx cf dev");
+        if (!(await runCf(`${tr("Vibecode chạy thử lịch")} (${project.label})`, "dev", project.uri))) return;
         this.#statusMessage =
           tr("Đang mở máy chủ chạy thử trong terminal. Khi terminal hiện địa chỉ localhost, mở địa chỉ đó thêm /cdn-cgi/local/scheduled để chạy lịch ngay một lần.");
         await this.refresh();
@@ -169,7 +162,7 @@ export class VibecodeCronViewProvider implements vscode.WebviewViewProvider {
       case "deployCron": {
         const project = await this.#chooseCronProject(tr("Đưa lịch nào lên mạng?"));
         if (!project || !(await confirmDeploy(DEPLOY_PROVIDERS.cloudflare.label))) return;
-        await this.#runCf(project, tr("Vibecode đưa lịch lên mạng"), "npx cf deploy");
+        await runCf(`${tr("Vibecode đưa lịch lên mạng")} (${project.label})`, "deploy", project.uri);
         return;
       }
     }

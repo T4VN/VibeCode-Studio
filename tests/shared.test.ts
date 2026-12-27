@@ -368,6 +368,15 @@ test("Strix Security integration: 0-token local SAST, opt-in prompt and CLI comm
   assert.ok(cwes.has("CWE-89"), "Expected SQLi CWE-89");
   assert.ok(cwes.has("CWE-1022"), "Expected tabnabbing CWE-1022");
 
+  // Raw HTML in the usual frameworks, and the older rules in their files too
+  for (const [path, content] of [
+    ["a.jsx", "<p dangerouslySetInnerHTML={{ __html: bio }} />"], ["a.vue", '<p v-html="bio"></p>'],
+    ["a.svelte", "{@html bio}"], ["b.vue", "el.innerHTML = bio;"], ["a.cjs", "eval(code)"],
+  ]) {
+    assert.equal(runLocalStrixSastScan([{ path, content }]).findings.length, 1, path);
+  }
+  assert.equal(runLocalStrixSastScan([{ path: "a.jsx", content: '<a target="_blank"' }]).findings.length, 0);
+
   const optedInAddon = buildStrixSecurityPromptAddon(vulnReport);
   assert.ok(optedInAddon.includes("STRIX WHITE-BOX SECURITY MODE"));
   assert.ok(optedInAddon.includes("CWE-89"));

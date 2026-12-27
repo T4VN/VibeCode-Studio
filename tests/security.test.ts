@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
 import { hideSecrets, scanFilesForLeakedSecrets } from "../packages/deployers/src/index.ts";
+import { SECRET_GREP_PATTERN } from "../packages/deployers/src/security.ts";
 
 registerHooks({
   resolve: (name, context, next) =>
@@ -48,4 +50,62 @@ test("keys of common services are found, and hidden from an AI", () => {
     assert.ok(!hidden.includes(key) && hidden.endsWith('"; run();'), hidden);
   }
   assert.deepEqual(scanFilesForLeakedSecrets([{ path: "a.js", content: 'const k = "sk_test_x"; npm_config_cache; hf_hub' }]), []);
+});
+
+const jwt = (payload: object) =>
+  [{ alg: "HS256", typ: "JWT" }, payload].map((part) => Buffer.from(JSON.stringify(part)).toString("base64url")).concat("s".repeat(43)).join(".");
+const dbUri = (scheme: string, login: string, host: string) => `${scheme}://${login}@${host}/app`;
+const discordToken = (id: string) => [Buffer.from(id).toString("base64").replace(/=+$/, ""), "Cl2FMQ", "z".repeat(27)].join(".");
+const newKeys: readonly [string, string][] = [
+  ["OpenAI Legacy", `sk-${"a1".repeat(10)}T3Blbk${"FJ"}${"b2".repeat(10)}`],
+  ["Database", dbUri("postgres", "app:hunter2", "db.example.com")],
+  ["Database", dbUri("mysql", "app:p#ss*w0rd$long", "db.example.com")],
+  ["Database", dbUri("redis", ":S3cretPassw0rd", "db.example.com:6379")],
+  ["Database", dbUri("mongodb+srv", "app:S3cretPassw0rd", "c0.mongodb.net")],
+  ["Supabase Secret", ["sb", "secret", "a1".repeat(12)].join("_")],
+  ["Supabase Secret", ["sbp", "a1".repeat(20)].join("_")],
+  // The word stands at another base64 position in each.
+  ...["", "x", "xx"].map((pad): [string, string] => ["Supabase Service", jwt({ iss: `supabase${pad}`, role: "service_role" })]),
+  ["Telegram", `123456789:${"AA"}${"b3".repeat(16)}c`],
+  ["Discord", `https://discord.com/api/${"webhooks"}/${"1".repeat(18)}/${"d4".repeat(34)}`],
+  ...["80351110224678912", "175928847299117063", "1198622483471925248"].map((id): [string, string] => ["Discord", discordToken(id)]),
+  ["Google OAuth", ["ya29", "e5".repeat(20)].join(".")],
+];
+const notKeys = [
+  dbUri("postgres", "postgres:postgres", "localhost:5432"), dbUri("postgres", "postgres:postgres", "db:5432"),
+  dbUri("mysql", "root:secret123", "127.0.0.1:3306"), dbUri("postgres", "user:password", "db.example.com"),
+  dbUri("postgres", "user:yourpassword", "db.example.com"), dbUri("postgres", "${USER}:${PASS}", "db.example.com"),
+  dbUri("postgres", "user:$DB_PASS", "db.example.com"), "redis://cache.example.com:6379",
+  jwt({ iss: "supabase", role: "anon" }), ["sb", "publishable", "a1".repeat(12)].join("_"),
+  "NavigationContainerRefContext.create.someVeryLongFunctionNameInsideOfIt",
+];
+
+test("keys of databases, bots and sign-ins are found, examples and public keys are not", () => {
+  const scan = (text: string) => scanFilesForLeakedSecrets([{ path: "a.js", content: `const k = "${text}";` }]);
+  for (const [name, key] of newKeys) {
+    const found = scan(key);
+    assert.ok(found.length === 1 && found[0].includes(name), `${name}: ${key} -> ${found}`);
+    assert.ok(!hideSecrets(`x "${key}" y`).includes(key), key);
+  }
+  for (const text of notKeys) assert.deepEqual(scan(text), [], text);
+  // A real one after an example still counts.
+  assert.equal(scan(`${notKeys[0]} ${newKeys[1][1]}`).length, 1);
+});
+
+test("a long text made to look like a key does not hold up the scan", () => {
+  const long = [
+    `eyJ${"a".repeat(20)}.eyJ${"c2VydmljZV9yb2xl".repeat(30_000)}`, "eyJ-".repeat(100_000), `postgres://a:${"b".repeat(400_000)}`,
+    `x${"MTk4".repeat(100_000)}`, "postgres://a:bbbbbb".repeat(20_000),
+  ].map((content) => ({ path: "a.js", content }));
+  const start = performance.now();
+  assert.deepEqual(scanFilesForLeakedSecrets(long), []);
+  assert.ok(performance.now() - start < 3_000);
+});
+
+test("grep finds the same new keys as the app", (t) => {
+  // It has no list of examples, but must not stop at public keys.
+  const lines = [...newKeys.map(([, key]) => key), ...notKeys.slice(-4)];
+  const { error, stdout } = spawnSync("grep", ["-nE", "-e", SECRET_GREP_PATTERN], { input: lines.join("\n"), encoding: "utf8" });
+  if (error) return t.skip("grep is not installed");
+  assert.deepEqual(stdout.trim().split("\n").map((line) => Number.parseInt(line, 10)), newKeys.map((_, i) => i + 1));
 });

@@ -25,7 +25,7 @@
   "cmd.autoConfigureDebug": "Vibecode: Thiết lập debug (F5)",
   "cmd.startDebugging": "Vibecode: Chạy debug (F5)",
   "cmd.livePreview": "Vibecode: Xem thử website",
-  "cmd.cfDev": "Vibecode: Chạy thử với Cloudflare (npx cf dev)",
+  "cmd.cfDev": "Vibecode: Chạy thử với Cloudflare (cf dev)",
   "cmd.cfDeploy": "Vibecode: Đưa lên Cloudflare (npx cf deploy)",
   "cmd.scaffoldCfVicode": "Vibecode: Tạo khung dự án Cloudflare",
   "cmd.showCommands": "Vibecode: Xem tất cả lệnh",
