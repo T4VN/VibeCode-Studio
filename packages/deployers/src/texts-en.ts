@@ -414,6 +414,12 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "UI Check failed: {0}",
   "Dự án có {0} tệp ({1} MB).":
     "The project has {0} {0|file|files} ({1} MB).",
+  "Đã áp dụng {0} tệp ở phiên trước": "{0} {0|file|files} applied in an earlier session",
+  "Không còn bản lưu cũ của {0} để hoàn tác.": "The old version of {0} is no longer saved, so it cannot be undone.",
+  "Có tệp không khôi phục được.": "Some files cannot be restored.",
+  "App không giữ bản cũ của các tệp sau, vì chúng chứa khóa bí mật, quá lớn hoặc bản lưu đã bị xóa:\n{0}":
+    "The app has no old version of these files, because they hold secret keys, are very large, or the saved version was deleted:\n{0}",
+  "Khôi phục phần còn lại": "Restore the others",
   "Không chép {0} vì đường dẫn đi qua một liên kết.":
     "{0} was not copied because its path goes through a link.",
   "Không gộp {0} vì đường dẫn đi qua một liên kết.":

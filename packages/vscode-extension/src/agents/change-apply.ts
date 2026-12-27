@@ -7,7 +7,7 @@ import { scanFilesForLeakedSecrets } from "@vibecode/deployers";
 import { sanitizeRelativeWorkspacePath } from "../diff-apply.ts";
 import { hashFile, type FileChange } from "./workspace-copy.ts";
 
-interface UndoEntry {
+export interface UndoEntry {
   readonly path: string;
   /** Null when the file did not exist before. */
   readonly before: Uint8Array | null;

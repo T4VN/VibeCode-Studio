@@ -31,6 +31,7 @@ import {
   type ApiAgentId,
   type CliAgentId,
 } from "./agents/types.ts";
+import type { SavedUndo } from "./agents/undo-store.ts";
 import type { FileChange } from "./agents/workspace-copy.ts";
 import type { Attachment } from "./attachments.ts";
 import type { ChatStatus } from "./chat-session.ts";
@@ -203,6 +204,8 @@ export interface SidebarChatMessage {
   readonly changes?: readonly FileChange[];
   /** The proposed files were too big to keep after a restart. */
   readonly filesNotSaved?: boolean;
+  /** What Undo needs after a restart. */
+  readonly savedUndo?: SavedUndo;
   readonly action?: "openFolder" | "runPlan";
   /** Names of what was sent along. */
   readonly attached?: readonly string[];
@@ -1084,7 +1087,12 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         ${editCardHtml}
         <div class="vb-msg-body">${bodyHtml}</div>
         ${
-          msg.filesNotSaved
+          msg.filesNotSaved && state.undoableMessages.includes(msgIdx)
+            ? `<div class="vb-edit-card"><div class="vb-edit-head">
+                <span>${tr`Đã áp dụng ${msg.applied?.length ?? 0} tệp ở phiên trước`}</span>
+                <button type="button" class="vb-btn-sm" data-action="undoChanges" data-msg="${msgIdx}">${en ? "Undo" : "Hoàn tác"}</button>
+              </div></div>`
+            : msg.filesNotSaved
             ? `<div class="vb-hero-sub">${en ? "The proposed files were too big to keep after a restart. Ask the AI to make them again." : "Các tệp đề xuất quá lớn nên không giữ lại được sau khi mở lại. Hãy nhờ AI làm lại."}</div>`
             : ""
         }

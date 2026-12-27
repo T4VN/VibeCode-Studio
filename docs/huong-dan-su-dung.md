@@ -112,7 +112,7 @@ Các nhãn phía trên ô nhập cho biết ngữ cảnh hiện tại: file đan
 | **+** | Thêm vào tin nhắn: ảnh hoặc tệp, tệp trong dự án (`@`), tất cả lệnh (`/`) và **Check bảo mật** |
 | **Hỏi tôi / Tự áp dụng / Chỉ lập kế hoạch** | AI được làm gì với tệp khi bạn Chat ([mục 5](#chọn-quyền-sửa-tệp)) |
 | **Tự động / Thấp / Vừa / Cao / Tối đa** | AI nghĩ kỹ tới mức nào. Mức cao chậm hơn và tốn nhiều hạn mức hơn |
-| **Vibe / Teach** | Vibe (tức Dev) trả lời gọn; Teach giải thích từng bước cho người học |
+| **Vibe / Teach** | Vibe (tức Dev) trả lời gọn; Teach vẫn đưa đủ file để bạn áp dụng, rồi giải thích từng bước bằng lời dễ hiểu. Team cũng viết kế hoạch và nhận xét theo cách đó |
 
 ![Chế độ Teach được bật ở ô nhập và thanh trạng thái](images/huong-dan/che-do-day.png)
 
@@ -198,7 +198,7 @@ Dùng Chat để hỏi, giải thích hoặc sửa việc nhỏ.
 
 ![Bản so sánh thay đổi mở trong vùng soạn thảo](images/huong-dan/xem-diff.png)
 
-5. Bấm **✓ Áp dụng** cho từng file, hoặc **Áp dụng tất cả** nếu có nhiều file. App lưu file ngay và ghi **Đã áp dụng** trên khung. Muốn quay lại thì bấm **Hoàn tác** trên khung.
+5. Bấm **✓ Áp dụng** cho từng file, hoặc **Áp dụng tất cả** nếu có nhiều file. App lưu file ngay và ghi **Đã áp dụng** trên khung. Muốn quay lại thì bấm **Hoàn tác** trên khung. Nút này vẫn dùng được sau khi đóng rồi mở lại app, trừ tệp chứa khóa bí mật và tệp lớn hơn 5 MB: app không lưu bản cũ của chúng, và sẽ nêu tên trước khi khôi phục phần còn lại.
 
 Bấm **Dừng** để dừng giữa chừng.
 

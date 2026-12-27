@@ -8,6 +8,7 @@ export {
   CURATED_VSCODE_EXTENSIONS,
   buildIdeSystemPrompt,
   SPEC_RULES,
+  teachRule,
   detectProjectTasks,
   generateVscodeDebugAndTasks,
 } from "./ide/ide-agent.ts";

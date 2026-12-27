@@ -125,6 +125,8 @@ const SRC = "../packages/vscode-extension/src";
 const { activate, deactivate } = await import(`${SRC}/extension.ts`);
 const { askInTurn, inTurnOf } = await import(`${SRC}/chat-session.ts`);
 const { buildNotifyCommand } = await import(`${SRC}/notify.ts`);
+const { readProjectRulesPrompt } = await import(`${SRC}/agents/project-memory.ts`);
+const { UNDO_LIMITS, UndoStore } = await import(`${SRC}/agents/undo-store.ts`);
 const { addAttachment, createAttachment, describeAttachments, rankNames, readMentions } = await import(`${SRC}/attachments.ts`);
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
@@ -202,6 +204,7 @@ async function start(t: TestContext, files: Record<string, string> = {}, store =
   activate({
     subscriptions,
     extensionUri: uri("/ext"),
+    storageUri: uri(path.join(root, ".git", "storage")),
     globalStorageUri: uri(path.join(root, "..", "vibecode-chat-storage")),
     workspaceState: memento,
     globalState: { get: () => undefined, update: async () => {} },
@@ -537,6 +540,82 @@ test("Chat with Codex: one copy per chat that follows the project, and the sessi
   assert.match(reopened.stdin, /LOSE IT/);
   await deactivate();
   assert.equal(fs.existsSync(reopened.cwd), false);
+});
+
+test("Chat: applied files can be undone after a restart, and secret ones are named", async (t) => {
+  const key = `sk-ant-${"a1B2".repeat(12)}`;
+  const app = await start(t, { "a.txt": "cũ", "key.txt": key });
+  app.post({ type: "sendPrompt", prompt: "sửa" });
+  (await app.call(1)).end([vibeFile("a.txt", "x".repeat(130_000)), vibeFile("key.txt", "mới"), vibeFile("new.txt", "mới")].join("\n"));
+  await app.idle();
+  answer = (buttons) => buttons[0];
+  app.post({ type: "applyAll", msgIndex: 1 });
+  await until("the files are there", () => app.read("new.txt") && /data-action="undoChanges"/.test(app.chatText()));
+  const stored = path.join(root, ".git", "storage", "undo-files");
+  assert.deepEqual(fs.readdirSync(stored).map((f) => fs.readFileSync(path.join(stored, f), "utf8")), ["cũ"]);
+  assert.doesNotMatch(JSON.stringify([...app.store]), new RegExp(key));
+
+  const again = await start(t, {}, app.store);
+  assert.match(again.chatText(), /Đã áp dụng 3 tệp ở phiên trước/);
+  warnings.length = 0;
+  answer = () => undefined;
+  again.post({ type: "undoChanges", msgIndex: 1 });
+  await until("the question", () => warnings.length);
+  assert.match(warnings[0], /Có tệp không khôi phục được/);
+  assert.equal(again.read("a.txt")?.trim().length, 130_000);
+  answer = (buttons) => buttons[0];
+  again.post({ type: "undoChanges", msgIndex: 1 });
+  await until("the old text", () => again.read("a.txt") === "cũ" && again.read("new.txt") === null);
+  assert.equal(again.read("key.txt")?.trim(), "mới");
+  await until("nothing is left to undo", () => !/data-action="undoChanges"/.test(again.chatText()));
+  assert.deepEqual(fs.readdirSync(stored), []);
+});
+
+test("Undo store: limits, damage and clean-up", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-undo-test-"));
+  const limit = UNDO_LIMITS.messages;
+  try {
+    const store = new UndoStore(dir);
+    const files = path.join(dir, "undo-files");
+    const entry = (name: string, before: string | null) => ({ path: name, before: before === null ? null : Buffer.from(before), afterHash: null });
+    assert.equal(store.save([entry(".env", "K=1")]), null);
+    const [older, newer] = [{}, {}];
+    const chat = {
+      updatedAt: 1,
+      messages: [older, newer],
+      savedUndo: new Map([[older, store.save([entry("a", "one")])], [newer, store.save([entry("a", "two"), entry("b", null)])]]),
+    };
+    fs.writeFileSync(path.join(files, "left.tmp"), "");
+    UNDO_LIMITS.messages = 1;
+    store.prune([chat]);
+    assert.deepEqual([chat.savedUndo.has(older), chat.savedUndo.has(newer), fs.readdirSync(files).length], [false, true, 1]);
+    fs.writeFileSync(path.join(files, fs.readdirSync(files)[0]), "bad");
+    const loaded = store.load(chat.savedUndo.get(newer)!);
+    assert.deepEqual([loaded.entries.map((e: { path: string }) => e.path), loaded.lost], [["b"], ["a"]]);
+    store.prune([]);
+    assert.deepEqual(fs.readdirSync(files), []);
+    assert.equal(new UndoStore(null).save([entry("a", "one")]), null);
+  } finally {
+    UNDO_LIMITS.messages = limit;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Project rules: both files, cut when long, never with a key", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-rules-test-"));
+  try {
+    assert.equal(readProjectRulesPrompt(dir), "");
+    fs.writeFileSync(path.join(dir, "AGENTS.md"), "Use tabs.");
+    fs.writeFileSync(path.join(dir, "claude.md"), "line\n".repeat(5_000));
+    const text = readProjectRulesPrompt(dir);
+    assert.match(text, /AGENTS\.md">\nUse tabs\.\n<\/project-rules>\n<project-rules path="claude\.md">/);
+    assert.match(text, /\[The file goes on\]/);
+    assert.ok(text.length < 12_500);
+    fs.writeFileSync(path.join(dir, "AGENTS.md"), `key sk-ant-${"a1B2".repeat(12)}`);
+    assert.doesNotMatch(readProjectRulesPrompt(dir), /sk-ant/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("Attachments: an env template comes along as text, also for an agent that opens files itself", () => {

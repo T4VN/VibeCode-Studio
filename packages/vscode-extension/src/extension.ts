@@ -36,7 +36,8 @@ import {
 } from "./agents/agent-controller.ts";
 import { describeFailure } from "./agents/api-backend.ts";
 import { canRunByItself, hashFile, isSecretFile } from "./agents/workspace-copy.ts";
-import { applyChanges, undoChanges } from "./agents/change-apply.ts";
+import { applyChanges, undoChanges, type UndoEntry } from "./agents/change-apply.ts";
+import { mergeUndo, UndoStore } from "./agents/undo-store.ts";
 import { CLI_INFO } from "./agents/cli-locator.ts";
 import {
   PRESET_CUSTOM_ROLES,
@@ -61,7 +62,7 @@ import {
 } from "./specs.ts";
 import { findCommand } from "./command-list.ts";
 import { describeBranch, listBranches, listTags, readCommits } from "./spec-git.ts";
-import { addToMemory, createMemory, MEMORY_PATH, readMemoryPrompt } from "./agents/project-memory.ts";
+import { addToMemory, createMemory, MEMORY_PATH, readMemoryPrompt, readProjectRulesPrompt } from "./agents/project-memory.ts";
 import {
   advanceSchedule,
   nextRunAfter,
@@ -287,6 +288,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   readonly #secrets: VscodeSecretKeyStore;
   readonly #proposedProvider: VibecodeProposedContentProvider;
   readonly #agents: AgentController;
+  readonly #undoStore: UndoStore;
   readonly #workspaceState: vscode.Memento | undefined;
   readonly #globalState: vscode.Memento | undefined;
   readonly #openOnboarding: () => void;
@@ -317,6 +319,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       () => void this.refresh(),
       context.globalState,
     );
+    this.#undoStore = new UndoStore(context.storageUri?.fsPath ?? null);
     this.#chats = loadChats(this.#chatHistoryStore());
     this.#chat = this.#chats[0];
   }
@@ -327,6 +330,11 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   }
 
   #saveChatHistory(): Promise<void> {
+    try {
+      this.#undoStore.prune(this.#chats);
+    } catch {
+      // Files that cannot be deleted now go the next time.
+    }
     return saveChats(this.#chatHistoryStore(), this.#chats, this.#chat);
   }
 
@@ -414,7 +422,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     const chat = this.#chat;
     const target = chat.messages[index];
     if (target?.role !== "user" || chat.isBusy) return;
-    const changed = chat.messages.slice(index).filter((m) => chat.undo.has(m)).reverse();
+    const changed = chat.messages.slice(index).filter((m) => chat.canUndo(m)).reverse();
     const withFiles = tr("Quay lại và khôi phục tệp");
     const chatOnly = changed.length ? tr("Chỉ quay lại trong chat") : tr("Quay lại");
     const answer = await vscode.window.showWarningMessage(
@@ -434,7 +442,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     }
     const at = chat.messages.indexOf(target);
     if (at === -1 || chat.isBusy) return;
-    for (const message of chat.messages.splice(at)) chat.undo.delete(message);
+    for (const message of chat.messages.splice(at)) chat.forgetUndo(message);
     chat.agentSession = null; // The agent's own record still has what was taken back.
     chat.queue = [];
     chat.attachments = [...(target.sent ?? [])];
@@ -444,19 +452,50 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     await this.refresh();
   }
 
+  /** What a message can undo, and the files whose old version is gone. After a restart it comes from the disk. */
+  #undoOf(chat: ChatSession, message: SidebarChatMessage): { readonly entries: readonly UndoEntry[]; readonly lost: readonly string[] } {
+    const saved = chat.savedUndo.get(message);
+    const held = chat.undo.get(message);
+    const { entries, lost } = held ? { entries: held, lost: saved?.skipped ?? [] } : saved ? this.#undoStore.load(saved) : { entries: [], lost: [] };
+    return { entries, lost: lost.filter((file) => !entries.some((entry) => entry.path === file)) };
+  }
+
+  #keepUndo(chat: ChatSession, message: SidebarChatMessage, entries: readonly UndoEntry[], lost: readonly string[]): void {
+    chat.undo.set(message, entries);
+    const saved = this.#undoStore.save(entries, lost);
+    if (saved) chat.savedUndo.set(message, saved);
+    else chat.savedUndo.delete(message);
+  }
+
   /** False when the files were left as they are. */
   async #undo(chat: ChatSession, message: SidebarChatMessage): Promise<boolean> {
-    const entries = chat.undo.get(message);
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-    const left = entries && root ? await undoChanges(root, entries) : null;
-    if (!entries || !left) return false;
+    if (!root || !chat.canUndo(message)) return false;
+    const { entries, lost } = this.#undoOf(chat, message);
+    if (entries.length === 0) {
+      void vscode.window.showWarningMessage(tr`Không còn bản lưu cũ của ${lost.join(", ")} để hoàn tác.`);
+      return false;
+    }
+    if (lost.length > 0) {
+      const answer = await vscode.window.showWarningMessage(
+        tr("Có tệp không khôi phục được."),
+        {
+          modal: true,
+          detail: tr`App không giữ bản cũ của các tệp sau, vì chúng chứa khóa bí mật, quá lớn hoặc bản lưu đã bị xóa:\n${lost.join("\n")}`,
+        },
+        tr("Khôi phục phần còn lại"),
+      );
+      if (answer !== tr("Khôi phục phần còn lại")) return false;
+    }
+    const left = await undoChanges(root, entries);
+    if (!left) return false;
     if (left.length > 0) {
-      chat.undo.set(message, left);
+      this.#keepUndo(chat, message, left, lost);
       void vscode.window.showWarningMessage(
         tr`Chưa khôi phục vì các đường dẫn này giờ trỏ ra ngoài dự án: ${left.map((e) => e.path).join(", ")}. Bạn có thể thử lại sau.`,
       );
     } else {
-      chat.undo.delete(message);
+      chat.forgetUndo(message);
     }
     await this.#saveChatHistory();
     if (left.length < entries.length) {
@@ -601,7 +640,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       siteRules: readSiteRules(),
       siteRegion: readSiteRegion(),
       deployProvider: cfg.deployProvider,
-      undoableMessages: chat.messages.flatMap((m, i) => (chat.undo.has(m) ? [i] : [])),
+      undoableMessages: chat.messages.flatMap((m, i) => (chat.canUndo(m) ? [i] : [])),
       onboarding,
       uiLanguage: currentUiLanguage(),
       uiLanguageSetting: readUiLanguageSetting(),
@@ -1159,7 +1198,8 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     if (!root) throw new Error(tr("Hãy mở một thư mục trước."));
     const result = await applyChanges(root, selected);
     if (result.undo.length > 0) {
-      chat.undo.set(msg, [...(chat.undo.get(msg) ?? []), ...result.undo]);
+      const { entries, lost } = this.#undoOf(chat, msg);
+      this.#keepUndo(chat, msg, mergeUndo(entries, result.undo), lost);
     }
     if (result.conflicts.length > 0) {
       void vscode.window.showWarningMessage(
@@ -1345,6 +1385,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
 
     const baseSystemPrompt = buildIdeSystemPrompt({
       mode: turn.spec ? "spec" : "vibe",
+      planOnly: turn.permission === "plan",
       persona: cfg.persona,
       workspaceName: folderName,
       fileList: inventory.map((f) => f.path),
@@ -1362,6 +1403,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     const systemPrompt = [
       baseSystemPrompt,
       readSiteRulesPrompt(),
+      root ? readProjectRulesPrompt(root) : "",
       root ? readMemoryPrompt(root) : "",
       root && turn.spec ? specContext(root) : "",
       runStrixForTurn ? `${buildStrixSecurityPromptAddon(localSast)}${secSnapshot}` : "",

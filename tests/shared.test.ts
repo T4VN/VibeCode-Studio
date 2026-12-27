@@ -237,6 +237,11 @@ test("Desktop IDE helpers: detectProjectTasks, buildIdeSystemPrompt, generateVsc
   assert.match(specPrompt, /\.vibecode\/specs\//);
   assert.match(specPrompt, /Teach/i);
   assert.match(specPrompt, /Missing semicolon/);
+  assert.doesNotMatch(specPrompt, /first give the complete, working files/);
+
+  const teach = { mode: "vibe", persona: "teach", workspaceName: "web", fileList: [] } as const;
+  assert.match(buildIdeSystemPrompt(teach), /first give the complete, working files/);
+  assert.doesNotMatch(buildIdeSystemPrompt({ ...teach, planOnly: true }), /first give the complete, working files/);
 
   const devPrompt = buildIdeSystemPrompt({
     mode: "vibe",

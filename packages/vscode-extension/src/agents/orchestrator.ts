@@ -123,6 +123,12 @@ export const DEFAULT_TEAM_LIMITS: TeamLimits = {
   agentCalls: 8,
 };
 
+const LEARNER_FOCUS: Readonly<Record<TeamRole, string>> = {
+  planner: "The user does not write code. Write the summary, the steps and what counts as done in plain, everyday words, and explain every term you need.",
+  coder: "The user does not write code. Finish every planned step with complete, working code. Leave no exercises or placeholders.",
+  reviewer: "The user does not write code. Write the summary and the issues in plain, everyday words: what works, what is broken, and what the user would notice.",
+};
+
 export interface TeamRequest {
   readonly prompt: string;
   /** Pictures that belong to the request. The planner and the coders get them. */
@@ -144,6 +150,8 @@ export interface TeamRequest {
   readonly decisionGate?: boolean;
   /** Extra guidance per role, from a team template. */
   readonly focus?: Readonly<Partial<Record<TeamRole, string>>>;
+  /** Set when the user reads the plan and the review as someone who does not write code. */
+  readonly forLearner?: boolean;
   /** Background about the project for every role. */
   readonly projectNotes?: string;
   /** Said to the planner only. With it, the planner may return no steps to say there is nothing left. */
@@ -546,7 +554,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
         {
           cwd: extra.cwd ?? copy.dir,
           access,
-          instructions: [extra.instructions ?? INSTRUCTIONS[role], req.focus?.[focusRole], req.projectNotes]
+          instructions: [extra.instructions ?? INSTRUCTIONS[role], req.focus?.[focusRole], req.forLearner && LEARNER_FOCUS[focusRole], req.projectNotes]
             .filter(Boolean)
             .join("\n\n"),
           prompt,

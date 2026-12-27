@@ -7,6 +7,7 @@ import {
   DEFAULT_AI_MODELS,
   detectProjectTasks,
   SPEC_RULES,
+  teachRule,
   tr,
   uiLanguage,
   type AiEffort,
@@ -225,7 +226,7 @@ function buildChatInstructions(persona: IdePersona, specMode: boolean, planOnly:
           "The user reviews and applies these blocks. Only use them when a change is wanted.",
         ]),
     persona === "teach"
-      ? "Teach mode: explain step by step, for a learner."
+      ? teachRule(!specMode && !planOnly)
       : "Dev mode: be concise and production-minded.",
     ...(specMode
       ? [SPEC_RULES]
@@ -860,6 +861,7 @@ export class AgentController {
     | "decisionGate"
     | "askPages"
     | "focus"
+    | "forLearner"
     | "projectNotes"
     | "customRoles"
   > {
@@ -891,6 +893,7 @@ export class AgentController {
       decisionGate,
       askPages: uiCheck && findSite(root) !== null,
       focus: TEAM_TEMPLATES[template].focus,
+      forLearner: vscode.workspace.getConfiguration("vibecode").get<string>("persona") === "teach",
       projectNotes: [readSiteRulesPrompt(), readMemoryPrompt(root)].filter(Boolean).join("\n\n"),
       customRoles: mappedCustom,
     };
