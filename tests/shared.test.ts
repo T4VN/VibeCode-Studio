@@ -237,6 +237,11 @@ test("Desktop IDE helpers: detectProjectTasks, buildIdeSystemPrompt, generateVsc
   assert.match(specPrompt, /\.vibecode\/specs\//);
   assert.match(specPrompt, /Teach/i);
   assert.match(specPrompt, /Missing semicolon/);
+  assert.doesNotMatch(specPrompt, /first give the complete, working files/);
+
+  const teach = { mode: "vibe", persona: "teach", workspaceName: "web", fileList: [] } as const;
+  assert.match(buildIdeSystemPrompt(teach), /first give the complete, working files/);
+  assert.doesNotMatch(buildIdeSystemPrompt({ ...teach, planOnly: true }), /first give the complete, working files/);
 
   const devPrompt = buildIdeSystemPrompt({
     mode: "vibe",
@@ -368,6 +373,15 @@ test("Strix Security integration: 0-token local SAST, opt-in prompt and CLI comm
   assert.ok(cwes.has("CWE-89"), "Expected SQLi CWE-89");
   assert.ok(cwes.has("CWE-1022"), "Expected tabnabbing CWE-1022");
 
+  // Raw HTML in the usual frameworks, and the older rules in their files too
+  for (const [path, content] of [
+    ["a.jsx", "<p dangerouslySetInnerHTML={{ __html: bio }} />"], ["a.vue", '<p v-html="bio"></p>'],
+    ["a.svelte", "{@html bio}"], ["b.vue", "el.innerHTML = bio;"], ["a.cjs", "eval(code)"],
+  ]) {
+    assert.equal(runLocalStrixSastScan([{ path, content }]).findings.length, 1, path);
+  }
+  assert.equal(runLocalStrixSastScan([{ path: "a.jsx", content: '<a target="_blank"' }]).findings.length, 0);
+
   const optedInAddon = buildStrixSecurityPromptAddon(vulnReport);
   assert.ok(optedInAddon.includes("STRIX WHITE-BOX SECURITY MODE"));
   assert.ok(optedInAddon.includes("CWE-89"));
@@ -388,14 +402,24 @@ test("Strix Security integration: 0-token local SAST, opt-in prompt and CLI comm
   assert.match(md, /my-dragged-folder/);
   assert.match(md, /CWE-89/);
 
+  // A key that the cut would split is hidden before.
+  const cutKey = buildWorkspaceSecurityContext([{ path: "src/App.vue", content: `${"x".repeat(3_950)} ${"postgres"}://app:${"S3cret".repeat(6)}@db.example.com` }]);
+  assert.doesNotMatch(cutKey, /S3cret/);
   const ctxSnap = buildWorkspaceSecurityContext(
     [
       { path: "readme.md", content: "docs" },
       { path: "src/ui/footer.ts", content: "export const footer = 'ok';" },
       { path: "src/auth.ts", content: "export const verify = () => true;" },
+      { path: "src/App.jsx", content: "app" },
+      { path: "src/Page.vue", content: "page" },
+      { path: "src/Card.svelte", content: "card" },
+      { path: "src/index.astro", content: "astro" },
     ],
     vulnReport,
   );
+  for (const file of ["src/App.jsx", "src/Page.vue", "src/Card.svelte", "src/index.astro"]) {
+    assert.ok(ctxSnap.includes(file), file);
+  }
   assert.equal(ctxSnap.includes("readme.md"), false);
   assert.ok(ctxSnap.indexOf("src/auth.ts") < ctxSnap.indexOf("src/ui/footer.ts"));
 });

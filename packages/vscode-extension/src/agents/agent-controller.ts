@@ -7,6 +7,7 @@ import {
   DEFAULT_AI_MODELS,
   detectProjectTasks,
   SPEC_RULES,
+  teachRule,
   tr,
   uiLanguage,
   type AiEffort,
@@ -43,6 +44,7 @@ import { readSiteRulesPrompt } from "../site-rules.ts";
 import { addToMemory, readMemoryPrompt } from "./project-memory.ts";
 import { findBrowser } from "./browser.ts";
 import { findSite, type SiteSource } from "./site-server.ts";
+import { resolveCfCommand } from "../cf-cli.ts";
 import { runUiCheck, uiNotRun, type UiCheckReport } from "./ui-check.ts";
 import { isTeamTemplateId, TEAM_TEMPLATES, type TeamTemplateId } from "./team-templates.ts";
 import {
@@ -225,7 +227,7 @@ function buildChatInstructions(persona: IdePersona, specMode: boolean, planOnly:
           "The user reviews and applies these blocks. Only use them when a change is wanted.",
         ]),
     persona === "teach"
-      ? "Teach mode: explain step by step, for a learner."
+      ? teachRule(!specMode && !planOnly)
       : "Dev mode: be concise and production-minded.",
     ...(specMode
       ? [SPEC_RULES]
@@ -246,7 +248,19 @@ export interface AgentSession {
   readonly id: string;
 }
 
+/** The copy that an agent reads in one chat. It stays for the next message. */
+interface ChatCopy {
+  readonly copy: WorkspaceCopy;
+  /** What Codex remembers belongs to this folder. */
+  codexSession?: string;
+  busy: boolean;
+}
+
+/** They take as much disk space as the project. */
+const MAX_CHAT_COPIES = 4;
+
 export interface ChatRequest {
+  readonly chatId: string;
   readonly engine: AgentId;
   readonly session: AgentSession | null;
   readonly onSession: (session: AgentSession | null) => void;
@@ -316,6 +330,8 @@ export class AgentController {
   readonly #resting = new Map<AgentId, number>();
   /** Agents that failed because of a limit, which ends, and not for a reason that stays. */
   readonly #hitQuota = new Set<AgentId>();
+  /** The one used last is at the end. */
+  readonly #chatCopies = new Map<string, ChatCopy>();
 
   constructor(
     storageDir: string | null,
@@ -434,48 +450,8 @@ export class AgentController {
     return listApiModels(provider, await this.#getKey(provider), customUrl);
   }
 
-  /** Lets the user choose who answers and with which model, from what their accounts and keys offer. */
-  async pickModel(): Promise<void> {
-    const cfg = vscode.workspace.getConfiguration("vibecode");
-    const { engine } = readAgentSettings();
-    const current: AgentId = engine === "api" ? apiAgentOf(cfg.get<string>("provider")) : engine;
-    const currentModel = this.#member(current).model ?? "";
-    type Item = vscode.QuickPickItem & { readonly agent?: AgentId; readonly model?: string };
-    const load = async (): Promise<Item[]> => {
-      if (this.#statuses.size === 0) await this.refreshStatuses();
-      if (this.#models.size === 0) await this.refreshModels();
-      const items: Item[] = [];
-      for (const agent of [...CLI_AGENT_IDS, ...API_AGENT_IDS]) {
-        const models = this.#models.get(agent) ?? [];
-        const ready = isCliAgentId(agent)
-          ? this.#statuses.get(agent)?.auth === "signed-in"
-          : models.length > 0 || Boolean(await this.#getKey(providerOf(agent)));
-        if (!ready) continue;
-        const fallback = isCliAgentId(agent) ? "" : DEFAULT_AI_MODELS[providerOf(agent)];
-        const choices = [
-          ...(isCliAgentId(agent) || models.length === 0 ? [{ id: fallback, name: fallback || autoModelLabel(labelOf(agent), models) }] : []),
-          ...models,
-        ];
-        items.push({ label: labelOf(agent), kind: vscode.QuickPickItemKind.Separator });
-        for (const { id: model, name } of choices) {
-          const inUse = agent === current && model === currentModel;
-          items.push({
-            label: `${inUse ? "$(check) " : ""}${name}`,
-            description: [labelOf(agent), name === model ? "" : model].filter(Boolean).join(" · "),
-            agent,
-            model,
-          });
-        }
-      }
-      return items.length ? items : [{ label: tr("Chưa có AI nào sẵn sàng"), detail: tr("Đăng nhập một AI hoặc nhập API key trong phần Cài đặt.") }];
-    };
-    const picked = await vscode.window.showQuickPick(load(), {
-      placeHolder: tr("Chọn AI và model để trả lời. Gõ để lọc."),
-      matchOnDescription: true,
-      ignoreFocusOut: true, // The first list takes a few seconds.
-    });
-    if (!picked?.agent) return;
-    const { agent, model = "" } = picked;
+  /** Who answers from now on, and with which model. Without a model the AI decides. */
+  async chooseModel(agent: AgentId, model: string): Promise<void> {
     await saveEngine(agent, model);
     this.#resting.delete(agent); // The user wants this one now.
     this.#onStatusChange();
@@ -645,6 +621,26 @@ export class AgentController {
     return CLI_INFO[id].billingEnvVars.filter((name) => process.env[name]);
   }
 
+  /** For an AI without a key: offers those that are signed in on this computer. The chosen one answers from now on. */
+  async offerSignedIn(from: AgentId, signal: AbortSignal): Promise<CliAgentId | null> {
+    const signedIn = () => this.statuses.filter((s) => s.path && s.auth === "signed-in" && this.restingUntil(s.id) === null).map((s) => s.id);
+    // Looked at again when there is none: the user may just have signed in.
+    if (!signedIn().length) await this.refreshStatuses();
+    const ids = signedIn();
+    if (!ids.length || signal.aborted) return null;
+    notifyNeeded();
+    const use = (id: CliAgentId): string => tr`Dùng ${labelOf(id)}`;
+    const answer = await askInTurn(() => vscode.window.showInformationMessage(
+      tr`${labelOf(from)} chưa có key. Dùng AI đã đăng nhập trên máy này?`,
+      { modal: true, detail: tr("AI bạn chọn sẽ trả lời từ tin này. Muốn đổi, bấm tên model dưới ô chat.") },
+      ...ids.map(use),
+    ));
+    const id = ids.find((i) => use(i) === answer);
+    if (!id || signal.aborted) return null;
+    await this.chooseModel(id, vscode.workspace.getConfiguration("vibecode").get<Record<string, string>>("agents.models")?.[id] ?? "");
+    return id;
+  }
+
   async #confirmBilling(id: CliAgentId): Promise<boolean> {
     const info = CLI_INFO[id];
     const found = this.#unconfirmedBilling(id);
@@ -681,6 +677,48 @@ export class AgentController {
       ));
       return answer === tr("Vẫn sao chép") ? WorkspaceCopy.create({ ...options, allowLarge: true }) : null;
     }
+  }
+
+  async #openChatCopy({ chatId, root, signal }: ChatRequest): Promise<ChatCopy | null> {
+    const held = this.#chatCopies.get(chatId);
+    if (held?.copy.root === root) {
+      this.#chatCopies.delete(chatId);
+      this.#chatCopies.set(chatId, held);
+      held.busy = true;
+      try {
+        await held.copy.sync(signal);
+        return held;
+      } catch {
+        held.busy = false; // A new copy can still work.
+      }
+    }
+    await this.closeChatCopy(chatId);
+    signal.throwIfAborted();
+    await this.#closeIdleCopies(MAX_CHAT_COPIES - 1);
+    const copy = await this.#createCopy(root, signal);
+    if (!copy) return null;
+    const opened: ChatCopy = { copy, busy: true };
+    this.#chatCopies.set(chatId, opened);
+    await this.#closeIdleCopies(MAX_CHAT_COPIES); // Other chats can have started at the same time.
+    return opened;
+  }
+
+  /** The oldest go first. */
+  async #closeIdleCopies(keep: number): Promise<void> {
+    const idle = [...this.#chatCopies].filter(([, c]) => !c.busy).map(([id]) => id);
+    for (const id of idle.slice(0, Math.max(0, this.#chatCopies.size - keep))) await this.closeChatCopy(id);
+  }
+
+  /** Call it when a chat is closed. A copy in use goes away after the answer. */
+  async closeChatCopy(chatId: string): Promise<void> {
+    const held = this.#chatCopies.get(chatId);
+    this.#chatCopies.delete(chatId);
+    // What cannot be deleted now goes with the next start.
+    if (held && !held.busy) await held.copy.dispose().catch(() => {});
+  }
+
+  async closeAllChatCopies(): Promise<void> {
+    await Promise.all([...this.#chatCopies.keys()].map((id) => this.closeChatCopy(id)));
   }
 
   /** Answers one message. When an agent cannot go on, the next one in the fallback list does. */
@@ -721,15 +759,16 @@ export class AgentController {
 
   async #chatWith(engine: AgentId, req: ChatRequest): Promise<AgentResult | null> {
     const { backend, model, effort } = this.#member(engine);
-    // A Codex session remembers its folder, and the copy of the last answer is gone. It gets the history instead.
-    const session = engine !== "codex" && req.session?.engine === engine ? req.session.id : undefined;
-    const copy = backend.isolateReads ? await this.#createCopy(req.root, req.signal) : null;
-    if (backend.isolateReads && !copy) return null;
+    const held = backend.isolateReads ? await this.#openChatCopy(req) : null;
+    if (backend.isolateReads && !held) return null;
+    const known = req.session?.engine === engine ? req.session.id : undefined;
+    // A Codex session remembers its folder. When that copy is gone, it gets the history instead.
+    const session = engine === "codex" && held?.codexSession !== known ? undefined : known;
     let text = "";
-    try {
-      const result = await backend.run(
+    const ask = (session: string | undefined): Promise<AgentResult> =>
+      backend.run(
         {
-          cwd: copy?.dir ?? req.root,
+          cwd: held?.copy.dir ?? req.root,
           access: "read",
           instructions: [buildChatInstructions(req.persona, req.specMode, req.planOnly), readSiteRulesPrompt(), readMemoryPrompt(req.root)]
             .filter(Boolean)
@@ -753,12 +792,21 @@ export class AgentController {
           else req.onProgress(event.target ? `${event.name} ${event.target}` : event.name);
         },
       );
+    try {
+      let result = await ask(session);
+      // The CLI can have lost the session, or not know how to go on with one. Nothing was answered yet.
+      const lost = session && result.status === "failed" && !text && ["other", "unsupported-version"].includes(result.errorKind ?? "other");
+      if (lost && !req.signal.aborted) result = await ask(undefined);
+      if (held && engine === "codex" && result.status === "ok") held.codexSession = result.sessionId;
       // An older session would not know this answer, so it is not continued.
       if (result.status === "ok") req.onSession(result.sessionId ? { engine, id: result.sessionId } : null);
       if (result.errorKind === "not-signed-in" && isCliAgentId(engine)) void this.refreshStatuses([engine]);
       return result;
     } finally {
-      await copy?.dispose();
+      if (held) {
+        held.busy = false;
+        if (this.#chatCopies.get(req.chatId) !== held) await held.copy.dispose().catch(() => {});
+      }
     }
   }
 
@@ -800,6 +848,7 @@ export class AgentController {
     | "decisionGate"
     | "askPages"
     | "focus"
+    | "forLearner"
     | "projectNotes"
     | "customRoles"
   > {
@@ -831,6 +880,7 @@ export class AgentController {
       decisionGate,
       askPages: uiCheck && findSite(root) !== null,
       focus: TEAM_TEMPLATES[template].focus,
+      forLearner: vscode.workspace.getConfiguration("vibecode").get<string>("persona") === "teach",
       projectNotes: [readSiteRulesPrompt(), readMemoryPrompt(root)].filter(Boolean).join("\n\n"),
       customRoles: mappedCustom,
     };
@@ -1040,9 +1090,12 @@ export class AgentController {
         return uiNotRun(tr("AI đã sửa các lệnh trong package.json và bạn chưa đồng ý chạy."));
       }
     }
+    const cf = site.kind === "dev" && site.command.startsWith("cf ") ? resolveCfCommand({ dir: copy.dir, root: copy.dir }) : null;
+    if (cf?.source === "missing") return uiNotRun(tr("Chưa có lệnh cf của Cloudflare để mở trang."));
     return runUiCheck({
       dir: copy.dir,
       site,
+      env: cf?.env,
       pages: outcome.plan?.pages ?? [],
       browserPath: configuredBrowserPath(),
       signal: run.signal,
@@ -1141,7 +1194,7 @@ export function assignSlot(
   else crew.ids[role] = id;
 }
 
-const configuredBrowserPath = (): string =>
+export const configuredBrowserPath = (): string =>
   vscode.workspace.getConfiguration("vibecode").get<string>("agents.browserPath") ?? "";
 
 const sameChanges = (a: readonly FileChange[], b: readonly FileChange[]): boolean => {
@@ -1199,7 +1252,17 @@ async function pickChecks(dir: string): Promise<PickedChecks | null> {
     : null;
 }
 
-function suggestChecks(dir: string, runsDevServer: boolean): { command: string; source: string }[] {
+function hasPackages(packageJson: string): boolean {
+  try {
+    const pkg = JSON.parse(packageJson) as { dependencies?: object; devDependencies?: object };
+    return Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** The commands offered to check what a team made. The user picks from them. */
+export function suggestChecks(dir: string, runsDevServer: boolean): { command: string; source: string }[] {
   const names = fs.readdirSync(dir);
   const packageJson = readPackageJson(dir) ?? "";
   const tasks = detectProjectTasks(
@@ -1216,11 +1279,11 @@ function suggestChecks(dir: string, runsDevServer: boolean): { command: string; 
     ["yarn.lock", "yarn install --frozen-lockfile"],
   ];
   const install = installs.find(([lock]) => names.includes(lock));
-  if (install && (runsDevServer || tasks.some((t) => t.command.startsWith("npm ")))) {
-    return [{ command: install[1], source: tr`${install[0]} (cài thư viện trong bản sao tạm)` }, ...tasks];
-  }
-  // Without a lock file only the dev server needs it, and a new lock file must not end up in the changes.
-  return runsDevServer
-    ? [{ command: "npm install --no-package-lock", source: tr("package.json (cài thư viện trong bản sao tạm)") }, ...tasks]
-    : tasks;
+  if (!names.includes("package.json")) return tasks;
+  const needsPackages = runsDevServer || tasks.some((t) => t.command.startsWith("npm "));
+  if (!needsPackages) return tasks;
+  if (install) return [{ command: install[1], source: tr`${install[0]} (cài thư viện trong bản sao tạm)` }, ...tasks];
+  if (!runsDevServer && !hasPackages(packageJson)) return tasks;
+  // A new lock file must not end up in the changes.
+  return [{ command: "npm install --no-package-lock", source: tr("package.json (cài thư viện trong bản sao tạm)") }, ...tasks];
 }

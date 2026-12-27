@@ -3,7 +3,7 @@
   "publisher": "t4vn",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "license": "MIT",
   "homepage": "https://vibecode.t4vn.com",
   "repository": {
@@ -113,6 +113,14 @@
         "command": "vibecode.startOnboarding",
         "title": "%cmd.startOnboarding%",
         "icon": "$(question)"
+      },
+      {
+        "command": "vibecode.createFromTemplate",
+        "title": "%cmd.createFromTemplate%"
+      },
+      {
+        "command": "vibecode.checkMachine",
+        "title": "%cmd.checkMachine%"
       },
       {
         "command": "vibecode.openSettings",
@@ -362,6 +370,12 @@
           "default": "ask",
           "scope": "application",
           "description": "%config.chatPermission%"
+        },
+        "vibecode.clarifyShortPrompts": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "%config.clarifyShortPrompts%"
         },
         "vibecode.notifications": {
           "type": "boolean",

@@ -485,14 +485,24 @@ export function generateVscodeDebugAndTasks(files: readonly VirtualFile[]): Vsco
 export interface IdeSystemPromptOptions {
   readonly mode: "vibe" | "spec";
   readonly persona?: IdePersona;
+  readonly planOnly?: boolean;
   readonly workspaceName: string;
   readonly fileList: readonly string[];
   readonly activeFile?: VirtualFile | null;
   readonly attachedFiles?: readonly VirtualFile[];
-  readonly lastTerminalOutput?: string;
   readonly diagnostics?: readonly IdeDiagnosticItem[];
   readonly gitSummary?: string;
 }
+
+const TEACH_WORDS = "Explain step by step in plain, everyday words, for someone who does not write code. Avoid terms that you do not explain.";
+
+/** For every AI that talks to a learner. `writesFiles` is false while it only plans or writes a spec. */
+export const teachRule = (writesFiles: boolean): string =>
+  writesFiles
+    ? "Teach mode: when a change or a new app is wanted, first give the complete, working files in <vibe-file> blocks. " +
+      "Never hold back the solution or leave exercises, unless the user asks for hints only. " +
+      `Then say what changed, how it works and how to try it. ${TEACH_WORDS}`
+    : `Teach mode: ${TEACH_WORDS}`;
 
 /** For every AI that writes a spec. */
 export const SPEC_RULES = [
@@ -507,7 +517,7 @@ export function buildIdeSystemPrompt(opts: IdeSystemPromptOptions): string {
   const persona: IdePersona = opts.persona ?? "dev";
   const personaInstruction =
     persona === "teach"
-      ? "Persona: Teach Mode (Students & Educators). Explain step-by-step why a bug or error occurred, break down the underlying concept clearly, and provide guided exercises or hints without spoiling the full solution unless the user explicitly asks for the complete code."
+      ? teachRule(opts.mode !== "spec" && !opts.planOnly)
       : "Persona: Dev Mode (Production Engineering). Deliver concise, production-ready diffs, root-cause fixes, and fast test/build/deploy commands.";
 
   const modeInstruction =
@@ -536,17 +546,13 @@ export function buildIdeSystemPrompt(opts: IdeSystemPromptOptions): string {
 
   const gitSnippet = opts.gitSummary ? `\nGit Context:\n${opts.gitSummary}` : "";
 
-  const terminalSnippet = opts.lastTerminalOutput
-    ? `\nRecent Terminal Output:\n\`\`\`\n${opts.lastTerminalOutput.slice(-2500)}\n\`\`\``
-    : "";
-
   return `You are Vibecode Studio's Senior Software Engineering AI Assistant.
 Workspace: ${opts.workspaceName}
 ${personaInstruction}
 ${modeInstruction}
 
 Workspace Files:
-${opts.fileList.slice(0, 80).join("\n")}${gitSnippet}${diagnosticsSnippet}${activeSnippet}${attachedSnippet}${terminalSnippet}
+${opts.fileList.slice(0, 80).join("\n")}${gitSnippet}${diagnosticsSnippet}${activeSnippet}${attachedSnippet}
 
 OUTPUT FORMAT:
 Whenever you create or update files, wrap each complete file in:

@@ -2,6 +2,39 @@
 
 All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code extension are documented in this file.
 
+## [1.3.0] - 2026-12-27
+
+### Added
+- **Start from a Template:** An empty project offers a personal page, a React app or an online shop, in English or Vietnamese. What only you know, such as your address, is marked for you to fill in.
+- **Quick Questions:** When the first request in an empty project is short, the AI can ask up to three questions with ready answers. You can skip them, or turn them off with `vibecode.clarifyShortPrompts`.
+- **Failed Commands:** When a command in the terminal fails, a card above the chat box offers **Fix with AI**. Secret keys in the output are hidden, and nothing is sent without your click.
+- **Install Libraries:** A card says how many libraries of the project are missing. It shows the exact command and installs only after your yes.
+- **Check This Computer:** Settings shows whether Node.js, Git, Cloudflare's `cf` and a browser are there, with the official download pages. The app installs nothing by itself.
+- **No Key Needed to Start:** When the chosen AI has no key and you are signed in to another one on this computer, such as Claude Code, the app asks if that one should answer.
+
+### Changed
+- **Preview:** It now runs the `dev` command of your project, runs `cf dev`, or opens plain pages, whichever fits. The page opens beside the chat at the address the server really uses, and closing the terminal stops the server. Plain pages load again when you save a file.
+- **Undo after a Restart:** Applied changes can still be undone after you close and open the app. The app keeps the last 40 changes, up to 50 MB, but not files with keys or files over 5 MB.
+- **Model Menu:** The long list is now a short menu in the chat box: the models of the AI in use, more models and your other AIs. Choose a model, then how long it thinks.
+- **Chat Box:** Chat / Team / Autopilot and what the AI may do with files are now next to the send button, and Vibe / Teach is at the bottom right, under the box. Send and Stop are one button: it stops the answer, and sends as soon as you write something. The empty box says what `@` and `/` do.
+- **Welcome Screen:** The two ways of working are now tabs that show which one is in use, Vibe or Teach. They follow the same setting as the chat box and the status bar, which now says Vibe instead of Dev.
+- **Teach:** It now always gives the whole files to apply, and explains them after that. Team follows it too.
+- **Codex in Chat:** It remembers the conversation, so you no longer pay for the same history with each message.
+- **Cloudflare:** The app uses an installed `cf` and asks before it installs anything.
+
+### Security
+- **What Was Checked Goes Online:** Vercel projects and Cloudflare projects with a `cloudflare.config.ts` are built on your computer, the built files are scanned for keys, and those files are published. For other Cloudflare projects your own build is scanned first, and `cf` can build again.
+- **Secret Files in Every Chat:** `.env` and key files stay out of every chat, also for file names, reported problems and attached files.
+- **Preview of Plain Pages:** Live Server let other computers on the same network open the project. The app now uses its own server, which only this computer can reach.
+- **More Keys Found:** The scanner knows more kinds of keys. Before a deploy it reads the code, settings and built files of the project, up to 5,000 files of 5 MB, and says what it left out.
+- **More Files in the AI Security Check:** The AI now also gets `.jsx`, `.vue`, `.svelte` and `.astro` files.
+
+### Fixed
+- **Plain Sites on Cloudflare:** Every page, script and picture of a site without a build now goes online. Before, only `index.html` and its styles did. For a project from an earlier version, press **Init Config** again and choose to overwrite `vite.config.ts`.
+- **React and Vue Projects on Cloudflare:** Your own Vite config is kept, and the app says what to add to it.
+- **Team Checks without a Lock File:** Team now offers to install the libraries before the tests of a project that has no lock file yet. Before, such tests always failed.
+- **Quick Security Scan:** The result now names files that were too large to scan.
+
 ## [1.2.0] - 2026-12-27
 
 ### Added

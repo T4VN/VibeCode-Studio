@@ -67,6 +67,11 @@ const sidebarState = {
   ],
   onboarding: { visible: true, track: "beginner", activeStep: 1, aiReady: true, folderReady: false, promptTried: false },
   schedules: [{ id: "s", goal: "Tidy up", minutes: 30, repeat: "daily", nextRun: 1_800_000_000_000 }],
+  missingLibraries: 2, isEmptyProject: true, clarify: [{ question: "Who is it for?", options: ["Me", "Everyone"] }],
+  machine: [
+    { id: "git", label: "Git", state: "outdated", found: "", purpose: "History", url: "https://git-scm.com/downloads" },
+    { id: "cf", label: "Cloudflare cf", state: "missing", found: "", purpose: "Cloudflare", command: "npm install -g cf" },
+  ],
   progress: [], awaitingPlan: true, hasWorkspaceFolder: true, undoableMessages: [], siteRules: "ecommerce", deployProvider: "cloudflare",
 };
 
@@ -92,6 +97,12 @@ for (const lang of ["vi", "en"] as const) {
     }
   });
 }
+
+test("An empty project is offered the templates, also in Teach", () => {
+  const html = buildSidebarHtml({ ...sidebarState, activeTab: "vibe", uiLanguage: "en", persona: "teach", messages: [], isEmptyProject: true });
+  assert.match(html, /Pick a template that works at once/);
+  assert.doesNotMatch(html, /Teach Mode active/);
+});
 
 test("No page in English shows Vietnamese", async () => {
   for (const [name, html] of await allPages("en")) {

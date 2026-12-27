@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import * as vscode from "vscode";
-import { scanFilesForLeakedSecrets } from "@vibecode/deployers";
+import { hideSecrets, scanFilesForLeakedSecrets } from "@vibecode/deployers";
 import { tr, type AiImage } from "@vibecode/studio-ui";
 import { sanitizeRelativeWorkspacePath } from "./diff-apply.ts";
-import { decodeText, isSecretFile } from "./agents/workspace-copy.ts";
+import { decodeText, isEnvTemplateFile, isSecretFile } from "./agents/workspace-copy.ts";
 
 /** Something the user sends along with a message. */
 export type Attachment =
@@ -119,27 +119,33 @@ export interface PromptParts {
 }
 
 /**
- * `inlineRoot` is set for an AI that cannot open files: it gets the content of the project files too.
+ * With `inline`, for an AI that cannot open files, the content of the project files comes along too.
+ * Files like .env.example always do: the rule that keeps Claude Code out of .env files covers them as well.
  */
 export function describeAttachments(
   attachments: readonly Attachment[],
   mentions: readonly string[],
-  inlineRoot: string | null,
+  root: string | undefined,
+  inline = false,
 ): PromptParts {
   const project = [...new Set([...attachments.flatMap((a) => (a.kind === "project" ? [a.name] : [])), ...mentions])];
   const blocks = attachments.flatMap((a) => (a.kind === "text" ? [`Attached file ${a.name}:\n<content>\n${a.content}\n</content>`] : []));
-  if (inlineRoot) {
+  if (root) {
     let room = 60_000;
     for (const name of project) {
-      const entry = findInProject(inlineRoot, name);
+      if (!inline && !isEnvTemplateFile(name)) continue;
+      const entry = findInProject(root, name);
       if (!entry) continue;
-      const full = path.join(inlineRoot, entry.path);
+      const full = path.join(root, entry.path);
       const content = entry.isFolder
         ? fs.readdirSync(full).slice(0, 200).join("\n")
         : fs.statSync(full).size <= MAX_TEXT_BYTES ? decodeText(fs.readFileSync(full)) : null;
       if (content === null || content.length > room) continue;
       room -= content.length;
-      blocks.push(`${entry.isFolder ? "Names in folder" : "Content of"} ${name}:\n<content>\n${content}\n</content>`);
+      const envNote = !entry.isFolder && isEnvTemplateFile(name)
+        ? "\nSecret values above are hidden. Do not try to open this file directly."
+        : "";
+      blocks.push(`${entry.isFolder ? "Names in folder" : "Content of"} ${name}:\n<content>\n${hideSecrets(content)}\n</content>${envNote}`);
     }
   }
   return {

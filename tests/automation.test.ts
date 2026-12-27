@@ -202,7 +202,7 @@ test("Cloudflare Cron templates and wrangler parser work cleanly without hardcod
     }
     // A first run in `cf dev` has no migrations behind it, so the job makes its own tables.
     assert.match(tpl.files.find((f) => f.path.endsWith("src/index.ts"))!.content, /CREATE TABLE IF NOT EXISTS[\s\S]*TABLES\.map/);
-    assert.doesNotMatch(tpl.files.find((f) => f.path.endsWith("README.md"))!.content, /migrations/);
+    assert.doesNotMatch(tpl.files.find((f) => f.path.endsWith("README.md"))!.content, /migrations|npx/);
   }
   assert.deepEqual(extractCrons('[triggers]\ncrons = ["0 */1 * * *", "0 1 * * *"]\n'), [
     "0 */1 * * *",
@@ -221,6 +221,7 @@ test("Cloudflare Cron templates and wrangler parser work cleanly without hardcod
     assert.match(file("src/index.ts"), /export default \{\s*async scheduled\(/, template.id);
     assert.deepEqual(extractCrons(file("cloudflare.config.ts")), [template.schedule]);
     assert.match(file("README.md"), /cf deploy --secrets-file \.env/);
+    assert.doesNotMatch(file("README.md"), /npx cf/);
     assert.doesNotMatch(template.files.map((f) => f.content).join(), /wrangler/);
   }
   assert.match(buildCustomCronPrompt("0 * * * *", "Fetch rates"), /0 \* \* \* \*/);

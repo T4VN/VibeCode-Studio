@@ -14,12 +14,6 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Could not connect to the AI provider.",
   "Đã hết hạn mức":
     "Usage limit reached",
-  "Chưa có AI nào sẵn sàng":
-    "No AI is ready yet",
-  "Đăng nhập một AI hoặc nhập API key trong phần Cài đặt.":
-    "Sign in to an AI or enter an API key in Settings.",
-  "Chọn AI và model để trả lời. Gõ để lọc.":
-    "Choose the AI and model that answer. Type to filter.",
   "Cài hoặc cập nhật {0}?":
     "Install or update {0}?",
   "App sẽ tải và chạy bộ cài chính thức trong terminal:\n\n{0}\n\n{1} có điều khoản riêng và cần tài khoản của bạn.":
@@ -414,6 +408,69 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "UI Check failed: {0}",
   "Dự án có {0} tệp ({1} MB).":
     "The project has {0} {0|file|files} ({1} MB).",
+  "Hãy xác nhận tin cậy thư mục này trước khi đưa lên mạng.": "Trust this folder before you put it online.",
+  "Thư mục này chưa gắn với dự án nào trên Vercel.": "This folder is not linked to a project on Vercel yet.",
+  "Trong terminal, hãy chọn tài khoản và dự án của bạn. Chỉ cần làm một lần. Xong thì bấm Đưa lên mạng lại.":
+    "Choose your account and project in the terminal. You only do this once. Then click Deploy again.",
+  "Chọn dự án trên Vercel": "Choose a Vercel project",
+  "Chưa mở được trang: {0}": "The page did not open: {0}",
+  "Lệnh báo lỗi (mã {0}): {1}": "Command failed (code {0}): {1}",
+  "Ẩn thông báo lỗi này": "Dismiss this error",
+  "Chưa thấy trang web để mở. Dự án cần có index.html, lệnh dev trong package.json, hoặc cloudflare.config.ts.":
+    "No website was found to open. The project needs index.html, a dev script in package.json, or cloudflare.config.ts.",
+  "Hãy xác nhận tin cậy thư mục này trước khi chạy dự án.": "Trust this folder before you run the project.",
+  "Lệnh {0} bị lỗi.": "The command {0} failed.",
+  "Máy chủ xem thử đã dừng.": "The preview server has stopped.",
+  "Đã mở xem thử: {0}": "Preview opened: {0}",
+  "Trang giới thiệu": "Personal or business page",
+  "HTML, CSS và JS gọn nhẹ, có giao diện sáng và tối.": "Plain HTML, CSS and JS, in light and dark.",
+  "Web app React": "React web app",
+  "React, TypeScript và Vite. Cần cài thư viện.": "React, TypeScript and Vite. Needs an install.",
+  "Cửa hàng online": "Online shop",
+  "Sản phẩm, giỏ hàng và khung các trang chính sách.": "Products, a cart and outlines of the policy pages.",
+  "Tạo ứng dụng mới": "Create a new app",
+  "Từ một mẫu chạy được ngay": "From a template that works at once",
+  "Hãy tin cậy thư mục này để tạo \"{0}\".": "Trust this folder to create \"{0}\".",
+  "Xem lựa chọn": "Show options",
+  "Đã tạo \"{0}\".": "Created \"{0}\".",
+  "Chưa có lệnh cf của Cloudflare để mở trang.": "Cloudflare's cf command is not there to open the page.",
+  "App đang tạo một dự án khác. Hãy đợi xong rồi thử lại.": "The app is creating another project. Wait until it is done, then try again.",
+  "Bật quy tắc cửa hàng": "Turn on shop rules",
+  "Chọn nơi lưu dự án": "Choose where to save it",
+  "Đặt tên thư mục cho dự án mới": "Name the folder of the new project",
+  "Thư mục mới nằm trong {0}": "The new folder goes into {0}",
+  "Hãy nhập tên thư mục.": "Enter a folder name.",
+  "Đã có thư mục tên này.": "There is already a folder with this name.",
+  "Dự án có {0} thư viện chưa cài.": "{0} {0|library is|libraries are} not installed yet.",
+  "Chọn nhanh vài ý để AI làm đúng hơn": "A few quick choices, so that the AI builds what you want",
+  "Bỏ qua": "Skip",
+  "Đang xem có cần hỏi thêm gì không": "Checking whether anything needs to be asked",
+  "AI đang hỏi bạn: {0}": "The AI has a question: {0}",
+  "Kiểm tra máy": "Check this computer",
+  "Máy có đủ công cụ để làm web chưa": "Whether it has the tools for websites",
+  "Đang kiểm tra": "Checking",
+  "Đã có đủ công cụ để làm web": "All tools for websites are ready",
+  "Nên cài hoặc cập nhật: {0}": "Install or update: {0}",
+  "Đã có": "Ready",
+  "Bản cũ": "Old version",
+  "Chưa có": "Not found",
+  "Trang tải chính thức": "Official download",
+  "Chép lệnh": "Copy command",
+  "Đã chép": "Copied",
+  "Để chạy dự án React, Vite và cài thư viện.": "Runs React and Vite projects and installs libraries.",
+  "Để lưu lịch sử thay đổi và đưa web lên GitHub Pages.": "Keeps the history of changes and publishes to GitHub Pages.",
+  "Có trong dự án này": "Found in this project",
+  "Để chạy thử và đưa web lên Cloudflare. Cần có Node.js trước.": "Runs and publishes websites on Cloudflare. Needs Node.js first.",
+  "Để UI Check mở thử trang web.": "Lets UI Check open your website.",
+  "Xem thử": "Preview",
+  "Đã áp dụng {0} tệp ở phiên trước": "{0} {0|file|files} applied in an earlier session",
+  "Không còn bản lưu cũ của {0} để hoàn tác.": "The old version of {0} is no longer saved, so it cannot be undone.",
+  "Có tệp không khôi phục được.": "Some files cannot be restored.",
+  "App không giữ bản cũ của các tệp sau, vì chúng chứa khóa bí mật, quá lớn hoặc bản lưu đã bị xóa:\n{0}":
+    "The app has no old version of these files, because they hold secret keys, are very large, or the saved version was deleted:\n{0}",
+  "Khôi phục phần còn lại": "Restore the others",
+  "Không chép {0} vì đường dẫn đi qua một liên kết.":
+    "{0} was not copied because its path goes through a link.",
   "Không gộp {0} vì đường dẫn đi qua một liên kết.":
     "{0} was not merged because its path goes through a link.",
   "Cài đặt vibecode.accountOrigin phải bắt đầu bằng https://.":
@@ -768,10 +825,6 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Branch {0}, no changes",
   "Không đọc được Git":
     "Could not read Git",
-  "Đã mở xem thử bằng Live Server.":
-    "Opened the preview with Live Server.",
-  "Chưa cài Live Server, đang chạy `npx cf dev` trong terminal.":
-    "Live Server is not installed, so `npx cf dev` is running in the terminal.",
   "Hãy xác nhận tin cậy thư mục này trước khi cho AI chạy.":
     "Confirm that you trust this folder before letting an AI run.",
   "Đã hủy lượt chạy.":
@@ -840,6 +893,14 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Vibecode is working. Stop the current run first.",
   "{0}{1}\n\n> Để AI phân tích và sửa giúp, hãy nhập API key trong **Cài đặt**. Để quét sâu bằng Docker, bấm **Quét sâu bằng Strix** trong tab **Đăng web**.":
     "{0}{1}\n\n> To have AI analyze and fix this, enter an API key in **Settings**. For a deep scan with Docker, click **Deep Strix Scan** in the **Deploy** tab.",
+  "Đang tìm các AI của bạn":
+    "Looking for your AIs",
+  "Dùng {0}":
+    "Use {0}",
+  "{0} chưa có key. Dùng AI đã đăng nhập trên máy này?":
+    "{0} has no key yet. Use an AI that is signed in on this computer?",
+  "AI bạn chọn sẽ trả lời từ tin này. Muốn đổi, bấm tên model dưới ô chat.":
+    "The AI you choose answers from this message on. To change it, click the model name under the chat box.",
   "Chưa có API key cho \"{0}\". Vào Cài đặt, bấm Nhập API key.":
     "No API key for \"{0}\" yet. In Settings, click Enter API Key.",
   "Câu trả lời bị cắt vì vượt giới hạn của model. Tệp chưa viết xong sẽ không có nút áp dụng.":
@@ -866,10 +927,12 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Applied {0}. Press Ctrl+Z to undo.",
   "Đã áp dụng {0} tệp. Nhấn Ctrl+Z để hoàn tác.":
     "Applied {0} {0|file|files}. Press Ctrl+Z to undo.",
+  ' Trong {0}, hãy thêm cloudflare() của "@cloudflare/vite-plugin" vào plugins, hoặc nhờ AI thêm giúp.':
+    ' In {0}, add cloudflare() from "@cloudflare/vite-plugin" to plugins, or ask AI to add it.',
   " Hãy cài thêm: npm install -D {0}":
     " Also install: npm install -D {0}",
-  "Cấu hình {0}: {1}{2}":
-    "Configuration for {0}: {1}{2}",
+  "Cấu hình {0}: {1}{2}{3}":
+    "Configuration for {0}: {1}{2}{3}",
   "Đã lưu cài đặt AI.":
     "Saved the AI settings.",
   "Đã đăng nhập T4VN: {0}.":
@@ -886,8 +949,8 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Deleted all saved API keys.",
   "Đã chuyển sang Teach: AI giải thích từng bước.":
     "Switched to Teach: the AI explains step by step.",
-  "Đã chuyển sang Dev: AI trả lời gọn.":
-    "Switched to Dev: the AI answers briefly.",
+  "Đã chuyển sang Vibe: AI trả lời gọn.":
+    "Switched to Vibe: the AI answers briefly.",
   "Hãy bôi đen đoạn code cần giải thích trước.":
     "Select the code to explain first.",
   "Giải thích rõ đoạn code này:\n```\n{0}\n```":
@@ -1168,6 +1231,37 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Setting .innerHTML directly can lead to DOM XSS when the data is not escaped.",
   "Dùng textContent hoặc hàm escapeHtml() trước khi chèn dữ liệu động.":
     "Use textContent or escapeHtml() before inserting dynamic data.",
+  "Chèn HTML thô (dangerouslySetInnerHTML, v-html, {@html}) dễ dẫn tới DOM XSS nếu dữ liệu đến từ người dùng.":
+    "Inserting raw HTML (dangerouslySetInnerHTML, v-html, {@html}) can lead to DOM XSS when the data comes from users.",
+  "Hiện dữ liệu dạng chữ thường, hoặc lọc HTML bằng DOMPurify trước khi chèn.":
+    "Show the data as plain text, or clean the HTML with DOMPurify first.",
+  "Quét bảo mật nhanh: {0}/100. Không thấy lỗi nào trong {1} tệp.":
+    "Quick security scan: {0}/100. No findings in {1} {1|file|files}.",
+  "Quét bảo mật nhanh: {0}/100, quét {1} tệp, có {2} điểm cần xem:\n{3}":
+    "Quick security scan: {0}/100, {1} {1|file|files} scanned, {2} {2|finding|findings}:\n{3}",
+  "Lưu ý: chưa quét {0} tệp lớn hơn 1 MB: {1}": "Note: files larger than 1 MB were not scanned ({0}): {1}",
+  "Lưu ý: dự án có quá nhiều tệp nên chỉ quét {0} tệp ưu tiên hàng đầu.":
+    "Note: the project has too many files, so only the {0} most important ones were scanned.",
+  "Dự án còn thiếu {0} thư viện. Cài bây giờ?":
+    "The project still needs {0} {0|library|libraries}. Install now?",
+  "App sẽ chạy lệnh này trong terminal:\n\n{0}":
+    "The app will run this command in the terminal:\n\n{0}",
+  "Thư viện được tải từ mạng và có thể chạy mã riêng khi cài.":
+    "Libraries come from the internet and can run code of their own during the install.",
+  "Dự án này cũng tự chạy script khi cài: {0}. Hãy xem chúng trong package.json nếu dự án không phải của bạn.":
+    "This project also runs scripts during the install: {0}. Look at them in package.json if the project is not yours.",
+  "Cài thư viện":
+    "Install libraries",
+  "Chạy luôn, không cài":
+    "Run without installing",
+  "Hãy xác nhận tin cậy thư mục này trước khi cài thư viện.":
+    "Confirm that you trust this folder before you install libraries.",
+  "Hãy xác nhận tin cậy thư mục này trước khi chạy lệnh Cloudflare.":
+    "Confirm that you trust this folder before you run Cloudflare commands.",
+  "Máy chưa có công cụ cf của Cloudflare. Cài bây giờ?":
+    "Cloudflare's cf tool is not on this computer. Install it now?",
+  "App sẽ cài công cụ chính thức của Cloudflare bằng lệnh:\n\n{0}\n\nCài xong, hãy bấm lại nút vừa rồi.":
+    "The app will install Cloudflare's official tool with this command:\n\n{0}\n\nWhen it is done, click the same button again.",
   "Sử dụng eval() / new Function() / document.write() mở bề mặt tấn công thực thi mã tùy ý.":
     "eval() / new Function() / document.write() can let an attacker run any code.",
   "Thay bằng JSON.parse() hoặc thao tác DOM chuẩn an toàn.":
@@ -1234,8 +1328,8 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "GitHub Actions only runs schedules at least 5 minutes apart. Choose a less frequent schedule.",
   "{0}: có {1}":
     "{0}: contains {1}",
-  "# {0}\n\nChạy các lệnh dưới đây trong thư mục này.\n\n1. Cài thư viện: `npm install`\n2. Tạo tệp `.env` với các giá trị sau. Tệp này chỉ nằm trên máy bạn, đừng đưa lên Git:\n\n   ```text\n{1}\n   ```\n\n3. Chạy thử: `npx cf dev`, rồi mở địa chỉ nó hiện ra, thêm `/cdn-cgi/local/scheduled` ở cuối.\n4. Đăng nhập Cloudflare: `npx cf auth login`\n5. Đưa lên mạng kèm các giá trị bí mật: `npx cf deploy --secrets-file .env`\n{2}":
-    "# {0}\n\nRun the commands below in this folder.\n\n1. Install the libraries: `npm install`\n2. Create the file `.env` with these values. It stays on your computer, do not put it in Git:\n\n   ```text\n{1}\n   ```\n\n3. Try it: `npx cf dev`, then open the address it shows with `/cdn-cgi/local/scheduled` at the end.\n4. Sign in to Cloudflare: `npx cf auth login`\n5. Deploy with the secret values: `npx cf deploy --secrets-file .env`\n{2}",
+  "# {0}\n\nChạy các lệnh dưới đây trong thư mục này. Nếu gõ `cf` mà máy báo chưa có, hãy cài một lần bằng `npm install -g cf`. Bước 3 cũng có thể bấm **Chạy thử** trong khung **Cloudflare Cron** của app. Lần đưa lên mạng đầu tiên hãy dùng lệnh ở bước 5, vì nút **Đưa lên mạng** không gửi kèm tệp `.env`.\n\n1. Cài thư viện: `npm install`\n2. Tạo tệp `.env` với các giá trị sau. Tệp này chỉ nằm trên máy bạn, đừng đưa lên Git:\n\n   ```text\n{1}\n   ```\n\n3. Chạy thử: `cf dev`, rồi mở địa chỉ nó hiện ra, thêm `/cdn-cgi/local/scheduled` ở cuối.\n4. Đăng nhập Cloudflare: `cf auth login`\n5. Đưa lên mạng kèm các giá trị bí mật: `cf deploy --secrets-file .env`\n{2}":
+    "# {0}\n\nRun the commands below in this folder. If `cf` is not found in your terminal, install it once with `npm install -g cf`. For step 3 you can also click **Try it** in the app's **Cloudflare Cron** panel. Use the command of step 5 the first time you go online, because the **Deploy** button does not send the `.env` file.\n\n1. Install the libraries: `npm install`\n2. Create the file `.env` with these values. It stays on your computer, do not put it in Git:\n\n   ```text\n{1}\n   ```\n\n3. Try it: `cf dev`, then open the address it shows with `/cdn-cgi/local/scheduled` at the end.\n4. Sign in to Cloudflare: `cf auth login`\n5. Deploy with the secret values: `cf deploy --secrets-file .env`\n{2}",
   "Muốn nhận tin qua Telegram hoặc Discord: thêm `NOTIFY_WEBHOOK_URL=` vào `.env`, rồi bỏ dấu `//` trước dòng `NOTIFY_WEBHOOK_URL` trong `cloudflare.config.ts`.":
     "To get news on Telegram or Discord: add `NOTIFY_WEBHOOK_URL=` to `.env`, then remove the `//` before the `NOTIFY_WEBHOOK_URL` line in `cloudflare.config.ts`.",
   "Với Discord, dán địa chỉ webhook của kênh. Với Telegram, dùng":

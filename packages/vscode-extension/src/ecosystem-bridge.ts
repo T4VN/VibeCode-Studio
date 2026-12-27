@@ -62,7 +62,8 @@ interface GitApiRepo {
 export function readVscodeGitContext(): VscodeGitContext {
   try {
     const gitExt = vscode.extensions.getExtension("vscode.git");
-    const api = gitExt?.exports?.getAPI?.(1) as { repositories?: GitApiRepo[] } | undefined;
+    // Reading `exports` of an extension that has not started yet throws.
+    const api = gitExt?.isActive === false ? undefined : gitExt?.exports?.getAPI?.(1) as { repositories?: GitApiRepo[] } | undefined;
     const repo = api?.repositories?.[0];
     if (!repo) {
       return {
@@ -96,25 +97,6 @@ export function readVscodeGitContext(): VscodeGitContext {
       summary: tr("Không đọc được Git"),
     };
   }
-}
-
-export async function triggerLivePreviewOrFallback(
-  runInTerminal: (name: string, command: string) => void,
-): Promise<{ mode: "live-server" | "cf-dev"; message: string }> {
-  const liveServer = vscode.extensions.getExtension("ritwickdey.LiveServer");
-  if (liveServer) {
-    await vscode.commands.executeCommand("extension.liveServer.goOnline");
-    return {
-      mode: "live-server",
-      message: tr("Đã mở xem thử bằng Live Server."),
-    };
-  }
-
-  runInTerminal("Vibecode Preview (cf dev)", "npx cf dev");
-  return {
-    mode: "cf-dev",
-    message: tr("Chưa cài Live Server, đang chạy `npx cf dev` trong terminal."),
-  };
 }
 
 export async function installExtensionOrPack(

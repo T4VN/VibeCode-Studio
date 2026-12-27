@@ -16,7 +16,7 @@ function templateReadme(title: string, secrets: readonly string[], notes: readon
     path: "README.md",
     content: tr`# ${tr(title)}
 
-Chạy các lệnh dưới đây trong thư mục này.
+Chạy các lệnh dưới đây trong thư mục này. Nếu gõ \`cf\` mà máy báo chưa có, hãy cài một lần bằng \`npm install -g cf\`. Bước 3 cũng có thể bấm **Chạy thử** trong khung **Cloudflare Cron** của app. Lần đưa lên mạng đầu tiên hãy dùng lệnh ở bước 5, vì nút **Đưa lên mạng** không gửi kèm tệp \`.env\`.
 
 1. Cài thư viện: \`npm install\`
 2. Tạo tệp \`.env\` với các giá trị sau. Tệp này chỉ nằm trên máy bạn, đừng đưa lên Git:
@@ -25,9 +25,9 @@ Chạy các lệnh dưới đây trong thư mục này.
 ${secrets.map((s) => `   ${s}=`).join("\n")}
    \`\`\`
 
-3. Chạy thử: \`npx cf dev\`, rồi mở địa chỉ nó hiện ra, thêm \`/cdn-cgi/local/scheduled\` ở cuối.
-4. Đăng nhập Cloudflare: \`npx cf auth login\`
-5. Đưa lên mạng kèm các giá trị bí mật: \`npx cf deploy --secrets-file .env\`
+3. Chạy thử: \`cf dev\`, rồi mở địa chỉ nó hiện ra, thêm \`/cdn-cgi/local/scheduled\` ở cuối.
+4. Đăng nhập Cloudflare: \`cf auth login\`
+5. Đưa lên mạng kèm các giá trị bí mật: \`cf deploy --secrets-file .env\`
 ${notes.map((note) => `\n${tr(note)}\n`).join("")}`,
   };
 }

@@ -499,6 +499,18 @@ for (const mode of ["with git", "without git"] as const) {
     );
     assert.deepEqual(await copy.changes(), []);
 
+    // The next message of a chat: the copy follows the project, also when a file is ignored from now on.
+    const ignore = fs.readFileSync(path.join(root, ".gitignore"), "utf8");
+    const source = fs.readFileSync(path.join(root, "src/a.js"), "utf8");
+    fs.writeFileSync(path.join(root, ".gitignore"), `${ignore}\nlogs/keep.log\n`);
+    fs.writeFileSync(path.join(copy.dir, "src/a.js"), "an agent wrote this");
+    await copy.sync();
+    assert.equal(copy.readCopied("src/a.js"), source);
+    assert.deepEqual([".env", "logs/keep.log"].map(has), [false, false]);
+    fs.writeFileSync(path.join(root, ".gitignore"), ignore);
+    await copy.sync();
+    assert.deepEqual(await copy.changes(), []);
+
     writeTree(copy.dir, {
       "src/a.js": "line1\r\nCHANGED\r\nline3\r\n",
       "src/new.js": "new\n",
@@ -737,6 +749,17 @@ test("Models: only what the account or key offers, without unusable names", asyn
   assert.deepEqual(
     readCliModels("codex", { id: 1, result: { data: [{ id: "a", model: "gpt-a", displayName: "GPT A" }, { id: "b", hidden: true }] } }),
     [{ id: "gpt-a", name: "GPT A" }],
+  );
+  const { groupModels } = await import("../packages/vscode-extension/src/agents/models.ts");
+  assert.deepEqual(
+    groupModels([
+      { id: "gemini-x-high", name: "Gemini X (High)" }, { id: "gemini-x-xhigh", name: "Gemini X (XHigh)" }, { id: "gemini-x-low", name: "Gemini X (Low)" },
+      { id: "gemini-y-medium", name: "Gemini Y (Medium)" }, { id: "gpt-codex-max", name: "GPT Codex Max" }, { id: "opus", name: "Opus" },
+    ]),
+    [
+      { name: "Gemini X", models: [{ id: "gemini-x-low", level: "low" }, { id: "gemini-x-high", level: "high" }, { id: "gemini-x-xhigh", level: "xhigh" }] },
+      { name: "Gemini Y (Medium)", models: [{ id: "gemini-y-medium" }] }, { name: "GPT Codex Max", models: [{ id: "gpt-codex-max" }] }, { name: "Opus", models: [{ id: "opus" }] },
+    ],
   );
   assert.deepEqual(readAgyModels("Fetching available models...\r\ngemini-x\tGemini X (High)\r\n"), [{ id: "gemini-x", name: "Gemini X (High)" }]);
 

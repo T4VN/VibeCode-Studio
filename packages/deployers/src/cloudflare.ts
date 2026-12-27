@@ -5,6 +5,7 @@ import type { DeployFile } from "./types.ts";
 export const CF_DEV_DEPENDENCIES: Readonly<Record<string, string>> = {
   "@cloudflare/vite-plugin": "^2.2.0",
   "@cloudflare/workers-types": "^5.20261217.1",
+  "@types/node": "^22.20.8",
   cf: "^1.2.0",
   typescript: "^7.1.2",
   vite: "^8.4.4",
@@ -28,6 +29,61 @@ function cfPackageJson(name: string): DeployFile {
     ),
   };
 }
+
+/**
+ * Vite takes only index.html and what it can bundle. Of a site without a build it would leave out the
+ * other pages and every script without type="module", so such a site goes online file by file.
+ */
+const SITE_VITE_CONFIG = String.raw`import fs from "node:fs";
+import { cloudflare } from "@cloudflare/vite-plugin";
+import { defineConfig, type Plugin } from "vite";
+
+const read = (file: string): string => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "");
+
+/** React, Vue, TypeScript and npm packages need a build. Plain HTML, CSS and JavaScript do not. */
+function isPlainSite(): boolean {
+  const html = read("index.html");
+  const packages = (JSON.parse(read("package.json") || "{}") as { dependencies?: object }).dependencies ?? {};
+  return html !== "" && Object.keys(packages).length === 0 && !/\ssrc=["']?(?:\.?\/)?(?:src\/|[^"'\s>]+\.(?:tsx?|jsx|vue|svelte)\b)/i.test(html);
+}
+
+// Only these files go online, and never the ones that are yours alone.
+const WEB_FILE =
+  /\.(?:html?|css|js|mjs|json|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|txt|xml|webmanifest|pdf|mp3|mp4|webm)$/i;
+const NOT_ONLINE =
+  /(?:^|\/)(?:\.|node_modules\/)|^(?:src|dist|build|out|tests?|workers|workflows|migrations)\/|^(?:package|package-lock|tsconfig[^/]*|requirements)\.(?:json|txt)$|^[^/]+\.config\.m?js$/i;
+
+/** Puts the files of a plain site online as you wrote them. */
+const plainSite = (): Plugin => ({
+  name: "plain-site",
+  enforce: "post",
+  applyToEnvironment: (environment) => environment.name === "client",
+  generateBundle: {
+    order: "post",
+    handler(_options, bundle) {
+      // Vite read a script with type="module": it can import TypeScript or styles, so that result stays.
+      const hasModules = Object.values(bundle).some((file) => file.type === "chunk");
+      if (!hasModules) for (const name of Object.keys(bundle)) delete bundle[name];
+      const add = (folder: string): void => {
+        for (const entry of fs.readdirSync(folder || ".", { withFileTypes: true })) {
+          const file = folder + entry.name;
+          if (NOT_ONLINE.test(entry.isDirectory() ? file + "/" : file)) continue;
+          if (entry.isDirectory()) add(file + "/");
+          else if (entry.isFile() && WEB_FILE.test(file) && !(file in bundle)) {
+            this.emitFile({ type: "asset", fileName: file, source: fs.readFileSync(file) });
+          }
+        }
+      };
+      add("");
+    },
+  },
+});
+
+export default defineConfig({
+  publicDir: "src/public",
+  plugins: [cloudflare(), isPlainSite() && plainSite()],
+});
+`;
 
 export interface CronWorkerSpec {
   /** Folder of its own, so that it never touches the site of the project. */
@@ -154,14 +210,7 @@ export default defineConfig({
     byPath.set("vite.config.ts", {
       path: "vite.config.ts",
       contentType: "text/typescript",
-      content: `import { defineConfig } from "vite";
-import { cloudflare } from "@cloudflare/vite-plugin";
-
-export default defineConfig({
-  publicDir: "src/public",
-  plugins: [cloudflare()],
-});
-`,
+      content: SITE_VITE_CONFIG,
     });
   }
 

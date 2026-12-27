@@ -36,6 +36,18 @@ Tài liệu này dành cho người dùng bản Desktop. Phần Vibecode trong a
 
 Không cần đăng nhập tài khoản T4VN để dùng AI.
 
+### Bắt đầu từ mẫu
+
+Khi chưa mở dự án, hoặc thư mục còn trống, tab **Trợ lý** hiện **Tạo ứng dụng mới** với ba mẫu:
+
+| Mẫu | Có gì |
+|---|---|
+| **Trang giới thiệu** | HTML, CSS và JS thuần, có giao diện sáng và tối |
+| **Web app React** | React, TypeScript và Vite. Cần Node.js và cài thư viện một lần |
+| **Cửa hàng online** | Sản phẩm mẫu, giỏ hàng tính tiền và khung các trang chính sách |
+
+Bấm một mẫu rồi chọn nơi lưu. App tạo xong thì bấm **Xem thử**. Chỗ tô vàng như `[Điền email của bạn]` là phần bạn cần tự điền. Cửa hàng là trang mẫu: đơn hàng chưa được gửi đi đâu, hãy nhờ AI nối với nơi nhận đơn của bạn. Với mẫu này, bấm **Bật quy tắc cửa hàng** nếu muốn AI làm theo các quy tắc cho web bán hàng ([mục 10](#10-quy-tắc-website-luật-chính-sách-và-seo)).
+
 ### Ví dụ: từ một lỗi nhỏ tới trang có giỏ hàng
 
 Đây là việc được làm trong [clip demo](https://vibecode.t4vn.com/#demo), với trang web của một quán cà phê. Bạn có thể làm tương tự với dự án của mình.
@@ -97,26 +109,30 @@ npm run start:desktop
 
 - **Cột biểu tượng ngoài cùng bên trái:** file, tìm kiếm, Git, debug, extension, Vibecode (cây xương rồng), quy trình n8n và lịch chạy tự động (đồng hồ). Phía dưới là tài khoản và cài đặt chung.
 - **Thanh Vibecode:** có ba tab **Trợ lý**, **Đặc tả**, **Đăng web**.
-- **Bốn biểu tượng trên đầu thanh Vibecode:** mũ cử nhân đổi Dev / Teach, chìa khóa mở phần nhập API key, dấu hỏi mở lại màn hình chào mừng, bánh răng mở **Cài đặt**. Trong **Cài đặt**, phần hay dùng nằm trên cùng, còn lại chia thành các nhóm gập, bấm vào tên nhóm để mở.
+- **Bốn biểu tượng trên đầu thanh Vibecode:** mũ cử nhân đổi Vibe / Teach, chìa khóa mở phần nhập API key, dấu hỏi mở lại màn hình chào mừng, bánh răng mở **Cài đặt**. Trong **Cài đặt**, phần hay dùng nằm trên cùng, còn lại chia thành các nhóm gập, bấm vào tên nhóm để mở.
 - **Hàng tab ngay trên khung chat:** mỗi tab là một cuộc trò chuyện. Bên phải là danh sách mọi cuộc và dấu **+** để mở cuộc mới.
-- **Thanh trạng thái dưới cùng:** cho biết đang ở chế độ Dev hay Teach và đã đăng nhập T4VN chưa. Bấm vào để đổi.
+- **Thanh trạng thái dưới cùng:** cho biết đang ở chế độ Vibe hay Teach và đã đăng nhập T4VN chưa. Bấm vào để đổi.
 - **Thanh bên phải:** ẩn sẵn. Nhấn `Ctrl+Alt+B` nếu cần mở.
 
 ### Ô nhập yêu cầu
 
-Các nhãn phía trên ô nhập cho biết ngữ cảnh hiện tại: file đang mở và số lỗi trong dự án nếu có. Nhánh Git nằm ngay bên dưới khung chat. Trong khung có các nút, bấm vào để mở danh sách chọn:
+Các nhãn phía trên ô nhập cho biết ngữ cảnh hiện tại: file đang mở và số lỗi trong dự án nếu có. Nhánh Git nằm ngay bên dưới khung chat, nút **Vibe / Teach** nằm bên phải cùng dòng. Cách làm việc (**Chat / Team / Autopilot**) và quyền sửa tệp của AI nằm cạnh nút gửi. Bấm các nút để mở danh sách chọn:
 
 | Nút | Tác dụng |
 |---|---|
 | **Chat / Team / Autopilot** | Chọn cách làm việc: một AI trả lời, nhiều AI cùng làm, hoặc cả đội tự làm một mục tiêu dài |
 | **+** | Thêm vào tin nhắn: ảnh hoặc tệp, tệp trong dự án (`@`), tất cả lệnh (`/`) và **Check bảo mật** |
-| **Hỏi tôi / Tự áp dụng / Chỉ lập kế hoạch** | AI được làm gì với tệp khi bạn Chat ([mục 5](#chọn-quyền-sửa-tệp)) |
-| **Tự động / Thấp / Vừa / Cao / Tối đa** | AI nghĩ kỹ tới mức nào. Mức cao chậm hơn và tốn nhiều hạn mức hơn |
-| **Vibe / Teach** | Vibe (tức Dev) trả lời gọn; Teach giải thích từng bước cho người học |
+| **Ask / Accept / Plan** | AI được làm gì với tệp khi bạn Chat ([mục 5](#chọn-quyền-sửa-tệp)) |
+| **Tên AI hoặc model** | Đổi AI, model và mức suy nghĩ. Mức cao chậm hơn và tốn nhiều hạn mức hơn |
+| **Vibe / Teach** | Vibe trả lời gọn; Teach vẫn đưa đủ file để bạn áp dụng, rồi giải thích từng bước bằng lời dễ hiểu. Team cũng viết kế hoạch và nhận xét theo cách đó |
 
-![Chế độ Teach được bật ở ô nhập và thanh trạng thái](images/huong-dan/che-do-day.png)
+Bạn đổi Vibe / Teach ở nút này, ở thanh trạng thái hoặc trên màn hình chào mừng. Cả ba luôn hiện cùng một chế độ.
 
-Nút mức suy nghĩ và nút **Vibe / Teach** chỉ hiện biểu tượng khi đang ở lựa chọn mặc định. Model Antigravity có sẵn mức trong tên, ví dụ (High), thì giữ mức của model đó.
+![Chế độ Teach được bật ở dưới khung chat và thanh trạng thái](images/huong-dan/che-do-day.png)
+
+Menu model hiện các model của AI đang dùng trước, phần còn lại nằm trong **Model khác**. Rê chuột hoặc bấm vào một model rồi chọn mức suy nghĩ ở khung bên cạnh, ví dụ **Vừa** hoặc **Cao**. Mục **AI khác** ở cuối là các AI khác đã kết nối.
+
+![Menu model với các mức suy nghĩ mở bên cạnh](images/huong-dan/chon-model.png)
 
 ![Menu mở ra khi bấm dấu cộng](images/huong-dan/chat-them.png)
 
@@ -132,6 +148,8 @@ Bật **Check bảo mật** trong nút **+** khi bạn muốn AI kiểm tra thê
 
 Vibecode Studio không thu phí.
 
+Muốn biết máy đã đủ công cụ để làm web chưa, mở **Kiểm tra máy** trong **Cài đặt**. App xem có Node.js, Git, `cf` của Cloudflare và trình duyệt hay không, rồi đưa trang tải chính thức hoặc lệnh cài cho phần còn thiếu. App chỉ xem, không tự cài gì.
+
 ### Cách A: dùng API key
 
 ![Phần Dùng API key của bạn trong phần Cài đặt](images/huong-dan/cai-dat-api-key.png)
@@ -141,7 +159,7 @@ Vibecode Studio không thu phí.
 3. Bấm **Nhập API key**, chọn nhà cung cấp và dán key vào ô hiện ra.
 4. Bấm **Thử kết nối** để kiểm tra.
 
-Muốn đổi nhanh, bấm tên AI ngay dưới ô chat. Bảng chọn gồm model của mọi tài khoản và API key đang dùng được. AI chưa kết nối sẽ không hiện.
+Muốn đổi nhanh, bấm tên AI hoặc model ngay trong khung chat. Menu gồm model của mọi tài khoản và API key đang dùng được. AI chưa kết nối sẽ không hiện.
 
 ![Chọn nhà cung cấp để lưu key](images/huong-dan/nhap-api-key.png)
 
@@ -198,9 +216,13 @@ Dùng Chat để hỏi, giải thích hoặc sửa việc nhỏ.
 
 ![Bản so sánh thay đổi mở trong vùng soạn thảo](images/huong-dan/xem-diff.png)
 
-5. Bấm **✓ Áp dụng** cho từng file, hoặc **Áp dụng tất cả** nếu có nhiều file. App lưu file ngay và ghi **Đã áp dụng** trên khung. Muốn quay lại thì bấm **Hoàn tác** trên khung.
+5. Bấm **✓ Áp dụng** cho từng file, hoặc **Áp dụng tất cả** nếu có nhiều file. App lưu file ngay và ghi **Đã áp dụng** trên khung. Muốn quay lại thì bấm **Hoàn tác** trên khung. Nút này vẫn dùng được sau khi đóng rồi mở lại app, trừ tệp chứa khóa bí mật và tệp lớn hơn 5 MB: app không lưu bản cũ của chúng, và sẽ nêu tên trước khi khôi phục phần còn lại. App giữ bản cũ của 40 lần áp dụng gần nhất, tối đa 50 MB mỗi dự án. Lần áp dụng có hàng trăm tệp chỉ hoàn tác được tới khi bạn đóng app.
 
-Bấm **Dừng** để dừng giữa chừng.
+Khi AI đang làm, nút gửi đổi thành nút **Dừng** (hình vuông). Bấm vào đó để dừng giữa chừng.
+
+**Câu hỏi làm rõ.** Trong dự án trống, nếu yêu cầu đầu tiên còn ngắn, ví dụ "làm web bán bánh", AI có thể hỏi nhanh tối đa 3 câu để bạn bấm chọn. Bấm **Tiếp tục** để gửi, hoặc **Bỏ qua** để AI làm luôn. Bước này gọi AI thêm một lượt ngắn. Muốn tắt, tìm `vibecode.clarifyShortPrompts` trong cài đặt chung.
+
+**Cài thư viện.** Khi `package.json` có thư viện chưa cài, một thẻ hiện trên ô nhập yêu cầu. Bấm **Cài thư viện**, app cho xem đúng lệnh sẽ chạy rồi mới chạy khi bạn đồng ý. Bấm **Để sau** để ẩn.
 
 ### Nhiều cuộc trò chuyện
 
@@ -219,7 +241,7 @@ Bấm **Dừng** để dừng giữa chừng.
 
 - Trong danh sách, chữ **chưa áp dụng tệp** cho biết cuộc đó còn thay đổi đang chờ bạn. Chấm màu ở biểu tượng đồng hồ báo có cuộc khác cần để ý.
 - App giữ tối đa 30 cuộc gần nhất của mỗi dự án, trong khoảng 2 MB. Cuộc cũ nhất tự rời danh sách trước, và mỗi cuộc giữ 40 tin gần nhất.
-- **Quay lại bước trước:** bấm mũi tên cong trên tin nhắn của bạn. Tin đó và mọi thứ sau nó rời khỏi chat, chữ trở về ô nhập để bạn sửa. Nếu sau đó đã áp dụng tệp, app hỏi có khôi phục tệp luôn không. Tệp áp dụng trước lần mở lại app thì không khôi phục được theo cách này.
+- **Quay lại bước trước:** bấm mũi tên cong trên tin nhắn của bạn. Tin đó và mọi thứ sau nó rời khỏi chat, chữ trở về ô nhập để bạn sửa. Nếu sau đó đã áp dụng tệp, app hỏi có khôi phục tệp luôn không. Cách này vẫn dùng được sau khi mở lại app, trừ tệp chứa khóa bí mật và tệp lớn hơn 5 MB.
 
 ### Gửi kèm ảnh và tệp
 
@@ -233,7 +255,7 @@ Bấm **Dừng** để dừng giữa chừng.
 
 ### Nhắn thêm khi AI đang làm
 
-Cứ gõ và gửi: tin nhắn xếp hàng phía trên ô chat và tự gửi khi AI trả lời xong. Bấm ✕ để bỏ. Nếu bạn bấm **Dừng** hoặc có lỗi, tin chờ được giữ lại để bạn tự bấm **Gửi**.
+Cứ gõ và gửi: khi ô nhập có chữ hoặc tệp, nút **Dừng** trở lại thành nút gửi. Tin nhắn xếp hàng phía trên ô chat và tự gửi khi AI trả lời xong. Bấm ✕ để bỏ. Nếu bạn bấm **Dừng** hoặc có lỗi, tin chờ được giữ lại để bạn tự bấm **Gửi**.
 
 Khi bạn đang dùng chương trình khác, app báo qua thông báo của máy lúc AI làm xong hoặc cần bạn trả lời. Tắt bằng cài đặt `vibecode.notifications`.
 
@@ -243,9 +265,9 @@ Khi bạn đang dùng chương trình khác, app báo qua thông báo của máy
 
 | Chọn | AI làm gì |
 |---|---|
-| **Chỉ lập kế hoạch** | Xem dự án và viết kế hoạch, không đề xuất tệp. Ưng thì bấm **Làm theo kế hoạch này** |
-| **Hỏi tôi** (mặc định) | Đề xuất tệp để bạn xem và tự bấm áp dụng |
-| **Tự áp dụng** | Áp dụng ngay khi trả lời xong, có nút **Hoàn tác**. Tệp thường chứa khóa bí mật và tệp có thể tự chạy lệnh (như `.vscode/tasks.json`) vẫn chờ bạn |
+| **Plan only** | Xem dự án và viết kế hoạch, không đề xuất tệp. Ưng thì bấm **Làm theo kế hoạch này** |
+| **Ask me** (mặc định) | Đề xuất tệp để bạn xem và tự bấm áp dụng |
+| **Accept edits** | Áp dụng ngay khi trả lời xong, có nút **Hoàn tác**. Tệp thường chứa khóa bí mật và tệp có thể tự chạy lệnh (như `.vscode/tasks.json`) vẫn chờ bạn |
 
 Lựa chọn này dành cho Chat và tab Đặc tả. Team và Autopilot luôn chờ bạn bấm **Áp dụng**.
 
@@ -319,7 +341,7 @@ Bật **UI Check** trong **Cài đặt** để app mở thử web khi Team hoặ
 - Kết quả liệt kê lỗi cần sửa (lỗi JavaScript, trang trắng, thiếu tệp) và ghi chú (tràn ngang trên điện thoại, ảnh hỏng).
 - UI Check **chỉ báo lỗi**, AI không tự sửa. Muốn sửa thì gửi tiếp yêu cầu cho Team.
 - UI Check không tải gì từ Internet. Trang dùng thư viện hoặc font từ CDN có thể thiếu phần đó, và app sẽ ghi chú.
-- Dự án cần có script `dev` trong `package.json`, hoặc `index.html` ở thư mục gốc. Trang cần `.env` có thể không mở được, khi đó app ghi **chưa kiểm tra**.
+- Dự án cần có lệnh `dev` trong `package.json`, `cloudflare.config.ts`, `index.html` ở thư mục gốc, hoặc `src/public/index.html` (nếu không có `package.json` thì `public/index.html` cũng được). Trang cần `.env` có thể không mở được, khi đó app ghi **chưa kiểm tra**.
 - "Không thấy lỗi" không có nghĩa là giao diện đúng. Bạn vẫn nên tự xem lại.
 
 ### App bảo vệ dự án thế nào
@@ -472,21 +494,46 @@ Khi thay đổi có vẻ chứa khóa bí mật, app chỉ gửi tên file và l
 | **Thiết lập F5** | Nhận diện loại dự án, ghi `.vscode/launch.json` và `tasks.json` |
 | **Chạy (F5)** | Chạy debug |
 | **Viết lời commit bằng AI** | Viết nội dung commit |
-| **Xem thử** | Mở bằng Live Server nếu đã cài, nếu không thì chạy `cf dev` |
+| **Xem thử** | Tự chọn cách mở hợp với dự án: chạy lệnh `dev` trong `package.json`, chạy `cf dev` với dự án Cloudflare, hoặc mở thẳng trang có `index.html` và tự tải lại khi bạn lưu tệp. Dự án thiếu thư viện thì app hỏi trước khi cài. Trang mở ngay cạnh khung chat, dừng bằng Ctrl+C trong terminal **Vibecode Preview** |
 | **Chạy trên máy** | Chạy thử dự án trên máy theo nền tảng đã chọn |
 | **Đăng nhập** | Đăng nhập nền tảng đã chọn trong terminal |
 | **Tạo cấu hình** | Tạo tệp cấu hình cho nền tảng đã chọn |
-| **Đưa lên mạng** | Quét khóa bí mật rồi đưa dự án lên nền tảng đã chọn |
+| **Đưa lên mạng** | Build trên máy, quét khóa bí mật, rồi đưa đúng bản vừa build lên nền tảng đã chọn |
 | **Tạo khung dự án** | Tạo bộ khung dự án Cloudflare |
-| **Quét nhanh, không AI** | Quét bảo mật trên máy, không gọi AI |
+| **Quét nhanh, không AI** | Quét bảo mật trên máy, không gọi AI, tối đa 2.000 tệp code |
 | **Quét sâu bằng Strix** | Quét sâu bằng Strix, cần Docker và có thể tốn token |
 | **Cài phần còn thiếu** | Cài các extension gợi ý còn thiếu |
 
-App hỗ trợ **Cloudflare, Vercel, Netlify** và **GitHub Pages**. Chọn nền tảng, bấm **Đăng nhập** trước, rồi mới bấm **Đưa lên mạng**. Với Cloudflare, Vercel và Netlify, app build trước rồi quét kết quả. Dự án chưa cài thư viện thì app bỏ qua bước build với Cloudflare và Vercel. Với GitHub Pages, GitHub tự quét lại và không đăng trang nếu thấy khóa bí mật.
+App hỗ trợ **Cloudflare, Vercel, Netlify** và **GitHub Pages**. Chọn nền tảng, bấm **Đăng nhập** trước, rồi mới bấm **Đưa lên mạng**. Với Cloudflare, Vercel và Netlify, app build trên máy bạn, quét kết quả, rồi đưa đúng bản đó lên. Dự án Cloudflare không có `cloudflare.config.ts` thì công cụ `cf` tự build lại khi đưa lên. Lần đầu dùng Vercel, app mở terminal để bạn chọn dự án trên Vercel; chọn xong thì bấm **Đưa lên mạng** lại. Với GitHub Pages, GitHub tự quét lại và không đăng trang nếu thấy khóa bí mật.
 
 Trước khi đưa lên, app quét khóa bí mật trong cả code và thư mục đã build. App chỉ dừng lại hỏi khi thấy khóa hoặc có tệp chưa quét được. Nếu không có gì, dự án lên mạng **ngay khi bấm** và người khác có thể xem được, nên hãy kiểm tra kỹ trước.
 
 Khi tạo tệp có sẵn trong dự án, app hỏi bạn muốn **Giữ tệp cũ** hay **Ghi đè**. `package.json` không bao giờ bị ghi đè: nếu thiếu gói, app cho biết lệnh cài thêm.
+
+### Ví dụ: đưa trang đầu tiên lên Cloudflare
+
+Bạn cần một tài khoản Cloudflare, gói miễn phí là đủ. Ví dụ này dùng mẫu **Trang giới thiệu**; trang HTML bạn tự viết cũng làm y như vậy.
+
+1. **Mở thư mục của trang.** Tên thư mục sẽ thành tên trang trên mạng, nên đặt ngắn, không dấu, ví dụ `quan-ca-phe`.
+2. **Đăng nhập.** Mở tab **Đăng web**, chọn **Cloudflare**, bấm **Đăng nhập** rồi cho phép trên trang Cloudflare vừa mở. Máy chưa có công cụ `cf` thì app hỏi trước khi cài.
+3. **Tạo cấu hình.** Bấm **Tạo cấu hình**. App thêm bốn tệp, không sửa trang của bạn.
+4. **Đưa lên mạng.** Bấm **Đưa lên mạng**. Lần đầu app hỏi cài thư viện, chọn **Cài thư viện**. Sau đó app tự build, quét khóa bí mật rồi đưa lên.
+5. **Mở trang.** Khi terminal hiện `Deploy complete`, địa chỉ trang nằm ngay phía trên, dạng `https://ten-trang.ten-tai-khoan.workers.dev`. Giữ Ctrl rồi bấm vào địa chỉ để mở.
+
+![Terminal báo đã đưa lên xong, kèm địa chỉ trang](images/huong-dan/dua-len-mang-xong.png)
+
+![Trang mẫu đang chạy thật trên Cloudflare](images/huong-dan/trang-that-cloudflare.png)
+
+Lần sau sửa trang, chỉ cần bấm **Đưa lên mạng** lại.
+
+- **Tệp nào lên mạng:** với trang không cần build, app đưa lên mọi trang, ảnh, CSS, JavaScript và tệp JSON, TXT, PDF của dự án, đúng như bạn viết. Tệp `.env`, khóa, `package.json`, tệp `.md` và thư mục `src`, `tests` không lên mạng. Đừng để giấy tờ riêng cạnh trang web.
+- **Dự án React, Vue:** app giữ nguyên tệp cấu hình Vite của bạn và cho biết cần thêm gì vào đó.
+- **Tạo cấu hình từ bản 1.2.0 trở về trước:** trang có thể thiếu tệp JavaScript hoặc trang con khi lên mạng. Bấm **Tạo cấu hình** lại, chọn **Ghi đè**, rồi đưa lên lần nữa. **Ghi đè** cũng thay `cloudflare.config.ts` và `src/index.ts`, nên hãy lưu lại phần bạn đã tự sửa trong hai tệp đó.
+- **Dùng tên miền riêng:** thêm tên miền cho trang trong bảng điều khiển của Cloudflare. App không tự đổi tên miền hay DNS của bạn.
+
+### Khi một lệnh trong terminal báo lỗi
+
+Một thẻ nhỏ hiện ngay trên ô nhập yêu cầu, có tên lệnh, mã lỗi và dòng lỗi chính. Bấm **Nhờ AI sửa** để gửi lỗi đó cho AI, hoặc ✕ để ẩn. App che khóa bí mật trong log và chỉ gửi khi bạn bấm. Lệnh bạn tự dừng bằng Ctrl+C không hiện thẻ. Chạy lại lệnh đó mà thành công thì thẻ tự mất.
 
 ## 13. Lịch chạy tự động trên mạng
 
@@ -496,7 +543,8 @@ Biểu tượng **đồng hồ** ở cột ngoài cùng bên trái tạo các vi
 - **Nhờ AI tạo:** chọn giờ chạy, viết việc cần làm, rồi để AI viết code.
 - **Chỉ xuất tệp lịch, không dùng AI:** tạo tệp lịch cho Cloudflare, Vercel, Netlify hoặc GitHub Actions. GitHub Actions chỉ nhận lịch cách nhau từ 5 phút.
 - **Chạy thử:** mở máy chủ thử bằng `cf dev`. Khi terminal hiện địa chỉ `localhost`, mở địa chỉ đó và thêm `/cdn-cgi/local/scheduled` để chạy lịch ngay một lần.
-- **Đưa lên mạng:** quét khóa bí mật, rồi chạy `cf deploy` trong thư mục của lịch.
+- **Đưa lên mạng:** build bằng `cf build`, quét khóa bí mật, rồi đưa đúng bản đó lên, tất cả trong thư mục của lịch.
+- **Khi còn thiếu:** nếu dự án chưa cài thư viện hoặc máy chưa có công cụ `cf`, app hiện đúng lệnh cài và chỉ chạy khi bạn đồng ý.
 
 Giờ trong biểu thức cron là giờ **UTC**, chậm hơn Việt Nam 7 tiếng: 8:00 sáng ở Việt Nam là `0 1 * * *`. Nếu biểu thức sai, app báo lỗi chứ không tự đổi sang giờ khác.
 
@@ -600,6 +648,7 @@ Gõ `/` khi ô chat đang trống, hoặc bấm **+** rồi chọn **Tất cả 
 
 | Lệnh | Tác dụng |
 |---|---|
+| Tạo ứng dụng mới | Từ một mẫu chạy được ngay |
 | Giải thích đoạn đang chọn | Bôi đen code trong tệp trước |
 | Sửa lỗi đang báo | Gửi các lỗi trong dự án cho AI sửa |
 | Viết test | Cho tệp đang mở |
@@ -642,6 +691,7 @@ Gõ `/` khi ô chat đang trống, hoặc bấm **+** rồi chọn **Tất cả 
 | Cài đặt | AI, tài khoản, đội AI và dự án |
 | Nhập API key | Khi không dùng tài khoản có sẵn |
 | Kiểm tra kết nối AI | Thử API key đang dùng |
+| Kiểm tra máy | Máy có đủ công cụ để làm web chưa |
 | Màn hình chào mừng | Chọn lại cách làm việc |
 | Hướng dẫn | Mở trang hướng dẫn trên website |
 | Góp ý | Gửi lỗi hoặc ý tưởng cho T4VN |
@@ -665,12 +715,12 @@ Trên macOS, `Ctrl+Alt+I` và `Ctrl+Alt+D` đổi thành `Cmd+Alt+I` và `Cmd+Al
 
 | Hiện tượng | Cách xử lý |
 |---|---|
-| `Chưa có API key cho ...` | Bấm **Nhập API key** và chọn đúng nhà cung cấp đang dùng |
+| `Chưa có API key cho ...` | Bấm **Nhập API key** và chọn đúng nhà cung cấp đang dùng. Nếu máy đã đăng nhập một AI như Claude Code, app sẽ hỏi có dùng AI đó không |
 | `Chưa cài ...` | Cài CLI trong **Cài đặt**, rồi bấm **Kiểm tra** |
 | Đã cài CLI mà app không thấy | Khởi động lại app. Nếu vẫn không thấy, tìm `vibecode.agents` trong cài đặt chung và điền đường dẫn đầy đủ |
 | Ollama không trả lời | Kiểm tra Ollama đang chạy, đúng địa chỉ và tên model, rồi bấm **Thử kết nối** |
 | `Đang có 4 cuộc trò chuyện cùng chạy` | Chờ một cuộc xong, hoặc mở nó và bấm **Dừng** |
-| `... không trả lời gì` | Gửi lại yêu cầu, hoặc đổi AI ngay dưới ô chat |
+| `... không trả lời gì` | Gửi lại yêu cầu, hoặc đổi AI ngay trong ô chat |
 | Agent hết hạn mức | Chờ hạn mức làm mới, đổi AI, hoặc đặt agent dự phòng |
 | `Chưa áp dụng vì bạn vừa sửa...` | Mở **Xem khác biệt** và ghép bằng tay |
 | `Hãy lưu hoặc đóng các tệp này trước` | Lưu hoặc đóng file được nêu, rồi hoàn tác lại |

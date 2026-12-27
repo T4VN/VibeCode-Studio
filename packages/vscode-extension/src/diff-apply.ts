@@ -112,7 +112,8 @@ export interface CreatedFiles {
 /** Ready-made files are a start, never worth losing what the project already lists in these. */
 const NEVER_REPLACED = /(^|\/)package\.json$/;
 
-async function readIfPresent(uri: vscode.Uri): Promise<string | null> {
+/** Null when there is no such file. */
+export async function readIfPresent(uri: vscode.Uri): Promise<string | null> {
   try {
     await vscode.workspace.fs.stat(uri);
   } catch {

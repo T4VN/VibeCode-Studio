@@ -121,7 +121,7 @@ export function buildN8nDockerStopCommand(): string {
   return "docker stop vibecode-n8n";
 }
 
-function isFileRunnable(filePath: string): boolean {
+export function isFileRunnable(filePath: string): boolean {
   try {
     if (!fs.statSync(filePath).isFile()) return false;
     if (process.platform !== "win32") fs.accessSync(filePath, fs.constants.X_OK);
@@ -139,7 +139,7 @@ function isFilePresent(filePath: string): boolean {
   }
 }
 
-function execFileSafe(
+export function execFileSafe(
   file: string,
   args: readonly string[],
   timeoutMs = CLI_PROBE_TIMEOUT_MS,
@@ -167,11 +167,11 @@ function execFileSafe(
   });
 }
 
-function extractSemver(raw: string): string | null {
+export function extractSemver(raw: string): string | null {
   return /\d+\.\d+\.\d+[\w.-]*/.exec(raw.trim())?.[0] ?? null;
 }
 
-function candidatePathDirs(): string[] {
+export function candidatePathDirs(): string[] {
   const dirs: string[] = [];
   for (const raw of (process.env.PATH ?? "").split(path.delimiter)) {
     const trimmed = raw.trim().replace(/^"|"$/g, "");
@@ -200,7 +200,7 @@ function candidatePathDirs(): string[] {
   return [...new Set(dirs)];
 }
 
-function locateNodeBinary(): string {
+export function locateNodeBinary(): string {
   const fromPath = findOnPath("node");
   if (fromPath) return fromPath;
   const binName = process.platform === "win32" ? "node.exe" : "node";

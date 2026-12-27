@@ -30,9 +30,11 @@ export const DEPLOY_PROVIDERS: Readonly<Record<DeployProviderId, DeployProviderS
     label: "Cloudflare",
     domainHint: "*.workers.dev / *.pages.dev",
     freeTierNote: "Free Workers + Pages + D1 + R2 + minute/hourly Cron",
-    loginCommand: "npx cf auth login",
-    devCommand: "npx cf dev",
-    deployCommand: "npx cf deploy",
+    loginCommand: "cf auth login",
+    devCommand: "cf dev",
+    buildCommand: "cf build",
+    // Only a project with cloudflare.config.ts can be built ahead. Others go with a plain "cf deploy".
+    deployCommand: "cf deploy --prebuilt",
     configHint: "cloudflare.config.ts",
   }),
   vercel: Object.freeze({
@@ -42,7 +44,9 @@ export const DEPLOY_PROVIDERS: Readonly<Record<DeployProviderId, DeployProviderS
     freeTierNote: "Free Hobby tier for Next.js/Vite/Static (daily Cron)",
     loginCommand: "npx vercel login",
     devCommand: "npx vercel dev",
-    deployCommand: "npx vercel --prod",
+    // Also reads the settings of the project from Vercel. It builds with the values that Vercel keeps for it.
+    buildCommand: "npx vercel build --prod --yes",
+    deployCommand: "npx vercel deploy --prebuilt --prod",
     configHint: "vercel.json",
   }),
   netlify: Object.freeze({
@@ -198,7 +202,7 @@ jobs:
       - name: Check for secret keys
         run: |
           if grep -rElI -e '${SECRET_GREP_PATTERN}' dist; then
-            echo "::error::These files contain a secret key, so the site was not published."
+            echo "::error::These files contain a secret key, so the site was not published. An example of a database address with a password counts too."
             exit 1
           fi
       - name: Setup Pages

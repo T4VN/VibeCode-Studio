@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import Module, { createRequire, registerHooks } from "node:module";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -15,7 +16,7 @@ const vsixPath = path.join(
   "packages",
   "vscode-extension",
   "build",
-  "vibecode-studio-1.2.0.vsix",
+  "vibecode-studio-1.3.0.vsix",
 );
 const staleVsixPath = path.join(
   rootDir,
@@ -498,6 +499,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     workspace: {
       workspaceFolders: [{ name: "demo-ws", uri: MockUri.from({ scheme: "file", path: "/ws" }) }],
       asRelativePath: (uri: MockUri) => uri.path.replace(/^\/ws\//, ""),
+      getWorkspaceFolder: () => undefined,
       getConfiguration: (section: string) => ({
         get: (key: string) => configMap.get(`${section}.${key}`),
         update: async (key: string, val: unknown) => {
@@ -786,7 +788,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       assert.equal(await initWith(undefined, present), "[]", "Cancel must not write anything");
       const kept = await initWith("Giữ tệp cũ", present);
       assert.match(kept, /vite\.config\.ts/);
-      assert.doesNotMatch(kept, /cloudflare\.config\.ts|package\.json/);
+      assert.doesNotMatch(kept, /\/ws\/(?:cloudflare\.config\.ts|package\.json)/);
       // Without a save the files would stay empty on disk.
       vscodeMock.workspace.openTextDocument = (async (uri: MockUri) => ({
         isDirty: true, lineCount: 0, getText: () => "", save: async () => Boolean(saved.push(uri.path)),
@@ -796,6 +798,9 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       assert.ok(saved.includes("/ws/cloudflare.config.ts") && !saved.includes("/ws/package.json"), saved.join());
       assert.match(replaced, /cloudflare\.config\.ts/);
       assert.doesNotMatch(replaced, /\/ws\/package\.json/);
+      const withOwnConfig = await initWith("Ghi đè", ["/ws/vite.config.js"]);
+      assert.match(withOwnConfig, /cloudflare\.config\.ts/);
+      assert.doesNotMatch(withOwnConfig, /\/ws\/vite\.config/, "the plugins of the project stay");
     }
 
     const termCountBeforeDeploy = terminalCommands.length;
@@ -823,7 +828,11 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     const origReadFile = vscodeMock.workspace.fs.readFile;
     const origWarn = vscodeMock.window.showWarningMessage;
     const warnCalls: unknown[][] = [];
+    const deployCfDir = mkdtempSync(path.join(tmpdir(), "vibecode-cf-"));
+    writeFileSync(path.join(deployCfDir, process.platform === "win32" ? "cf.cmd" : "cf"), "#!/bin/sh\n", { mode: 0o755 });
+    const pathBeforeDeploy = process.env.PATH;
     try {
+      process.env.PATH = deployCfDir;
       const fakeAws = "AKIA" + "IOSFODNN7EXAMPLE";
       vscodeMock.workspace.fs.readFile = async () => Buffer.from(`KEY=${fakeAws}\n`);
       vscodeMock.window.showWarningMessage = async (...args: unknown[]) => {
@@ -844,6 +853,15 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       vscodeMock.workspace.fs.stat = async () => ({ size: 50_000_000 });
       await registeredCommands.get("vibecode.cfDeploy")!();
       vscodeMock.workspace.fs.stat = origStat;
+      // A build with a great many pictures can hide that other files were left out.
+      const allFiles = vscodeMock.workspace.findFiles;
+      const asked = warnCalls.length;
+      vscodeMock.workspace.findFiles = (async (_glob: string, _skip: string, most = 0) =>
+        Array.from({ length: most }, (_, i) => MockUri.from({ scheme: "file", path: `/ws/dist/${i}.png` }))) as unknown as typeof allFiles;
+      await registeredCommands.get("vibecode.cfDeploy")!();
+      vscodeMock.workspace.findFiles = allFiles;
+      assert.equal(warnCalls.length, asked + 1, "a search that was cut short must be reported");
+      warnCalls.pop();
       // A key in .env is only a problem when a build copies it into the pages.
       existingFiles.add("/ws/.env.production");
       const findFiles = vscodeMock.workspace.findFiles;
@@ -861,6 +879,8 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     } finally {
       vscodeMock.workspace.fs.readFile = origReadFile;
       vscodeMock.window.showWarningMessage = origWarn;
+      process.env.PATH = pathBeforeDeploy;
+      rmSync(deployCfDir, { recursive: true, force: true });
     }
 
     await onMessageCb?.({ type: "installSingleExt", extId: "eamodio.gitlens" });
@@ -1249,6 +1269,13 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       );
       assert.equal(secondOnboarding.revealCount, 1);
 
+      // The rest of the card only changes the mode: the page stays open and follows the setting.
+      await secondOnboarding.sendMessage({ type: "setMode", track: "pro" });
+      assert.equal(configMap.get("vibecode.persona"), "dev");
+      assert.equal(secondOnboarding.disposed, false);
+      await registeredCommands.get("vibecode.startOnboarding")!();
+      assert.match(secondOnboarding.html, /class="track-card is-active" data-track="pro"/);
+
       await secondOnboarding.sendMessage({ type: "selectTrack", track: "pro" });
       await new Promise((r) => setTimeout(r, 30));
       assert.equal(secondOnboarding.disposed, true, "Selecting pro track must dispose onboarding panel");
@@ -1369,9 +1396,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     await registeredCommands.get("vibecode.toggleTeachMode")!();
     assert.equal(configMap.get("vibecode.persona"), "teach");
 
-    // 6. Verify LiveServer delegation & 1-click extension install
-    await registeredCommands.get("vibecode.livePreview")!();
-    assert.ok(executedCommands.some((c) => c.cmd === "extension.liveServer.goOnline"));
+    // 6. 1-click extension install (tests/preview.test.ts has the preview)
 
     await registeredCommands.get("vibecode.installExtensionPack")!();
     assert.ok(
@@ -1383,30 +1408,48 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     assert.ok(appliedEdits.length >= 1);
     assert.equal(debugSessions.length, 1);
 
-    // 7b. Verify vibecode.cfDev runs "npx cf dev" consistently
-    const termBeforeCfDev = terminalCommands.length;
-    await registeredCommands.get("vibecode.cfDev")!();
-    assert.equal(terminalCommands[termBeforeCfDev], "npx cf dev");
+    // 7b. vibecode.cfDev runs the installed cf (tests/cf-cli.test.ts has the other cases)
+    const cfDir = mkdtempSync(path.join(tmpdir(), "vibecode-cf-"));
+    writeFileSync(path.join(cfDir, process.platform === "win32" ? "cf.cmd" : "cf"), "#!/bin/sh\n", { mode: 0o755 });
+    const pathBefore = process.env.PATH;
+    try {
+      process.env.PATH = cfDir;
+      const termBeforeCfDev = terminalCommands.length;
+      await registeredCommands.get("vibecode.cfDev")!();
+      assert.deepEqual(terminalCommands.slice(termBeforeCfDev), ["cf dev"]);
+    } finally {
+      process.env.PATH = pathBefore;
+      rmSync(cfDir, { recursive: true, force: true });
+    }
 
-    // 7c. Verify Strix SAST queries limit + 1 (31) and appends priority truncation notice when > 30 files match
+    // 7c. The local scan reads far more than the 30 files of before, and says so when it had to choose
     const origFindFilesForStrix = vscodeMock.workspace.findFiles;
     const seenFindLimits: Array<number | undefined> = [];
+    const origStatForStrix = vscodeMock.workspace.fs.stat;
     try {
       vscodeMock.workspace.findFiles = (async (_glob: string, _excl: string, maxResults?: number) => {
         seenFindLimits.push(maxResults);
-        return Array.from({ length: 31 }, (_, idx) =>
+        return Array.from({ length: 2_001 }, (_, idx) =>
           MockUri.from({
             scheme: "file",
-            path: idx === 30 ? "/ws/src/auth-handler.ts" : `/ws/src/page-${idx}.ts`,
+            path: idx === 2_000 ? "/ws/src/auth-handler.ts" : `/ws/src/page-${idx}.ts`,
           }),
         );
       }) as unknown as typeof origFindFilesForStrix;
+      vscodeMock.workspace.fs.stat = (async () => ({ size: 40 })) as unknown as typeof origStatForStrix;
+      await onMessageCb?.({ type: "strixLocalSast" });
+      await new Promise((r) => setTimeout(r, 200));
+      assert.ok(seenFindLimits.includes(2_001), "Expected one file more than the limit, to notice when there are too many");
+      assert.match(renderedHtml, /chỉ quét 2000 tệp ưu tiên hàng đầu/);
+
+      vscodeMock.workspace.findFiles = (async () => [MockUri.from({ scheme: "file", path: "/ws/src/bundle.js" })]) as unknown as typeof origFindFilesForStrix;
+      vscodeMock.workspace.fs.stat = (async () => ({ size: 2 * 1024 * 1024 })) as unknown as typeof origStatForStrix;
       await onMessageCb?.({ type: "strixLocalSast" });
       await new Promise((r) => setTimeout(r, 30));
-      assert.ok(seenFindLimits.includes(31), "Expected strixLocalSast to query 30 + 1 files to detect truncation");
-      assert.match(renderedHtml, /đã quét 30 tệp ưu tiên hàng đầu/);
+      assert.match(renderedHtml, /chưa quét 1 tệp lớn hơn 1 MB: \S*bundle\.js/);
     } finally {
       vscodeMock.workspace.findFiles = origFindFilesForStrix;
+      vscodeMock.workspace.fs.stat = origStatForStrix;
     }
 
     // 7d. Verify workspace chat history persistence across reload + clearChat wipe + < 256 KB cap
@@ -1488,7 +1531,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       },
     });
     await new Promise((r) => setTimeout(r, 30));
-    assert.match(reloadedHtml, /đã quét 30 tệp ưu tiên hàng đầu/, "Reloaded sidebar must restore persisted chat thread");
+    assert.match(reloadedHtml, /chỉ quét 2000 tệp ưu tiên hàng đầu/, "Reloaded sidebar must restore persisted chat thread");
 
     // Clearing chat wipes both in-memory messages and vibecode.chatHistory.v1
     await reloadedOnMsg?.({ type: "clearChat" });
@@ -1525,7 +1568,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       "Expected T4VN status bar item to localize to English",
     );
     assert.ok(
-      statusItems.some((item) => (item.tooltip ?? "").includes("Click to switch between Dev")),
+      statusItems.some((item) => (item.tooltip ?? "").includes("Click to switch between Vibe")),
       "Expected Persona status bar tooltip to localize to English",
     );
 
@@ -1560,7 +1603,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
   }
 
   // 8. Verify .vsix packaging & Code-OSS assemble-distro --verify
-  assert.equal(existsSync(vsixPath), true, "Expected vibecode-studio-1.2.0.vsix to exist");
+  assert.equal(existsSync(vsixPath), true, "Expected vibecode-studio-1.3.0.vsix to exist");
   assert.equal(existsSync(staleVsixPath), false, "Expected stale vibecode-studio-1.0.0.vsix to be removed");
   const verifyOut = execFileSync(
     process.execPath,
@@ -1639,7 +1682,7 @@ test("VS Code Marketplace & Open VSX package compliance (package.json, optional 
   }
 
   assert.equal(pkg.name, "vibecode-studio");
-  assert.equal(pkg.version, "1.2.0");
+  assert.equal(pkg.version, "1.3.0");
   assert.equal(pkg.publisher, "t4vn");
   assert.equal(pkg.displayName, "%displayName%");
   assert.equal(nlsEn.displayName, "Vibecode Studio - AI Coding, Teach, Debug & Deploy (T4VN)");
@@ -1732,7 +1775,7 @@ test("VS Code Marketplace & Open VSX package compliance (package.json, optional 
   const manifestXml = vsixEntries.get("extension.vsixmanifest")!.toString("utf8");
   assert.match(
     manifestXml,
-    /<Identity Language="en-US" Id="vibecode-studio" Version="1\.2\.0" Publisher="t4vn"\/>/,
+    /<Identity Language="en-US" Id="vibecode-studio" Version="1\.3\.0" Publisher="t4vn"\/>/,
   );
   assert.match(
     manifestXml,

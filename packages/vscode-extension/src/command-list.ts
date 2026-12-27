@@ -35,6 +35,7 @@ export function listCommands(): CommandGroup[] {
     {
       title: tr("Code"),
       items: [
+        { id: "new-app", name: tr("Tạo ứng dụng mới"), hint: tr("Từ một mẫu chạy được ngay"), command: "vibecode.createFromTemplate" },
         { id: "explain", name: tr("Giải thích đoạn đang chọn"), hint: tr("Bôi đen code trong tệp trước"), command: "vibecode.explainSelection" },
         { id: "fix", name: tr("Sửa lỗi đang báo"), hint: tr("Gửi các lỗi trong dự án cho AI sửa"), command: "vibecode.fixDiagnostics" },
         { id: "tests", name: tr("Viết test"), hint: tr("Cho tệp đang mở"), command: "vibecode.generateTests" },
@@ -77,6 +78,7 @@ export function listCommands(): CommandGroup[] {
         { id: "settings", name: tr("Cài đặt"), hint: tr("AI, tài khoản, đội AI và dự án"), command: "vibecode.openSettings" },
         { id: "api-key", name: tr("Nhập API key"), hint: tr("Khi không dùng tài khoản có sẵn"), command: "vibecode.configureApiKey" },
         { id: "test-ai", name: tr("Kiểm tra kết nối AI"), hint: tr("Thử API key đang dùng"), command: "vibecode.testConnection" },
+        { id: "machine", name: tr("Kiểm tra máy"), hint: tr("Máy có đủ công cụ để làm web chưa"), command: "vibecode.checkMachine" },
         { id: "welcome", name: tr("Màn hình chào mừng"), hint: tr("Chọn lại cách làm việc"), command: "vibecode.startOnboarding" },
         { id: "guide", name: tr("Hướng dẫn"), hint: tr("Mở trang hướng dẫn trên website"), message: { type: "openGuide" } },
         { id: "feedback", name: tr("Góp ý"), hint: tr("Gửi lỗi hoặc ý tưởng cho T4VN"), command: "vibecode.giveFeedback" },

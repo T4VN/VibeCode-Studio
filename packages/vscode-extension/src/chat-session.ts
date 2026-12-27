@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import type { Attachment } from "./attachments.ts";
 import type { AppliedChanges } from "./agents/change-apply.ts";
 import type { AgentId } from "./agents/types.ts";
+import { parseSavedUndo, type SavedUndo } from "./agents/undo-store.ts";
+import type { ClarifyQuestion } from "./clarify.ts";
 import type { FileChange } from "./agents/workspace-copy.ts";
 import type { RunMode, SidebarChatMessage } from "./sidebar-webview.ts";
 
@@ -60,6 +62,8 @@ export class ChatSession {
   progress: string[] = [];
   /** The answer so far, for a page that is built while it is still coming in. */
   streamText = "";
+  /** Quick choices that wait for the user, and what gives them back. Null when they are skipped. */
+  clarify: { readonly questions: readonly ClarifyQuestion[]; readonly answer: (picks: readonly unknown[] | null) => void } | null = null;
   resolvePlan: ((answer: "approve" | "revise" | "cancel") => void) | null = null;
   /** When its tab was opened, or null for a chat that is only in the list. */
   openedAt: number | null;
@@ -75,6 +79,8 @@ export class ChatSession {
   /** The conversation that the agent itself keeps, so that it does not need the history again. */
   agentSession: { readonly engine: AgentId; readonly id: string } | null = null;
   readonly undo = new Map<SidebarChatMessage, AppliedChanges["undo"]>();
+  /** The same on disk, for after a restart. */
+  readonly savedUndo = new Map<SidebarChatMessage, SavedUndo>();
 
   constructor(from: { id?: string; title?: string; updatedAt?: number; openedAt?: number | null; unread?: boolean; messages?: SidebarChatMessage[] } = {}) {
     this.id = from.id || randomUUID();
@@ -83,6 +89,22 @@ export class ChatSession {
     this.openedAt = from.openedAt === undefined ? Date.now() : from.openedAt;
     this.unread = from.unread ?? false;
     this.messages = from.messages ?? [];
+    for (const message of this.messages) if (message.savedUndo) this.savedUndo.set(message, message.savedUndo);
+  }
+
+  canUndo(message: SidebarChatMessage): boolean {
+    return this.undo.has(message) || this.savedUndo.has(message);
+  }
+
+  /** Restored files can be applied again. The others keep their mark, also without anything left to undo. */
+  markUndone(message: SidebarChatMessage, restored: readonly string[]): void {
+    const shown = this.shownMessages()[this.messages.indexOf(message)];
+    message.applied = shown?.applied?.filter((file) => !restored.includes(file));
+  }
+
+  forgetUndo(message: SidebarChatMessage): void {
+    this.undo.delete(message);
+    this.savedUndo.delete(message);
   }
 
   get isBusy(): boolean {
@@ -90,7 +112,7 @@ export class ChatSession {
   }
 
   get status(): ChatStatus {
-    if (this.resolvePlan || this.asking > 0) return "asks";
+    if (this.resolvePlan || this.clarify || this.asking > 0) return "asks";
     if (this.isBusy) return "running";
     if (this.failed) return "failed";
     return this.unread ? "new" : "seen";
@@ -112,8 +134,15 @@ export class ChatSession {
   /** Applied files get their marks from what can still be undone. */
   shownMessages(): SidebarChatMessage[] {
     return this.messages.map((m) => {
-      const undo = this.undo.get(m);
-      return undo ? { ...m, applied: [...new Set([...(m.applied ?? []), ...undo.map((entry) => entry.path)])] } : m;
+      const saved = this.savedUndo.get(m);
+      const { savedUndo: _old, ...message } = m;
+      if (!this.canUndo(m)) return message;
+      const paths = [...(this.undo.get(m) ?? []), ...(saved?.entries ?? [])].map((entry) => entry.path);
+      return {
+        ...message,
+        applied: [...new Set([...(m.applied ?? []), ...paths, ...(saved?.skipped ?? [])])],
+        ...(saved ? { savedUndo: saved } : {}),
+      };
     });
   }
 }
@@ -131,6 +160,7 @@ export function serializeChatHistoryForStorage(messages: readonly SidebarChatMes
         ...(m.action ? { action: m.action } : {}),
         // Only the names: what was in them stays out of the storage.
         ...(m.attached?.length ? { attached: m.attached } : {}),
+        ...(m.savedUndo ? { savedUndo: m.savedUndo } : {}),
       };
       if (proposed.length === 0) return saved;
       if (!fits) return { ...saved, filesNotSaved: true };
@@ -193,6 +223,7 @@ export function deserializeChatHistory(raw: unknown): SidebarChatMessage[] {
     const strings = (value: unknown) => (Array.isArray(value) ? value.filter((p): p is string => typeof p === "string") : []);
     const applied = strings(rec.applied);
     const attached = strings(rec.attached);
+    const savedUndo = parseSavedUndo(rec.savedUndo);
     restored.push({
       role,
       text: rec.text,
@@ -200,6 +231,7 @@ export function deserializeChatHistory(raw: unknown): SidebarChatMessage[] {
       ...(changes?.length ? { changes } : {}),
       ...(applied.length ? { applied } : {}),
       ...(attached.length ? { attached } : {}),
+      ...(savedUndo ? { savedUndo } : {}),
       ...(rec.filesNotSaved === true ? { filesNotSaved: true } : {}),
       ...(action ? { action } : {}),
     });
@@ -258,11 +290,14 @@ export async function saveChats(store: ChatStore | undefined, chats: readonly Ch
     if (room < 0 || others.length >= MAX_SAVED_CHATS - 1) break;
     others.push(saved);
   }
-  await store.update(CHAT_HISTORY_KEY, messages.length > 0 ? messages : undefined);
-  await store.update(
-    CHAT_LIST_KEY,
-    messages.length > 0 || others.length > 0
-      ? { current: { id: current.id, title: current.title, updatedAt: current.updatedAt, openedAt: current.openedAt }, others }
-      : undefined,
-  );
+  // Both at once: the editor then writes them together, so messages never end up under the name of another chat.
+  await Promise.all([
+    store.update(CHAT_HISTORY_KEY, messages.length > 0 ? messages : undefined),
+    store.update(
+      CHAT_LIST_KEY,
+      messages.length > 0 || others.length > 0
+        ? { current: { id: current.id, title: current.title, updatedAt: current.updatedAt, openedAt: current.openedAt }, others }
+        : undefined,
+    ),
+  ]);
 }

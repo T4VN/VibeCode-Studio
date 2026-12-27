@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { classifyAgentError, insideFolder, listFiles, parseStructured, saveImages } from "./backends.ts";
 import { JsonLineReader, runProcess, type ProcessInput } from "./cli-process.ts";
+import { CLIENT_INFO } from "./client-info.ts";
 import type { AgentModel } from "./models.ts";
 import {
   type AcpAgentId,
@@ -29,7 +30,6 @@ const num = (value: unknown): number => (typeof value === "number" ? value : 0);
 const AUTH_REQUIRED = -32000;
 const METHOD_NOT_FOUND = -32601;
 const START_TIMEOUT_MS = 30_000;
-const CLIENT = { name: "vibecode", version: "1.2.0" };
 
 /** Arguments that would let an agent work without being asked. */
 export const UNSAFE_ARGS = /dangerous|bypass|yolo|always-approve|full-access|skip-permission/i;
@@ -215,7 +215,7 @@ async function withSession<T>(
   const connection = new AcpConnection(opts.handlers);
   let input: ProcessInput | null = null;
   let running: Promise<void> = Promise.resolve();
-  const ended = () => Promise.race([running, new Promise((resolve) => setTimeout(resolve, 2_000).unref())]);
+  const ended = (ms = 2_000) => Promise.race([running, new Promise((resolve) => setTimeout(resolve, ms).unref())]);
   try {
     running = runProcess({
       command: launch.command,
@@ -249,7 +249,7 @@ async function withSession<T>(
       const agent = await connection.request("initialize", {
         protocolVersion: 1,
         clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: false },
-        clientInfo: CLIENT,
+        clientInfo: CLIENT_INFO,
       });
       const session = await connection.request("session/new", { cwd: opts.cwd, mcpServers: [] });
       return { agent, session };
@@ -268,8 +268,8 @@ async function withSession<T>(
     }
   } finally {
     stop.abort();
-    // Its folder can only be deleted once the program is gone.
-    await ended();
+    // Its folder can only be deleted once the program is gone. A busy Windows takes its time.
+    await ended(10_000);
     cleanUp();
   }
 }

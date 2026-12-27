@@ -22,6 +22,12 @@
   border-radius: var(--vb-card-radius) !important;
 }
 
+/* A page such as Welcome is drawn over its card, not inside it, so it needs the same corners or it hides the border. */
+.modern-ui.floating-panels:is(.vs, .vs-dark) .webview-overlay-content:not(.webview-overlay-modal) {
+  border-bottom-right-radius: calc(var(--vb-card-radius) - 1px) !important;
+  border-bottom-left-radius: calc(var(--vb-card-radius) - 1px) !important;
+}
+
 /* The icon rail. The open view's icon sits on a tab that runs into the side bar. */
 .modern-ui:is(.vs, .vs-dark) .part.activitybar > .content .action-item:not(.checked) .action-label.codicon {
   color: var(--vscode-modernActivityBar-activeForeground) !important;

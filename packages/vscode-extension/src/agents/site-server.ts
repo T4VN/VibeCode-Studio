@@ -3,7 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import path from "node:path";
-import { runProcess } from "./cli-process.ts";
+import { runProcess, type ProcessResult } from "./cli-process.ts";
 import { isSecretFile } from "./workspace-copy.ts";
 
 /** Opens the site of a temporary copy, only for this computer. */
@@ -11,7 +11,7 @@ import { isSecretFile } from "./workspace-copy.ts";
 export type SiteSource =
   | { readonly kind: "dev"; readonly command: string }
   /** Plain files. No command of the project runs. */
-  | { readonly kind: "static" };
+  | { readonly kind: "static"; /** Where index.html is, when it is not in the project folder itself. */ readonly dir?: string };
 
 export interface RunningSite {
   readonly origin: string;
@@ -20,7 +20,14 @@ export interface RunningSite {
 }
 
 /** Why the site could not be opened, in words for the user. */
-export class SiteNotReady extends Error {}
+export class SiteNotReady extends Error {
+  /** Null when the server still ran. */
+  readonly exitCode: number | null;
+  constructor(message: string, exitCode: number | null = null) {
+    super(message);
+    this.exitCode = exitCode;
+  }
+}
 
 /** Null when the project has no site that this version can open. */
 export function findSite(dir: string): SiteSource | null {
@@ -37,7 +44,13 @@ export function findSite(dir: string): SiteSource | null {
   } catch {
     // No package.json, or one that cannot be read.
   }
-  return has("index.html") ? { kind: "static" } : null;
+  if (has("cloudflare.config.ts")) return { kind: "dev", command: "cf dev" };
+  if (has("index.html")) return { kind: "static" };
+  // Links in the pages start at the folder that goes online. A linked folder could lead out of the project.
+  const isFolder = (name: string): boolean => fs.lstatSync(path.join(dir, name), { throwIfNoEntry: false })?.isDirectory() ?? false;
+  // With a package.json, "public" is often only raw material for a build.
+  const publicDir = (has("package.json") ? ["src/public"] : ["src/public", "public"]).find((name) => isFolder(path.dirname(name)) && isFolder(name) && has(`${name}/index.html`));
+  return publicDir ? { kind: "static", dir: publicDir } : null;
 }
 
 const TYPES: Readonly<Record<string, string>> = {
@@ -91,9 +104,14 @@ function resolveFile(dir: string, urlPath: string): string | "folder" | null {
   return isSecretFile(path.relative(dir, file).replaceAll("\\", "/")) ? null : file;
 }
 
-export async function serveStatic(dir: string): Promise<RunningSite> {
+const RELOAD_PATH = "/.vibecode-reload";
+const RELOAD_SCRIPT = `new EventSource("${RELOAD_PATH}").onmessage = () => location.reload();`;
+
+/** With `live`, open pages load again on `reload()`. They get one small script for that. */
+export async function serveStatic(dir: string, { live = false } = {}): Promise<RunningSite & { reload(): void }> {
   const root = fs.realpathSync(dir);
   let host = "";
+  const waiting = new Set<http.ServerResponse>();
   const server = http.createServer((req, res) => {
     const end = (status: number, headers: http.OutgoingHttpHeaders = {}, body?: Buffer): void => {
       res.writeHead(status, { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...headers });
@@ -103,12 +121,21 @@ export async function serveStatic(dir: string): Promise<RunningSite> {
     if (req.headers.host !== host) return end(403);
     if (req.method !== "GET" && req.method !== "HEAD") return end(405);
     const urlPath = (req.url ?? "/").split(/[?#]/)[0];
+    if (live && urlPath === `${RELOAD_PATH}.js`) return end(200, { "Content-Type": "text/javascript" }, Buffer.from(RELOAD_SCRIPT));
+    if (live && urlPath === RELOAD_PATH) {
+      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
+      res.write("\n");
+      waiting.add(res);
+      res.on("close", () => waiting.delete(res));
+      return;
+    }
     try {
       const file = resolveFile(root, urlPath);
       if (file === "folder") return end(301, { Location: `/${urlPath.replace(/^\/+/, "")}/` });
       if (!file) return end(404);
       const type = TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream";
-      end(200, { "Content-Type": type }, req.method === "HEAD" ? undefined : fs.readFileSync(file));
+      const script = live && type.startsWith("text/html") ? `\n<script src="${RELOAD_PATH}.js"></script>\n` : "";
+      end(200, { "Content-Type": type }, req.method === "HEAD" ? undefined : Buffer.concat([fs.readFileSync(file), Buffer.from(script)]));
     } catch {
       end(500);
     }
@@ -122,6 +149,7 @@ export async function serveStatic(dir: string): Promise<RunningSite> {
   host = `127.0.0.1:${address.port}`;
   return {
     origin: `http://${host}`,
+    reload: () => waiting.forEach((page) => page.write("data: changed\n\n")),
     close: () =>
       new Promise((resolve) => {
         server.close(() => resolve());
@@ -144,7 +172,7 @@ export function readLocalOrigins(output: string): string[] {
   return [...new Set(origins)];
 }
 
-const answers = (origin: string): Promise<boolean> =>
+export const answers = (origin: string): Promise<boolean> =>
   new Promise((resolve) => {
     const { get } = origin.startsWith("https:") ? https : http;
     const request = get(origin, { timeout: 5_000 }, (res) => {
@@ -161,14 +189,17 @@ export interface DevServerOptions {
   readonly signal: AbortSignal;
   readonly startMs: number;
   readonly maxMs: number;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly onOutput?: (text: string) => void;
 }
 
 /** Runs the approved `dev` command and waits until the address it prints answers. */
-export async function startDevServer(opts: DevServerOptions): Promise<RunningSite> {
+export async function startDevServer(opts: DevServerOptions): Promise<RunningSite & { readonly ended: Promise<ProcessResult> }> {
   const stop = new AbortController();
   let output = "";
-  let ended = false;
+  let ended: { readonly exitCode: number | null } | null = null;
   const collect = (chunk: string): void => {
+    opts.onOutput?.(chunk);
     output = (output + chunk).slice(-40_000);
   };
   const running = runProcess({
@@ -176,13 +207,14 @@ export async function startDevServer(opts: DevServerOptions): Promise<RunningSit
     args: [],
     shell: true,
     cwd: opts.dir,
-    env: { BROWSER: "none" },
+    env: { ...opts.env, BROWSER: "none" },
     timeoutMs: opts.maxMs,
     signal: stop.signal,
     onStdout: collect,
     onStderr: collect,
-  }).finally(() => {
-    ended = true;
+  }).then((result) => {
+    ended = result;
+    return result;
   });
   const close = async (): Promise<void> => {
     stop.abort();
@@ -197,10 +229,12 @@ export async function startDevServer(opts: DevServerOptions): Promise<RunningSit
       const found = readLocalOrigins(output);
       if (ended) {
         const last = output.replace(ANSI, "").trim().split(/\r?\n/).at(-1)?.trim().slice(0, 200);
-        throw new SiteNotReady(tr`Lệnh ${opts.command} đã dừng trước khi mở được web.${last ? ` ${last}` : ""}`);
+        throw new SiteNotReady(tr`Lệnh ${opts.command} đã dừng trước khi mở được web.${last ? ` ${last}` : ""}`, (ended as { exitCode: number | null }).exitCode);
       }
       for (const origin of found.filter((o) => known.includes(o))) {
-        if (await answers(origin)) return { origin, close };
+        if (!(await answers(origin))) continue;
+        opts.signal.throwIfAborted(); // Stopped while the page was asked for.
+        return { origin, close, ended: running };
       }
       known = found;
       await new Promise((resolve) => setTimeout(resolve, 300));
