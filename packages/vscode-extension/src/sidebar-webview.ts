@@ -31,6 +31,9 @@ import {
   type ApiAgentId,
   type CliAgentId,
 } from "./agents/types.ts";
+import { listStarters } from "@vibecode/deployers";
+import type { ClarifyQuestion } from "./clarify.ts";
+import type { MachineTool } from "./machine-check.ts";
 import { describeTerminalFailure, type TerminalFailure } from "./terminal-failure.ts";
 import type { SavedUndo } from "./agents/undo-store.ts";
 import type { FileChange } from "./agents/workspace-copy.ts";
@@ -271,6 +274,13 @@ export interface SidebarWebviewState {
   readonly undoableMessages: readonly number[];
   /** A command that failed in a terminal, until the user deals with it. */
   readonly terminalFailure?: TerminalFailure | null;
+  /** Libraries of package.json that are not installed. */
+  readonly missingLibraries?: number;
+  readonly isEmptyProject?: boolean;
+  /** Quick choices about a short request, before the AI starts. */
+  readonly clarify?: readonly ClarifyQuestion[];
+  /** Null until the first look at this computer is done. */
+  readonly machine?: readonly MachineTool[] | null;
   /** Kind of website the Vietnam law and SEO rules are on for, or null. */
   readonly siteRules: SiteCategory | null;
   readonly siteRegion: SiteRegion;
@@ -324,13 +334,68 @@ function renderSpec(state: SidebarWebviewState, en: boolean): string {
 }
 
 /** Also sent alone, so that the page is not built again while the user writes. */
-export function renderTerminalFailure(failure: TerminalFailure | null | undefined): string {
-  if (!failure) return "";
-  return `<div class="vb-terminal-failure" role="status">
-      <div class="vb-terminal-failure-text"><b>${escapeHtml(describeTerminalFailure(failure))}</b>${failure.preview ? `<small>${escapeHtml(failure.preview)}</small>` : ""}</div>
+export function renderNotices(failure: TerminalFailure | null | undefined, missingLibraries = 0): string {
+  if (!failure && !missingLibraries) return "";
+  // One at a time: the missing libraries are often the reason of the error, but the error is what the user looks at.
+  if (!failure) {
+    return `<div class="vb-notice" role="status">
+      <div class="vb-notice-text"><b>${tr`Dự án có ${missingLibraries} thư viện chưa cài.`}</b></div>
+      <button type="button" class="vb-btn-sm vb-btn-primary" data-action="installLibraries">${tr("Cài thư viện")}</button>
+      <button type="button" class="vb-btn-sm" data-action="installLater">${tr("Để sau")}</button>
+    </div>`;
+  }
+  return `<div class="vb-notice vb-notice-error" role="status">
+      <div class="vb-notice-text"><b>${escapeHtml(describeTerminalFailure(failure))}</b>${failure.preview ? `<small>${escapeHtml(failure.preview)}</small>` : ""}</div>
       <button type="button" class="vb-btn-sm vb-btn-primary" data-action="fixTerminalError" data-value="${failure.id}">${tr("Nhờ AI sửa")}</button>
       <button type="button" class="vb-pill-x" data-action="dismissTerminalError" aria-label="${tr("Ẩn thông báo lỗi này")}">✕</button>
     </div>`;
+}
+
+function renderClarify(questions: readonly ClarifyQuestion[] | undefined): string {
+  if (!questions?.length) return "";
+  return `<div class="vb-card vb-clarify">
+      <div class="vb-group-title">${tr("Chọn nhanh vài ý để AI làm đúng hơn")}</div>
+      ${questions
+        .map(
+          ({ question, options }, i) => `<fieldset><legend>${escapeHtml(question)}</legend><div class="vb-chips">${options
+            .map((option, n) => `<label><input type="radio" name="vb-clarify-${i}" value="${n}" />${escapeHtml(option)}</label>`)
+            .join("")}</div></fieldset>`,
+        )
+        .join("")}
+      <div class="vb-file-actions">
+        <button type="button" class="vb-btn-sm vb-btn-primary" data-action="clarifyContinue">${tr("Tiếp tục")}</button>
+        <button type="button" class="vb-btn-sm" data-action="clarifySkip">${tr("Bỏ qua")}</button>
+      </div>
+    </div>`;
+}
+
+function renderMachine(tools: readonly MachineTool[] | null | undefined): string {
+  const missing = (tools ?? []).filter((tool) => tool.state !== "ready");
+  const note = !tools
+    ? tr("Đang kiểm tra")
+    : missing.length === 0
+      ? tr("Đã có đủ công cụ để làm web")
+      : tr`Nên cài hoặc cập nhật: ${missing.map((tool) => tool.label).join(", ")}`;
+  const states = { ready: tr("Đã có"), outdated: tr("Bản cũ"), missing: tr("Chưa có") };
+  return settingsGroup(
+    "machine",
+    tr("Kiểm tra máy"),
+    note,
+    `${(tools ?? [])
+      .map(
+        (tool) => `<div class="vb-eco-row">
+        <div style="min-width:0;flex:1 1 150px;">
+          <div class="vb-eco-name">${tool.label}</div>
+          <div class="vb-eco-id">${escapeHtml(tool.found ? `${tool.found}. ${tool.purpose}` : tool.purpose)}</div>
+          ${tool.command && tool.state !== "ready" ? `<code>${tool.command}</code>` : ""}
+        </div>
+        <span class="vb-pill ${tool.state === "ready" ? "vb-pill-ok" : "vb-pill-warn"}">${states[tool.state]}</span>
+        ${tool.state === "ready" ? "" : tool.url ? `<a class="vb-btn-sm" href="${tool.url}">${tr("Trang tải chính thức")}</a>` : `<button type="button" class="vb-btn-sm" data-copy-code="${escapeHtml(tool.command ?? "")}">${tr("Chép lệnh")}</button>`}
+      </div>`,
+      )
+      .join("")}
+      <button type="button" class="vb-btn-sm" data-action="checkMachine">${tr("Kiểm tra lại")}</button>`,
+  );
 }
 
 function renderOnboardingGuide(state: SidebarWebviewState, en: boolean): string {
@@ -412,6 +477,7 @@ function renderOnboardingGuide(state: SidebarWebviewState, en: boolean): string 
       <div class="vb-hero-sub">Each website or app lives in a folder on your computer. Create a new empty folder and open it.</div>
       <div class="vb-onboard-actions">
         <button type="button" class="vb-btn-sm vb-btn-primary" data-action="openFolder">Open / Create Folder</button>
+        <button type="button" class="vb-btn-sm" data-action="createFromTemplate">Start from a template</button>
         <button type="button" class="vb-btn-sm" data-action="setOnboardingStep" data-step="2">Next: Step 3 →</button>
       </div>`
       : `<div class="vb-onboard-step-title">
@@ -425,6 +491,7 @@ function renderOnboardingGuide(state: SidebarWebviewState, en: boolean): string 
       <div class="vb-hero-sub">Mỗi trang web hoặc công cụ sẽ nằm trong 1 thư mục trên máy tính của bạn. Bạn có thể tạo một thư mục trống mới rồi chọn nó.</div>
       <div class="vb-onboard-actions">
         <button type="button" class="vb-btn-sm vb-btn-primary" data-action="openFolder">Chọn / Tạo Thư mục</button>
+        <button type="button" class="vb-btn-sm" data-action="createFromTemplate">Bắt đầu từ mẫu</button>
         <button type="button" class="vb-btn-sm" data-action="setOnboardingStep" data-step="2">Sang Bước 3 →</button>
       </div>`;
   } else if (activeStep === 2) {
@@ -1144,10 +1211,20 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
             ? "Teach Mode active: AI explains concepts step by step."
             : "Đang ở chế độ Teach: AI giải thích từng bước."
           : en
-            ? "Describe your task below, or pick a quick action."
-            : "Mô tả bằng tiếng Việt vào ô bên dưới, hoặc chọn một việc."
+            ? state.isEmptyProject
+              ? "Pick a template that works at once, or describe your idea below."
+              : "Describe your task below, or pick a quick action."
+            : state.isEmptyProject
+              ? "Chọn một mẫu chạy được ngay, hoặc mô tả ý tưởng ở ô bên dưới."
+              : "Mô tả bằng tiếng Việt vào ô bên dưới, hoặc chọn một việc."
       }</div>
-      <div class="vb-quick-list">
+      ${
+        state.isEmptyProject
+          ? `<div class="vb-group-title">${tr("Tạo ứng dụng mới")}</div>
+      <div class="vb-quick-list">${listStarters()
+        .map(({ id, title, hint }) => `<button type="button" class="vb-quick-card" data-action="createFromTemplate" data-value="${id}">${svgIcon(id === "react-vite" ? "code" : id === "landing" ? "globe" : "layers", 13)}<span>${title}<small>${hint}</small></span></button>`)
+        .join("")}</div>`
+          : `<div class="vb-quick-list">
         <button type="button" class="vb-quick-card" data-quick-prompt="${en ? "Explain and review the currently open file." : "Giải thích và nhận xét tệp đang mở."}">
           ${svgIcon("code", 13)}
           <span>${en ? "Explain open file" : "Giải thích tệp đang mở"}</span>
@@ -1160,7 +1237,8 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           ${svgIcon("check", 13)}
           <span>${en ? "Write tests for open file" : "Viết test cho tệp đang mở"}</span>
         </button>
-      </div>
+      </div>`
+      }
     </div>`;
 
   const ecoRows = state.ecosystem
@@ -1705,11 +1783,20 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     }
     .vb-pill-x:hover { color: var(--vb-bright); }
     .vb-pill-text { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-    .vb-terminal-failure { display: flex; align-items: center; gap: 8px; margin: 0 10px 8px; padding: 7px 9px; border-radius: 9px; border: 1px solid var(--vb-danger-border); background: var(--vb-danger-soft); font-size: 12.5px; }
-    .vb-terminal-failure-text { flex: 1; min-width: 0; }
-    .vb-terminal-failure-text > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .vb-terminal-failure-text small { color: var(--vb-muted); }
-    .vb-terminal-failure .vb-btn-sm { flex: none; }
+    .vb-notice { display: flex; align-items: center; gap: 8px; margin: 0 10px 8px; padding: 7px 9px; border-radius: 9px; border: 1px solid var(--vb-border); background: var(--vb-surface); font-size: 12.5px; }
+    .vb-notice-error { border-color: var(--vb-danger-border); background: var(--vb-danger-soft); }
+    .vb-notice-text { flex: 1; min-width: 0; }
+    .vb-notice-text > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .vb-notice-text small { color: var(--vb-muted); }
+    .vb-notice .vb-btn-sm { flex: none; }
+    .vb-clarify { display: flex; flex-direction: column; gap: 10px; }
+    .vb-clarify fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+    .vb-clarify legend { padding: 0 0 5px; color: var(--vb-bright); }
+    .vb-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .vb-chips label { padding: 4px 10px; border: 1px solid var(--vb-border); border-radius: 999px; background: var(--vb-surface); cursor: pointer; font-size: 12.5px; }
+    .vb-chips input { position: absolute; opacity: 0; }
+    .vb-chips label:has(:checked) { border-color: var(--vb-accent-text); color: var(--vb-accent-text); }
+    .vb-chips label:has(:focus-visible) { outline: 2px solid var(--vb-accent-text); outline-offset: 1px; }
     .vb-queue { display: flex; flex-direction: column; gap: 4px; }
     .vb-queue .vb-ctx-pill .vb-pill-text { flex: 1; }
     .vb-mentions {
@@ -2023,7 +2110,8 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               : ""
           }
           ${hasConversation || state.activeTab === "spec" ? chatHtml : `${heroWelcome}${chatHtml}`}
-          <div class="vb-steps-card" id="vb-progress" ${state.progress.length > 0 && !state.awaitingPlan ? "" : "hidden"}>${state.progress.map((line) => `<div class="vb-step">${escapeHtml(line)}</div>`).join("")}</div>
+          <div class="vb-steps-card" id="vb-progress" ${state.progress.length > 0 && !state.awaitingPlan && !state.clarify?.length ? "" : "hidden"}>${state.progress.map((line) => `<div class="vb-step">${escapeHtml(line)}</div>`).join("")}</div>
+          ${renderClarify(state.clarify)}
           ${state.isBusy && state.streamText ? `<div class="vb-msg vb-msg-assistant" data-streaming="true"><div class="vb-msg-body">${escapeHtml(state.streamText)}</div></div>` : ""}`
         : state.activeTab === "deploy"
           ? `<div class="vb-card">
@@ -2085,6 +2173,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
             </div>
             ${agentSettings.groups}
             ${renderProjectCard(state.schedules, state.siteRules, state.siteRegion, en)}
+            ${renderMachine(state.machine)}
             <div class="vb-card">
               <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">
                 <div style="min-width:0;overflow-wrap:anywhere;"><div class="vb-group-title">${en ? "T4VN Account" : "Tài khoản T4VN"}</div><small style="font-size:12px;color:var(--vb-muted);">${escapeHtml(state.userLabel ?? (en ? "Not signed in" : "Chưa đăng nhập"))}</small></div>
@@ -2099,7 +2188,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     }
   </div>
 
-  <div id="vb-terminal-failure">${renderTerminalFailure(state.terminalFailure)}</div>
+  <div id="vb-notices">${renderNotices(state.terminalFailure, state.missingLibraries)}</div>
   ${
     isChatTab
       ? `<div class="vb-composer-wrap">
@@ -2350,6 +2439,14 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
             showSaveBar();
             return;
           }
+          if (action === "clarifyContinue") {
+            const picks = [...document.querySelectorAll(".vb-clarify fieldset")].map((set) => {
+              const picked = set.querySelector("input:checked");
+              return picked ? Number(picked.value) : null;
+            });
+            post({ type: action, picks });
+            return;
+          }
           if (action === "saveSettings") {
             post({
               type: "saveSettings",
@@ -2444,8 +2541,10 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           showAttachments(msg.items);
           return;
         }
-        if (msg && msg.type === "terminalFailure") {
-          document.getElementById("vb-terminal-failure").innerHTML = msg.html;
+        if (msg && msg.type === "notices") {
+          const box = document.getElementById("vb-notices");
+          box.innerHTML = msg.html;
+          box.querySelectorAll("[data-action]").forEach((el) => el.addEventListener("click", () => post({ type: el.dataset.action, value: el.dataset.value })));
           return;
         }
         if (msg && msg.type === "fileNames") {

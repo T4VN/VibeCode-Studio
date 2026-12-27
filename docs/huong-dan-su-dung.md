@@ -36,6 +36,18 @@ Tài liệu này dành cho người dùng bản Desktop. Phần Vibecode trong a
 
 Không cần đăng nhập tài khoản T4VN để dùng AI.
 
+### Bắt đầu từ mẫu
+
+Khi chưa mở dự án, hoặc thư mục còn trống, tab **Trợ lý** hiện **Tạo ứng dụng mới** với ba mẫu:
+
+| Mẫu | Có gì |
+|---|---|
+| **Trang giới thiệu** | HTML, CSS và JS thuần, có giao diện sáng và tối |
+| **Web app React** | React, TypeScript và Vite. Cần Node.js và cài thư viện một lần |
+| **Cửa hàng online** | Sản phẩm mẫu, giỏ hàng tính tiền và khung các trang chính sách |
+
+Bấm một mẫu rồi chọn nơi lưu. App tạo xong thì bấm **Xem thử**. Chỗ tô vàng như `[Điền email của bạn]` là phần bạn cần tự điền. Cửa hàng là trang mẫu: đơn hàng chưa được gửi đi đâu, hãy nhờ AI nối với nơi nhận đơn của bạn. Với mẫu này, bấm **Bật quy tắc cửa hàng** nếu muốn AI làm theo các quy tắc cho web bán hàng ([mục 10](#10-quy-tắc-website-luật-chính-sách-và-seo)).
+
 ### Ví dụ: từ một lỗi nhỏ tới trang có giỏ hàng
 
 Đây là việc được làm trong [clip demo](https://vibecode.t4vn.com/#demo), với trang web của một quán cà phê. Bạn có thể làm tương tự với dự án của mình.
@@ -132,6 +144,8 @@ Bật **Check bảo mật** trong nút **+** khi bạn muốn AI kiểm tra thê
 
 Vibecode Studio không thu phí.
 
+Muốn biết máy đã đủ công cụ để làm web chưa, mở **Kiểm tra máy** trong **Cài đặt**. App xem có Node.js, Git, `cf` của Cloudflare và trình duyệt hay không, rồi đưa trang tải chính thức hoặc lệnh cài cho phần còn thiếu. App chỉ xem, không tự cài gì.
+
 ### Cách A: dùng API key
 
 ![Phần Dùng API key của bạn trong phần Cài đặt](images/huong-dan/cai-dat-api-key.png)
@@ -201,6 +215,10 @@ Dùng Chat để hỏi, giải thích hoặc sửa việc nhỏ.
 5. Bấm **✓ Áp dụng** cho từng file, hoặc **Áp dụng tất cả** nếu có nhiều file. App lưu file ngay và ghi **Đã áp dụng** trên khung. Muốn quay lại thì bấm **Hoàn tác** trên khung. Nút này vẫn dùng được sau khi đóng rồi mở lại app, trừ tệp chứa khóa bí mật và tệp lớn hơn 5 MB: app không lưu bản cũ của chúng, và sẽ nêu tên trước khi khôi phục phần còn lại.
 
 Bấm **Dừng** để dừng giữa chừng.
+
+**Câu hỏi làm rõ.** Trong dự án trống, nếu yêu cầu đầu tiên còn ngắn, ví dụ "làm web bán bánh", AI có thể hỏi nhanh tối đa 3 câu để bạn bấm chọn. Bấm **Tiếp tục** để gửi, hoặc **Bỏ qua** để AI làm luôn. Bước này gọi AI thêm một lượt ngắn. Muốn tắt, tìm `vibecode.clarifyShortPrompts` trong cài đặt chung.
+
+**Cài thư viện.** Khi `package.json` có thư viện chưa cài, một thẻ hiện trên ô nhập yêu cầu. Bấm **Cài thư viện**, app cho xem đúng lệnh sẽ chạy rồi mới chạy khi bạn đồng ý. Bấm **Để sau** để ẩn.
 
 ### Nhiều cuộc trò chuyện
 
@@ -605,6 +623,7 @@ Gõ `/` khi ô chat đang trống, hoặc bấm **+** rồi chọn **Tất cả 
 
 | Lệnh | Tác dụng |
 |---|---|
+| Tạo ứng dụng mới | Từ một mẫu chạy được ngay |
 | Giải thích đoạn đang chọn | Bôi đen code trong tệp trước |
 | Sửa lỗi đang báo | Gửi các lỗi trong dự án cho AI sửa |
 | Viết test | Cho tệp đang mở |
@@ -647,6 +666,7 @@ Gõ `/` khi ô chat đang trống, hoặc bấm **+** rồi chọn **Tất cả 
 | Cài đặt | AI, tài khoản, đội AI và dự án |
 | Nhập API key | Khi không dùng tài khoản có sẵn |
 | Kiểm tra kết nối AI | Thử API key đang dùng |
+| Kiểm tra máy | Máy có đủ công cụ để làm web chưa |
 | Màn hình chào mừng | Chọn lại cách làm việc |
 | Hướng dẫn | Mở trang hướng dẫn trên website |
 | Góp ý | Gửi lỗi hoặc ý tưởng cho T4VN |

@@ -23,6 +23,7 @@ import {
 } from "@vibecode/studio-ui";
 import {
   AgentController,
+  configuredBrowserPath,
   AI_EFFORTS,
   apiAgentOf,
   CHAT_PERMISSIONS,
@@ -37,6 +38,10 @@ import {
 import { describeFailure } from "./agents/api-backend.ts";
 import { canRunByItself, hashFile, isSecretFile } from "./agents/workspace-copy.ts";
 import { applyChanges, undoChanges, type UndoEntry } from "./agents/change-apply.ts";
+import { addAnswers, CLARIFY_INSTRUCTIONS, CLARIFY_TIMEOUT_MS, isShortRequest, parseClarifyQuestions, type ClarifyQuestion } from "./clarify.ts";
+import { checkMachine, type MachineTool } from "./machine-check.ts";
+import { confirmInstall, inspectPackageDependencies } from "./package-install.ts";
+import { isEmptyFolder, ProjectStarters } from "./project-starters.ts";
 import { LivePreview } from "./live-preview.ts";
 import { TerminalErrorTracker } from "./terminal-errors.ts";
 import { buildFixPrompt, describeTerminalFailure, type TerminalFailure } from "./terminal-failure.ts";
@@ -156,7 +161,7 @@ import {
   buildSidebarHtml,
   noFileLabel,
   formatLiveStreamPreview,
-  renderTerminalFailure,
+  renderNotices,
   type RunMode,
   type SidebarChatMessage,
   type SidebarTabId,
@@ -281,6 +286,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   #chat: ChatSession;
   #strixOptIn = false;
   #terminalFailure: TerminalFailure | null = null;
+  /** The libraries that the user does not want to install now. */
+  #installLater = "";
+  #machine: readonly MachineTool[] | null = null;
+  #emptyProject = false;
   #runMode: RunMode = "chat";
   #attaching: Promise<void> = Promise.resolve();
   /** Put into the message box when the page is built the next time. */
@@ -397,7 +406,9 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   async openTab(tab: SidebarTabId): Promise<void> {
     this.#activeTab = tab;
     await this.refresh();
-    if (tab === "settings") this.#refreshAgents();
+    if (tab !== "settings") return;
+    this.#refreshAgents();
+    if (!this.#machine) await this.checkMachine();
   }
 
   #forget(chat: ChatSession): void {
@@ -564,6 +575,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       configuredProviders.length > 0 ||
       this.#agents.statuses.some((s) => Boolean(s.path) && s.auth === "signed-in");
     const folderReady = hasWorkspaceFolder;
+    this.#emptyProject = !hasWorkspaceFolder || isEmptyFolder(vscode.workspace.workspaceFolders![0].uri.fsPath);
     const promptTried = this.#chats.some((c) => c.messages.some((m) => m.role === "user"));
 
     if (this.#keepStepOnNextRefresh) {
@@ -615,6 +627,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         .sort((a, b) => b.updatedAt - a.updatedAt)
         .map((c) => ({ id: c.id, title: c.title, updatedAt: c.updatedAt, openedAt: c.openedAt, status: c.status, unread: c.unread, hasProposal: c.hasProposal })),
       terminalFailure: this.#terminalFailure,
+      missingLibraries: this.#missingLibraries().length,
+      isEmptyProject: this.#emptyProject,
+      clarify: chat.clarify?.questions ?? [],
+      machine: this.#machine,
       attachments: listAttachments(chat.attachments),
       queue: chat.queue.map((q) => ({ id: q.id, text: q.text, files: q.attachments.length })),
       streamText: formatLiveStreamPreview(chat.streamText, currentUiLanguage()),
@@ -1183,7 +1199,64 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
 
   showTerminalFailure(failure: TerminalFailure | null): void {
     this.#terminalFailure = failure;
-    void this.#view?.webview.postMessage({ type: "terminalFailure", html: renderTerminalFailure(failure) });
+    this.showNotices();
+  }
+
+  /** Also after package.json or the installed libraries may have changed. */
+  showNotices(): void {
+    void this.#view?.webview.postMessage({ type: "notices", html: renderNotices(this.#terminalFailure, this.#missingLibraries().length) });
+  }
+
+  #missingLibraries(): readonly string[] {
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const missing = root ? inspectPackageDependencies(root, root).missing : [];
+    return missing.join() === this.#installLater ? [] : missing;
+  }
+
+  async checkMachine(show = false): Promise<void> {
+    if (show) await this.openTab("settings");
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    // The cf of a project is only looked at when the user trusts the project.
+    const project = root && vscode.workspace.isTrusted !== false ? { dir: root, root } : undefined;
+    this.#machine = await checkMachine(configuredBrowserPath(), project);
+    await this.refresh();
+  }
+
+  /** The request with the user's quick choices, when it is short and starts a project. */
+  async #clarify(turn: Turn): Promise<string> {
+    const { chat, prompt, signal } = turn;
+    const wanted =
+      this.#emptyProject && !turn.spec && turn.mode !== "autopilot" && turn.attachments.length === 0 && isShortRequest(prompt) &&
+      chat.messages.filter((m) => m.role === "user").length === 1 && chat.messages.at(-1)?.text === prompt &&
+      vscode.workspace.getConfiguration("vibecode").get<boolean>("clarifyShortPrompts") !== false;
+    if (!wanted) return prompt;
+    this.#showProgress(chat, tr("Đang xem có cần hỏi thêm gì không"));
+    const { text } = await this.#writeText(CLARIFY_INSTRUCTIONS, prompt, AbortSignal.any([signal, AbortSignal.timeout(CLARIFY_TIMEOUT_MS)]));
+    const questions = parseClarifyQuestions(text ?? "");
+    const picks = questions.length ? await this.#askQuestions(chat, questions, signal) : null;
+    signal.throwIfAborted();
+    chat.progress = [];
+    const full = picks ? addAnswers(prompt, questions, picks) : prompt;
+    // The choices stay in the chat, for the user and for the next message.
+    chat.messages[chat.messages.length - 1] = { ...chat.messages.at(-1)!, text: full };
+    await this.refresh();
+    return full;
+  }
+
+  #askQuestions(chat: ChatSession, questions: readonly ClarifyQuestion[], signal: AbortSignal): Promise<readonly unknown[] | null> {
+    if (signal.aborted) return Promise.resolve(null);
+    this.#tellUser(chat, tr`AI đang hỏi bạn: ${chat.title}`);
+    return new Promise((resolve) => {
+      const answer = (picks: readonly unknown[] | null) => {
+        signal.removeEventListener("abort", onAbort);
+        chat.clarify = null;
+        resolve(picks);
+      };
+      const onAbort = () => answer(null);
+      signal.addEventListener("abort", onAbort, { once: true });
+      chat.clarify = { questions, answer };
+      void this.refresh();
+    });
   }
 
   /** Changes only the label, like showActiveFile. */
@@ -1334,10 +1407,12 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     this.#tellUser(chat, failed ? tr`Chưa làm xong: ${chat.title}` : tr`Đã làm xong: ${chat.title}`);
   }
 
-  async #answer(turn: Turn): Promise<void> {
-    const { chat, prompt, signal } = turn;
-    const note = /^\/remember\s+([\s\S]+)/i.exec(prompt)?.[1];
+  async #answer(sent: Turn): Promise<void> {
+    const { chat, signal } = sent;
+    const note = /^\/remember\s+([\s\S]+)/i.exec(sent.prompt)?.[1];
     if (note) return this.#remember(chat, note);
+    const prompt = await this.#clarify(sent);
+    const turn: Turn = { ...sent, prompt };
     const cfg = getConfig();
     const runStrixForTurn = this.#strixOptIn || isSecurityScanIntent(prompt);
     const { engine, effort } = readAgentSettings();
@@ -1423,7 +1498,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       .join("\n\n");
 
     // This AI cannot open files, so it gets what is in them.
-    const sent = describeAttachments(turn.attachments, readMentions(root, prompt), root, true);
+    const files = describeAttachments(turn.attachments, readMentions(root, prompt), root, true);
     const history = this.#history(chat);
     let accumulated = "";
     let cutOff = false;
@@ -1434,10 +1509,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       apiKey: apiKey || "ollama",
       customEndpoint: cfg.customBaseUrl,
       systemPrompt,
-      userPrompt: [history ? `Earlier in this conversation:\n${history}` : "", sent.text, history || sent.text ? `User message:\n${prompt}` : prompt]
+      userPrompt: [history ? `Earlier in this conversation:\n${history}` : "", files.text, history || files.text ? `User message:\n${prompt}` : prompt]
         .filter(Boolean)
         .join("\n\n"),
-      images: sent.images,
+      images: files.images,
       effort: effort || undefined,
       signal,
       onFinish: (reason) => {
@@ -1984,6 +2059,33 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         await this.runPrompt(buildFixPrompt(failure), "vibe", describeTerminalFailure(failure));
         break;
       }
+      case "clarifyContinue":
+      case "clarifySkip": {
+        this.#chat.clarify?.answer(type === "clarifyContinue" && Array.isArray(msg.picks) ? msg.picks : null);
+        break;
+      }
+      case "createFromTemplate": {
+        await vscode.commands.executeCommand("vibecode.createFromTemplate", msg.value);
+        break;
+      }
+      case "checkMachine": {
+        await this.checkMachine();
+        break;
+      }
+      case "installLater": {
+        this.#installLater = this.#missingLibraries().join();
+        this.showNotices();
+        break;
+      }
+      case "installLibraries": {
+        const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
+        if (!folder) break;
+        const status = inspectPackageDependencies(folder.fsPath, folder.fsPath);
+        if (status.missing.length && (await confirmInstall(status)) === "install") {
+          runInVibecodeTerminal("Vibecode Install", status.command, { cwd: folder });
+        }
+        break;
+      }
       case "dismissTerminalError": {
         this.showTerminalFailure(null);
         break;
@@ -2298,6 +2400,7 @@ export function activate(context: vscode.ExtensionContext): void {
     // A workflow or a job the AI has just written must show up without closing the panel.
     context.subscriptions.push(
       ...watchFiles("**/.vibecode/specs/*.md", () => void sidebarProvider.refreshSpec(), true),
+      ...watchFiles("**/package.json", () => sidebarProvider.showNotices(), true),
       ...watchFiles("**/*.n8n.json", () => void n8nViewProvider.refresh(), false),
       ...watchFiles("**/{cloudflare.config.ts,wrangler.toml,wrangler.jsonc,wrangler.json}", () => void cronViewProvider.refresh(), true),
     );
@@ -2458,6 +2561,30 @@ export function activate(context: vscode.ExtensionContext): void {
       void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
     }
   });
+
+  const starters = new ProjectStarters(context.globalState);
+  const createStarter = async (work: () => Promise<void>) => {
+    try {
+      await work();
+      await sidebarProvider.refresh();
+    } catch (err) {
+      void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
+    }
+  };
+  reg("vibecode.createFromTemplate", (id) => createStarter(() => starters.create(id)));
+  reg("vibecode.checkMachine", async () => {
+    await vscode.commands.executeCommand("vibecode.sidebarView.focus");
+    await sidebarProvider.checkMachine(true);
+  });
+  void createStarter(() => starters.resume());
+  context.subscriptions.push(
+    ...[
+      vscode.workspace.onDidGrantWorkspaceTrust?.(() => void createStarter(() => starters.resume())),
+      // An install has often just ended.
+      vscode.window.onDidEndTerminalShellExecution?.(() => sidebarProvider.showNotices()),
+      vscode.window.onDidCloseTerminal?.(() => sidebarProvider.showNotices()),
+    ].filter((s) => s !== undefined),
+  );
 
   const terminalErrors = new TerminalErrorTracker((failure) => sidebarProvider.showTerminalFailure(failure));
   const preview = new LivePreview((failure) => terminalErrors.report(failure));

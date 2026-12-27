@@ -162,6 +162,7 @@ async function start(t: TestContext, files: Record<string, string> = {}, store =
   config.set("vibecode.engine", "api");
   config.set("vibecode.customBaseUrl", "http://127.0.0.1:9/v1/chat/completions");
   config.set("vibecode.uiLanguage", "vi");
+  config.set("vibecode.clarifyShortPrompts", false);
   const calls: Call[] = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (_url, init) => {
@@ -663,4 +664,63 @@ test("Notifications: texts never become part of a command", () => {
   assert.deepEqual(buildNotifyCommand("darwin", text, "b", app).args.slice(-2), [text, "b"]);
   assert.deepEqual(buildNotifyCommand("linux", "-t", "b", app, () => "/usr/bin/notify-send").args, ["--", "-t", "b"]);
   assert.equal(buildNotifyCommand("linux", "t", "b", app, () => null), null);
+});
+
+test("Chat: a short request in an empty project gets quick questions, and never waits for them in vain", async (t) => {
+  const app = await start(t);
+  config.set("vibecode.clarifyShortPrompts", true);
+  assert.match(app.chatText(), /data-action="createFromTemplate" data-value="online-shop"/);
+  const questions = JSON.stringify({ questions: [
+    { question: "Cho <b>ai</b>?", options: ["Khách quen", "Người mới", "Khách quen"] },
+    { question: "Màu gì?", options: ["Sáng", "Tối"] }, { question: "Một lựa chọn?", options: ["A"] },
+    { question: "Ba?", options: ["1", "2"] }, { question: "Bốn?", options: ["1", "2"] },
+  ] });
+
+  app.post({ type: "sendPrompt", prompt: "làm web bán bánh" });
+  const asked = await app.call(1);
+  assert.equal(asked.prompt, "làm web bán bánh");
+  asked.end(`Đây:\n\`\`\`json\n${questions}\n\`\`\``);
+  await app.shows("Cho &lt;b&gt;ai&lt;/b&gt;?");
+  assert.equal(app.html().match(/<fieldset>/g)?.length, 3);
+  assert.equal(app.html().match(/Khách quen/g)?.length, 1);
+  app.post({ type: "clarifyContinue", picks: [1, null, 99] });
+  const build = await app.call(2);
+  assert.match(build.prompt, /^làm web bán bánh\n\n- Cho <b>ai<\/b>\? Người mới$/);
+  build.end("xong");
+  await app.idle();
+  assert.doesNotMatch(app.html(), /<fieldset>/);
+  // Only the first message of a chat.
+  app.post({ type: "sendPrompt", prompt: "đổi màu" });
+  (await app.call(3)).end("rồi");
+  await app.idle();
+  assert.match(app.calls[2].prompt, /đổi màu/);
+
+  app.post({ type: "clearChat" });
+  await app.shows("createFromTemplate");
+  app.post({ type: "sendPrompt", prompt: "làm game" });
+  (await app.call(4)).end(questions);
+  await app.shows("Màu gì?");
+  app.post({ type: "clarifySkip" });
+  assert.equal((await app.call(5)).prompt, "làm game");
+  app.calls[4].end("xong");
+  await app.idle();
+
+  // An answer that cannot be read is no reason to stop.
+  app.post({ type: "clearChat" });
+  await app.shows("createFromTemplate");
+  app.post({ type: "sendPrompt", prompt: "làm blog" });
+  (await app.call(6)).fail(400);
+  assert.equal((await app.call(7)).prompt, "làm blog");
+  app.calls[6].end("xong");
+  await app.idle();
+
+  // With code in the project the request goes straight to the AI.
+  fs.writeFileSync(path.join(root, "app.js"), "1");
+  app.post({ type: "clearChat" });
+  await until("the usual actions", () => app.chatText().includes("Viết test cho tệp đang mở"));
+  app.post({ type: "sendPrompt", prompt: "làm thêm" });
+  (await app.call(8)).end("xong");
+  await app.idle();
+  assert.equal(app.calls.length, 8);
+  assert.match(app.calls[7].system, /app\.js/);
 });

@@ -1204,7 +1204,7 @@ export function assignSlot(
   else crew.ids[role] = id;
 }
 
-const configuredBrowserPath = (): string =>
+export const configuredBrowserPath = (): string =>
   vscode.workspace.getConfiguration("vibecode").get<string>("agents.browserPath") ?? "";
 
 const sameChanges = (a: readonly FileChange[], b: readonly FileChange[]): boolean => {

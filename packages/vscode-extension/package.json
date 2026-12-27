@@ -115,6 +115,14 @@
         "icon": "$(question)"
       },
       {
+        "command": "vibecode.createFromTemplate",
+        "title": "%cmd.createFromTemplate%"
+      },
+      {
+        "command": "vibecode.checkMachine",
+        "title": "%cmd.checkMachine%"
+      },
+      {
         "command": "vibecode.openSettings",
         "title": "%cmd.openSettings%",
         "icon": "$(gear)"
@@ -362,6 +370,12 @@
           "default": "ask",
           "scope": "application",
           "description": "%config.chatPermission%"
+        },
+        "vibecode.clarifyShortPrompts": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "%config.clarifyShortPrompts%"
         },
         "vibecode.notifications": {
           "type": "boolean",

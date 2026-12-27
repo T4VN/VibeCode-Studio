@@ -4,6 +4,7 @@ import type { Attachment } from "./attachments.ts";
 import type { AppliedChanges } from "./agents/change-apply.ts";
 import type { AgentId } from "./agents/types.ts";
 import { parseSavedUndo, type SavedUndo } from "./agents/undo-store.ts";
+import type { ClarifyQuestion } from "./clarify.ts";
 import type { FileChange } from "./agents/workspace-copy.ts";
 import type { RunMode, SidebarChatMessage } from "./sidebar-webview.ts";
 
@@ -61,6 +62,8 @@ export class ChatSession {
   progress: string[] = [];
   /** The answer so far, for a page that is built while it is still coming in. */
   streamText = "";
+  /** Quick choices that wait for the user, and what gives them back. Null when they are skipped. */
+  clarify: { readonly questions: readonly ClarifyQuestion[]; readonly answer: (picks: readonly unknown[] | null) => void } | null = null;
   resolvePlan: ((answer: "approve" | "revise" | "cancel") => void) | null = null;
   /** When its tab was opened, or null for a chat that is only in the list. */
   openedAt: number | null;
@@ -103,7 +106,7 @@ export class ChatSession {
   }
 
   get status(): ChatStatus {
-    if (this.resolvePlan || this.asking > 0) return "asks";
+    if (this.resolvePlan || this.clarify || this.asking > 0) return "asks";
     if (this.isBusy) return "running";
     if (this.failed) return "failed";
     return this.unread ? "new" : "seen";

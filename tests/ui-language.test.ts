@@ -67,6 +67,11 @@ const sidebarState = {
   ],
   onboarding: { visible: true, track: "beginner", activeStep: 1, aiReady: true, folderReady: false, promptTried: false },
   schedules: [{ id: "s", goal: "Tidy up", minutes: 30, repeat: "daily", nextRun: 1_800_000_000_000 }],
+  missingLibraries: 2, isEmptyProject: true, clarify: [{ question: "Who is it for?", options: ["Me", "Everyone"] }],
+  machine: [
+    { id: "git", label: "Git", state: "outdated", found: "", purpose: "History", url: "https://git-scm.com/downloads" },
+    { id: "cf", label: "Cloudflare cf", state: "missing", found: "", purpose: "Cloudflare", command: "npm install -g cf" },
+  ],
   progress: [], awaitingPlan: true, hasWorkspaceFolder: true, undoableMessages: [], siteRules: "ecommerce", deployProvider: "cloudflare",
 };
 
