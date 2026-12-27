@@ -2613,6 +2613,7 @@ export function activate(context: vscode.ExtensionContext): void {
     } catch (err) {
       void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
     }
+    sidebarProvider.showNotices(); // Preview installs libraries in a terminal of its own, which reports no end.
   });
 
   reg("vibecode.cfDev", async () => {

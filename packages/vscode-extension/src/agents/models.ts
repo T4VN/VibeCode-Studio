@@ -2,6 +2,7 @@ import os from "node:os";
 import { DEFAULT_CUSTOM_AI_URL, type AiProviderId, tr } from "@vibecode/studio-ui";
 import { askAcpAgent, locateCli } from "./cli-locator.ts";
 import { JsonLineReader, runProcess } from "./cli-process.ts";
+import { CLIENT_INFO } from "./client-info.ts";
 import { isAcpAgentId, type CliAgentId } from "./types.ts";
 
 export interface AgentModel {
@@ -103,7 +104,7 @@ const LIST_REQUESTS = {
   codex: {
     args: ["app-server"],
     stdin: jsonLines(
-      { id: 0, method: "initialize", params: { clientInfo: { name: "vibecode", version: "1.2.0" } } },
+      { id: 0, method: "initialize", params: { clientInfo: CLIENT_INFO } },
       { method: "initialized" },
       { id: 1, method: "model/list", params: {} },
     ),
