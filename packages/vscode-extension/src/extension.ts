@@ -489,6 +489,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     if (!root || !chat.canUndo(message)) return false;
     const { entries, lost } = this.#undoOf(chat, message);
     if (entries.length === 0) {
+      // A button that can do nothing goes away, and no longer stops "go back and restore files".
+      chat.forgetUndo(message);
+      await this.#saveChatHistory();
+      await this.refresh();
       void vscode.window.showWarningMessage(tr`Không còn bản lưu cũ của ${lost.join(", ")} để hoàn tác.`);
       return false;
     }

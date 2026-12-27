@@ -599,7 +599,7 @@ function renderModelMenu(state: SidebarWebviewState, en: boolean): string {
     `<button type="button" class="vb-menu-item vb-menu-row" role="menuitemradio" aria-checked="${on}" data-action="${action}" data-value="${escapeHtml(value)}">${check(on)}<b>${escapeHtml(name)}</b></button>`;
   /** A row with a menu of its own beside it. It sits inside the parent, so that the parent stays open. */
   const open = (id: string, name: string, note: string, on: boolean, body: string, title = ""): string =>
-    `<button type="button" class="vb-menu-item vb-menu-row" role="menuitem" aria-haspopup="menu" aria-expanded="false" ${on ? 'aria-current="true"' : ""} data-menu-open="${escapeHtml(id)}">${check(on)}<b>${escapeHtml(name)}</b><small>${escapeHtml(note)}</small><span class="vb-menu-next" aria-hidden="true">›</span></button><div class="vb-menu vb-submenu" role="menu" aria-label="${escapeHtml(name)}" popover>${title ? `<div class="vb-menu-title">${title}</div>` : ""}${body}</div>`;
+    `<button type="button" class="vb-menu-item vb-menu-row" role="menuitem" aria-haspopup="menu" aria-expanded="false" ${on ? 'aria-current="true"' : ""} data-menu-open="${escapeHtml(id)}">${check(on)}<b>${escapeHtml(name)}</b><small>${escapeHtml(note)}</small><span class="vb-menu-next" aria-hidden="true">›</span></button><div class="vb-menu vb-submenu" role="menu" aria-label="${escapeHtml(name)}" popover>${title ? `<div class="vb-menu-title">${escapeHtml(title)}</div>` : ""}${body}</div>`;
   const levelTitle = en ? "Thinking level" : "Mức suy nghĩ";
 
   /** Every model opens its thinking levels: its own ones, or the general ones of the app. */
@@ -1305,16 +1305,16 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
   const heroWelcome = `<div class="vb-hero">
       <div class="vb-hero-title">${en ? "What would you like to build?" : "Bạn muốn làm gì?"}</div>
       <div class="vb-hero-sub">${
-        state.persona === "teach"
+        state.isEmptyProject
           ? en
-            ? "Teach Mode active: AI explains concepts step by step."
-            : "Đang ở chế độ Teach: AI giải thích từng bước."
-          : en
-            ? state.isEmptyProject
-              ? "Pick a template that works at once, or describe your idea below."
-              : "Describe your task below, or pick a quick action."
-            : state.isEmptyProject
-              ? "Chọn một mẫu chạy được ngay, hoặc mô tả ý tưởng ở ô bên dưới."
+            ? "Pick a template that works at once, or describe your idea below."
+            : "Chọn một mẫu chạy được ngay, hoặc mô tả ý tưởng ở ô bên dưới."
+          : state.persona === "teach"
+            ? en
+              ? "Teach Mode active: AI explains concepts step by step."
+              : "Đang ở chế độ Teach: AI giải thích từng bước."
+            : en
+              ? "Describe your task below, or pick a quick action."
               : "Mô tả bằng tiếng Việt vào ô bên dưới, hoặc chọn một việc."
       }</div>
       ${
@@ -1612,7 +1612,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       padding: 0 8px 0 0;
       background: var(--vb-rail);
     }
-    a.vb-btn { text-decoration: none; }
+    a.vb-btn, a.vb-btn-sm { text-decoration: none; }
     .vb-page-bar {
       display: flex;
       flex: none;
@@ -2518,13 +2518,16 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         const itemsOf = (panel) => [...panel.querySelectorAll(".vb-menu-item")].filter((item) => item.closest(".vb-menu") === panel);
         const focusIn = (panel) => {
           const shown = itemsOf(panel);
-          (shown.find((item) => item.matches('[role="menuitemradio"][aria-checked="true"], [aria-current]')) || shown[0]).focus();
+          (shown.find((item) => item.matches('[role="menuitemradio"][aria-checked="true"], [aria-current]')) || shown[0])?.focus();
         };
         const openRows = () => [...menu.querySelectorAll('[data-menu-open][aria-expanded="true"]')];
         // The panel is drawn again when an AI answers with its models. The menu opens again where it was.
         const keep = () => save({ menu: menu.matches(":popover-open") ? { id: menu.id, way: openRows().map((row) => row.dataset.menuOpen), at: Date.now() } : null });
-        const wasOpen = () => saved().menu?.id === menu.id && Date.now() - saved().menu.at < 15_000;
+        const wasOpen = () => saved().menu?.id === menu.id && Date.now() - saved().menu.at < 30_000;
         const hasSubs = Boolean(menu.querySelector(".vb-submenu"));
+        menu.addEventListener("beforetoggle", (e) => {
+          if (e.newState !== "open") save({ menu: null });
+        });
         menu.addEventListener("toggle", (e) => {
           if (e.newState !== "open") return keep();
           if (menu.dataset.loading !== undefined) post({ type: "loadModels" });
@@ -2582,21 +2585,29 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         });
         menu.addEventListener("keydown", (e) => {
           const here = document.activeElement;
-          const panel = here.closest(".vb-menu") || menu;
-          if (e.key === "ArrowRight" && here.dataset.menuOpen !== undefined) return openSub(here, true);
+          const panel = here?.closest(".vb-menu") || menu;
+          if (e.key === "ArrowRight" && here?.dataset?.menuOpen !== undefined) {
+            e.preventDefault();
+            return openSub(here, true);
+          }
           if (e.key === "ArrowLeft" && panel !== menu) {
+            e.preventDefault();
             panel.hidePopover();
-            return panel.previousElementSibling.focus();
+            return panel.previousElementSibling?.focus();
           }
           const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
           if (!step) return;
           e.preventDefault();
           const shown = itemsOf(panel);
+          if (!shown.length) return;
           shown[(shown.indexOf(here) + step + shown.length) % shown.length].focus();
         });
         window.addEventListener("resize", () => menu.matches(":popover-open") && menu.hidePopover()); // Its place was measured for the old size.
-        if (hasSubs && wasOpen()) menu.showPopover();
-        menu.addEventListener("click", () => menu.hidePopover());
+        if ((hasSubs || menu.id === "vb-menu-model") && wasOpen()) menu.showPopover();
+        menu.addEventListener("click", () => {
+          save({ menu: null }); // At once: the page may be drawn again before the menu says that it closed.
+          menu.hidePopover();
+        });
       });
 
       document.querySelectorAll("[data-tab]").forEach((el) => {
@@ -2691,10 +2702,19 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         });
       });
       document.querySelectorAll("[data-copy-code]").forEach((el) => {
+        const label = el.textContent;
+        let timer = 0;
         el.addEventListener("click", async () => {
           try {
             await navigator.clipboard.writeText(el.dataset.copyCode || "");
-          } catch {}
+          } catch {
+            return;
+          }
+          clearTimeout(timer);
+          el.textContent = ${scriptJson(tr("Đã chép"))};
+          timer = setTimeout(() => {
+            el.textContent = label;
+          }, 1500);
         });
       });
 

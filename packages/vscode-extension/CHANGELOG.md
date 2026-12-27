@@ -26,6 +26,7 @@ All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code 
 - **Secret Files in Every Chat:** `.env` and key files stay out of every chat, also for file names, reported problems and attached files.
 - **Preview of Plain Pages:** Live Server let other computers on the same network open the project. The app now uses its own server, which only this computer can reach.
 - **More Keys Found:** The scanner knows more kinds of keys and now reads the whole project.
+- **More Files in the AI Security Check:** The AI now also gets `.jsx`, `.vue`, `.svelte` and `.astro` files.
 
 ## [1.2.0] - 2026-12-27
 

@@ -407,9 +407,16 @@ test("Strix Security integration: 0-token local SAST, opt-in prompt and CLI comm
       { path: "readme.md", content: "docs" },
       { path: "src/ui/footer.ts", content: "export const footer = 'ok';" },
       { path: "src/auth.ts", content: "export const verify = () => true;" },
+      { path: "src/App.jsx", content: "app" },
+      { path: "src/Page.vue", content: "page" },
+      { path: "src/Card.svelte", content: "card" },
+      { path: "src/index.astro", content: "astro" },
     ],
     vulnReport,
   );
+  for (const file of ["src/App.jsx", "src/Page.vue", "src/Card.svelte", "src/index.astro"]) {
+    assert.ok(ctxSnap.includes(file), file);
+  }
   assert.equal(ctxSnap.includes("readme.md"), false);
   assert.ok(ctxSnap.indexOf("src/auth.ts") < ctxSnap.indexOf("src/ui/footer.ts"));
 });

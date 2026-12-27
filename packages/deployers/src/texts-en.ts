@@ -454,6 +454,7 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
   "Chưa có": "Not found",
   "Trang tải chính thức": "Official download",
   "Chép lệnh": "Copy command",
+  "Đã chép": "Copied",
   "Để chạy dự án React, Vite và cài thư viện.": "Runs React and Vite projects and installs libraries.",
   "Để lưu lịch sử thay đổi và đưa web lên GitHub Pages.": "Keeps the history of changes and publishes to GitHub Pages.",
   "Có trong dự án này": "Found in this project",
@@ -1314,8 +1315,8 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "GitHub Actions only runs schedules at least 5 minutes apart. Choose a less frequent schedule.",
   "{0}: có {1}":
     "{0}: contains {1}",
-  "# {0}\n\nChạy các lệnh dưới đây trong thư mục này.\n\n1. Cài thư viện: `npm install`\n2. Tạo tệp `.env` với các giá trị sau. Tệp này chỉ nằm trên máy bạn, đừng đưa lên Git:\n\n   ```text\n{1}\n   ```\n\n3. Chạy thử: `npx cf dev`, rồi mở địa chỉ nó hiện ra, thêm `/cdn-cgi/local/scheduled` ở cuối.\n4. Đăng nhập Cloudflare: `npx cf auth login`\n5. Đưa lên mạng kèm các giá trị bí mật: `npx cf deploy --secrets-file .env`\n{2}":
-    "# {0}\n\nRun the commands below in this folder.\n\n1. Install the libraries: `npm install`\n2. Create the file `.env` with these values. It stays on your computer, do not put it in Git:\n\n   ```text\n{1}\n   ```\n\n3. Try it: `npx cf dev`, then open the address it shows with `/cdn-cgi/local/scheduled` at the end.\n4. Sign in to Cloudflare: `npx cf auth login`\n5. Deploy with the secret values: `npx cf deploy --secrets-file .env`\n{2}",
+  "# {0}\n\nChạy các lệnh dưới đây trong thư mục này. Nếu gõ `cf` mà máy báo chưa có, hãy cài một lần bằng `npm install -g cf` (hoặc bấm **Chạy thử** và **Đưa lên mạng** trong khung **Cloudflare Cron** của app).\n\n1. Cài thư viện: `npm install`\n2. Tạo tệp `.env` với các giá trị sau. Tệp này chỉ nằm trên máy bạn, đừng đưa lên Git:\n\n   ```text\n{1}\n   ```\n\n3. Chạy thử: `cf dev`, rồi mở địa chỉ nó hiện ra, thêm `/cdn-cgi/local/scheduled` ở cuối.\n4. Đăng nhập Cloudflare: `cf auth login`\n5. Đưa lên mạng kèm các giá trị bí mật: `cf deploy --secrets-file .env`\n{2}":
+    "# {0}\n\nRun the commands below in this folder. If `cf` is not found in your terminal, install it once with `npm install -g cf` (or use **Try it** and **Deploy** in the app's **Cloudflare Cron** panel).\n\n1. Install the libraries: `npm install`\n2. Create the file `.env` with these values. It stays on your computer, do not put it in Git:\n\n   ```text\n{1}\n   ```\n\n3. Try it: `cf dev`, then open the address it shows with `/cdn-cgi/local/scheduled` at the end.\n4. Sign in to Cloudflare: `cf auth login`\n5. Deploy with the secret values: `cf deploy --secrets-file .env`\n{2}",
   "Muốn nhận tin qua Telegram hoặc Discord: thêm `NOTIFY_WEBHOOK_URL=` vào `.env`, rồi bỏ dấu `//` trước dòng `NOTIFY_WEBHOOK_URL` trong `cloudflare.config.ts`.":
     "To get news on Telegram or Discord: add `NOTIFY_WEBHOOK_URL=` to `.env`, then remove the `//` before the `NOTIFY_WEBHOOK_URL` line in `cloudflare.config.ts`.",
   "Với Discord, dán địa chỉ webhook của kênh. Với Telegram, dùng":

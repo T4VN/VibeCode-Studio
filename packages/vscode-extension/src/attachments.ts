@@ -142,7 +142,10 @@ export function describeAttachments(
         : fs.statSync(full).size <= MAX_TEXT_BYTES ? decodeText(fs.readFileSync(full)) : null;
       if (content === null || content.length > room) continue;
       room -= content.length;
-      blocks.push(`${entry.isFolder ? "Names in folder" : "Content of"} ${name}:\n<content>\n${hideSecrets(content)}\n</content>`);
+      const envNote = !entry.isFolder && isEnvTemplateFile(name)
+        ? "\nSecret values above are hidden. Do not try to open this file directly."
+        : "";
+      blocks.push(`${entry.isFolder ? "Names in folder" : "Content of"} ${name}:\n<content>\n${hideSecrets(content)}\n</content>${envNote}`);
     }
   }
   return {

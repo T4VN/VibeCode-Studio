@@ -545,6 +545,27 @@ test("Chat with Codex: one copy per chat that follows the project, and the sessi
   assert.equal(fs.existsSync(reopened.cwd), false);
 });
 
+test("Chat: an undo button without its old files goes away and no longer stops a rewind", async (t) => {
+  const app = await start(t, { "a.txt": "cũ" });
+  app.post({ type: "sendPrompt", prompt: "sửa" });
+  (await app.call(1)).end(vibeFile("a.txt", "mới"));
+  await app.idle();
+  app.post({ type: "applyAll", msgIndex: 1 });
+  await until("the file", () => /data-action="undoChanges"/.test(app.chatText()));
+  fs.rmSync(path.join(root, ".git", "storage", "undo-files"), { recursive: true });
+
+  const again = await start(t, {}, app.store);
+  warnings.length = 0;
+  answer = (buttons) => buttons[0];
+  again.post({ type: "rewind", msgIndex: 0 });
+  await until("the reason", () => warnings.some((w) => /Không còn bản lưu cũ của a\.txt/.test(w)));
+  await until("the button is gone", () => !/data-action="undoChanges"/.test(again.chatText()));
+  assert.match(again.chatText(), /sửa/);
+  again.post({ type: "rewind", msgIndex: 0 });
+  await until("the text is back in the box", () => /input\.value = "sửa" \?\?/.test(again.html()));
+  assert.equal(again.read("a.txt")?.trim(), "mới");
+});
+
 test("Chat: applied files can be undone after a restart, and secret ones are named", async (t) => {
   const key = `sk-ant-${"a1B2".repeat(12)}`;
   const app = await start(t, { "a.txt": "cũ", "key.txt": key });
@@ -630,6 +651,7 @@ test("Attachments: an env template comes along as text, also for an agent that o
     const names = [".env.example", "a.ts", ".env"];
     const forCli = describeAttachments([], names, root).text;
     assert.match(forCli, /Content of \.env\.example:\n<content>\nURL=/);
+    assert.match(forCli, /Do not try to open this file/);
     assert.doesNotMatch(forCli, /sk-ant-a1B2|let a;|K=1/);
     assert.match(describeAttachments([], names, root, true).text, /let a;/);
   } finally {

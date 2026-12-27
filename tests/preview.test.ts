@@ -6,10 +6,10 @@ import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 
-interface Pty { open(): void; close(): void; handleInput(data: string): void; onDidWrite(cb: (text: string) => void): void }
+interface Pty { open(): void; close(): void; handleInput(data: string): void; onDidWrite(cb: (text: string) => void): void; onDidClose(cb: () => void): void }
 const state = {
   root: "", trusted: true, answer: undefined as string | undefined,
-  commands: [] as unknown[][], asked: [] as string[], terminals: [] as { text: string; pty: Pty }[],
+  commands: [] as unknown[][], asked: [] as string[], terminals: [] as { text: string; closed: boolean; pty: Pty }[],
   events: new EventEmitter(),
 };
 Object.assign(globalThis, { previewTest: state });
@@ -20,11 +20,11 @@ registerHooks({
           url: `data:text/javascript,${encodeURIComponent(`
             const s = globalThis.previewTest;
             const on = (name) => (cb) => { s.events.on(name, cb); return { dispose: () => s.events.off(name, cb) }; };
-            export class EventEmitter { #all = []; event = (cb) => void this.#all.push(cb); fire(v) { this.#all.forEach((cb) => cb(v)); } }
+            export class EventEmitter { #all = []; event = (cb) => void this.#all.push(cb); fire(v) { this.#all.forEach((cb) => cb(v)); } dispose() { this.#all = []; } }
             export const Uri = { file: (fsPath) => ({ fsPath, toString: () => fsPath }), parse: (url) => url };
             export const window = {
               showWarningMessage: async (text) => { s.asked.push(text); return s.answer; },
-              createTerminal: ({ pty }) => { const t = { text: "", pty }; pty.onDidWrite((x) => (t.text += x)); s.terminals.push(t); return { show() {} }; },
+              createTerminal: ({ pty }) => { const t = { text: "", closed: false, pty }; pty.onDidWrite((x) => (t.text += x)); pty.onDidClose?.(() => { t.closed = true; pty.close(); }); s.terminals.push(t); return { show() {} }; },
               onDidStartTerminalShellExecution: on("start"), onDidEndTerminalShellExecution: on("end"),
             };
             export const tasks = { onDidEndTaskProcess: on("task") };
@@ -81,7 +81,9 @@ test("Preview: runs the project's own dev server, opens its address, and uses it
   assert.match(state.terminals[0].text, /> npm run dev\r\n[\s\S]*ready http/);
 
   state.terminals[0].pty.handleInput("\u0003");
-  for (let i = 0; i < 100 && !/đã dừng/.test(state.terminals[0].text); i++) await new Promise((r) => setTimeout(r, 50));
+  for (let i = 0; i < 100 && !state.terminals[0].closed; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(state.terminals[0].closed, true);
+  assert.match(state.terminals[0].text, /đã dừng/);
   await assert.rejects(fetch(url));
   assert.deepEqual(failures, [], "Ctrl+C is not an error");
 });
@@ -90,6 +92,7 @@ test("Preview: a server that stops early is reported, an untrusted project never
   project(t, DEV(`console.error("Error: Cannot find module 'x'"); process.exit(3);`));
   const failures: { command: string; exitCode: number; output: string }[] = [];
   const preview = new LivePreview((f: (typeof failures)[0]) => failures.push(f));
+  t.after(() => preview.dispose());
   state.trusted = false;
   await assert.rejects(preview.open(), /tin cậy/);
   assert.equal(state.terminals.length, 0);
@@ -97,6 +100,9 @@ test("Preview: a server that stops early is reported, an untrusted project never
   await assert.rejects(preview.open(), /đã dừng trước khi mở được web/);
   assert.deepEqual([failures[0].command, failures[0].exitCode], ["npm run dev", 3]);
   assert.match(failures[0].output, /Cannot find module/);
+  assert.equal(state.terminals[0].closed, false, "the user can still read the error");
+  await assert.rejects(preview.open());
+  assert.deepEqual(state.terminals.map((tab) => tab.closed), [true, false]);
 });
 
 test("Preview: missing libraries are asked about, plain pages need no command", async (t) => {

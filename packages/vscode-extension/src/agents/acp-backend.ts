@@ -215,7 +215,7 @@ async function withSession<T>(
   const connection = new AcpConnection(opts.handlers);
   let input: ProcessInput | null = null;
   let running: Promise<void> = Promise.resolve();
-  const ended = () => Promise.race([running, new Promise((resolve) => setTimeout(resolve, 2_000).unref())]);
+  const ended = (ms = 2_000) => Promise.race([running, new Promise((resolve) => setTimeout(resolve, ms).unref())]);
   try {
     running = runProcess({
       command: launch.command,
@@ -268,8 +268,8 @@ async function withSession<T>(
     }
   } finally {
     stop.abort();
-    // Its folder can only be deleted once the program is gone.
-    await ended();
+    // Its folder can only be deleted once the program is gone. A busy Windows takes its time.
+    await ended(10_000);
     cleanUp();
   }
 }

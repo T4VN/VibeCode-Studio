@@ -241,7 +241,7 @@ Khi AI đang làm, nút gửi đổi thành nút **Dừng** (hình vuông). Bấ
 
 - Trong danh sách, chữ **chưa áp dụng tệp** cho biết cuộc đó còn thay đổi đang chờ bạn. Chấm màu ở biểu tượng đồng hồ báo có cuộc khác cần để ý.
 - App giữ tối đa 30 cuộc gần nhất của mỗi dự án, trong khoảng 2 MB. Cuộc cũ nhất tự rời danh sách trước, và mỗi cuộc giữ 40 tin gần nhất.
-- **Quay lại bước trước:** bấm mũi tên cong trên tin nhắn của bạn. Tin đó và mọi thứ sau nó rời khỏi chat, chữ trở về ô nhập để bạn sửa. Nếu sau đó đã áp dụng tệp, app hỏi có khôi phục tệp luôn không. Tệp áp dụng trước lần mở lại app thì không khôi phục được theo cách này.
+- **Quay lại bước trước:** bấm mũi tên cong trên tin nhắn của bạn. Tin đó và mọi thứ sau nó rời khỏi chat, chữ trở về ô nhập để bạn sửa. Nếu sau đó đã áp dụng tệp, app hỏi có khôi phục tệp luôn không. Cách này vẫn dùng được sau khi mở lại app, trừ tệp chứa khóa bí mật và tệp lớn hơn 5 MB.
 
 ### Gửi kèm ảnh và tệp
 
@@ -341,7 +341,7 @@ Bật **UI Check** trong **Cài đặt** để app mở thử web khi Team hoặ
 - Kết quả liệt kê lỗi cần sửa (lỗi JavaScript, trang trắng, thiếu tệp) và ghi chú (tràn ngang trên điện thoại, ảnh hỏng).
 - UI Check **chỉ báo lỗi**, AI không tự sửa. Muốn sửa thì gửi tiếp yêu cầu cho Team.
 - UI Check không tải gì từ Internet. Trang dùng thư viện hoặc font từ CDN có thể thiếu phần đó, và app sẽ ghi chú.
-- Dự án cần có script `dev` trong `package.json`, hoặc `index.html` ở thư mục gốc. Trang cần `.env` có thể không mở được, khi đó app ghi **chưa kiểm tra**.
+- Dự án cần có lệnh `dev` trong `package.json`, `cloudflare.config.ts`, `index.html` ở thư mục gốc, hoặc `src/public/index.html` (nếu không có `package.json` thì `public/index.html` cũng được). Trang cần `.env` có thể không mở được, khi đó app ghi **chưa kiểm tra**.
 - "Không thấy lỗi" không có nghĩa là giao diện đúng. Bạn vẫn nên tự xem lại.
 
 ### App bảo vệ dự án thế nào

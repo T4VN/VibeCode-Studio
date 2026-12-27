@@ -21,11 +21,14 @@ function folder(t: TestContext, files: Record<string, string> = {}): string {
   return cwd;
 }
 
-async function run(id: AcpAgentId, scenario: string, cwd: string, extra: Partial<AgentRunRequest> = {}) {
+async function run(id: AcpAgentId, scenario: string, cwd: string, extra: Partial<AgentRunRequest> = {}, onEvent?: (e: AgentEvent) => void) {
   const events: AgentEvent[] = [];
   const result = await createCliBackend(id, () => process.execPath, [fake, scenario]).run(
     { cwd, access: "read", instructions: "RULES", prompt: "Hỏi", timeoutMs: 20_000, signal: new AbortController().signal, ...extra },
-    (e) => events.push(e),
+    (e) => {
+      events.push(e);
+      onEvent?.(e);
+    },
   );
   return { result, events };
 }
@@ -77,13 +80,14 @@ test("ACP: images go through files for an agent that cannot take them, and are r
 test("ACP: failures are told apart and never look like success", async (t) => {
   const cwd = folder(t, { "a.js": "code" });
   const stop = new AbortController();
-  setTimeout(() => stop.abort(), 1_500);
   const [signedOut, quota, cut, crash, stopped, late] = await Promise.all([
     run("acp", "signed-out", cwd),
     run("acp", "quota", cwd),
     run("acp", "cut", cwd),
     run("acp", "crash", cwd),
-    run("acp", "hang", cwd, { signal: stop.signal }),
+    run("acp", "hang", cwd, { signal: stop.signal }, (e) => {
+      if (e.type === "text" && e.delta.includes("started")) stop.abort();
+    }),
     run("acp", "hang", folder(t), { timeoutMs: 1_500 }),
   ]);
   assert.equal(signedOut.result.errorKind, "not-signed-in");

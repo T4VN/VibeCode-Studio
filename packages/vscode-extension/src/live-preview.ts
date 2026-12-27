@@ -40,6 +40,8 @@ export class LivePreview implements vscode.Disposable {
   readonly #report: (failure: RawFailure) => void;
   #running: { readonly root: string; readonly site: RunningSite } | null = null;
   #opening: Promise<string> | null = null;
+  /** For the terminal of the last server. It stays open when that server fails, so the user can read why. */
+  #closeTab: (() => void) | null = null;
 
   constructor(report: (failure: RawFailure) => void) {
     this.#report = report;
@@ -87,15 +89,28 @@ export class LivePreview implements vscode.Disposable {
     return this.#show(site.origin);
   }
 
-  /** The user sees what the server writes, and stops it with Ctrl+C or by closing the terminal. */
+  /** The user sees what the server writes, and stops it with Ctrl+C, which closes the terminal, or by closing the terminal. */
   async #start(root: string, command: string, install: string | undefined, env: Record<string, string> | undefined): Promise<RunningSite | null> {
     const stop = new AbortController();
     const written = new vscode.EventEmitter<string>();
     const closed = new vscode.EventEmitter<void>();
+    let tabOpen = true;
     let output = "";
     const write = (text: string): void => {
       output = (output + text).slice(-16_000);
-      written.fire(text.replace(/\r?\n/g, "\r\n"));
+      if (tabOpen) written.fire(text.replace(/\r?\n/g, "\r\n"));
+    };
+    const closeTab = (): void => {
+      stop.abort();
+      endTab(true);
+    };
+    const endTab = (closeWindow: boolean): void => {
+      if (!tabOpen) return;
+      tabOpen = false;
+      if (this.#closeTab === closeTab) this.#closeTab = null;
+      if (closeWindow) closed.fire();
+      closed.dispose();
+      written.dispose();
     };
     const terminal = vscode.window.createTerminal({
       name: "Vibecode Preview",
@@ -103,12 +118,16 @@ export class LivePreview implements vscode.Disposable {
         onDidWrite: written.event,
         onDidClose: closed.event,
         open: () => {},
-        close: () => stop.abort(),
+        close: () => {
+          stop.abort();
+          endTab(false);
+        },
         handleInput: (data: string) => {
           if (data.includes("\u0003")) stop.abort();
         },
       },
     });
+    this.#closeTab = closeTab;
     terminal.show(true);
     // Text that comes before the terminal is open would be lost.
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -128,11 +147,13 @@ export class LivePreview implements vscode.Disposable {
       void site.ended.then(() => {
         write(`\n${tr("Máy chủ xem thử đã dừng.")}\n`);
         if (this.#running?.site === site) this.#running = null;
+        if (stop.signal.aborted) endTab(true);
       });
       return site;
     } catch (err) {
       if (stop.signal.aborted) {
         write(`\n${tr("Máy chủ xem thử đã dừng.")}\n`);
+        endTab(true);
         return null;
       }
       if (err instanceof SiteNotReady) this.#report({ command: step, exitCode: err.exitCode, output });
@@ -152,8 +173,11 @@ export class LivePreview implements vscode.Disposable {
 
   async #close(): Promise<void> {
     const running = this.#running;
+    const closeTab = this.#closeTab;
     this.#running = null;
+    this.#closeTab = null;
     await running?.site.close();
+    closeTab?.();
   }
 
   dispose(): void {

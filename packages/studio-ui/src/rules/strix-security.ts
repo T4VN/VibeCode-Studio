@@ -263,7 +263,7 @@ export function buildWorkspaceSecurityContext(
   maxTotalChars = 24_000,
 ): string {
   const flaggedSet = new Set((report?.findings ?? []).map((f) => f.file));
-  const codeFileRe = /\.(?:ts|tsx|js|mjs|cjs|py|go|rs|cs|php|rb|java|sql|html?|json|ya?ml|toml)$/i;
+  const codeFileRe = /\.(?:ts|tsx|js|jsx|mjs|cjs|vue|svelte|astro|py|go|rs|cs|php|rb|java|sql|html?|json|ya?ml|toml)$/i;
   const highValuePathRe = /(?:auth|login|jwt|crypto|admin|api|route|db|sql|upload|config|worker|index)/i;
 
   const ranked = [...files]

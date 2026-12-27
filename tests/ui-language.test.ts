@@ -98,6 +98,12 @@ for (const lang of ["vi", "en"] as const) {
   });
 }
 
+test("An empty project is offered the templates, also in Teach", () => {
+  const html = buildSidebarHtml({ ...sidebarState, activeTab: "vibe", uiLanguage: "en", persona: "teach", messages: [], isEmptyProject: true });
+  assert.match(html, /Pick a template that works at once/);
+  assert.doesNotMatch(html, /Teach Mode active/);
+});
+
 test("No page in English shows Vietnamese", async () => {
   for (const [name, html] of await allPages("en")) {
     const shown = html.replace(/<style[\s\S]*?<\/style>/g, "").replace(/(?<!:)\/\/ .*$/gm, "").replaceAll("Tiếng Việt", "");
