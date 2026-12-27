@@ -448,6 +448,14 @@ test("Agent Settings UI: renders CLI account, plan badge, quota summary, daily u
   assert.ok(!choices("vb-role-planner").join().includes("codex"));
   assert.ok(choices("vb-role-reviewer").includes("*claude-code|retired=Claude Code · retired (không có trong danh sách)"));
   assert.deepEqual(choices("vb-fallback-0").map((c) => c.split("=")[0]), ["*", "claude-code", "antigravity"]);
+
+  // The AI comes first, the rest is folded into groups that say how they are set, and saving waits for a change.
+  const at = (text: string) => html.indexOf(text);
+  assert.ok(at('id="vb-engine"') < at('data-keep="accounts"') && at('data-keep="accounts"') < at('data-keep="api-key"'));
+  assert.ok(at('data-keep="api-key"') < at('data-keep="ai-team"') && at('data-keep="ai-team"') < at('data-keep="project"'));
+  assert.doesNotMatch(html, /data-keep="(accounts|api-key|ai-team|project)" open/);
+  assert.match(html, /Lập kế hoạch: Antigravity\. Viết code: Codex\./);
+  assert.match(html, /id="vb-save-bar" hidden/);
 });
 
 const PROJECT = {

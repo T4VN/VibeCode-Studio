@@ -23,14 +23,14 @@ Tài liệu này dành cho người dùng bản Desktop. Phần Vibecode trong a
 15. [Git và menu chuột phải](#15-git-và-menu-chuột-phải)
 16. [Tài khoản T4VN và góp ý](#16-tài-khoản-t4vn-và-góp-ý)
 17. [Dữ liệu của bạn đi đâu](#17-dữ-liệu-của-bạn-đi-đâu)
-18. [Phím tắt](#18-phím-tắt)
+18. [Tất cả lệnh và phím tắt](#18-tất-cả-lệnh-và-phím-tắt)
 19. [Gặp lỗi thì làm gì](#19-gặp-lỗi-thì-làm-gì)
 
 ## 1. Bắt đầu nhanh
 
 1. Mở app, chọn **File > Open Folder** và mở thư mục dự án.
 2. Bấm biểu tượng cây xương rồng ở cột bên trái, hoặc nhấn `Ctrl+Alt+I`.
-3. Vào tab **Cài đặt** và chọn AI: nhập API key, dùng gói Claude / ChatGPT / Google sẵn có, hoặc dùng Ollama trên máy ([mục 4](#4-chọn-ai-để-dùng)).
+3. Bấm biểu tượng bánh răng ở đầu thanh Vibecode để mở **Cài đặt** và chọn AI: nhập API key, dùng gói Claude / ChatGPT / Google sẵn có, hoặc dùng Ollama trên máy ([mục 4](#4-chọn-ai-để-dùng)).
 4. Về tab **Trợ lý**, gõ yêu cầu rồi nhấn `Enter`.
 5. Xem thay đổi bằng **Xem khác biệt**, ưng thì bấm **✓ Áp dụng**.
 
@@ -96,23 +96,31 @@ npm run start:desktop
 ![Màn hình chính: thanh Vibecode bên trái, file đang mở bên phải](images/huong-dan/tong-quan.png)
 
 - **Cột biểu tượng ngoài cùng bên trái:** file, tìm kiếm, Git, debug, extension, Vibecode (cây xương rồng), quy trình n8n và lịch chạy tự động (đồng hồ). Phía dưới là tài khoản và cài đặt chung.
-- **Thanh Vibecode:** có bốn tab **Trợ lý**, **Đặc tả**, **Đăng web**, **Cài đặt**.
-- **Hai biểu tượng trên đầu thanh Vibecode:** mũ cử nhân đổi Dev / Teach, chìa khóa mở phần nhập API key.
+- **Thanh Vibecode:** có ba tab **Trợ lý**, **Đặc tả**, **Đăng web**.
+- **Bốn biểu tượng trên đầu thanh Vibecode:** mũ cử nhân đổi Dev / Teach, chìa khóa mở phần nhập API key, dấu hỏi mở lại màn hình chào mừng, bánh răng mở **Cài đặt**. Trong **Cài đặt**, phần hay dùng nằm trên cùng, còn lại chia thành các nhóm gập, bấm vào tên nhóm để mở.
+- **Hàng tab ngay trên khung chat:** mỗi tab là một cuộc trò chuyện. Bên phải là danh sách mọi cuộc và dấu **+** để mở cuộc mới.
 - **Thanh trạng thái dưới cùng:** cho biết đang ở chế độ Dev hay Teach và đã đăng nhập T4VN chưa. Bấm vào để đổi.
 - **Thanh bên phải:** ẩn sẵn. Nhấn `Ctrl+Alt+B` nếu cần mở.
 
 ### Ô nhập yêu cầu
 
-Các nhãn phía trên ô nhập cho biết ngữ cảnh hiện tại: file đang mở, nhánh Git, số lỗi trong dự án. Phía dưới có hai nút chế độ, bấm vào để mở danh sách chọn:
+Các nhãn phía trên ô nhập cho biết ngữ cảnh hiện tại: file đang mở và số lỗi trong dự án nếu có. Nhánh Git nằm ngay bên dưới khung chat. Trong khung có các nút, bấm vào để mở danh sách chọn:
 
 | Nút | Tác dụng |
 |---|---|
 | **Chat / Team / Autopilot** | Chọn cách làm việc: một AI trả lời, nhiều AI cùng làm, hoặc cả đội tự làm một mục tiêu dài |
+| **+** | Thêm vào tin nhắn: ảnh hoặc tệp, tệp trong dự án (`@`), tất cả lệnh (`/`) và **Check bảo mật** |
+| **Hỏi tôi / Tự áp dụng / Chỉ lập kế hoạch** | AI được làm gì với tệp khi bạn Chat ([mục 5](#chọn-quyền-sửa-tệp)) |
+| **Tự động / Thấp / Vừa / Cao / Tối đa** | AI nghĩ kỹ tới mức nào. Mức cao chậm hơn và tốn nhiều hạn mức hơn |
 | **Vibe / Teach** | Vibe (tức Dev) trả lời gọn; Teach giải thích từng bước cho người học |
 
 ![Chế độ Teach được bật ở ô nhập và thanh trạng thái](images/huong-dan/che-do-day.png)
 
-Nhãn **Strix Scan** chỉ bật khi bạn muốn AI chú ý thêm về bảo mật. Khi tắt, nhãn này không tốn thêm token.
+Nút mức suy nghĩ và nút **Vibe / Teach** chỉ hiện biểu tượng khi đang ở lựa chọn mặc định. Model Antigravity có sẵn mức trong tên, ví dụ (High), thì giữ mức của model đó.
+
+![Menu mở ra khi bấm dấu cộng](images/huong-dan/chat-them.png)
+
+Bật **Check bảo mật** trong nút **+** khi bạn muốn AI kiểm tra thêm bảo mật trong câu trả lời. Lúc bật, một nhãn hiện phía trên ô nhập; bấm ✕ trên nhãn để tắt. Khi tắt thì không tốn thêm token.
 
 ## 4. Chọn AI để dùng
 
@@ -126,9 +134,9 @@ Vibecode Studio không thu phí.
 
 ### Cách A: dùng API key
 
-![Phần Dùng API key của bạn trong tab Cài đặt](images/huong-dan/cai-dat-api-key.png)
+![Phần Dùng API key của bạn trong phần Cài đặt](images/huong-dan/cai-dat-api-key.png)
 
-1. Vào **Cài đặt**, kéo xuống **Dùng API key của bạn**.
+1. Vào **Cài đặt**, bấm **Dùng API key của bạn** để mở phần này.
 2. Chọn **Nhà cung cấp AI** và **Tên model**, rồi bấm **Lưu**. Có API key thì app hiện các model mà key đó dùng được. Model chưa có trong danh sách thì chọn **Nhập tên khác…** để tự gõ.
 3. Bấm **Nhập API key**, chọn nhà cung cấp và dán key vào ô hiện ra.
 4. Bấm **Thử kết nối** để kiểm tra.
@@ -143,15 +151,22 @@ Key được lưu trong kho bí mật của hệ điều hành. **Xóa mọi key
 
 ![Danh sách CLI và lựa chọn cho từng vai](images/huong-dan/cai-dat-tai-khoan-cli.png)
 
-1. Trong **Dùng gói bạn đang có**, bấm **Cài** cạnh Claude Code, Codex hoặc Antigravity.
+1. Vào **Cài đặt**, mở **Dùng gói bạn đang có**, rồi bấm **Cài** cạnh Claude Code, Codex, Antigravity, Grok Build hoặc OpenCode. Khi đã có một AI kết nối, các AI chưa cài nằm trong **Thêm AI khác**.
 2. App hiện đúng lệnh sẽ chạy. Đồng ý thì bấm **Cài** và chờ terminal chạy xong.
-3. Đóng terminal đó, hoặc bấm **Kiểm tra** để app kiểm tra lại.
+3. Đóng terminal đó, hoặc bấm **Kiểm tra** để app kiểm tra lại. Với AI đã đăng nhập, nút này cùng **Đổi tài khoản** và **Cập nhật** nằm trong **Khác**.
 4. Bấm **Đăng nhập**. CLI tự mở trình duyệt để bạn đăng nhập.
-5. Ở **AI trả lời**, chọn AI và model vừa kết nối, rồi bấm **Lưu lựa chọn AI**.
+5. Ở **AI trả lời** trên cùng, chọn AI và model vừa kết nối, rồi bấm **Lưu lựa chọn AI** ở thanh hiện ra phía dưới.
 
 ![Hộp xác nhận trước khi cài CLI](images/huong-dan/cai-cli.png)
 
 Mỗi CLI tự giữ phiên đăng nhập. Vibecode không đọc và không lưu token của bạn. Nếu app cảnh báo CLI có thể tính tiền vào tài khoản API, nghĩa là máy đang đặt sẵn một biến môi trường chứa key; hãy bấm hủy nếu bạn chỉ muốn dùng gói.
+
+#### Grok Build, OpenCode và AI khác qua ACP (thử nghiệm)
+
+Grok Build và OpenCode kết nối qua Agent Client Protocol (ACP). Hai AI này đang ở mức thử nghiệm. Chúng làm việc trong bản sao tạm và không được chạy lệnh.
+
+- **OpenCode trên Windows:** bấm **Cài** sẽ mở trang tải. Nếu app không tự thấy, điền đường dẫn tới `opencode.exe` vào `vibecode.agents.opencodePath`. Dự án có tệp cấu hình OpenCode riêng thì app không dùng OpenCode, vì cấu hình đó có thể cho phép chạy lệnh.
+- **AI khác:** bấm **Kết nối AI khác qua ACP**, điền đường dẫn đầy đủ của chương trình vào `vibecode.agents.acpPath` và tham số vào `vibecode.agents.acpArgs`, ví dụ `["acp"]`. Chỉ dùng chương trình bạn tin tưởng, vì nó chạy trên máy với quyền của bạn.
 
 ### Cách C: dùng Ollama
 
@@ -167,6 +182,8 @@ Cách này cũng dùng được với dịch vụ khác có API tương thích O
 
 Trong phần **AI dự phòng khi hết lượt**, bạn có thể chọn hai agent thay thế khi agent đang chạy hết hạn mức. Agent dự phòng tự vào việc mà không hỏi lại, và cũng đọc được dự án. Chọn **Không ai, hỏi tôi** nếu bạn muốn được hỏi trước.
 
+Khi AI chính có lượt trở lại, app tự quay về dùng AI chính. App đọc giờ làm mới trong thông báo hết lượt; nếu không có giờ thì thử lại sau 15 phút. Tự tay chọn lại AI chính cũng làm app thử ngay.
+
 ## 5. Chat: hỏi và sửa code
 
 Dùng Chat để hỏi, giải thích hoặc sửa việc nhỏ.
@@ -181,9 +198,56 @@ Dùng Chat để hỏi, giải thích hoặc sửa việc nhỏ.
 
 ![Bản so sánh thay đổi mở trong vùng soạn thảo](images/huong-dan/xem-diff.png)
 
-5. Bấm **✓ Áp dụng** cho từng file, hoặc **Áp dụng tất cả** nếu có nhiều file. App lưu file ngay và ghi **Đã áp dụng** trên khung. Muốn quay lại thì nhấn `Ctrl+Z` trong file đó.
+5. Bấm **✓ Áp dụng** cho từng file, hoặc **Áp dụng tất cả** nếu có nhiều file. App lưu file ngay và ghi **Đã áp dụng** trên khung. Muốn quay lại thì bấm **Hoàn tác** trên khung.
 
-Bấm **Dừng** để dừng giữa chừng, dấu **+** ở góc trên để mở cuộc chat mới.
+Bấm **Dừng** để dừng giữa chừng.
+
+### Nhiều cuộc trò chuyện
+
+![Danh sách các cuộc trò chuyện](images/huong-dan/chat-lich-su.png)
+
+- Dấu **+** mở cuộc mới trong một tab. Bấm ✕ để đóng tab; cuộc đó vẫn còn trong danh sách sau biểu tượng đồng hồ. Bấm thùng rác trong danh sách để xóa hẳn.
+- Tối đa 4 cuộc chạy cùng lúc. Mỗi tab ghi rõ trạng thái:
+
+| Trạng thái | Nghĩa là |
+|---|---|
+| **Đang chạy** | AI đang làm |
+| **Đang hỏi bạn** | AI chờ bạn duyệt kế hoạch hoặc trả lời một hộp thoại |
+| **Xong, chưa xem** | Đã xong khi bạn đang ở cuộc khác |
+| **Chưa làm xong** | Lượt cuối gặp lỗi |
+| **Đã xem** | Đã xong và bạn đã mở xem |
+
+- Trong danh sách, chữ **chưa áp dụng tệp** cho biết cuộc đó còn thay đổi đang chờ bạn. Chấm màu ở biểu tượng đồng hồ báo có cuộc khác cần để ý.
+- App giữ tối đa 30 cuộc gần nhất của mỗi dự án, trong khoảng 2 MB. Cuộc cũ nhất tự rời danh sách trước, và mỗi cuộc giữ 40 tin gần nhất.
+- **Quay lại bước trước:** bấm mũi tên cong trên tin nhắn của bạn. Tin đó và mọi thứ sau nó rời khỏi chat, chữ trở về ô nhập để bạn sửa. Nếu sau đó đã áp dụng tệp, app hỏi có khôi phục tệp luôn không. Tệp áp dụng trước lần mở lại app thì không khôi phục được theo cách này.
+
+### Gửi kèm ảnh và tệp
+
+![Ảnh và tệp gửi kèm trong ô chat](images/huong-dan/chat-gui-tep.png)
+
+- Nhấn `Ctrl+V` để dán ảnh chụp màn hình hoặc tệp đang copy, kéo thả vào thanh Vibecode, hoặc bấm **+** rồi chọn **Ảnh hoặc tệp**. Gửi được nhiều ảnh và tệp trong cùng một tin. Khi kéo thả mà editor mở tệp ra, hãy giữ thêm `Shift`.
+- Mỗi tin tối đa 10 tệp. Ảnh PNG, JPEG, GIF hoặc WebP tới 3,5 MB; tệp văn bản tới 200 KB. PDF, Word và các tệp khác chưa gửi được.
+- Tệp chứa khóa bí mật như `.env` không được gửi, kể cả khi bạn đang mở nó. AI cũng không tự đọc được các tệp này.
+- Gõ `@` để tìm và nhắc tới tệp hoặc thư mục trong dự án.
+- Ảnh chỉ có tác dụng với model xem được ảnh. Sau khi mở lại app, chat chỉ còn tên của tệp đã gửi.
+
+### Nhắn thêm khi AI đang làm
+
+Cứ gõ và gửi: tin nhắn xếp hàng phía trên ô chat và tự gửi khi AI trả lời xong. Bấm ✕ để bỏ. Nếu bạn bấm **Dừng** hoặc có lỗi, tin chờ được giữ lại để bạn tự bấm **Gửi**.
+
+Khi bạn đang dùng chương trình khác, app báo qua thông báo của máy lúc AI làm xong hoặc cần bạn trả lời. Tắt bằng cài đặt `vibecode.notifications`.
+
+### Chọn quyền sửa tệp
+
+![Menu quyền sửa tệp của AI](images/huong-dan/chat-quyen.png)
+
+| Chọn | AI làm gì |
+|---|---|
+| **Chỉ lập kế hoạch** | Xem dự án và viết kế hoạch, không đề xuất tệp. Ưng thì bấm **Làm theo kế hoạch này** |
+| **Hỏi tôi** (mặc định) | Đề xuất tệp để bạn xem và tự bấm áp dụng |
+| **Tự áp dụng** | Áp dụng ngay khi trả lời xong, có nút **Hoàn tác**. Tệp thường chứa khóa bí mật và tệp có thể tự chạy lệnh (như `.vscode/tasks.json`) vẫn chờ bạn |
+
+Lựa chọn này dành cho Chat và tab Đặc tả. Team và Autopilot luôn chờ bạn bấm **Áp dụng**.
 
 **Mẹo viết yêu cầu:** nói rõ file, kết quả mong muốn và điều không được đổi. Ví dụ: "Trong `menu.js`, viết gọn hàm `tongTien`, giữ nguyên kết quả."
 
@@ -195,7 +259,9 @@ Các agent làm trong một bản sao tạm. Dự án thật giữ nguyên cho t
 
 ### Chuẩn bị đội
 
-![Cài đặt đội trong tab Cài đặt](images/huong-dan/cai-dat-team.png)
+![Cài đặt đội trong phần Cài đặt](images/huong-dan/cai-dat-team.png)
+
+Vào **Cài đặt > Đội AI**, chọn một đội dựng sẵn hoặc mở **Tự phân vai và quy tắc của đội**:
 
 - **Lập kế hoạch / Viết code / Rà soát:** chọn AI và model riêng cho từng vai, ví dụ **Claude Code · Opus 5.6**, hoặc để **Giống AI trả lời**. Danh sách chỉ có AI đã đăng nhập hoặc đã có API key, với các model mà tài khoản đó dùng được.
 - **Cho hai người viết code cùng lúc:** cho phép hai coder chạy song song khi kế hoạch chia được thành các phần không trùng file.
@@ -215,7 +281,7 @@ Các agent làm trong một bản sao tạm. Dự án thật giữ nguyên cho t
 | **Bảo mật** | Việc bảo mật | Dữ liệu không tin cậy, quyền truy cập, lộ khóa |
 | **Viết test** | Viết test | Trường hợp biên, không sửa code sản phẩm để test qua |
 
-Nhớ bấm **Lưu lựa chọn AI** sau khi đổi.
+Khi bạn đổi lựa chọn, thanh **Có thay đổi chưa lưu** hiện ở phía dưới. Bấm **Lưu lựa chọn AI** để lưu, hoặc **Bỏ** để giữ như cũ.
 
 ### Chạy một việc
 
@@ -278,13 +344,11 @@ Autopilot lặp lại nhiều vòng Team cho tới khi đạt mục tiêu, hết
 
 4. Khi dừng, app cho biết lý do và liệt kê thay đổi. Autopilot không tự áp dụng: bạn vẫn là người bấm **Áp dụng**.
 
-![Kết quả của Autopilot](images/huong-dan/autopilot-ket-qua.png)
-
 ## 8. Đặt lịch chạy
 
 1. Vào **Cài đặt > Dự án này > Đặt lịch chạy**.
 
-![Phần Dự án này trong tab Cài đặt](images/huong-dan/cai-dat-du-an.png)
+![Phần Dự án này trong phần Cài đặt](images/huong-dan/cai-dat-du-an.png)
 
 2. Nhập mục tiêu.
 3. Chọn **Một lần**, **Mỗi ngày**, **Thứ Hai đến thứ Sáu** hoặc **Mỗi tuần**.
@@ -377,7 +441,27 @@ Bấm **Tạo đặc tả mới** để tạo ba file trong `.vibecode/specs`:
 | `design.md` | Làm như thế nào |
 | `tasks.md` | Danh sách việc |
 
-Bạn cũng có thể mô tả tính năng ở ô nhập trong tab này để AI viết đặc tả.
+Bạn cũng có thể mô tả tính năng ở ô nhập trong tab này để AI viết đặc tả. Mỗi yêu cầu có tiêu chí dạng "Khi..., thì...", nên sau này dễ kiểm tra đã làm đúng chưa.
+
+### Làm từng việc
+
+Danh sách việc hiện ngay trong tab, kèm số việc đã xong.
+
+- Bấm **Làm việc này** để giao một việc cho AI. Việc đó chạy trong một cuộc trò chuyện riêng. Làm xong, AI cho biết tiêu chí nào đạt, tiêu chí nào chưa.
+- Bạn xem thay đổi, áp dụng rồi tự đánh dấu việc đã xong. App không tự đánh dấu thay bạn.
+- **Yêu cầu**, **Thiết kế** và **Việc cần làm** mở ba file để bạn sửa tay.
+
+### Thêm việc từ đoạn code
+
+Bôi đen đoạn code, bấm chuột phải và chọn **Vibecode: Thêm vào đặc tả**. Chọn việc cần làm hoặc lỗi cần sửa, rồi viết một câu. App ghi luôn tên file và số dòng.
+
+### Công cụ khác
+
+- **Viết đặc tả từ nhánh Git:** dành cho phần code đã làm rồi. AI đọc thay đổi của nhánh đang mở so với nhánh bạn chọn.
+- **Viết ghi chú phát hành:** tóm tắt các commit thành những gì mới cho người dùng. Kết quả là bản nháp chưa lưu.
+- **Dùng mẫu của riêng bạn:** tạo ba file mẫu trong `.vibecode/spec-templates`. Đặc tả mới viết theo đề mục trong đó.
+
+Khi thay đổi có vẻ chứa khóa bí mật, app chỉ gửi tên file và lời commit cho AI.
 
 ## 12. Tab Đăng web: debug, xem trước, đưa lên mạng
 
@@ -398,7 +482,7 @@ Bạn cũng có thể mô tả tính năng ở ô nhập trong tab này để AI
 | **Quét sâu bằng Strix** | Quét sâu bằng Strix, cần Docker và có thể tốn token |
 | **Cài phần còn thiếu** | Cài các extension gợi ý còn thiếu |
 
-App hỗ trợ **Cloudflare, Vercel, Netlify** và **GitHub Pages**. Chọn nền tảng, bấm **Đăng nhập** trước, rồi mới bấm **Đưa lên mạng**. Với Netlify, app build trước rồi quét kết quả. Với GitHub Pages, GitHub tự quét lại và không đăng trang nếu thấy khóa bí mật.
+App hỗ trợ **Cloudflare, Vercel, Netlify** và **GitHub Pages**. Chọn nền tảng, bấm **Đăng nhập** trước, rồi mới bấm **Đưa lên mạng**. Với Cloudflare, Vercel và Netlify, app build trước rồi quét kết quả. Dự án chưa cài thư viện thì app bỏ qua bước build với Cloudflare và Vercel. Với GitHub Pages, GitHub tự quét lại và không đăng trang nếu thấy khóa bí mật.
 
 Trước khi đưa lên, app quét khóa bí mật trong cả code và thư mục đã build. App chỉ dừng lại hỏi khi thấy khóa hoặc có tệp chưa quét được. Nếu không có gì, dự án lên mạng **ngay khi bấm** và người khác có thể xem được, nên hãy kiểm tra kỹ trước.
 
@@ -426,6 +510,12 @@ Biểu tượng **quy trình** ở cột ngoài cùng bên trái giúp bạn ch�
 2. Chọn **Cài n8n**, **Chạy thử, không cài** hoặc **Chạy nền bằng Docker**. App cho xem lệnh trước khi chạy.
 3. Bấm **Mở n8n**, tạo tài khoản, rồi bấm **Lấy API key** để tạo key và **Nhập API key** để dán key vào app. Key lưu trong kho bí mật của hệ điều hành và chỉ dùng cho địa chỉ n8n đang đặt. Đổi địa chỉ thì cần nhập lại key.
 4. Mô tả việc cần làm và bấm **Tạo quy trình**. AI trả lời trong tab **Trợ lý**: xem lại, bấm **✓ Áp dụng** để lưu tệp vào thư mục `workflows/`, rồi làm theo phần cấu hình AI ghi kèm.
+5. Ở mục **Quy trình trong dự án**, bấm **Đưa lên n8n**. Quy trình hiện ở mục **Quy trình trên n8n**, đang tắt.
+6. Bấm **Mở** để điền các giá trị trong bước **Settings** và chọn tài khoản cho bước cần đăng nhập, rồi bấm **Bật**. Từ lúc đó n8n tự chạy đúng giờ, miễn là n8n đang mở.
+
+**Ví dụ:** gõ "8 giờ sáng mỗi ngày, lấy tỷ giá ngoại tệ rồi cập nhật lên website của quán qua webhook". Giờ trong quy trình là giờ trên máy bạn.
+
+**Nên dùng n8n hay cron job?** n8n hợp khi bạn muốn xem và sửa từng bước bằng cách kéo thả, và máy chạy n8n luôn bật. [Lịch chạy tự động](#13-lịch-chạy-tự-động-trên-mạng) trên Cloudflare hợp khi bạn muốn việc chạy trên mạng, không cần bật máy.
 
 ![Khung n8n](images/huong-dan/n8n.png)
 
@@ -450,6 +540,7 @@ Tính năng này dùng AI đang chọn ở **AI trả lời**. App gửi cho AI 
 - **Vibecode: Giải thích code đang chọn:** giải thích đoạn đang chọn. Lệnh này chỉ hiện khi bạn đã bôi đen code.
 - **Vibecode: Nhờ AI sửa lỗi:** sửa các lỗi mà trình soạn thảo báo.
 - **Vibecode: Viết unit test:** viết test cho code.
+- **Vibecode: Thêm vào đặc tả:** ghi đoạn đang chọn thành việc cần làm hoặc lỗi cần sửa ([mục 11](#thêm-việc-từ-đoạn-code)).
 
 ## 16. Tài khoản T4VN và góp ý
 
@@ -467,9 +558,9 @@ Tính năng này dùng AI đang chọn ở **AI trả lời**. App gửi cho AI 
 
 Phiên đăng nhập chỉ nằm trong bộ nhớ, nên bạn cần đăng nhập lại sau khi mở lại app.
 
-### Gửi góp ý
+### Góp ý
 
-1. Bấm **Cài đặt > Gửi góp ý**.
+1. Bấm **Cài đặt > Góp ý**.
 2. Chọn loại góp ý, phần liên quan và mức hài lòng, rồi viết nội dung nếu muốn.
 3. Bấm **Gửi**.
 
@@ -481,14 +572,81 @@ Gửi ngay trong app cần đăng nhập để chống spam. Nếu không muốn
 
 | Dữ liệu | Được gửi tới đâu |
 |---|---|
-| Yêu cầu, code liên quan, bộ nhớ dự án | Thẳng tới nhà cung cấp AI bạn chọn, không qua máy chủ T4VN |
+| Yêu cầu, ảnh và tệp gửi kèm, code liên quan, bộ nhớ dự án | Thẳng tới nhà cung cấp AI bạn chọn, không qua máy chủ T4VN |
 | API key | Lưu trong máy, chỉ gửi tới nhà cung cấp của key đó |
 | Đăng nhập Claude / ChatGPT / Google | Do CLI chính thức tự giữ |
 | Góp ý | T4VN, khi bạn bấm gửi |
 
 Nếu dùng Ollama trên máy, yêu cầu và code không rời khỏi máy bạn. Với dự án mật, hãy kiểm tra điều khoản của nhà cung cấp AI trước và để **Không ai, hỏi tôi** ở phần agent dự phòng.
 
-## 18. Phím tắt
+## 18. Tất cả lệnh và phím tắt
+
+Gõ `/` khi ô chat đang trống, hoặc bấm **+** rồi chọn **Tất cả lệnh**, để xem mọi việc app làm được. Gõ thêm vài chữ để tìm, không cần dấu, ví dụ `/ghi chu`. Nhấn `Enter` để chạy.
+
+![Danh sách lệnh mở ra khi gõ dấu gạch chéo](images/huong-dan/danh-sach-lenh.png)
+
+**Trò chuyện**
+
+| Lệnh | Tác dụng |
+|---|---|
+| /remember | Ghi điều mọi AI cần nhớ về dự án này |
+| @ nhắc tới tệp | Chọn tệp hoặc thư mục để AI xem |
+| Gửi kèm ảnh hoặc tệp | Hoặc dán bằng Ctrl+V, kéo thả vào ô chat |
+| Chat mới | Mở tab mới, chat cũ vẫn còn |
+| Đổi AI và model | Chọn AI trả lời trong chat |
+| Đổi cách trả lời | Trả lời gọn, hoặc giải thích từng bước |
+
+**Code**
+
+| Lệnh | Tác dụng |
+|---|---|
+| Giải thích đoạn đang chọn | Bôi đen code trong tệp trước |
+| Sửa lỗi đang báo | Gửi các lỗi trong dự án cho AI sửa |
+| Viết test | Cho tệp đang mở |
+| Thiết lập chạy thử (`Ctrl+Alt+D`) | Tạo cấu hình để nhấn F5 là chạy |
+| Chạy thử (`F5`) | Chạy dự án và bắt lỗi |
+
+**Đặc tả**
+
+| Lệnh | Tác dụng |
+|---|---|
+| Tạo đặc tả mới | Yêu cầu, thiết kế và việc cần làm |
+| Thêm đoạn đang chọn vào đặc tả | Thành việc cần làm hoặc lỗi cần sửa |
+| Viết đặc tả từ nhánh Git | Cho phần code đã làm rồi |
+| Dùng mẫu đặc tả của riêng bạn | Đặc tả mới viết theo đề mục của bạn |
+
+**Git và đăng web**
+
+| Lệnh | Tác dụng |
+|---|---|
+| Viết lời commit | AI đọc thay đổi rồi điền sẵn |
+| Viết ghi chú phát hành | Có gì mới cho người dùng, lấy từ các commit |
+| Xem thử website | Mở trang web trên máy bạn |
+| Kiểm tra website | Trang chính sách, luật và SEO |
+| Quét bảo mật nhanh | Chạy trên máy, không dùng AI |
+| Đưa web lên mạng | Mở tab Đăng web |
+
+**Tự động hóa**
+
+| Lệnh | Tác dụng |
+|---|---|
+| Đặt lịch cho Autopilot | AI tự làm vào giờ bạn chọn |
+| Quy trình n8n | Tạo bằng AI, đưa lên n8n và bật |
+| Lịch chạy trên mạng | Cron job trên Cloudflare, chạy cả khi tắt máy |
+
+**Dự án và cài đặt**
+
+| Lệnh | Tác dụng |
+|---|---|
+| Mở ghi chú dự án | Xem và sửa những điều AI đang nhớ |
+| Cài đặt | AI, tài khoản, đội AI và dự án |
+| Nhập API key | Khi không dùng tài khoản có sẵn |
+| Kiểm tra kết nối AI | Thử API key đang dùng |
+| Màn hình chào mừng | Chọn lại cách làm việc |
+| Hướng dẫn | Mở trang hướng dẫn trên website |
+| Góp ý | Gửi lỗi hoặc ý tưởng cho T4VN |
+
+### Phím tắt
 
 Trên macOS, `Ctrl+Alt+I` và `Ctrl+Alt+D` đổi thành `Cmd+Alt+I` và `Cmd+Alt+D`.
 
@@ -500,7 +658,8 @@ Trên macOS, `Ctrl+Alt+I` và `Ctrl+Alt+D` đổi thành `Cmd+Alt+I` và `Cmd+Al
 | `Ctrl+Shift+P` hoặc `F1` | Mở danh sách lệnh, gõ `Vibecode` để xem lệnh của app |
 | `Ctrl+Alt+B` | Hiện / ẩn thanh bên phải |
 | `Enter` / `Shift+Enter` | Gửi / xuống dòng trong khung chat |
-| `Ctrl+Z` | Hoàn tác thay đổi từ Chat |
+| `Ctrl+V` | Dán chữ, ảnh hoặc tệp vào ô chat |
+| `@` | Nhắc tới tệp hoặc thư mục trong dự án |
 
 ## 19. Gặp lỗi thì làm gì
 
@@ -510,7 +669,7 @@ Trên macOS, `Ctrl+Alt+I` và `Ctrl+Alt+D` đổi thành `Cmd+Alt+I` và `Cmd+Al
 | `Chưa cài ...` | Cài CLI trong **Cài đặt**, rồi bấm **Kiểm tra** |
 | Đã cài CLI mà app không thấy | Khởi động lại app. Nếu vẫn không thấy, tìm `vibecode.agents` trong cài đặt chung và điền đường dẫn đầy đủ |
 | Ollama không trả lời | Kiểm tra Ollama đang chạy, đúng địa chỉ và tên model, rồi bấm **Thử kết nối** |
-| `Vibecode đang làm việc` | Chờ xong hoặc bấm **Dừng** |
+| `Đang có 4 cuộc trò chuyện cùng chạy` | Chờ một cuộc xong, hoặc mở nó và bấm **Dừng** |
 | `... không trả lời gì` | Gửi lại yêu cầu, hoặc đổi AI ngay dưới ô chat |
 | Agent hết hạn mức | Chờ hạn mức làm mới, đổi AI, hoặc đặt agent dự phòng |
 | `Chưa áp dụng vì bạn vừa sửa...` | Mở **Xem khác biệt** và ghép bằng tay |

@@ -306,6 +306,12 @@ export class VibecodeCronViewProvider implements vscode.WebviewViewProvider {
         vscode?.setState({ ...Object.fromEntries(fields.map((el) => [el.id, el.value])), more: more?.open });
       fields.forEach((el) => el?.addEventListener("input", keep));
       more?.addEventListener("toggle", keep);
+      // The list of times follows the expression, and shows nothing for a time of the user's own.
+      const showPreset = () => {
+        if (preset && expr) preset.value = expr.value.trim();
+      };
+      showPreset();
+      expr?.addEventListener("input", showPreset);
       preset?.addEventListener("change", () => {
         if (expr) expr.value = preset.value;
         keep();

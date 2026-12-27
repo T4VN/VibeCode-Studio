@@ -11,7 +11,7 @@ export interface CronTemplate {
 }
 
 /** What is left to do after adding a template, for someone who has never put a Worker online. */
-function templateReadme(title: string, name: string, secrets: readonly string[], notes: readonly string[] = []): VirtualFile {
+function templateReadme(title: string, secrets: readonly string[], notes: readonly string[] = []): VirtualFile {
   return {
     path: "README.md",
     content: tr`# ${tr(title)}
@@ -28,7 +28,6 @@ ${secrets.map((s) => `   ${s}=`).join("\n")}
 3. Chạy thử: \`npx cf dev\`, rồi mở địa chỉ nó hiện ra, thêm \`/cdn-cgi/local/scheduled\` ở cuối.
 4. Đăng nhập Cloudflare: \`npx cf auth login\`
 5. Đưa lên mạng kèm các giá trị bí mật: \`npx cf deploy --secrets-file .env\`
-6. Tạo bảng dữ liệu, chỉ cần làm một lần. Lấy ID của database \`${name}\` bằng \`npx cf d1 list\`, rồi chạy \`npx cf d1 migrations apply <ID>\`
 ${notes.map((note) => `\n${tr(note)}\n`).join("")}`,
   };
 }
@@ -42,7 +41,7 @@ export const CLOUDFLARE_CRON_TEMPLATES: readonly CronTemplate[] = [
     schedule: "0 */1 * * *",
     description: "Mỗi giờ lấy giá vàng, nhờ AI tóm tắt xu hướng rồi lưu vào D1.",
     aiPrompt:
-      "Customize the Cloudflare Worker cron in workers/gold-price-cron (src/index.ts, migrations, cloudflare.config.ts) for my gold price source and add a public /api/gold-prices endpoint. Use the cf CLI and cloudflare.config.ts, never wrangler.",
+      "Customize the Cloudflare Worker cron in workers/gold-price-cron (src/index.ts, cloudflare.config.ts) for my gold price source and add a public /api/gold-prices endpoint. Use the cf CLI and cloudflare.config.ts, never wrangler.",
     get files() {
       return buildCronWorkerFiles({
       folder: "workers/gold-price-cron",
@@ -56,11 +55,12 @@ export const CLOUDFLARE_CRON_TEMPLATES: readonly CronTemplate[] = [
         '// AI_API_KEY: bindings.secret(),',
       ],
       otherFiles: [
-        templateReadme("Theo dõi giá vàng", "gold-price-cron", ["GOLD_API_URL"]),
+        templateReadme("Theo dõi giá vàng", ["GOLD_API_URL"]),
         TEMPLATE_GITIGNORE,
-        {
-          path: "migrations/0002_gold_prices.sql",
-          content: `CREATE TABLE IF NOT EXISTS gold_prices (
+      ],
+      code: `/** Made by the job itself, so the first run works, also with cf dev. */
+const TABLES = [
+  \`CREATE TABLE IF NOT EXISTS gold_prices (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   source TEXT NOT NULL,
   buy_price REAL NOT NULL,
@@ -68,13 +68,11 @@ export const CLOUDFLARE_CRON_TEMPLATES: readonly CronTemplate[] = [
   currency TEXT NOT NULL DEFAULT 'VND',
   ai_summary TEXT NOT NULL DEFAULT '',
   fetched_at TEXT NOT NULL
-);
+)\`,
+  \`CREATE INDEX IF NOT EXISTS idx_gold_prices_fetched_at ON gold_prices(fetched_at DESC)\`,
+];
 
-CREATE INDEX IF NOT EXISTS idx_gold_prices_fetched_at ON gold_prices(fetched_at DESC);
-`,
-        },
-      ],
-      code: `export interface GoldCronEnv {
+export interface GoldCronEnv {
   DB: D1Database;
   GOLD_API_URL?: string;
   AI_API_URL?: string;
@@ -96,6 +94,7 @@ function requireHttps(url: string): string {
 export async function runGoldPriceCron(env: GoldCronEnv): Promise<void> {
   const feedUrl = env.GOLD_API_URL?.trim();
   if (!feedUrl) return;
+  await env.DB.batch(TABLES.map((sql) => env.DB.prepare(sql)));
 
   const res = await fetch(feedUrl, { headers: { Accept: "application/json" } });
   if (!res.ok) throw new Error(\`Gold feed HTTP \${res.status}\`);
@@ -145,7 +144,7 @@ export default {
     schedule: "0 1 * * *",
     description: "8:00 sáng giờ Việt Nam, AI viết bài và tạo ảnh, rồi lưu bản nháp để bạn duyệt.",
     aiPrompt:
-      "Customize the Cloudflare Worker cron in workers/auto-blog-cron (src/index.ts, migrations, cloudflare.config.ts) to generate SEO blog posts and cover images into R2 + D1, then expose a blog listing page. Use the cf CLI and cloudflare.config.ts, never wrangler.",
+      "Customize the Cloudflare Worker cron in workers/auto-blog-cron (src/index.ts, cloudflare.config.ts) to generate SEO blog posts and cover images into R2 + D1, then expose a blog listing page. Use the cf CLI and cloudflare.config.ts, never wrangler.",
     get files() {
       return buildCronWorkerFiles({
       folder: "workers/auto-blog-cron",
@@ -160,11 +159,12 @@ export default {
         '// IMAGE_AI_URL: bindings.secret(),',
       ],
       otherFiles: [
-        templateReadme("Viết bài SEO mỗi ngày", "auto-blog-cron", ["CONTENT_AI_URL", "AI_API_KEY"]),
+        templateReadme("Viết bài SEO mỗi ngày", ["CONTENT_AI_URL", "AI_API_KEY"]),
         TEMPLATE_GITIGNORE,
-        {
-          path: "migrations/0003_auto_posts.sql",
-          content: `CREATE TABLE IF NOT EXISTS auto_posts (
+      ],
+      code: `/** Made by the job itself, so the first run works, also with cf dev. */
+const TABLES = [
+  \`CREATE TABLE IF NOT EXISTS auto_posts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   slug TEXT NOT NULL UNIQUE,
   title TEXT NOT NULL,
@@ -173,11 +173,10 @@ export default {
   image_key TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'draft',
   created_at TEXT NOT NULL
-);
-`,
-        },
-      ],
-      code: `export interface AutoBlogEnv {
+)\`,
+];
+
+export interface AutoBlogEnv {
   DB: D1Database;
   MEDIA_BUCKET: R2Bucket;
   CONTENT_AI_URL?: string;
@@ -193,6 +192,7 @@ function requireHttps(url: string): string {
 
 export async function runAutoBlogCron(env: AutoBlogEnv): Promise<void> {
   if (!env.CONTENT_AI_URL || !env.AI_API_KEY) return;
+  await env.DB.batch(TABLES.map((sql) => env.DB.prepare(sql)));
 
   const contentRes = await fetch(requireHttps(env.CONTENT_AI_URL), {
     method: "POST",
@@ -209,6 +209,7 @@ export async function runAutoBlogCron(env: AutoBlogEnv): Promise<void> {
     summary: string;
     markdown: string;
   };
+  if (!post.slug || !post.title || !post.markdown) throw new Error("The content AI sent no slug, title or markdown");
 
   let imageKey = "";
   if (env.IMAGE_AI_URL) {
@@ -231,7 +232,7 @@ export async function runAutoBlogCron(env: AutoBlogEnv): Promise<void> {
   await env.DB.prepare(
     "INSERT OR IGNORE INTO auto_posts (slug, title, summary, body_markdown, image_key, status, created_at) VALUES (?, ?, ?, ?, ?, 'draft', ?)",
   )
-    .bind(post.slug, post.title, post.summary, post.markdown, imageKey, new Date().toISOString())
+    .bind(post.slug, post.title, post.summary ?? "", post.markdown, imageKey, new Date().toISOString())
     .run();
 }
 
@@ -250,7 +251,7 @@ export default {
     schedule: "0 */3 * * *",
     description: "Mỗi 3 giờ lấy tin mới, bỏ tin trùng rồi gửi qua Telegram hoặc Discord.",
     aiPrompt:
-      "Customize the Cloudflare Worker cron in workers/news-digest-cron (src/index.ts, migrations, cloudflare.config.ts) for my RSS/JSON news feeds and notification webhook. Use the cf CLI and cloudflare.config.ts, never wrangler.",
+      "Customize the Cloudflare Worker cron in workers/news-digest-cron (src/index.ts, cloudflare.config.ts) for my RSS/JSON news feeds and notification webhook. Use the cf CLI and cloudflare.config.ts, never wrangler.",
     get files() {
       return buildCronWorkerFiles({
       folder: "workers/news-digest-cron",
@@ -263,14 +264,15 @@ export default {
         '// NOTIFY_WEBHOOK_URL: bindings.secret(),',
       ],
       otherFiles: [
-        templateReadme("Tổng hợp tin mới", "news-digest-cron", ["NEWS_FEED_URL"], [
+        templateReadme("Tổng hợp tin mới", ["NEWS_FEED_URL"], [
           "Muốn nhận tin qua Telegram hoặc Discord: thêm `NOTIFY_WEBHOOK_URL=` vào `.env`, rồi bỏ dấu `//` trước dòng `NOTIFY_WEBHOOK_URL` trong `cloudflare.config.ts`.",
           "Với Discord, dán địa chỉ webhook của kênh. Với Telegram, dùng `https://api.telegram.org/bot<TOKEN>/sendMessage?chat_id=<ID>`.",
         ]),
         TEMPLATE_GITIGNORE,
-        {
-          path: "migrations/0004_news_digest.sql",
-          content: `CREATE TABLE IF NOT EXISTS news_items (
+      ],
+      code: `/** Made by the job itself, so the first run works, also with cf dev. */
+const TABLES = [
+  \`CREATE TABLE IF NOT EXISTS news_items (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   external_url TEXT NOT NULL UNIQUE,
   title TEXT NOT NULL,
@@ -278,11 +280,10 @@ export default {
   published_at TEXT NOT NULL,
   -- Empty until the message with this item has been sent.
   notified_at TEXT
-);
-`,
-        },
-      ],
-      code: `export interface NewsDigestEnv {
+)\`,
+];
+
+export interface NewsDigestEnv {
   DB: D1Database;
   NEWS_FEED_URL?: string;
   NOTIFY_WEBHOOK_URL?: string;
@@ -339,6 +340,7 @@ async function sendPendingNews(env: NewsDigestEnv, webhookUrl: string): Promise<
 
 export async function runNewsDigestCron(env: NewsDigestEnv): Promise<void> {
   if (!env.NEWS_FEED_URL) return;
+  await env.DB.batch(TABLES.map((sql) => env.DB.prepare(sql)));
   const res = await fetch(env.NEWS_FEED_URL, { headers: { Accept: "application/json" } });
   if (!res.ok) throw new Error(\`News feed HTTP \${res.status}\`);
   const payload = (await res.json()) as { items?: FeedItem[] };
@@ -386,7 +388,8 @@ export function buildCustomCronPrompt(schedule: string, goal: string): string {
     "Requirements:",
     "- Use Cloudflare Workers scheduled() handler, D1 for database updates, and R2 if storing generated images/files.",
     "- Put the schedule in cloudflare.config.ts as triggers: [triggers.scheduled({ schedule: \"...\" })] with helpers from cf/config. Cloudflare counts weekdays from 1 = Sunday, so write names such as MON.",
-    "- Add the D1 migration SQL when a database is needed. Use the cf CLI (cf dev, cf deploy), never wrangler.",
+    "- When a database is needed, let the job make its own D1 tables first, with CREATE TABLE IF NOT EXISTS, so it also runs in cf dev. Use the cf CLI (cf dev, cf deploy), never wrangler.",
+    "- To try it, the user opens /cdn-cgi/local/scheduled on the address that cf dev shows. No other path runs the schedule.",
     "- Keep all API keys/tokens in Worker secrets (env.*) — never hardcode secrets.",
   ].join("\n");
 }

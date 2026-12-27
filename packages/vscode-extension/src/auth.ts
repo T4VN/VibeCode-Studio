@@ -177,7 +177,8 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
   }
 
   async handleUri(uri: vscode.Uri): Promise<void> {
-    if (!this.#pending) return;
+    // The link of a system notification only brings the window to the front.
+    if (!this.#pending || uri.path === "/open") return;
     const params = new URLSearchParams(uri.query);
     const code = params.get("code");
     const state = params.get("state");

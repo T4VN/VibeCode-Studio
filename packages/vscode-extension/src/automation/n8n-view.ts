@@ -779,6 +779,16 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
     (() => {
       const vscode = typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : null;
       const post = (m) => vscode && vscode.postMessage(m);
+      // The page is rebuilt when a workflow file appears: keep what the user has typed.
+      const goalBox = document.getElementById("vb-n8n-goal");
+      const urlBox = document.getElementById("vb-n8n-url");
+      const saved = vscode?.getState() || {};
+      const savedUrl = urlBox?.value;
+      if (goalBox && saved.goal) goalBox.value = saved.goal;
+      if (urlBox && saved.url !== undefined && saved.savedUrl === savedUrl) urlBox.value = saved.url;
+      const keep = () => vscode?.setState({ goal: goalBox?.value, url: urlBox?.value, savedUrl });
+      goalBox?.addEventListener("input", keep);
+      urlBox?.addEventListener("input", keep);
       document.querySelectorAll("[data-action]").forEach((el) => {
         el.addEventListener("click", () => {
           const action = el.dataset.action;

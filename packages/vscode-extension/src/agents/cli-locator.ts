@@ -3,13 +3,17 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runProcess } from "./cli-process.ts";
-import type { CliAgentId } from "./types.ts";
+import { probeAcp, type AcpProbe } from "./acp-backend.ts";
+import { isAcpAgentId, type AcpAgentId, type CliAgentId } from "./types.ts";
 
 export interface CliInfo {
   readonly id: CliAgentId;
   readonly label: string;
   readonly binary: string;
+  /** Empty where the maker has no command for it. */
   readonly installCommand: { readonly win32: string; readonly posix: string };
+  /** The page to open where there is no command. */
+  readonly installUrl?: string;
   readonly loginArgs: readonly string[];
   readonly statusArgs: readonly string[];
   readonly quotaArgs?: readonly string[];
@@ -59,6 +63,42 @@ export const CLI_INFO: Readonly<Record<CliAgentId, CliInfo>> = {
     usageUrl: "https://antigravity.google/",
     billingEnvVars: ["GEMINI_API_KEY"],
   },
+  grok: {
+    id: "grok",
+    label: "Grok Build",
+    binary: "grok",
+    installCommand: {
+      win32: "irm https://x.ai/cli/unified/install.ps1 | iex",
+      posix: "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
+    },
+    loginArgs: ["login"],
+    statusArgs: [],
+    usageUrl: "https://grok.com/",
+    billingEnvVars: ["XAI_API_KEY"],
+  },
+  opencode: {
+    id: "opencode",
+    label: "OpenCode",
+    binary: "opencode",
+    installCommand: { win32: "", posix: "curl -fsSL https://opencode.ai/v2/install | bash" },
+    installUrl: "https://opencode.ai/download",
+    loginArgs: ["auth", "login"],
+    statusArgs: [],
+    usageUrl: "https://opencode.ai/",
+    billingEnvVars: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"],
+  },
+  // The program that the user names in the settings.
+  acp: {
+    id: "acp",
+    label: "ACP",
+    binary: "",
+    installCommand: { win32: "", posix: "" },
+    installUrl: "https://agentclientprotocol.com/get-started/agents",
+    loginArgs: [],
+    statusArgs: [],
+    usageUrl: "https://agentclientprotocol.com/get-started/agents",
+    billingEnvVars: [],
+  },
 };
 
 function isRunnable(file: string): boolean {
@@ -89,6 +129,8 @@ export function findOnPath(binary: string): string | null {
 /** An editor that is already open does not see PATH changes made by an installer. */
 function defaultInstallDirs(id: CliAgentId): string[] {
   const dirs = [path.join(os.homedir(), ".local", "bin")];
+  if (id === "grok") dirs.unshift(path.join(process.env.GROK_HOME ?? path.join(os.homedir(), ".grok"), "bin"));
+  if (id === "opencode") dirs.unshift(path.join(os.homedir(), ".opencode", "bin"));
   if (process.platform === "win32") {
     const local = process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local");
     if (id === "codex") dirs.unshift(path.join(local, "Programs", "OpenAI", "Codex", "bin"));
@@ -171,6 +213,7 @@ export function locateCli(id: CliAgentId, configuredPath = ""): string | null {
     return usable ? override : null;
   }
   const { binary } = CLI_INFO[id];
+  if (!binary) return null;
   const file = process.platform === "win32" ? `${binary}.exe` : binary;
   return (
     findOnPath(binary) ??
@@ -598,7 +641,25 @@ export function parseCliStatusDetails(
   return { account, plan, quotaSummary };
 }
 
-export async function readCliStatus(id: CliAgentId, configuredPath = ""): Promise<CliStatus> {
+const recentProbes = new Map<string, { at: number; answer: Promise<AcpProbe> }>();
+
+/** The sign-in and the models come with the same greeting, so asking for both starts the agent once. */
+export function askAcpAgent(id: AcpAgentId, command: string, args: readonly string[]): Promise<AcpProbe> {
+  const key = JSON.stringify([id, command, args]);
+  const known = recentProbes.get(key);
+  if (known && Date.now() - known.at < 5_000) return known.answer;
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-acp-"));
+  const answer = probeAcp({ id, command, args }, cwd).finally(() => {
+    const entry = recentProbes.get(key);
+    if (entry) entry.at = Date.now();
+    fs.rm(cwd, { recursive: true, force: true, maxRetries: 3 }, () => {});
+  });
+  // While it runs, everyone waits for the same answer.
+  recentProbes.set(key, { at: Number.MAX_SAFE_INTEGER, answer });
+  return answer;
+}
+
+export async function readCliStatus(id: CliAgentId, configuredPath = "", acpArgs: readonly string[] = []): Promise<CliStatus> {
   const cliPath = locateCli(id, configuredPath);
   if (!cliPath) return { id, path: null, version: null, auth: "unknown" };
 
@@ -615,6 +676,12 @@ export async function readCliStatus(id: CliAgentId, configuredPath = ""): Promis
     });
     return { ...result, stdout };
   };
+  if (isAcpAgentId(id)) {
+    // What the version option of the user's own agent is called is not known.
+    const version = id === "acp" ? null : await capture(["--version"]);
+    const { auth } = await askAcpAgent(id, cliPath, acpArgs);
+    return { id, path: cliPath, version: /\d+\.\d+\.\d+[\w.-]*/.exec(version?.stdout ?? "")?.[0] ?? null, auth };
+  }
   const quotaArgs = CLI_INFO[id].quotaArgs;
   const [version, status, quota] = await Promise.all([
     capture(["--version"]),
@@ -622,7 +689,7 @@ export async function readCliStatus(id: CliAgentId, configuredPath = ""): Promis
     quotaArgs ? capture(quotaArgs, 10_000) : Promise.resolve(null),
   ]);
 
-  // All three CLIs document exit code 0 as signed in and 1 as signed out.
+  // These CLIs document exit code 0 as signed in and 1 as signed out.
   const auth =
     status.ending !== "exit"
       ? "unknown"

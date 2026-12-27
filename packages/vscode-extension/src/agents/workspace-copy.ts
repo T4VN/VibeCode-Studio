@@ -21,16 +21,27 @@ const DEFAULT_MAX_BYTES = 500 * 1024 * 1024;
 const DEFAULT_MAX_FILES = 20_000;
 
 export function isSecretFile(relPath: string): boolean {
-  const name = path.posix.basename(relPath).toLowerCase();
+  // Windows opens ".npmrc." and ".npmrc::$DATA" as ".npmrc".
+  const name = path.posix.basename(relPath).toLowerCase().replace(/:.*$/, "").replace(/[. ]+$/, "");
   if (/^\.env\.(example|sample|template)$/.test(name)) return false;
   return (
     /^\.env(\..*)?$/.test(name) ||
     /^\.dev\.vars/.test(name) ||
     /\.(pem|key|p12|pfx|jks|keystore)$/.test(name) ||
     /^id_(rsa|dsa|ecdsa|ed25519)$/.test(name) ||
-    name === ".npmrc" ||
-    name === ".netrc"
+    /^\.(npmrc|netrc|envrc|pypirc|pgpass|git-credentials)$/.test(name)
   );
+}
+
+/** The same files as patterns, for a CLI that opens the real project. Keep both in step. */
+export const SECRET_FILE_GLOBS: readonly string[] = [
+  ".env", ".env.*", ".dev.vars*", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore",
+  "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".npmrc", ".netrc", ".envrc", ".pypirc", ".pgpass", ".git-credentials",
+];
+
+/** Files that can start a program by themselves, or change what other tools may do. They always wait for a click. */
+export function canRunByItself(relPath: string): boolean {
+  return /(^|\/)(\.(vscode|husky|devcontainer|claude|codex|cursor|gemini)\/|\.github\/(workflows|actions)\/|\.mcp\.json$)/i.test(relPath);
 }
 
 /** Tests one character, or stands for any number of them. */

@@ -1,10 +1,15 @@
-import { tr } from "@vibecode/studio-ui";
+import { tr, type AiEffort, type AiImage } from "@vibecode/studio-ui";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createAcpBackend } from "./acp-backend.ts";
 import { CLI_INFO } from "./cli-locator.ts";
 import { JsonLineReader, runProcess } from "./cli-process.ts";
+import { isAcpAgentId } from "./types.ts";
+import { SECRET_FILE_GLOBS } from "./workspace-copy.ts";
 import type {
+  AcpAgentId,
   AgentBackend,
   AgentErrorKind,
   AgentEvent,
@@ -40,18 +45,32 @@ interface Transcript {
 
 interface CliAdapter {
   readonly isolateReads: boolean;
+  /** True when images go through files instead of the input. */
+  readonly imageFiles: boolean;
   /** `schemaFile` is set when the request has an output schema. */
-  buildArgs(req: AgentRunRequest, schemaFile: string | null): string[];
-  buildStdin(req: AgentRunRequest): string;
+  buildArgs(req: AgentRunRequest, schemaFile: string | null, imagePaths: readonly string[]): string[];
+  buildStdin(req: AgentRunRequest, imagePaths: readonly string[]): string;
   handle(event: Json, transcript: Transcript, emit: (event: AgentEvent) => void): void;
 }
 
 const plainPrompt = (req: AgentRunRequest): string => `${req.instructions}\n\n${req.prompt}`;
 
+/** Puts images next to the project files, for an agent that can only open them from there. */
+export function saveImages(images: readonly AiImage[], cwd: string): { readonly paths: string[]; remove(): void } {
+  const dir = path.join(cwd, `vibecode-images-${randomUUID().slice(0, 8)}`);
+  fs.mkdirSync(dir);
+  const paths = images.map((image, i) => {
+    const file = path.join(dir, `image-${i + 1}.${image.mimeType.slice("image/".length)}`);
+    fs.writeFileSync(file, Buffer.from(image.data, "base64"));
+    return file;
+  });
+  return { paths, remove: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
 const MAX_LISTED_FILES = 300;
 
 /** Names of the files in a folder, for an agent that has no tool of its own to list them. */
-function listFiles(root: string): string {
+export function listFiles(root: string): string {
   const found: string[] = [];
   const walk = (dir: string): void => {
     for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
@@ -67,14 +86,19 @@ function listFiles(root: string): string {
     : found.join("\n");
 }
 
-const SECRET_READ_RULES = ["Read(**/.env)", "Read(**/.env.*)", "Read(**/*.pem)", "Read(**/*.key)"];
+const secretReadRules = (): string[] => SECRET_FILE_GLOBS.map((glob) => `Read(**/${glob})`);
+
+/** Codex and Antigravity call the highest level that all their models know "xhigh". */
+const effortName = (effort: AiEffort): string => (effort === "max" ? "xhigh" : effort);
 
 const claudeCode: CliAdapter = {
   isolateReads: false,
+  imageFiles: false,
   buildArgs(req) {
     const tools = req.access === "edit" ? "Read,Grep,Glob,Edit,Write" : "Read,Grep,Glob";
     return [
       "-p",
+      ...(req.images?.length ? ["--input-format", "stream-json"] : []),
       "--output-format", "stream-json",
       "--verbose",
       "--include-partial-messages",
@@ -82,15 +106,26 @@ const claudeCode: CliAdapter = {
       "--restricted",
       "--strict-mcp-config",
       "--tools", tools,
-      "--settings", JSON.stringify({ permissions: { deny: SECRET_READ_RULES } }),
+      "--settings", JSON.stringify({ permissions: { deny: secretReadRules() } }),
       "--permission-prompts", "none",
       ...(req.access === "edit" ? ["--permission-mode", "acceptEdits"] : []),
       ...(req.model ? ["--model", req.model] : []),
+      ...(req.effort ? ["--effort", req.effort] : []),
       ...(req.resumeSessionId ? ["--resume", req.resumeSessionId] : []),
       ...(req.outputSchema ? ["--json-schema", JSON.stringify(req.outputSchema)] : []),
     ];
   },
-  buildStdin: (req) => plainPrompt(req),
+  buildStdin(req) {
+    if (!req.images?.length) return plainPrompt(req);
+    const content = [
+      ...req.images.map((image) => ({
+        type: "image",
+        source: { type: "base64", media_type: image.mimeType, data: image.data },
+      })),
+      { type: "text", text: plainPrompt(req) },
+    ];
+    return `${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`;
+  },
   handle(event, transcript, emit) {
     if (typeof event.session_id === "string") transcript.sessionId = event.session_id;
     if (event.type === "stream_event") {
@@ -137,8 +172,10 @@ const claudeCode: CliAdapter = {
 };
 
 const codex: CliAdapter = {
-  isolateReads: false,
-  buildArgs(req, schemaFile) {
+  // Its read-only sandbox can open every file, so it gets a copy without the secret ones.
+  isolateReads: true,
+  imageFiles: true,
+  buildArgs(req, schemaFile, imagePaths) {
     return [
       "exec",
       "--json",
@@ -147,8 +184,11 @@ const codex: CliAdapter = {
       "--sandbox", req.access === "edit" ? "workspace-write" : "read-only",
       "-C", req.cwd,
       ...(req.model ? ["--model", req.model] : []),
+      ...(req.effort ? ["-c", `model_reasoning_effort=${effortName(req.effort)}`] : []),
       ...(schemaFile ? ["--output-schema", schemaFile] : []),
       ...(req.resumeSessionId ? ["resume", req.resumeSessionId] : []),
+      // Written with "=", because the option would take the words after it as more images.
+      ...imagePaths.map((file) => `--image=${file}`),
       "-",
     ];
   },
@@ -208,6 +248,7 @@ function antigravityAnswer(transcript: Transcript, response: string): string {
 
 const antigravity: CliAdapter = {
   isolateReads: true,
+  imageFiles: true,
   buildArgs(req, schemaFile) {
     return [
       "--input-format", "stream-json",
@@ -216,11 +257,13 @@ const antigravity: CliAdapter = {
       ...(req.access === "edit" ? ["--mode=accept-edits"] : []),
       "--print-timeout", `${Math.ceil(req.timeoutMs / 1000)}s`,
       ...(req.model ? ["--model", req.model] : []),
+      // Its models have the level in their name, and a chosen model counts more than the general setting.
+      ...(req.effort && !/-(none|low|medium|high|xhigh|max)$/.test(req.model ?? "") ? ["--effort", effortName(req.effort)] : []),
       ...(req.resumeSessionId ? ["--conversation", req.resumeSessionId] : []),
       ...(schemaFile ? ["--json-schema", schemaFile] : []),
     ];
   },
-  buildStdin(req) {
+  buildStdin(req, imagePaths) {
     // It lists files with shell commands. Those are blocked, and a blocked one ends the run without an answer.
     const files = listFiles(req.cwd);
     const rules = [
@@ -231,6 +274,9 @@ const antigravity: CliAdapter = {
         ? ""
         : "This is a read-only task: do not edit files and do not write a plan document. Give the whole answer in your final reply.",
       files ? `Files in this folder:\n${files}` : "",
+      imagePaths.length
+        ? `The user attached these images. Open them with your tool for viewing files first:\n${imagePaths.join("\n")}`
+        : "",
     ]
       .filter(Boolean)
       .join("\n");
@@ -276,7 +322,7 @@ const antigravity: CliAdapter = {
   },
 };
 
-const ADAPTERS: Readonly<Record<CliAgentId, CliAdapter>> = {
+const ADAPTERS: Readonly<Record<Exclude<CliAgentId, AcpAgentId>, CliAdapter>> = {
   "claude-code": claudeCode,
   codex,
   antigravity,
@@ -336,8 +382,9 @@ export function createCliBackend(
   /** For tests: arguments placed before the CLI's own, e.g. the path of a fake CLI script. */
   leadingArgs: readonly string[] = [],
 ): AgentBackend {
-  const adapter = ADAPTERS[id];
   const { label } = CLI_INFO[id];
+  if (isAcpAgentId(id)) return createAcpBackend(id, label, locate, leadingArgs);
+  const adapter = ADAPTERS[id];
   return {
     id,
     label,
@@ -358,7 +405,13 @@ export function createCliBackend(
       const tempDir = req.outputSchema
         ? fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-agent-"))
         : null;
+      let images: ReturnType<typeof saveImages> | null = null;
       try {
+        if (adapter.imageFiles && req.images?.length) {
+          // Codex gets the paths as arguments, so they can stay out of the project it reads.
+          images = saveImages(req.images, adapter.isolateReads ? req.cwd : os.tmpdir());
+        }
+        const imagePaths = images?.paths ?? [];
         const schemaFile = tempDir ? path.join(tempDir, "schema.json") : null;
         if (schemaFile) fs.writeFileSync(schemaFile, JSON.stringify(req.outputSchema));
 
@@ -369,9 +422,9 @@ export function createCliBackend(
         const reader = new JsonLineReader((event) => adapter.handle(event, transcript, emit));
         const ended = await runProcess({
           command,
-          args: [...leadingArgs, ...adapter.buildArgs(req, schemaFile)],
+          args: [...leadingArgs, ...adapter.buildArgs(req, schemaFile, imagePaths)],
           cwd: req.cwd,
-          stdin: adapter.buildStdin(req),
+          stdin: adapter.buildStdin(req, imagePaths),
           timeoutMs: req.timeoutMs,
           signal: req.signal,
           onStdout: (chunk) => reader.push(chunk),
@@ -425,6 +478,7 @@ export function createCliBackend(
           ? fail(tr`${label} không trả lời đúng định dạng cần thiết.`)
           : { ...base, status: "ok", structured };
       } finally {
+        images?.remove();
         if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });
       }
     },

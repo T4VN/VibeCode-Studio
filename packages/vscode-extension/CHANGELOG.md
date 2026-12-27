@@ -2,6 +2,47 @@
 
 All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code extension are documented in this file.
 
+## [1.2.0] - 2026-12-27
+
+### Added
+- **Several Chats in Tabs:** The + button opens a new tab, and a list keeps all chats of the project. Up to four can work at the same time. Every tab says what its chat is doing: running, asking you, done but not seen, not finished, or seen.
+- **Images & Files in Chat:** Paste a screenshot or copied files with Ctrl+V, drop them, or choose them. Several images and files fit in one message. Files with secret keys are refused.
+- **All Commands in One List:** Type / in the empty chat box, or open it from the + button, to see and search everything the app can do, with a short explanation.
+- **Specs with Criteria and Tasks:** Requirements now come with "When..., then..." criteria. The tasks show in the Specs tab, and one button gives a task to the AI in a chat of its own.
+- **More for Specs:** Add selected code as a task or a bug, write a spec from a Git branch, write release notes from commits, and use your own templates.
+- **@ Mentions:** Type @ to find a file or folder of the project.
+- **Go Back:** Return to before one of your messages, and restore the files that were applied since then.
+- **Waiting Messages:** Write the next message while the AI is working. It is sent when the answer is done.
+- **What the AI May Do:** Plan only, ask me, or accept edits. Accepted edits can be undone. Team and Autopilot still wait for you.
+- **Thinking Level:** Low, medium, high or max, for all AIs.
+- **System Notifications:** When an answer is done or the AI needs you while you use another program. Turn them off with `vibecode.notifications`.
+- **Guide Link:** The welcome screen and Settings link to the guide on the website, in the language of the app.
+- **More AIs (experimental):** Grok Build, OpenCode and other agents that speak the Agent Client Protocol (ACP).
+
+### Changed
+- **Simpler Settings:** The AI and the language are at the top. Accounts, API keys, the AI team and the project are in groups that open on a click and say how they are set. The save button shows only when something changed.
+- **Calmer Chat Panel:** The tabs replace the title line, the open tab joins the page below it, Settings is now the gear icon at the top, the Git branch is under the message box, and the buttons under the message box take fewer lines in a narrow sidebar.
+- **Back to Your Main AI:** After a used-up limit, the main AI takes over again when its limit is over.
+- **Applying from Chat:** Files are now checked for conflicts and secret keys, as in Team, and have an Undo button.
+- **One + Button in the Chat Box:** Images and files, project files, all commands and the security check (before: **Strix Scan**) are behind one button. The security check shows above the box only while it is on.
+
+### Security
+- **Open File in Chat:** With an API key or Ollama, Chat sent the content of the open file even when it was a `.env` file, held a secret key, or was outside the project. It no longer does.
+- **Secret Files in Chat:** Claude Code can no longer open `.dev.vars`, `.npmrc`, SSH keys and similar files in Chat. Codex now answers from a temporary copy without secret files, like Antigravity.
+- **Accept Edits:** Files that can start a program, such as `.vscode/tasks.json`, `.husky` and GitHub workflows, now wait for your click.
+- **Protected `.git` Folder:** Other Windows spellings of `.git`, such as `GIT~1`, are refused too.
+- **More Keys Found:** The scanner also knows keys of Stripe, OpenRouter, Groq, xAI, Hugging Face, npm, GitLab and SendGrid. The security check hides keys in the code it sends to the AI.
+- **Build Before the Scan:** For Cloudflare and Vercel, the app now runs the project's own build first, so that a key in the built files is found before they go online.
+
+### Fixed
+- **No Question for Own Links (desktop app):** The app no longer asks before it opens its own links, such as the one in a notification. Links to other extensions still ask.
+- **n8n Time Zone:** A workflow the AI writes, and an n8n that the app starts, now use the time zone of the computer, so "8 AM" is 8 AM for you.
+- **n8n Workflows from AI:** They no longer read `$env` values, which n8n blocks. What you must fill in is in one Settings step.
+- **New Workflows and Jobs Show Up:** The n8n and Scheduled Jobs panels list a new file at once, and keep what you were typing.
+- **Changed Files with Long Folders:** The file name comes first, so two files of one folder no longer look the same.
+- **Clearer n8n Errors:** The app says when the API key is refused, or which step still needs an account.
+- **Cloudflare Job Templates:** A job makes its own data tables on the first run, also in a local test. The extra migration step is gone.
+
 ## [1.0.3] - 2026-12-26
 
 ### Changed

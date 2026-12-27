@@ -1,0 +1,502 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { registerHooks } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import test, { type TestContext } from "node:test";
+
+/** VS Code with real files, for whole conversations with a pretended AI. */
+const noop = () => ({ dispose() {} });
+const uri = (fsPath: string) => ({ scheme: "file", fsPath, path: fsPath, toString: () => fsPath });
+type Uri = ReturnType<typeof uri>;
+interface Edit { ops: (() => void)[] }
+
+const config = new Map<string, unknown>();
+const docs: { uri: Uri; isDirty: boolean; text: string }[] = [];
+const warnings: string[] = [];
+let answer: (buttons: string[]) => string | undefined = () => undefined;
+let provider: { resolveWebviewView(view: unknown): void } | null = null;
+let root = "";
+
+const ask = async (text: string, ...rest: unknown[]) => {
+  warnings.push(text);
+  return answer(rest.filter((r): r is string => typeof r === "string"));
+};
+const mock: Record<string, unknown> = {
+  Uri: { file: uri, parse: (text: string) => uri(text), joinPath: (base: Uri, ...parts: string[]) => uri(path.join(base.fsPath, ...parts)), from: (o: { path: string }) => uri(o.path) },
+  Range: class {},
+  WorkspaceEdit: class {
+    ops: (() => void)[] = [];
+    createFile(at: Uri, opts: { contents: Uint8Array }) {
+      this.ops.push(() => fs.writeFileSync(at.fsPath, opts.contents));
+    }
+    replace(at: Uri, _range: unknown, text: string) {
+      this.ops.push(() => Object.assign(docs.findLast((d) => d.uri.fsPath === at.fsPath) ?? {}, { text, isDirty: true }));
+    }
+  },
+  EventEmitter: class { event = noop; fire() {} dispose() {} },
+  CodeAction: class {},
+  CodeActionKind: { QuickFix: 1 },
+  ConfigurationTarget: { Global: 1, Workspace: 2 },
+  DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
+  ProgressLocation: { Notification: 1 },
+  QuickPickItemKind: { Separator: -1 },
+  StatusBarAlignment: { Right: 2 },
+  ViewColumn: { Active: -1, One: 1 },
+  authentication: { registerAuthenticationProvider: noop, getSession: async () => undefined },
+  commands: { registerCommand: noop, executeCommand: async () => undefined },
+  debug: {},
+  env: { language: "vi", appName: "Test", uriScheme: "vscode", clipboard: {} },
+  extensions: { getExtension: () => undefined, onDidChange: noop },
+  languages: { registerCodeActionsProvider: noop, getDiagnostics: () => [] },
+  tasks: { onDidEndTask: noop, onDidEndTaskProcess: noop },
+  window: {
+    tabGroups: { all: [] },
+    registerWebviewViewProvider: (id: string, p: typeof provider) => {
+      if (id === "vibecode.sidebarView") provider = p;
+      return noop();
+    },
+    registerWebviewPanelSerializer: noop,
+    registerUriHandler: noop,
+    onDidChangeActiveTextEditor: noop,
+    onDidCloseTerminal: noop,
+    createStatusBarItem: () => ({ show() {}, dispose() {} }),
+    showInformationMessage: ask,
+    showWarningMessage: ask,
+    showErrorMessage: ask,
+  },
+  workspace: {
+    get workspaceFolders() {
+      return [{ name: "demo", uri: uri(root) }];
+    },
+    textDocuments: docs,
+    getWorkspaceFolder: (u: Uri) => (path.relative(root, u.fsPath).startsWith("..") ? undefined : { uri: uri(root) }),
+    asRelativePath: (u: Uri) => path.relative(root, u.fsPath).replaceAll("\\", "/"),
+    getConfiguration: (section: string) => ({
+      get: (key: string) => config.get(`${section}.${key}`),
+      update: async (key: string, value: unknown) => void config.set(`${section}.${key}`, value),
+    }),
+    onDidChangeConfiguration: noop,
+    onDidChangeWorkspaceFolders: noop,
+    registerTextDocumentContentProvider: noop,
+    findFiles: async () => fs.readdirSync(root, { recursive: true, encoding: "utf8" }).map((f) => uri(path.join(root, f))).filter((u) => fs.statSync(u.fsPath).isFile()),
+    openTextDocument: async (at: Uri) => {
+      const doc = {
+        uri: at,
+        isDirty: false,
+        text: fs.readFileSync(at.fsPath, "utf8"),
+        getText: () => doc.text,
+        positionAt: (offset: number) => offset,
+        save: async () => {
+          fs.writeFileSync(at.fsPath, doc.text);
+          doc.isDirty = false;
+          return true;
+        },
+      };
+      docs.push(doc);
+      return doc;
+    },
+    applyEdit: async (edit: Edit) => {
+      edit.ops.forEach((op) => op());
+      return true;
+    },
+    fs: {
+      readFile: async (at: Uri) => fs.readFileSync(at.fsPath),
+      stat: async (at: Uri) => fs.statSync(at.fsPath),
+      writeFile: async (at: Uri, data: Uint8Array) => fs.writeFileSync(at.fsPath, data),
+      delete: async (at: Uri) => fs.rmSync(at.fsPath),
+    },
+  },
+};
+Object.assign(globalThis, { chatVscodeMock: mock });
+registerHooks({
+  resolve: (specifier, context, next) =>
+    specifier === "vscode"
+      ? {
+          url: `data:text/javascript,${encodeURIComponent(
+            Object.keys(mock).map((key) => `export const ${key} = globalThis.chatVscodeMock.${key};`).join("\n"),
+          )}`,
+          shortCircuit: true,
+        }
+      : next(specifier, context),
+});
+const SRC = "../packages/vscode-extension/src";
+const { activate } = await import(`${SRC}/extension.ts`);
+const { askInTurn, inTurnOf } = await import(`${SRC}/chat-session.ts`);
+const { buildNotifyCommand } = await import(`${SRC}/notify.ts`);
+const { addAttachment, createAttachment, rankNames, readMentions } = await import(`${SRC}/attachments.ts`);
+
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+const vibeFile = (name: string, text: string) => `<vibe-file path="${name}">\n${text}\n</vibe-file>`;
+
+interface Call {
+  readonly body: { messages: { role: string; content: unknown }[]; reasoning_effort?: string };
+  /** What the AI was told, as text. */
+  readonly prompt: string;
+  readonly system: string;
+  write(text: string): void;
+  end(text?: string): void;
+  fail(status: number): void;
+}
+
+async function until<T>(what: string, check: () => T): Promise<NonNullable<T>> {
+  for (let i = 0; i < 200; i++) {
+    const value = check();
+    if (value) return value as NonNullable<T>;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`Never happened: ${what}`);
+}
+
+async function start(t: TestContext, files: Record<string, string> = {}, store = new Map<string, unknown>()) {
+  if (!root) root = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-chat-test-"));
+  for (const [name, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    fs.writeFileSync(path.join(root, name), text);
+  }
+  config.set("vibecode.provider", "custom");
+  config.set("vibecode.model", "m");
+  config.set("vibecode.engine", "api");
+  config.set("vibecode.customBaseUrl", "http://127.0.0.1:9/v1/chat/completions");
+  config.set("vibecode.uiLanguage", "vi");
+  const calls: Call[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    if (init?.method !== "POST") return new Response("{}", { status: 404 });
+    const body = JSON.parse(String(init.body)) as Call["body"];
+    const content = body.messages[1].content;
+    const encoder = new TextEncoder();
+    return new Promise((resolve, reject) => {
+      let stream: ReadableStreamDefaultController | null = null;
+      const open = () => {
+        if (stream) return stream;
+        resolve(new Response(new ReadableStream({ start: (c) => void (stream = c) }), { status: 200 }));
+        return stream as unknown as ReadableStreamDefaultController;
+      };
+      init.signal?.addEventListener("abort", () => {
+        const err = new DOMException("stopped", "AbortError");
+        if (stream) stream.error(err);
+        reject(err);
+      });
+      const write = (text: string) => open().enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`));
+      calls.push({
+        body,
+        prompt: typeof content === "string" ? content : (content as { text?: string }[]).map((c) => c.text ?? "").join(""),
+        system: String(body.messages[0].content),
+        write,
+        end(text = "") {
+          if (text) write(text);
+          open().enqueue(encoder.encode('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'));
+          open().close();
+        },
+        fail: (status) => resolve(new Response('{"error":{"message":"no"}}', { status })),
+      });
+    });
+  };
+  const memento = {
+    get: (key: string) => structuredClone(store.get(key)),
+    update: async (key: string, value: unknown) => void (value === undefined ? store.delete(key) : store.set(key, JSON.parse(JSON.stringify(value)))),
+  };
+  const subscriptions: { dispose?(): void }[] = [];
+  activate({
+    subscriptions,
+    extensionUri: uri("/ext"),
+    globalStorageUri: uri(path.join(root, "..", "vibecode-chat-storage")),
+    workspaceState: memento,
+    globalState: { get: () => undefined, update: async () => {} },
+    secrets: { get: async () => undefined, store: async () => {}, delete: async () => {}, onDidChange: noop },
+  });
+  let html = "";
+  const posted: Record<string, unknown>[] = [];
+  let send: (msg: unknown) => unknown = () => {};
+  provider!.resolveWebviewView({
+    onDidDispose: noop,
+    onDidChangeVisibility: noop,
+    webview: {
+      options: {},
+      get html() {
+        return html;
+      },
+      set html(value: string) {
+        html = value;
+      },
+      postMessage: async (m: Record<string, unknown>) => posted.push(m) > 0,
+      onDidReceiveMessage: (cb: typeof send) => ((send = cb), noop()),
+    },
+  });
+  await until("the first page", () => html);
+  t.after(() => {
+    globalThis.fetch = realFetch;
+    answer = () => undefined;
+    warnings.length = 0;
+    docs.length = 0;
+    config.clear();
+    subscriptions.forEach((s) => s.dispose?.());
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    root = "";
+  });
+  const chatText = () => html.slice(html.indexOf('vb-content vb-chat-stream">'), html.indexOf('id="vb-chat-form"'));
+  return {
+    store,
+    calls,
+    posted,
+    html: () => html,
+    chatText,
+    post: (msg: Record<string, unknown>) => void send(msg),
+    call: (n: number) => until(`request ${n}`, () => calls[n - 1]),
+    shows: (text: string) => until(`the chat shows "${text}"`, () => chatText().includes(text)),
+    idle: () => until("the answer is finished", () => !html.includes('class="vb-btn-sm" data-action="stopGeneration"')),
+    chatIds: () => [...html.matchAll(/class="vb-menu-item" data-action="openChat" data-value="([^"]+)"[^>]*>.*?<b>(.*?)<\/b><small>(.*?)<\/small>/g)].map(([, id, title, note]) => ({ id, title, note })),
+    /** Title, status and whether it can be closed. */
+    tabs: () => [...html.matchAll(/<div class="vb-chat-tab" (data-current)?>.*?<b>(.*?)<\/b>(?:<small[^>]*>(.*?)<\/small>)?.*?<\/div>/g)].map(([all, current, title, status]) => [title, status, /closeChat/.test(all), Boolean(current)]),
+    read: (name: string) => (fs.existsSync(path.join(root, name)) ? fs.readFileSync(path.join(root, name), "utf8") : null),
+  };
+}
+
+test("Chat: several chats work at the same time and stay apart, also after a restart", async (t) => {
+  const app = await start(t);
+  app.post({ type: "sendPrompt", prompt: "việc một" });
+  (await app.call(1)).write("đang viết một");
+  await until("the first words", () => app.posted.some((m) => m.type === "streamChunk"));
+  app.post({ type: "clearChat" });
+  await until("an empty chat", () => !app.chatText().includes("việc một"));
+  app.post({ type: "sendPrompt", prompt: "việc hai" });
+  const second = await app.call(2);
+  assert.doesNotMatch(second.prompt, /việc một/);
+  app.posted.length = 0;
+
+  // What the first chat does must not show up in the second one.
+  app.calls[0].write(" thêm");
+  app.calls[0].end(" xong một");
+  const first = await until("the note in the list", () => app.chatIds().find((c) => c.title === "việc một" && /Xong, chưa xem/.test(c.note)));
+  assert.ok(!app.posted.some((m) => m.type === "streamChunk"));
+  assert.doesNotMatch(app.chatText(), /xong một/);
+  assert.match(app.html(), /vb-btn-sm" data-action="stopGeneration"/);
+
+  // Opening a chat that is working shows what is there already.
+  second.write("nửa câu trả lời");
+  await until("the second answer", () => app.posted.some((m) => m.type === "streamChunk"));
+  const { id } = app.chatIds().find((c) => c.title === "việc hai")!;
+  app.post({ type: "openChat", value: first.id });
+  await app.shows("đang viết một thêm xong một");
+  app.post({ type: "openChat", value: id });
+  await app.shows("nửa câu trả lời");
+  second.end(" rồi");
+  await app.idle();
+  await app.shows("nửa câu trả lời rồi");
+
+  const again = await start(t, {}, app.store);
+  assert.match(again.chatText(), /việc hai/);
+  assert.deepEqual(again.chatIds().map((c) => c.title).sort(), ["việc hai", "việc một"]);
+  again.post({ type: "openChat", value: first.id });
+  await again.shows("xong một");
+  answer = () => "Xóa";
+  again.post({ type: "deleteChat", value: first.id });
+  await until("the chat is gone", () => !again.html().includes("xong một"));
+  assert.doesNotMatch(JSON.stringify([...app.store]), /xong một/);
+});
+
+test("Chat: tabs show what every chat is doing, and close without losing the chat", async (t) => {
+  const app = await start(t, { "a.txt": "cũ" });
+  app.post({ type: "sendPrompt", prompt: "việc một" });
+  const one = await app.call(1);
+  assert.deepEqual(app.tabs(), [["việc một", "Đang chạy", false, true]]);
+  app.post({ type: "clearChat" });
+  await until("a second tab", () => app.tabs().length === 2);
+  app.post({ type: "sendPrompt", prompt: "việc hai" });
+  const two = await app.call(2);
+  one.end(vibeFile("a.txt", "mới"));
+  await until("the first is done", () => app.tabs()[0][1] === "Xong, chưa xem");
+  assert.match(app.chatIds().find((c) => c.title === "việc một")!.note, /chưa áp dụng tệp/);
+  assert.match(app.html(), /aria-label="Các cuộc trò chuyện: 1 xong, chưa xem"/);
+  const { id } = app.chatIds().find((c) => c.title === "việc một")!;
+
+  // Not seen stays not seen after a restart.
+  const saved = new Map(structuredClone([...app.store]));
+  app.post({ type: "openChat", value: id });
+  await until("it was seen", () => app.tabs()[0][1] === "Đã xem");
+  two.fail(500);
+  await until("the second has a problem", () => app.tabs()[1][1] === "Chưa làm xong");
+  app.post({ type: "closeChat", value: id });
+  await until("one tab is left", () => app.tabs().length === 1);
+  assert.deepEqual(app.tabs(), [["việc hai", "Chưa làm xong", true, true]]);
+  assert.equal(app.chatIds().length, 2);
+
+  const again = await start(t, {}, saved);
+  assert.ok(again.tabs().some(([title, status]) => title === "việc một" && status === "Xong, chưa xem"));
+});
+
+test("Chat: a dialog that a turn opens counts as a question of that chat", async () => {
+  const seen: boolean[] = [];
+  await inTurnOf((asking: boolean) => seen.push(asking), async () => {
+    await Promise.resolve();
+    assert.equal(await askInTurn(async () => "x"), "x");
+    await assert.rejects(askInTurn(async () => { throw new Error("no"); }));
+  });
+  assert.deepEqual(seen, [true, false, true, false]);
+  assert.equal(await askInTurn(async () => 1), 1);
+});
+
+test("Chat: messages sent during an answer wait, and stay when something goes wrong", async (t) => {
+  const app = await start(t);
+  app.post({ type: "sendPrompt", prompt: "một" });
+  const first = await app.call(1);
+  app.post({ type: "sendPrompt", prompt: "hai" });
+  app.post({ type: "sendPrompt", prompt: "ba" });
+  await until("two waiting messages", () => app.html().split('data-action="removeQueued"').length === 3);
+  assert.equal(app.calls.length, 1);
+  first.end("trả lời một");
+  const second = await app.call(2);
+  assert.match(second.prompt, /trả lời một[\s\S]*User message:\nhai$/);
+  app.post({ type: "stopGeneration" });
+  await app.idle();
+  assert.equal(app.calls.length, 2, "a stopped run does not go on with the next message");
+  const waiting = /data-action="sendQueued" data-value="([^"]+)"/.exec(app.html());
+  assert.ok(waiting);
+  app.post({ type: "sendQueued", value: waiting[1] });
+  (await app.call(3)).end("trả lời ba");
+  await app.shows("trả lời ba");
+  await app.idle();
+  assert.doesNotMatch(app.html(), /data-action="removeQueued"/);
+});
+
+test("Chat: images and files go along, secret files do not", async (t) => {
+  const app = await start(t, { "src/app.ts": "let x = 1;", "my notes.md": "ghi chú", ".env": "TOKEN=abc" });
+  const data = (name: string, content: Buffer | string) => ({ name, data: Buffer.from(content).toString("base64") });
+  app.post({ type: "attachData", files: [data("a.png", PNG), data("b.png", PNG), data("log.txt", "dòng lỗi"), data(".env", "K=1"), data("x.exe", Buffer.from([0, 1, 2, 0]))] });
+  const shown = await until("the attachments", () => app.posted.find((m) => m.type === "attachments"));
+  assert.deepEqual((shown.items as { name: string }[]).map((i) => i.name), ["a.png", "b.png", "log.txt"]);
+  assert.match(warnings.join(), /\.env[\s\S]*x\.exe/);
+
+  app.post({ type: "searchFiles", query: "app" });
+  const names = await until("the file names", () => app.posted.find((m) => m.type === "fileNames"));
+  assert.deepEqual(names.names, ["src/app.ts"]);
+
+  config.set("vibecode.agents.effort", "high");
+  app.post({ type: "sendPrompt", prompt: 'xem @src/app.ts, @"my notes.md" và @.env' });
+  const call = await app.call(1);
+  const content = call.body.messages[1].content as { type: string; image_url?: { url: string } }[];
+  assert.equal(content.filter((c) => c.type === "image_url").length, 2);
+  assert.equal(content[0].image_url?.url, `data:image/png;base64,${PNG.toString("base64")}`);
+  assert.match(call.prompt, /dòng lỗi/);
+  assert.match(call.prompt, /let x = 1;/);
+  assert.match(call.prompt, /ghi chú/);
+  assert.doesNotMatch(call.prompt, /TOKEN/);
+  assert.equal(call.body.reasoning_effort, "high");
+  // A model that does not know the level answers without it.
+  call.fail(400);
+  const retried = await app.call(2);
+  assert.equal(retried.body.reasoning_effort, undefined);
+  retried.end("đã xem");
+  await app.shows("đã xem");
+  await app.shows("log.txt");
+  assert.doesNotMatch(JSON.stringify([...app.store]), /dòng lỗi|base64/, "contents are not stored");
+});
+
+test("Chat: the open file goes along, but not one with keys or from outside the project", async (t) => {
+  const key = ["sk", "ant", "x".repeat(24)].join("-");
+  const app = await start(t, { "src/app.ts": "let open = 1;", ".env": "TOKEN=abc", "keys.ts": `const k = "${key}";` });
+  const outside = path.join(root, "..", `outside-${path.basename(root)}.txt`);
+  fs.writeFileSync(outside, "private note");
+  const window = mock.window as { activeTextEditor?: unknown };
+  t.after(() => {
+    fs.rmSync(outside, { force: true });
+    delete window.activeTextEditor;
+  });
+  const open = (file: string) => (window.activeTextEditor = { document: { uri: uri(file), getText: () => fs.readFileSync(file, "utf8") }, selection: {} });
+  const sentWith = async (file: string, turn: number) => {
+    open(file);
+    app.post({ type: "sendPrompt", prompt: "xem giúp" });
+    const call = await app.call(turn);
+    call.end("ok");
+    await app.idle();
+    return call.system + call.prompt;
+  };
+  assert.match(await sentWith(path.join(root, "src/app.ts"), 1), /let open = 1;/);
+  assert.doesNotMatch(await sentWith(path.join(root, ".env"), 2), /TOKEN=abc/);
+  assert.ok(!(await sentWith(path.join(root, "keys.ts"), 3)).includes(key));
+  assert.doesNotMatch(await sentWith(outside, 4), /private note/);
+});
+
+test("Chat: going back restores the message and the files", async (t) => {
+  const app = await start(t, { "a.js": "cũ" });
+  app.post({ type: "sendPrompt", prompt: "câu đầu" });
+  (await app.call(1)).end("chào");
+  await app.idle();
+  app.post({ type: "attachData", files: [{ name: "a.png", data: PNG.toString("base64") }] });
+  app.post({ type: "sendPrompt", prompt: "sửa a.js" });
+  (await app.call(2)).end(`${vibeFile("a.js", "mới")}\n${vibeFile("b.js", "tệp mới")}`);
+  await app.idle();
+  assert.equal(app.read("a.js"), "cũ", "nothing is written without a click");
+  app.post({ type: "applyAll", msgIndex: 3 });
+  await until("the files", () => app.read("b.js") !== null && app.html().includes('data-action="undoChanges"'));
+  assert.equal(app.read("a.js")?.trim(), "mới");
+
+  answer = (buttons) => buttons.find((b) => b === "Quay lại và khôi phục tệp" || b === "Khôi phục");
+  app.post({ type: "rewind", msgIndex: 2 });
+  await until("the text is back in the box", () => /input\.value = "sửa a\.js" \?\?/.test(app.html()));
+  assert.equal(app.read("a.js"), "cũ");
+  assert.equal(app.read("b.js"), null);
+  assert.match(app.chatText(), /câu đầu/);
+  assert.doesNotMatch(app.chatText(), /sửa a\.js/);
+  assert.match(app.html(), /showAttachments\(\[\{[^\]]*a\.png/);
+});
+
+test("Chat: plan only proposes no files, accept edits applies them but never secret ones", async (t) => {
+  const app = await start(t, { "a.js": "cũ" });
+  app.post({ type: "setPermission", value: "bypass" });
+  app.post({ type: "setPermission", value: "plan" });
+  app.post({ type: "sendPrompt", prompt: "làm gì đó" });
+  const plan = await app.call(1);
+  assert.match(plan.system, /Plan mode/);
+  plan.end(`kế hoạch ${vibeFile("a.js", "lén sửa")}`);
+  await app.idle();
+  assert.doesNotMatch(app.chatText(), /data-action="applyFile"/);
+  app.post({ type: "runPlan" });
+  const doing = await app.call(2);
+  assert.equal(config.get("vibecode.chatPermission"), "ask");
+  assert.match(doing.prompt, /kế hoạch/);
+  assert.doesNotMatch(doing.system, /Plan mode/);
+  doing.end("xong");
+  await app.idle();
+
+  app.post({ type: "setPermission", value: "accept" });
+  app.post({ type: "sendPrompt", prompt: "sửa luôn" });
+  (await app.call(3)).end(`${vibeFile("a.js", "mới")}\n${vibeFile(".env", "K=1")}\n${vibeFile(".vscode/tasks.json", "{}")}`);
+  await app.idle();
+  assert.equal(app.read("a.js")?.trim(), "mới");
+  assert.equal(app.read(".env"), null);
+  assert.equal(app.read(".vscode/tasks.json"), null, "nor a file that can start a program");
+  assert.match(app.chatText(), /data-action="undoChanges"/);
+  assert.match(app.chatText(), /data-action="applyFile"/, "the secret file waits for a click");
+});
+
+test("Attachments: limits, types and names", () => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-chat-test-"));
+  try {
+    fs.writeFileSync(path.join(root, "a.ts"), "");
+    fs.mkdirSync(path.join(root, "src"));
+    assert.deepEqual(readMentions(root, "Xem @a.ts. và (@src/) mail me@a.ts @../x @missing.ts"), ["a.ts", "src/"]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    root = "";
+  }
+  assert.equal(createAttachment("C:\\x\\ảnh.txt", PNG).kind, "image", "the content decides");
+  assert.throws(() => createAttachment("big.txt", Buffer.alloc(201 * 1024, 97)), /200 KB/);
+  assert.throws(() => createAttachment("big.png", Buffer.concat([PNG, Buffer.alloc(4 * 1024 * 1024)])), /3,5 MB/);
+  let all: ReturnType<typeof addAttachment> = [];
+  for (let i = 0; i < 10; i++) all = addAttachment(all, createAttachment(`${i}.txt`, Buffer.from("x")));
+  assert.throws(() => addAttachment(all, createAttachment("11.txt", Buffer.from("x"))), /10/);
+  assert.deepEqual(rankNames(["lib/app/x.ts", "src/my-app.ts", "src/app.ts", "z.md"], "app"), ["src/app.ts", "src/my-app.ts", "lib/app/x.ts"]);
+});
+
+test("Notifications: texts never become part of a command", () => {
+  const text = `"; calc $(calc) '`;
+  const app = { id: "App", link: "vscode://x/open" };
+  const windows = buildNotifyCommand("win32", text, text, app);
+  assert.doesNotMatch(windows.args.join(" "), /calc/);
+  assert.equal(windows.env.VIBECODE_BODY, text);
+  assert.deepEqual(buildNotifyCommand("darwin", text, "b", app).args.slice(-2), [text, "b"]);
+  assert.deepEqual(buildNotifyCommand("linux", "-t", "b", app, () => "/usr/bin/notify-send").args, ["--", "-t", "b"]);
+  assert.equal(buildNotifyCommand("linux", "t", "b", app, () => null), null);
+});

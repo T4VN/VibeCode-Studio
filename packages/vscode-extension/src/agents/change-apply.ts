@@ -2,6 +2,7 @@ import { tr } from "@vibecode/studio-ui";
 import fs from "node:fs";
 import path from "node:path";
 import * as vscode from "vscode";
+import { askInTurn } from "../chat-session.ts";
 import { scanFilesForLeakedSecrets } from "@vibecode/deployers";
 import { sanitizeRelativeWorkspacePath } from "../diff-apply.ts";
 import { hashFile, type FileChange } from "./workspace-copy.ts";
@@ -61,22 +62,22 @@ export async function applyChanges(
     accepted.map(({ change }) => ({ path: change.path, content: change.content ?? "" })),
   );
   if (secrets.length > 0) {
-    const answer = await vscode.window.showWarningMessage(
+    const answer = await askInTurn(() => vscode.window.showWarningMessage(
       tr("Các thay đổi này có vẻ chứa khóa bí mật."),
       { modal: true, detail: secrets.join("\n") },
       tr("Vẫn áp dụng"),
-    );
+    ));
     if (answer !== tr("Vẫn áp dụng")) return nothing;
   }
 
   const deletions = accepted.filter(({ change }) => change.kind === "deleted");
   if (deletions.length > 0) {
-    const answer = await vscode.window.showWarningMessage(
+    const answer = await askInTurn(() => vscode.window.showWarningMessage(
       tr`Xóa ${deletions.length} tệp khỏi dự án?`,
       { modal: true, detail: deletions.map(({ change }) => change.path).join("\n") },
       tr("Xóa"),
       tr("Giữ các tệp này"),
-    );
+    ));
     if (!answer) return nothing;
     if (answer !== tr("Xóa")) accepted = accepted.filter(({ change }) => change.kind !== "deleted");
   }

@@ -62,7 +62,7 @@ function assertWritable(rel: string): void {
   const unsafe =
     path.isAbsolute(rel) ||
     /[<>:"|?*\u0000-\u001f]/.test(rel) ||
-    segments.some((s) => !s || /^\.+$/.test(s) || /[. ]$/.test(s) || /^(\.git|node_modules)$/i.test(s)) ||
+    segments.some((s) => !s || /^\.+$/.test(s) || /[. ]$/.test(s) || /^(\.git|git~\d+|node_modules)$/i.test(s)) ||
     isSecretFile(rel);
   if (unsafe) throw new ApiAgentError(tr`Model định ghi vào nơi không được phép: ${rel}`);
 }
@@ -309,6 +309,8 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
             customBaseUrl: url,
             systemPrompt,
             userPrompt,
+            images: req.images,
+            effort: req.effort,
             fetchImpl,
             signal,
             onToken: (delta) => onEvent({ type: "text", delta }),

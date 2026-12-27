@@ -127,7 +127,12 @@ async function n8nFetch(
     throw new Error(tr("Địa chỉ n8n chuyển hướng sang nơi khác nên app không gửi API key. Hãy nhập đúng địa chỉ cuối cùng."));
   }
   const text = await res.text();
+  if (res.status === 401) throw new Error(tr("n8n không nhận API key này. Hãy tạo key mới trong n8n rồi nhập lại."));
   if (!res.ok) {
+    const missing = [...text.matchAll(/Node \\"(.+?)\\":(?:\\n)+\s*- Missing required credential/g)].map((m) => m[1]);
+    if (missing.length > 0) {
+      throw new Error(tr`Chưa bật được: bước ${missing.join(", ")} cần tài khoản đăng nhập. Hãy bấm Mở n8n, chọn tài khoản cho bước đó rồi bật lại.`);
+    }
     throw new Error(tr`n8n báo lỗi HTTP ${res.status}: ${text.slice(0, 200) || res.statusText}`);
   }
   return text ? (JSON.parse(text) as unknown) : {};
@@ -181,16 +186,20 @@ export async function setN8nWorkflowActive(
   );
 }
 
-export function buildN8nGeneratorPrompt(goal: string): string {
+export function buildN8nGeneratorPrompt(
+  goal: string,
+  timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
+): string {
   const slug = toSlug(goal, 32) || "automation";
   return [
     `Create an importable n8n workflow JSON file for this automation goal: ${goal}`,
     "",
     "Requirements:",
     `- Output the complete valid JSON inside <vibe-file path="workflows/${slug}.n8n.json">...</vibe-file>.`,
-    '- Include "name", "nodes" (array), "connections" (object), and "settings": {}.',
+    `- Include "name", "nodes" (array), "connections" (object), and "settings": { "timezone": "${timeZone}" }. Times in the goal are in this time zone unless it names another.`,
     "- Use standard n8n node types (e.g. n8n-nodes-base.scheduleTrigger, n8n-nodes-base.httpRequest, n8n-nodes-base.code, n8n-nodes-base.set, n8n-nodes-base.if).",
-    "- NEVER hardcode API keys, tokens, or passwords in the JSON; reference n8n credentials or {{$env.SECRET_NAME}} placeholders instead.",
-    "- After the JSON block, briefly list the environment variables / credentials the user should configure in n8n.",
+    "- NEVER hardcode API keys, tokens, or passwords in the JSON; use n8n credentials instead.",
+    "- NEVER use $env: n8n blocks it. Put every value the user must fill in (address, repository, ID) in one n8n-nodes-base.set node named Settings right after the trigger, with an empty string or an example, and read it with an expression.",
+    "- After the JSON block, briefly list the values in the Settings node and the credentials the user should set in n8n.",
   ].join("\n");
 }

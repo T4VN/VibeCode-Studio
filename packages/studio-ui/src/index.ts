@@ -7,6 +7,7 @@ export { escapeHtml, renderRichChatMarkdown, stripVibeFileBlocks } from "./ui/ma
 export {
   CURATED_VSCODE_EXTENSIONS,
   buildIdeSystemPrompt,
+  SPEC_RULES,
   detectProjectTasks,
   generateVscodeDebugAndTasks,
 } from "./ide/ide-agent.ts";
@@ -28,4 +29,4 @@ export {
   streamAiGeneration,
   testAiProviderConnection,
 } from "./ai/relay.ts";
-export type { AiFinishReason, StreamAiRequest } from "./ai/relay.ts";
+export type { AiEffort, AiFinishReason, AiImage, StreamAiRequest } from "./ai/relay.ts";

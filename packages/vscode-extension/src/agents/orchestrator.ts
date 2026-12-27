@@ -1,4 +1,4 @@
-import { tr } from "@vibecode/studio-ui";
+import { tr, type AiEffort, type AiImage } from "@vibecode/studio-ui";
 import { runProcess } from "./cli-process.ts";
 import type { CustomRoleStage } from "./custom-roles.ts";
 import type { UiCheckReport } from "./ui-check.ts";
@@ -25,6 +25,7 @@ export const DECISION_NAMES: Readonly<Record<TeamDecision["classification"], str
 export interface TeamMember {
   readonly backend: AgentBackend;
   readonly model?: string;
+  readonly effort?: AiEffort;
 }
 
 export interface CustomTeamMember {
@@ -124,6 +125,8 @@ export const DEFAULT_TEAM_LIMITS: TeamLimits = {
 
 export interface TeamRequest {
   readonly prompt: string;
+  /** Pictures that belong to the request. The planner and the coders get them. */
+  readonly images?: readonly AiImage[];
   readonly copy: WorkspaceCopy;
   readonly members: Readonly<Record<TeamRole, TeamMember>>;
   readonly hooks: TeamHooks;
@@ -536,7 +539,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       }
       agentCalls++;
       const member = extra.useSecondaryCoder ? (secondaryCoder ?? members.coder) : members[role];
-      const { backend, model } = member;
+      const { backend, model, effort } = member;
       const before = access === "edit" ? null : fingerprint(await copy.changes());
       hooks.onProgress(`${label} · ${backend.label}`);
       const result = await backend.run(
@@ -548,6 +551,9 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
             .join("\n\n"),
           prompt,
           model,
+          effort,
+          // Reviewers judge the files. Some of them work at the same time in this copy, where images may be put.
+          images: role === "planner" || access === "edit" ? req.images : undefined,
           resumeSessionId: resume,
           outputSchema: extra.schema,
           timeoutMs: limits.roleTimeoutMs,
@@ -588,7 +594,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       throw new Error(tr`Đã dừng sau ${agentCalls} lượt gọi AI, mức tối đa cho một yêu cầu.`);
     }
     agentCalls++;
-    const { backend, model } = custom.member;
+    const { backend, model, effort } = custom.member;
     const before = custom.access === "read" ? fingerprint(await copy.changes()) : null;
     hooks.onProgress(`${custom.name} · ${backend.label}`);
     const roleHeader =
@@ -606,6 +612,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
         instructions: [roleHeader, custom.instructions, req.projectNotes].filter(Boolean).join("\n\n"),
         prompt,
         model,
+        effort,
         outputSchema: schema,
         timeoutMs: limits.roleTimeoutMs,
         signal,

@@ -1,6 +1,12 @@
-export type CliAgentId = "claude-code" | "codex" | "antigravity";
+import type { AiEffort, AiImage } from "@vibecode/studio-ui";
 
-export const CLI_AGENT_IDS: readonly CliAgentId[] = ["claude-code", "codex", "antigravity"];
+/** Agents that are spoken to over the Agent Client Protocol. "acp" is one that the user names. */
+export type AcpAgentId = "grok" | "opencode" | "acp";
+export type CliAgentId = "claude-code" | "codex" | "antigravity" | AcpAgentId;
+
+export const CLI_AGENT_IDS: readonly CliAgentId[] = ["claude-code", "codex", "antigravity", "grok", "opencode", "acp"];
+
+export const isAcpAgentId = (id: unknown): id is AcpAgentId => id === "grok" || id === "opencode" || id === "acp";
 
 export function isCliAgentId(value: unknown): value is CliAgentId {
   return CLI_AGENT_IDS.includes(value as CliAgentId);
@@ -36,6 +42,9 @@ export interface AgentRunRequest {
   readonly prompt: string;
   /** Empty = the agent's own default model. */
   readonly model?: string;
+  /** Empty = the agent's own default. */
+  readonly effort?: AiEffort;
+  readonly images?: readonly AiImage[];
   readonly resumeSessionId?: string;
   readonly outputSchema?: object;
   readonly timeoutMs: number;

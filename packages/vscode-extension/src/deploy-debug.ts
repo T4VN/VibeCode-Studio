@@ -306,12 +306,28 @@ export function runDeployProviderDev(provider: DeployProviderId): void {
 export async function runDeployProviderProd(provider: DeployProviderId): Promise<boolean> {
   const spec = DEPLOY_PROVIDERS[provider];
   const folder = vscode.workspace.workspaceFolders?.[0];
-  if (folder && spec.buildCommand && !(await runBuild(folder, spec.buildCommand))) {
+  const buildCommand = spec.buildCommand ?? (folder ? await ownBuildCommand(folder.uri, provider) : undefined);
+  if (folder && buildCommand && !(await runBuild(folder, buildCommand))) {
     throw new Error(tr`Build bị lỗi nên chưa đưa lên ${spec.label}. Xem chi tiết trong terminal.`);
   }
   if (!(await confirmDeploy(spec.label))) return false;
   runInVibecodeTerminal(`Vibecode ${spec.label} Deploy`, spec.deployCommand, { cwd: folder?.uri });
   return true;
+}
+
+/** The project's own build, so that a key it puts into the pages is found before they go online. */
+async function ownBuildCommand(root: vscode.Uri, provider: DeployProviderId): Promise<string | undefined> {
+  // GitHub builds on its own computer, and its workflow looks for keys there.
+  if (provider === "github-pages") return undefined;
+  try {
+    const { scripts } = JSON.parse(new TextDecoder().decode(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(root, "package.json"))));
+    if (typeof scripts?.build !== "string") return undefined;
+    // Nothing is installed here: only the provider can build it.
+    await vscode.workspace.fs.stat(vscode.Uri.joinPath(root, "node_modules"));
+    return "npm run build";
+  } catch {
+    return undefined;
+  }
 }
 
 /** Waits for the build, so that what it wrote can be checked for secret keys. */
