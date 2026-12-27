@@ -109,7 +109,7 @@ npm run start:desktop
 
 - **Cột biểu tượng ngoài cùng bên trái:** file, tìm kiếm, Git, debug, extension, Vibecode (cây xương rồng), quy trình n8n và lịch chạy tự động (đồng hồ). Phía dưới là tài khoản và cài đặt chung.
 - **Thanh Vibecode:** có ba tab **Trợ lý**, **Đặc tả**, **Đăng web**.
-- **Bốn biểu tượng trên đầu thanh Vibecode:** mũ cử nhân đổi Dev / Teach, chìa khóa mở phần nhập API key, dấu hỏi mở lại màn hình chào mừng, bánh răng mở **Cài đặt**. Trong **Cài đặt**, phần hay dùng nằm trên cùng, còn lại chia thành các nhóm gập, bấm vào tên nhóm để mở.
+- **Bốn biểu tượng trên đầu thanh Vibecode:** mũ cử nhân đổi Vibe / Teach, chìa khóa mở phần nhập API key, dấu hỏi mở lại màn hình chào mừng, bánh răng mở **Cài đặt**. Trong **Cài đặt**, phần hay dùng nằm trên cùng, còn lại chia thành các nhóm gập, bấm vào tên nhóm để mở.
 - **Hàng tab ngay trên khung chat:** mỗi tab là một cuộc trò chuyện. Bên phải là danh sách mọi cuộc và dấu **+** để mở cuộc mới.
 - **Thanh trạng thái dưới cùng:** cho biết đang ở chế độ Dev hay Teach và đã đăng nhập T4VN chưa. Bấm vào để đổi.
 - **Thanh bên phải:** ẩn sẵn. Nhấn `Ctrl+Alt+B` nếu cần mở.

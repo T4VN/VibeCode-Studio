@@ -936,8 +936,8 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Deleted all saved API keys.",
   "Đã chuyển sang Teach: AI giải thích từng bước.":
     "Switched to Teach: the AI explains step by step.",
-  "Đã chuyển sang Dev: AI trả lời gọn.":
-    "Switched to Dev: the AI answers briefly.",
+  "Đã chuyển sang Vibe: AI trả lời gọn.":
+    "Switched to Vibe: the AI answers briefly.",
   "Hãy bôi đen đoạn code cần giải thích trước.":
     "Select the code to explain first.",
   "Giải thích rõ đoạn code này:\n```\n{0}\n```":

@@ -16,6 +16,7 @@ All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code 
 - **Undo after a Restart:** Applied changes can still be undone after you close and open the app.
 - **Model Menu:** The long list is now a short menu in the chat box: the models of the AI in use, more models and your other AIs. Choose a model, then how long it thinks.
 - **Chat Box:** Chat / Team / Autopilot and what the AI may do with files are now next to the send button, and Vibe / Teach is at the bottom right, under the box. Send and Stop are one button: it stops the answer, and sends as soon as you write something. The empty box says what `@` and `/` do.
+- **Welcome Screen:** The two ways of working are now tabs that show which one is in use, Vibe or Teach. They follow the same setting as the chat box and the status bar, which now says Vibe instead of Dev.
 - **Teach:** It now always gives the whole files to apply, and explains them after that. Team follows it too.
 - **Codex in Chat:** It remembers the conversation, so you no longer pay for the same history with each message.
 - **Cloudflare:** The app uses an installed `cf` and asks before it installs anything.

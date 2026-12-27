@@ -150,6 +150,7 @@ import {
   ONBOARDING_GUIDE_VISIBLE_KEY,
   ONBOARDING_STEP_KEY,
   ONBOARDING_TRACK_KEY,
+  savePersona,
   OnboardingPanel,
   clampOnboardingStep,
   computeRecommendedOnboardingStep,
@@ -1830,7 +1831,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       }
       case "setPersona": {
         if (msg.value !== "dev" && msg.value !== "teach") break;
-        await vscode.workspace.getConfiguration("vibecode").update("persona", msg.value, vscode.ConfigurationTarget.Global);
+        await savePersona(msg.value);
         await this.refresh();
         break;
       }
@@ -2292,10 +2293,10 @@ export function activate(context: vscode.ExtensionContext): void {
   const updatePersonaBar = () => {
     const { persona } = getConfig();
     const en = currentUiLanguage() === "en";
-    personaBar.text = persona === "teach" ? "$(mortar-board) Vibecode: Teach" : "$(zap) Vibecode: Dev";
+    personaBar.text = persona === "teach" ? "$(mortar-board) Vibecode: Teach" : "$(sparkle) Vibecode: Vibe";
     personaBar.tooltip = en
-      ? "Click to switch between Dev (concise) and Teach (step-by-step)"
-      : "Bấm để đổi giữa Dev (trả lời gọn) và Teach (giải thích từng bước)";
+      ? "Click to switch between Vibe (concise) and Teach (step-by-step)"
+      : "Bấm để đổi giữa Vibe (trả lời gọn) và Teach (giải thích từng bước)";
   };
   updatePersonaBar();
   personaBar.show();
@@ -2397,7 +2398,7 @@ export function activate(context: vscode.ExtensionContext): void {
       if (e.affectsConfiguration("vibecode")) {
         updatePersonaBar();
         auth.refreshStatusBar();
-        onboardingPanel.refreshLanguage();
+        onboardingPanel.refresh();
         void sidebarProvider.refresh();
       }
       if (e.affectsConfiguration("vibecode.uiLanguage")) {
@@ -2499,11 +2500,11 @@ export function activate(context: vscode.ExtensionContext): void {
     const cfg = vscode.workspace.getConfiguration("vibecode");
     const current = cfg.get<IdePersona>("persona") || "dev";
     const next: IdePersona = current === "dev" ? "teach" : "dev";
-    await cfg.update("persona", next, vscode.ConfigurationTarget.Global);
+    await savePersona(next);
     updatePersonaBar();
     await sidebarProvider.refresh();
     void vscode.window.showInformationMessage(
-      `${next === "teach" ? tr("Đã chuyển sang Teach: AI giải thích từng bước.") : tr("Đã chuyển sang Dev: AI trả lời gọn.")}`,
+      `${next === "teach" ? tr("Đã chuyển sang Teach: AI giải thích từng bước.") : tr("Đã chuyển sang Vibe: AI trả lời gọn.")}`,
     );
   });
 

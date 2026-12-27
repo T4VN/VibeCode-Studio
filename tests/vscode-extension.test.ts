@@ -1257,6 +1257,13 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       );
       assert.equal(secondOnboarding.revealCount, 1);
 
+      // The rest of the card only changes the mode: the page stays open and follows the setting.
+      await secondOnboarding.sendMessage({ type: "setMode", track: "pro" });
+      assert.equal(configMap.get("vibecode.persona"), "dev");
+      assert.equal(secondOnboarding.disposed, false);
+      await registeredCommands.get("vibecode.startOnboarding")!();
+      assert.match(secondOnboarding.html, /class="track-card is-active" data-track="pro"/);
+
       await secondOnboarding.sendMessage({ type: "selectTrack", track: "pro" });
       await new Promise((r) => setTimeout(r, 30));
       assert.equal(secondOnboarding.disposed, true, "Selecting pro track must dispose onboarding panel");
@@ -1540,7 +1547,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       "Expected T4VN status bar item to localize to English",
     );
     assert.ok(
-      statusItems.some((item) => (item.tooltip ?? "").includes("Click to switch between Dev")),
+      statusItems.some((item) => (item.tooltip ?? "").includes("Click to switch between Vibe")),
       "Expected Persona status bar tooltip to localize to English",
     );
 

@@ -66,10 +66,9 @@ export function buildOnboardingPanelHtml(
   const en = lang === "en";
   const nonce = randomBytes(16).toString("hex");
   const checkSvg = svgIcon("check", 15);
-  const graduationSvg = svgIcon("graduation", 20);
-  const codeSvg = svgIcon("code", 20);
-  const beginnerActive = currentTrack === "beginner" ? " is-active" : "";
-  const proActive = currentTrack === "pro" ? " is-active" : "";
+  const active = (track: OnboardingTrack) => (currentTrack === track ? " is-active" : "");
+  const modeTab = (track: OnboardingTrack, icon: string, name: string): string =>
+    `<button type="button" class="mode-tab" aria-pressed="${currentTrack === track}">${icon}${name}<span class="mode-now">${en ? "In use" : "Đang dùng"}</span><svg class="mode-fillet" viewBox="0 0 15 15" aria-hidden="true"><path d="M-1 0H0.5A14 14 0 0 0 14.5 14.5V15H-1Z"/><path d="M0.5 0A14 14 0 0 0 14.5 14.5"/></svg></button>`;
   const pageTitle = onboardingPanelTitle(lang);
 
   return `<!DOCTYPE html>
@@ -156,52 +155,68 @@ export function buildOnboardingPanelHtml(
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
     gap: 16px;
   }
+  /* A folder with its name on a tab, like the steps on the website. */
   .track-card {
+    --card: var(--vb-surface-soft);
+    --line: var(--vb-border);
     display: flex;
     flex-direction: column;
     min-width: 0;
-    padding: 22px;
-    border-radius: 12px;
-    background: var(--vb-surface-soft);
-    border: 1px solid var(--vb-border);
     cursor: pointer;
-    transition: background 140ms ease, border-color 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+    filter: drop-shadow(0 8px 18px var(--vb-shadow));
+  }
+  .track-card:hover { --line: var(--vb-border-strong); }
+  .track-card.is-active { --card: var(--vb-surface); --line: var(--vb-accent-line); }
+  .mode-tab {
     position: relative;
+    z-index: 1;
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 42px;
+    margin: 0 0 -1px;
+    padding: 8px 18px 8px 14px;
+    border: 1px solid var(--line);
+    border-bottom: 0;
+    border-radius: 14px 14px 0 0;
+    background: var(--card);
+    color: var(--vb-muted);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
   }
-  .track-card:hover {
-    background: var(--vb-surface);
-    border-color: var(--vb-accent-border);
-    transform: translateY(-1px);
-    box-shadow: 0 12px 28px var(--vb-shadow);
+  .mode-tab:hover { color: var(--vb-bright); }
+  .mode-tab:focus-visible { outline: 2px solid var(--vb-focus); outline-offset: -4px; }
+  .is-active .mode-tab { color: var(--vb-accent-text); }
+  .mode-now {
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--vb-on-accent);
+    background: var(--vb-accent);
   }
-  .track-card.is-active {
-    border-color: var(--vb-accent-border);
-    box-shadow: 0 0 0 1px var(--vb-accent-strong), 0 10px 24px var(--vb-shadow);
-  }
-  .track-card:focus-visible {
-    outline: 2px solid var(--vb-focus);
-    outline-offset: 2px;
-    border-color: var(--vb-accent-border);
+  .track-card:not(.is-active) .mode-now { display: none; }
+  .mode-fillet { position: absolute; left: 100%; bottom: 0; width: 15px; height: 15px; overflow: visible; pointer-events: none; }
+  .mode-fillet path:first-child { fill: var(--card); }
+  .mode-fillet path:last-child { fill: none; stroke: var(--line); }
+  .card-body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    padding: 20px 22px 22px;
+    border: 1px solid var(--line);
+    border-radius: 0 14px 14px 14px;
+    background: var(--card);
   }
   .card-top {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    margin-bottom: 16px;
-  }
-  .icon-box {
-    width: 38px;
-    height: 38px;
-    border-radius: 10px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--vb-accent-text);
-    background: var(--vb-accent-soft);
-    border: 1px solid var(--vb-accent-border);
-    flex-shrink: 0;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    margin-bottom: 10px;
   }
   .track-pill {
     display: inline-flex;
@@ -215,7 +230,7 @@ export function buildOnboardingPanelHtml(
     border: 1px solid var(--vb-accent-border);
   }
   .card-title {
-    margin: 0 0 6px;
+    margin: 0;
     font-size: 16px;
     font-weight: 700;
     color: var(--vb-bright);
@@ -267,30 +282,19 @@ export function buildOnboardingPanelHtml(
     outline: 2px solid var(--vb-focus);
     outline-offset: 2px;
   }
-  .cta-primary {
-    background: var(--vb-accent);
-    border: 1px solid var(--vb-accent-line);
-    color: var(--vb-on-accent);
-  }
-  .cta-primary:hover {
-    background: var(--vb-accent-hover);
-    border-color: var(--vb-accent-hover);
-  }
-  .cta-pro {
+  .cta {
     background: var(--vb-accent-soft);
     border: 1px solid var(--vb-accent-border);
     color: var(--vb-bright);
   }
-  .track-card:hover .cta-pro,
-  .track-card:focus-visible .cta-pro {
+  .cta:hover, .is-active .cta {
     background: var(--vb-accent);
     border-color: var(--vb-accent-line);
     color: var(--vb-on-accent);
   }
-  .cta-pro:hover {
+  .is-active .cta:hover {
     background: var(--vb-accent-hover);
     border-color: var(--vb-accent-hover);
-    color: var(--vb-on-accent);
   }
   .onboard-footer {
     margin-top: 22px;
@@ -357,7 +361,7 @@ export function buildOnboardingPanelHtml(
     .hero-title {
       font-size: 20px;
     }
-    .track-card {
+    .card-body {
       padding: 18px;
     }
   }
@@ -378,12 +382,13 @@ export function buildOnboardingPanelHtml(
       </header>
 
       <section class="track-grid" aria-label="${en ? "Choose your workspace mode" : "Chọn chế độ làm việc"}">
-        <article class="track-card${beginnerActive}" data-track="beginner" tabindex="0">
+        <article class="track-card${active("beginner")}" data-track="beginner">
+          ${modeTab("beginner", svgIcon("graduation", 17), "Teach")}
+          <div class="card-body">
           <div class="card-top">
-            <span class="icon-box">${graduationSvg}</span>
+            <h2 class="card-title">${en ? "Beginner · New to Coding" : "Người mới · Chưa biết code"}</h2>
             <span class="track-pill">${en ? "Guided · Step-by-Step" : "Guided · Cầm tay chỉ việc"}</span>
           </div>
-          <h2 class="card-title">${en ? "Beginner · New to Coding" : "Người mới · Chưa biết code"}</h2>
           <p class="card-desc">${
             en
               ? "For product builders, founders, creators, or anyone getting started with AI."
@@ -415,17 +420,19 @@ export function buildOnboardingPanelHtml(
               }</span>
             </li>
           </ul>
-          <button type="button" class="cta cta-primary" data-select="beginner">${
+          <button type="button" class="cta" data-select="beginner">${
             en ? "Start with Step-by-Step Guide →" : "Bắt đầu với Hướng dẫn từng bước →"
           }</button>
+          </div>
         </article>
 
-        <article class="track-card${proActive}" data-track="pro" tabindex="0">
+        <article class="track-card${active("pro")}" data-track="pro">
+          ${modeTab("pro", svgIcon("sparkle", 17), "Vibe")}
+          <div class="card-body">
           <div class="card-top">
-            <span class="icon-box">${codeSvg}</span>
+            <h2 class="card-title">${en ? "Experienced · Developer" : "Đã biết code · Developer"}</h2>
             <span class="track-pill">${en ? "Pro · Full Speed" : "Pro · Tốc độ tối đa"}</span>
           </div>
-          <h2 class="card-title">${en ? "Experienced · Developer" : "Đã biết code · Developer"}</h2>
           <p class="card-desc">${
             en
               ? "For software engineers who want full control over architecture and source code."
@@ -457,9 +464,10 @@ export function buildOnboardingPanelHtml(
               }</span>
             </li>
           </ul>
-          <button type="button" class="cta cta-pro" data-select="pro">${
+          <button type="button" class="cta" data-select="pro">${
             en ? "Enter Developer Mode →" : "Vào thẳng chế độ Developer →"
           }</button>
+          </div>
         </article>
       </section>
 
@@ -478,41 +486,32 @@ export function buildOnboardingPanelHtml(
     const vscode = acquireVsCodeApi();
     let submitted = false;
     const choose = (track) => {
-      if (submitted || (track !== "beginner" && track !== "pro")) return;
+      if (submitted) return;
       submitted = true;
       vscode.postMessage({ type: "selectTrack", track });
     };
+    const show = (track) =>
+      document.querySelectorAll("[data-track]").forEach((card) => {
+        const on = card.dataset.track === track;
+        card.classList.toggle("is-active", on);
+        card.querySelector(".mode-tab").setAttribute("aria-pressed", String(on));
+      });
 
-    document.addEventListener("click", (e) => {
-      const target = e.target instanceof Element ? e.target : null;
-      if (!target) return;
-      const btn = target.closest("[data-select]");
-      if (btn) {
-        e.preventDefault();
-        choose(btn.getAttribute("data-select"));
-        return;
-      }
-      const card = target.closest("[data-track]");
-      if (card) {
-        choose(card.getAttribute("data-track"));
-      }
-    });
-
-    document.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter" && e.key !== " ") return;
-      const target = e.target instanceof Element ? e.target : null;
-      if (!target || target.matches("button")) return;
-      const card = target.closest("[data-track]");
-      if (card) {
-        e.preventDefault();
-        choose(card.getAttribute("data-track"));
-      }
-    });
+    // The button starts. The rest of the card only changes the mode, and the page stays open.
+    document.querySelectorAll("[data-track]").forEach((card) =>
+      card.addEventListener("click", (e) => {
+        if (e.target.closest("[data-select]")) return choose(card.dataset.track);
+        if (!submitted && !card.classList.contains("is-active")) vscode.postMessage({ type: "setMode", track: card.dataset.track });
+      }),
+    );
 
     // The choice was not saved, so let the user try again.
     window.addEventListener("message", (e) => {
       if (e.data?.type === "retry") submitted = false;
+      if (e.data?.type === "mode") show(e.data.track);
     });
+    // The mode can have changed while this tab was in the background.
+    vscode.postMessage({ type: "ready" });
 
     const skipBtn = document.getElementById("skip-btn");
     if (skipBtn) {
@@ -527,18 +526,26 @@ export function buildOnboardingPanelHtml(
 </html>`;
 }
 
-export async function applyOnboardingTrack(
-  context: vscode.ExtensionContext,
-  track: OnboardingTrack,
-): Promise<void> {
+/** Vibe or Teach, the same setting as under the chat box and in the status bar. */
+export async function savePersona(persona: "dev" | "teach"): Promise<void> {
   const cfg = vscode.workspace.getConfiguration("vibecode");
-  const persona = track === "beginner" ? "teach" : "dev";
   await cfg.update("persona", persona, vscode.ConfigurationTarget.Global);
   // A value in the project wins over the user's own, so the choice would have no effect.
   const inProject = cfg.inspect?.("persona")?.workspaceValue;
   if (inProject !== undefined && inProject !== persona) {
     await cfg.update("persona", persona, vscode.ConfigurationTarget.Workspace);
   }
+}
+
+const personaOf = (track: OnboardingTrack) => (track === "beginner" ? "teach" : "dev");
+const currentTrack = (): OnboardingTrack =>
+  vscode.workspace.getConfiguration("vibecode").get<string>("persona") === "teach" ? "beginner" : "pro";
+
+export async function applyOnboardingTrack(
+  context: vscode.ExtensionContext,
+  track: OnboardingTrack,
+): Promise<void> {
+  await savePersona(personaOf(track));
   await context.globalState?.update(ONBOARDING_COMPLETED_KEY, true);
   await context.globalState?.update(ONBOARDING_TRACK_KEY, track);
   await context.globalState?.update(ONBOARDING_GUIDE_VISIBLE_KEY, track === "beginner");
@@ -576,16 +583,13 @@ export class OnboardingPanel implements vscode.Disposable {
 
   open(onChosen?: (track: OnboardingTrack) => void): void {
     this.#onChosen = onChosen;
-    const currentTrack =
-      this.#context.globalState?.get<OnboardingTrack>(ONBOARDING_TRACK_KEY) ?? null;
-
     const lang = currentUiLanguage();
     const title = onboardingPanelTitle(lang);
 
     if (this.#panel) {
       this.#panel.title = title;
       this.#panel.reveal(vscode.ViewColumn.One);
-      this.#panel.webview.html = buildOnboardingPanelHtml(currentTrack, lang);
+      this.#panel.webview.html = buildOnboardingPanelHtml(currentTrack(), lang);
       void this.#closeRedundantWelcomeTabs();
       return;
     }
@@ -602,17 +606,19 @@ export class OnboardingPanel implements vscode.Disposable {
         localResourceRoots: [],
       },
     );
-    this.#attachPanel(panel, currentTrack, lang);
+    this.#attachPanel(panel, lang);
     void this.#closeRedundantWelcomeTabs(preExistingOnboardingTabs);
   }
 
-  refreshLanguage(): void {
+  /** Call it when a setting changed. Only another language draws the page again. */
+  refresh(): void {
     if (!this.#panel) return;
+    void this.#panel.webview.postMessage({ type: "mode", track: currentTrack() });
     const lang = currentUiLanguage();
-    const currentTrack =
-      this.#context.globalState?.get<OnboardingTrack>(ONBOARDING_TRACK_KEY) ?? null;
-    this.#panel.title = onboardingPanelTitle(lang);
-    this.#panel.webview.html = buildOnboardingPanelHtml(currentTrack, lang);
+    const title = onboardingPanelTitle(lang);
+    if (this.#panel.title === title) return;
+    this.#panel.title = title;
+    this.#panel.webview.html = buildOnboardingPanelHtml(currentTrack(), lang);
   }
 
   revive(panel: vscode.WebviewPanel, onChosen?: (track: OnboardingTrack) => void): void {
@@ -625,24 +631,21 @@ export class OnboardingPanel implements vscode.Disposable {
     }
     this.#onChosen = onChosen;
     const lang = currentUiLanguage();
-    const currentTrack =
-      this.#context.globalState?.get<OnboardingTrack>(ONBOARDING_TRACK_KEY) ?? null;
     panel.title = onboardingPanelTitle(lang);
     panel.webview.options = {
       enableScripts: true,
       localResourceRoots: [],
     };
     if (this.#panel !== panel) {
-      this.#attachPanel(panel, currentTrack, lang);
+      this.#attachPanel(panel, lang);
     } else {
-      panel.webview.html = buildOnboardingPanelHtml(currentTrack, lang);
+      panel.webview.html = buildOnboardingPanelHtml(currentTrack(), lang);
     }
     void this.#closeRedundantWelcomeTabs();
   }
 
   #attachPanel(
     panel: vscode.WebviewPanel,
-    currentTrack: OnboardingTrack | null,
     lang: UiLanguage,
   ): void {
     this.#panel = panel;
@@ -674,6 +677,11 @@ export class OnboardingPanel implements vscode.Disposable {
           this.#onChosen?.(track);
           panel.dispose();
         }
+      } else if (msg.type === "setMode" && (msg.track === "beginner" || msg.track === "pro")) {
+        await savePersona(personaOf(msg.track));
+        this.refresh();
+      } else if (msg.type === "ready") {
+        void panel.webview.postMessage({ type: "mode", track: currentTrack() });
       } else if (msg.type === "dismiss") {
         await this.#context.globalState?.update(ONBOARDING_COMPLETED_KEY, true);
         if (this.#panel === panel) {
@@ -681,7 +689,7 @@ export class OnboardingPanel implements vscode.Disposable {
         }
       }
     });
-    panel.webview.html = buildOnboardingPanelHtml(currentTrack, lang);
+    panel.webview.html = buildOnboardingPanelHtml(currentTrack(), lang);
   }
 
   #collectAllTabs(): vscode.Tab[] {
