@@ -499,6 +499,18 @@ for (const mode of ["with git", "without git"] as const) {
     );
     assert.deepEqual(await copy.changes(), []);
 
+    // The next message of a chat: the copy follows the project, also when a file is ignored from now on.
+    const ignore = fs.readFileSync(path.join(root, ".gitignore"), "utf8");
+    const source = fs.readFileSync(path.join(root, "src/a.js"), "utf8");
+    fs.writeFileSync(path.join(root, ".gitignore"), `${ignore}\nlogs/keep.log\n`);
+    fs.writeFileSync(path.join(copy.dir, "src/a.js"), "an agent wrote this");
+    await copy.sync();
+    assert.equal(copy.readCopied("src/a.js"), source);
+    assert.deepEqual([".env", "logs/keep.log"].map(has), [false, false]);
+    fs.writeFileSync(path.join(root, ".gitignore"), ignore);
+    await copy.sync();
+    assert.deepEqual(await copy.changes(), []);
+
     writeTree(copy.dir, {
       "src/a.js": "line1\r\nCHANGED\r\nline3\r\n",
       "src/new.js": "new\n",

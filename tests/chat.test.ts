@@ -4,6 +4,7 @@ import { registerHooks } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** VS Code with real files, for whole conversations with a pretended AI. */
 const noop = () => ({ dispose() {} });
@@ -121,10 +122,10 @@ registerHooks({
       : next(specifier, context),
 });
 const SRC = "../packages/vscode-extension/src";
-const { activate } = await import(`${SRC}/extension.ts`);
+const { activate, deactivate } = await import(`${SRC}/extension.ts`);
 const { askInTurn, inTurnOf } = await import(`${SRC}/chat-session.ts`);
 const { buildNotifyCommand } = await import(`${SRC}/notify.ts`);
-const { addAttachment, createAttachment, rankNames, readMentions } = await import(`${SRC}/attachments.ts`);
+const { addAttachment, createAttachment, describeAttachments, rankNames, readMentions } = await import(`${SRC}/attachments.ts`);
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
 const vibeFile = (name: string, text: string) => `<vibe-file path="${name}">\n${text}\n</vibe-file>`;
@@ -469,6 +470,90 @@ test("Chat: plan only proposes no files, accept edits applies them but never sec
   assert.equal(app.read(".vscode/tasks.json"), null, "nor a file that can start a program");
   assert.match(app.chatText(), /data-action="undoChanges"/);
   assert.match(app.chatText(), /data-action="applyFile"/, "the secret file waits for a click");
+});
+
+test("Chat with Codex: one copy per chat that follows the project, and the session goes on", async (t) => {
+  const app = await start(t, { "a.txt": "một", "gone.txt": "x", ".env": "K=1", ".env.example": "K=" });
+  const log = path.join(root, "..", `fake-codex-${path.basename(root)}.log`);
+  const before = process.env.NODE_OPTIONS;
+  process.env.FAKE_CODEX_LOG = log;
+  process.env.NODE_OPTIONS = `--import=${pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-codex.mjs"))}`;
+  const window = mock.window as { activeTextEditor?: unknown };
+  t.after(() => {
+    delete process.env.FAKE_CODEX_LOG;
+    if (before === undefined) delete process.env.NODE_OPTIONS;
+    else process.env.NODE_OPTIONS = before;
+    delete window.activeTextEditor;
+    fs.rmSync(log, { force: true });
+  });
+  config.set("vibecode.engine", "codex");
+  config.set("vibecode.agents.codexPath", process.execPath);
+  answer = (buttons) => buttons[0]; // A key in the environment asks about billing first.
+  interface Run { cwd: string; resumed: string | null; stdin: string; files: Record<string, string> }
+  const runs = (): Run[] => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l) as Run) : []);
+  const say = async (prompt: string, count: number) => {
+    app.post({ type: "sendPrompt", prompt });
+    for (let i = 0; i < 4 && runs().length < count; i++) await until(prompt, () => runs().length >= count).catch(() => {});
+    await app.shows(`answer ${count}`);
+    await app.idle();
+    return runs()[count - 1];
+  };
+  const open = (file: string) => (window.activeTextEditor = { document: { uri: uri(path.join(root, file)), getText: () => "" }, selection: {} });
+
+  open(".env");
+  const first = await say("câu một", 1);
+  assert.deepEqual(first.files, { ".env.example": "K=", "a.txt": "một", "gone.txt": "x" });
+  assert.equal(first.resumed, null);
+  assert.doesNotMatch(first.stdin, /Open file/, "not even the name of a secret file");
+
+  open("a.txt");
+  fs.writeFileSync(path.join(root, "a.txt"), "hai hai");
+  fs.writeFileSync(path.join(root, "new.txt"), "mới");
+  fs.rmSync(path.join(root, "gone.txt"));
+  const second = await say("câu hai", 2);
+  assert.equal(second.cwd, first.cwd);
+  assert.equal(second.resumed, "t2");
+  assert.deepEqual(second.files, { ".env.example": "K=", "a.txt": "hai hai", "new.txt": "mới" });
+  assert.match(second.stdin, /Open file: a\.txt/);
+  assert.doesNotMatch(second.stdin, /câu một/, "Codex remembers it");
+
+  // The session is lost: the same message goes again, with what was said before.
+  await say("LOSE IT", 4);
+  const [lost, retried] = runs().slice(2);
+  assert.deepEqual([lost.resumed, retried.resumed], ["t2", null]);
+  assert.match(retried.stdin, /câu một/);
+
+  // Closing the tab frees the disk, and the chat still goes on after that.
+  const [{ id }] = app.chatIds();
+  app.post({ type: "clearChat" });
+  await until("two tabs", () => app.tabs().length === 2);
+  app.post({ type: "closeChat", value: id });
+  await until("the copy is gone", () => !fs.existsSync(first.cwd));
+  app.post({ type: "openChat", value: id });
+  await app.shows("answer 4");
+  const reopened = await say("câu cuối", 5);
+  assert.notEqual(reopened.cwd, first.cwd);
+  assert.equal(reopened.resumed, null);
+  assert.match(reopened.stdin, /LOSE IT/);
+  await deactivate();
+  assert.equal(fs.existsSync(reopened.cwd), false);
+});
+
+test("Attachments: an env template comes along as text, also for an agent that opens files itself", () => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-chat-test-"));
+  try {
+    fs.writeFileSync(path.join(root, ".env.example"), `URL=\nKEY=sk-ant-${"a1B2".repeat(12)}\n`);
+    fs.writeFileSync(path.join(root, "a.ts"), "let a;");
+    fs.writeFileSync(path.join(root, ".env"), "K=1");
+    const names = [".env.example", "a.ts", ".env"];
+    const forCli = describeAttachments([], names, root).text;
+    assert.match(forCli, /Content of \.env\.example:\n<content>\nURL=/);
+    assert.doesNotMatch(forCli, /sk-ant-a1B2|let a;|K=1/);
+    assert.match(describeAttachments([], names, root, true).text, /let a;/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    root = "";
+  }
 });
 
 test("Attachments: limits, types and names", () => {

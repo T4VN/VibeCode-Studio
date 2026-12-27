@@ -414,6 +414,8 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "UI Check failed: {0}",
   "Dự án có {0} tệp ({1} MB).":
     "The project has {0} {0|file|files} ({1} MB).",
+  "Không chép {0} vì đường dẫn đi qua một liên kết.":
+    "{0} was not copied because its path goes through a link.",
   "Không gộp {0} vì đường dẫn đi qua một liên kết.":
     "{0} was not merged because its path goes through a link.",
   "Cài đặt vibecode.accountOrigin phải bắt đầu bằng https://.":

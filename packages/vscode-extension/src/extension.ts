@@ -234,12 +234,22 @@ function readActiveFilePath(): string | null {
   return activeDoc ? vscode.workspace.asRelativePath(activeDoc.uri, false).replace(/^[\\/]+(?![\\/])/, "") : null;
 }
 
-/** The open file for an AI that cannot open files. Never one from outside the project, and never one with keys. */
-function readActiveFile(): VirtualFile | undefined {
+/** The name of the open file for an AI. Never one from outside the project, and never one that holds keys. */
+function readOpenFileName(): string | null {
   const doc = vscode.window.activeTextEditor?.document;
   const file = readActiveFilePath();
-  if (!doc || !file || !sanitizeRelativeWorkspacePath(file) || isSecretFile(file)) return undefined;
-  if (doc.uri.scheme === "file" && !vscode.workspace.getWorkspaceFolder(doc.uri)) return undefined;
+  if (!doc || !file || !sanitizeRelativeWorkspacePath(file) || isSecretFile(file)) return null;
+  return doc.uri.scheme === "file" && !vscode.workspace.getWorkspaceFolder(doc.uri) ? null : file;
+}
+
+/** The problems that an AI may see. The message of one can quote the line it is about. */
+const readProblems = () => collectWorkspaceDiagnostics(20).filter((d) => !isSecretFile(d.file.replaceAll("\\", "/")));
+
+/** The open file for an AI that cannot open files. */
+function readActiveFile(): VirtualFile | undefined {
+  const doc = vscode.window.activeTextEditor?.document;
+  const file = readOpenFileName();
+  if (!doc || !file) return undefined;
   const content = doc.getText();
   if (scanFilesForLeakedSecrets([{ path: file, content }]).length > 0) return undefined;
   return { path: file, content: content.slice(0, 12_000) };
@@ -320,6 +330,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     return saveChats(this.#chatHistoryStore(), this.#chats, this.#chat);
   }
 
+  closeChatCopies(): Promise<void> {
+    return this.#agents.closeAllChatCopies();
+  }
+
   /** Sends to the page what belongs to the chat it shows. */
   #post(chat: ChatSession, message: object): void {
     if (chat === this.#chat) void this.#view?.webview.postMessage(message);
@@ -357,6 +371,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     const tabs = this.#chats.filter((c) => c.openedAt !== null).sort((a, b) => a.openedAt! - b.openedAt!);
     const at = tabs.indexOf(chat);
     chat.openedAt = null;
+    void this.#agents.closeChatCopy(chat.id);
     if (chat.messages.length === 0) this.#forget(chat);
     if (chat === this.#chat) {
       const next = tabs[at + 1] ?? tabs[at - 1];
@@ -374,6 +389,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   }
 
   #forget(chat: ChatSession): void {
+    void this.#agents.closeChatCopy(chat.id);
     this.#chats = this.#chats.filter((c) => c !== chat);
   }
 
@@ -788,7 +804,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     extraContext: string,
   ): Promise<void> {
     const root = this.#agentRoot();
-    const sent = describeAttachments(attachments, readMentions(root, prompt), null);
+    const sent = describeAttachments(attachments, readMentions(root, prompt), root);
     const outcome = await this.#agents.team({
       engine,
       root,
@@ -811,7 +827,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     options: AutopilotOptions,
   ): Promise<void> {
     const root = this.#agentRoot();
-    const sent = describeAttachments(attachments, readMentions(root, prompt), null);
+    const sent = describeAttachments(attachments, readMentions(root, prompt), root);
     const outcome = await this.#agents.autopilot({
       ...options,
       engine,
@@ -995,14 +1011,14 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   ): Promise<void> {
     const { chat, prompt, attachments, signal } = turn;
     const root = this.#agentRoot();
-    const sent = describeAttachments(attachments, readMentions(root, prompt), null);
+    const sent = describeAttachments(attachments, readMentions(root, prompt), root);
     const planOnly = turn.permission === "plan";
-    const editor = vscode.window.activeTextEditor;
-    const problems = collectWorkspaceDiagnostics(20)
+    const openFile = readOpenFileName();
+    const problems = readProblems()
       .map((d) => `- [${d.severity}] ${d.file}:${d.line} - ${d.message}`)
       .join("\n");
     const context = [
-      editor ? `Open file: ${vscode.workspace.asRelativePath(editor.document.uri, false)}` : "",
+      openFile ? `Open file: ${openFile}` : "",
       problems ? `Current problems:\n${problems}` : "",
       sent.text,
       turn.spec ? specContext(root) : "",
@@ -1011,6 +1027,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       .filter(Boolean)
       .join("\n\n");
     const result = await this.#agents.chat({
+      chatId: chat.id,
       engine,
       session: chat.agentSession,
       onSession: (session) => (chat.agentSession = session),
@@ -1324,7 +1341,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
 
     const inventory = await collectWorkspaceFileInventory(60);
     const gitCtx = readVscodeGitContext();
-    const diagnostics = collectWorkspaceDiagnostics(20);
+    const diagnostics = readProblems();
 
     const baseSystemPrompt = buildIdeSystemPrompt({
       mode: turn.spec ? "spec" : "vibe",
@@ -1354,7 +1371,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       .join("\n\n");
 
     // This AI cannot open files, so it gets what is in them.
-    const sent = describeAttachments(turn.attachments, readMentions(root, prompt), root ?? null);
+    const sent = describeAttachments(turn.attachments, readMentions(root, prompt), root, true);
     const history = this.#history(chat);
     let accumulated = "";
     let cutOff = false;
@@ -2141,6 +2158,7 @@ export function activate(context: vscode.ExtensionContext): void {
     context.workspaceState,
     openOnboarding,
   );
+  closeCopies = () => sidebarProvider.closeChatCopies();
   const runPromptInMainSidebar = async (prompt: string, shown: string) => {
     await vscode.commands.executeCommand("vibecode.sidebarView.focus");
     await sidebarProvider.runPrompt(prompt, "vibe", shown);
@@ -2555,8 +2573,11 @@ export function activate(context: vscode.ExtensionContext): void {
   })();
 }
 
-export function deactivate(): void {
-  // Subscriptions are disposed automatically by VS Code.
+let closeCopies = async (): Promise<void> => {};
+
+/** Subscriptions are disposed by VS Code, but it does not wait for them. */
+export async function deactivate(): Promise<void> {
+  await closeCopies();
 }
 
 export { resolveUiLanguage } from "./i18n.ts";

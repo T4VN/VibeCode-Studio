@@ -246,7 +246,19 @@ export interface AgentSession {
   readonly id: string;
 }
 
+/** The copy that an agent reads in one chat. It stays for the next message. */
+interface ChatCopy {
+  readonly copy: WorkspaceCopy;
+  /** What Codex remembers belongs to this folder. */
+  codexSession?: string;
+  busy: boolean;
+}
+
+/** They take as much disk space as the project. */
+const MAX_CHAT_COPIES = 4;
+
 export interface ChatRequest {
+  readonly chatId: string;
   readonly engine: AgentId;
   readonly session: AgentSession | null;
   readonly onSession: (session: AgentSession | null) => void;
@@ -316,6 +328,8 @@ export class AgentController {
   readonly #resting = new Map<AgentId, number>();
   /** Agents that failed because of a limit, which ends, and not for a reason that stays. */
   readonly #hitQuota = new Set<AgentId>();
+  /** The one used last is at the end. */
+  readonly #chatCopies = new Map<string, ChatCopy>();
 
   constructor(
     storageDir: string | null,
@@ -683,6 +697,42 @@ export class AgentController {
     }
   }
 
+  async #openChatCopy({ chatId, root, signal }: ChatRequest): Promise<ChatCopy | null> {
+    const held = this.#chatCopies.get(chatId);
+    if (held?.copy.root === root) {
+      this.#chatCopies.delete(chatId);
+      this.#chatCopies.set(chatId, held);
+      held.busy = true;
+      try {
+        await held.copy.sync(signal);
+        return held;
+      } catch {
+        held.busy = false; // A new copy can still work.
+      }
+    }
+    await this.closeChatCopy(chatId);
+    signal.throwIfAborted();
+    const idle = [...this.#chatCopies].filter(([, c]) => !c.busy).map(([id]) => id);
+    for (const id of idle.slice(0, Math.max(0, this.#chatCopies.size - MAX_CHAT_COPIES + 1))) await this.closeChatCopy(id);
+    const copy = await this.#createCopy(root, signal);
+    if (!copy) return null;
+    const opened: ChatCopy = { copy, busy: true };
+    this.#chatCopies.set(chatId, opened);
+    return opened;
+  }
+
+  /** Call it when a chat is closed. A copy in use goes away after the answer. */
+  async closeChatCopy(chatId: string): Promise<void> {
+    const held = this.#chatCopies.get(chatId);
+    this.#chatCopies.delete(chatId);
+    // What cannot be deleted now goes with the next start.
+    if (held && !held.busy) await held.copy.dispose().catch(() => {});
+  }
+
+  async closeAllChatCopies(): Promise<void> {
+    await Promise.all([...this.#chatCopies.keys()].map((id) => this.closeChatCopy(id)));
+  }
+
   /** Answers one message. When an agent cannot go on, the next one in the fallback list does. */
   async chat(req: ChatRequest): Promise<(AgentResult & { readonly agent: AgentId }) | null> {
     const failed = new Set(req.failed);
@@ -721,15 +771,16 @@ export class AgentController {
 
   async #chatWith(engine: AgentId, req: ChatRequest): Promise<AgentResult | null> {
     const { backend, model, effort } = this.#member(engine);
-    // A Codex session remembers its folder, and the copy of the last answer is gone. It gets the history instead.
-    const session = engine !== "codex" && req.session?.engine === engine ? req.session.id : undefined;
-    const copy = backend.isolateReads ? await this.#createCopy(req.root, req.signal) : null;
-    if (backend.isolateReads && !copy) return null;
+    const held = backend.isolateReads ? await this.#openChatCopy(req) : null;
+    if (backend.isolateReads && !held) return null;
+    const known = req.session?.engine === engine ? req.session.id : undefined;
+    // A Codex session remembers its folder. When that copy is gone, it gets the history instead.
+    const session = engine === "codex" && held?.codexSession !== known ? undefined : known;
     let text = "";
-    try {
-      const result = await backend.run(
+    const ask = (session: string | undefined): Promise<AgentResult> =>
+      backend.run(
         {
-          cwd: copy?.dir ?? req.root,
+          cwd: held?.copy.dir ?? req.root,
           access: "read",
           instructions: [buildChatInstructions(req.persona, req.specMode, req.planOnly), readSiteRulesPrompt(), readMemoryPrompt(req.root)]
             .filter(Boolean)
@@ -753,12 +804,21 @@ export class AgentController {
           else req.onProgress(event.target ? `${event.name} ${event.target}` : event.name);
         },
       );
+    try {
+      let result = await ask(session);
+      // The CLI can have lost the session, or not know how to go on with one. Nothing was answered yet.
+      const lost = session && result.status === "failed" && !text && ["other", "unsupported-version"].includes(result.errorKind ?? "other");
+      if (lost && !req.signal.aborted) result = await ask(undefined);
+      if (held && engine === "codex" && result.status === "ok") held.codexSession = result.sessionId;
       // An older session would not know this answer, so it is not continued.
       if (result.status === "ok") req.onSession(result.sessionId ? { engine, id: result.sessionId } : null);
       if (result.errorKind === "not-signed-in" && isCliAgentId(engine)) void this.refreshStatuses([engine]);
       return result;
     } finally {
-      await copy?.dispose();
+      if (held) {
+        held.busy = false;
+        if (this.#chatCopies.get(req.chatId) !== held) await held.copy.dispose().catch(() => {});
+      }
     }
   }
 

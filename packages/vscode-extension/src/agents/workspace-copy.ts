@@ -20,10 +20,16 @@ const COPY_MARKER = "vibecode-copy.json";
 const DEFAULT_MAX_BYTES = 500 * 1024 * 1024;
 const DEFAULT_MAX_FILES = 20_000;
 
+/** Windows opens ".npmrc." and ".npmrc::$DATA" as ".npmrc". */
+const realName = (relPath: string): string =>
+  path.posix.basename(relPath).toLowerCase().replace(/:.*$/, "").replace(/[. ]+$/, "");
+
+/** Shows which values a project needs, without the values. */
+export const isEnvTemplateFile = (relPath: string): boolean => /^\.env\.(example|sample|template)$/.test(realName(relPath));
+
 export function isSecretFile(relPath: string): boolean {
-  // Windows opens ".npmrc." and ".npmrc::$DATA" as ".npmrc".
-  const name = path.posix.basename(relPath).toLowerCase().replace(/:.*$/, "").replace(/[. ]+$/, "");
-  if (/^\.env\.(example|sample|template)$/.test(name)) return false;
+  const name = realName(relPath);
+  if (isEnvTemplateFile(name)) return false;
   return (
     /^\.env(\..*)?$/.test(name) ||
     /^\.dev\.vars/.test(name) ||
@@ -308,6 +314,39 @@ interface BaseFile {
   readonly binary: boolean;
 }
 
+interface ListedFile {
+  readonly path: string;
+  readonly stat: fs.Stats;
+}
+
+/** The files of the project that an agent may see. */
+async function listForCopy(root: string): Promise<ListedFile[]> {
+  const listed = ((await listWithGit(root)) ?? (await walkProject(root, new Set()))).filter((file) => !isSecretFile(file));
+  const files: ListedFile[] = [];
+  const isPlain = linkGuard(root);
+  await forEachLimit(listed, async (file) => {
+    try {
+      // Git still lists files of a folder that was replaced by a link to somewhere else.
+      if (!(await isPlain(file))) return;
+      const stat = await fs.promises.lstat(path.join(root, file));
+      if (stat.isFile()) files.push({ path: file, stat });
+    } catch {
+      // Listed by git but deleted on disk.
+    }
+  });
+  return files;
+}
+
+/** The copy gets the time of the original, so that sync() sees later which files changed. */
+async function copyFile(root: string, dir: string, { path: file, stat }: ListedFile): Promise<Buffer> {
+  const data = await fs.promises.readFile(path.join(root, file));
+  const target = path.join(dir, file);
+  await fs.promises.mkdir(path.dirname(target), { recursive: true });
+  await fs.promises.writeFile(target, data, { mode: stat.mode | 0o200 });
+  await fs.promises.utimes(target, stat.atime, stat.mtime);
+  return data;
+}
+
 async function createContainer(baseDir: string): Promise<string> {
   const container = path.join(baseDir, randomUUID());
   await fs.promises.mkdir(path.join(container, "project"), { recursive: true });
@@ -321,12 +360,15 @@ export class WorkspaceCopy {
   readonly #container: string;
   readonly #baseline: ReadonlyMap<string, BaseFile>;
   readonly #keepDirs: ReadonlySet<string>;
+  /** Files that came from the project. One that .gitignore names now would not be found in the copy. */
+  #copied: ReadonlySet<string>;
 
   private constructor(root: string, container: string, baseline: ReadonlyMap<string, BaseFile>) {
     this.root = root;
     this.dir = path.join(container, "project");
     this.#container = container;
     this.#baseline = baseline;
+    this.#copied = new Set(baseline.keys());
     const keepDirs = new Set<string>();
     for (const file of baseline.keys()) {
       for (let dir = path.posix.dirname(file); dir !== "."; dir = path.posix.dirname(dir)) {
@@ -338,25 +380,8 @@ export class WorkspaceCopy {
 
   static async create(opts: CreateCopyOptions): Promise<WorkspaceCopy> {
     const { root, baseDir, signal } = opts;
-    const listed = ((await listWithGit(root)) ?? (await walkProject(root, new Set()))).filter(
-      (file) => !isSecretFile(file),
-    );
-
-    const files: string[] = [];
-    let bytes = 0;
-    const isPlain = linkGuard(root);
-    await forEachLimit(listed, async (file) => {
-      try {
-        // Git still lists files of a folder that was replaced by a link to somewhere else.
-        if (!(await isPlain(file))) return;
-        const stat = await fs.promises.lstat(path.join(root, file));
-        if (!stat.isFile()) return;
-        files.push(file);
-        bytes += stat.size;
-      } catch {
-        // Listed by git but deleted on disk.
-      }
-    });
+    const files = await listForCopy(root);
+    const bytes = files.reduce((sum, { stat }) => sum + stat.size, 0);
     if (
       !opts.allowLarge &&
       (files.length > (opts.maxFiles ?? DEFAULT_MAX_FILES) || bytes > (opts.maxBytes ?? DEFAULT_MAX_BYTES))
@@ -370,18 +395,36 @@ export class WorkspaceCopy {
       const baseline = new Map<string, BaseFile>();
       await forEachLimit(files, async (file) => {
         signal?.throwIfAborted();
-        const data = await fs.promises.readFile(path.join(root, file));
-        const target = path.join(dir, file);
-        await fs.promises.mkdir(path.dirname(target), { recursive: true });
-        const { mode } = await fs.promises.stat(path.join(root, file));
-        await fs.promises.writeFile(target, data, { mode: mode | 0o200 });
-        baseline.set(file, { hash: hashContent(data), binary: decodeText(data) === null });
+        const data = await copyFile(root, dir, file);
+        baseline.set(file.path, { hash: hashContent(data), binary: decodeText(data) === null });
       });
       return new WorkspaceCopy(root, container, baseline);
     } catch (err) {
       await fs.promises.rm(container, { recursive: true, force: true });
       throw err;
     }
+  }
+
+  /**
+   * Brings the copy in line with the project again, and undoes what an agent wrote into it. Only for
+   * Chat, where the agent proposes its files in the answer: changes() still compares with the start.
+   */
+  async sync(signal?: AbortSignal): Promise<void> {
+    const files = await listForCopy(this.root);
+    const wanted = new Set(files.map((file) => file.path));
+    for (const file of new Set([...this.#copied, ...(await walkProject(this.dir, this.#keepDirs))])) {
+      if (!wanted.has(file)) await fs.promises.rm(path.join(this.dir, file), { force: true });
+    }
+    this.#copied = wanted;
+    const isPlain = linkGuard(this.dir);
+    await forEachLimit(files, async (file) => {
+      signal?.throwIfAborted();
+      if (!(await isPlain(file.path))) throw new Error(tr`Không chép ${file.path} vì đường dẫn đi qua một liên kết.`);
+      const copied = await fs.promises.lstat(path.join(this.dir, file.path)).catch(() => null);
+      // Setting a time can round it a little.
+      const same = copied?.isFile() && copied.size === file.stat.size && Math.abs(copied.mtimeMs - file.stat.mtimeMs) < 1;
+      if (!same) await copyFile(this.root, this.dir, file);
+    });
   }
 
   /** A second copy in the same state, for an agent that works at the same time. */
