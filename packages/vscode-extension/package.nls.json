@@ -95,6 +95,7 @@
   "cmd.createWorkflow": "Vibecode: Save Custom Workflow (/command)",
   "cmd.manageWorkflows": "Vibecode: Manage Custom Workflows",
   "cmd.openTeamBoard": "Vibecode: Open AI Team Role Board",
+  "cmd.switchLanguage": "Vibecode: Switch Interface Language (Tiếng Việt / English)",
   "config.postApplyCheck": "Check the project after applying files, using only commands you approved for this folder.",
   "config.suggestMemory": "Offer to save repeated conventions to project notes (.vibecode/memory.md). Always lets you edit the wording and waits for your confirmation.",
   "config.showUsage": "Show token counts, estimated API cost, or CLI-reported quota below each answer."

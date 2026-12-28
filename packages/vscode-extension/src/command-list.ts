@@ -96,6 +96,7 @@ export function listCommands(workflows: readonly WorkflowSummary[] = []): Comman
         { id: "post-apply-checks", name: tr("Kiểm tra sau khi áp dụng"), hint: tr("Chọn lệnh tự kiểm tra dự án sau khi áp dụng tệp"), command: "vibecode.configurePostApplyChecks" },
         { id: "memory", name: tr("Mở ghi chú dự án"), hint: tr("Xem và sửa những điều AI đang nhớ"), command: "vibecode.openMemory" },
         { id: "settings", name: tr("Cài đặt"), hint: tr("AI, tài khoản, đội AI và dự án"), command: "vibecode.openSettings" },
+        { id: "language", name: tr("Đổi ngôn ngữ giao diện"), hint: tr("Chuyển nhanh giữa Tiếng Việt và English"), command: "vibecode.switchLanguage" },
         { id: "api-key", name: tr("Nhập API key"), hint: tr("Khi không dùng tài khoản có sẵn"), command: "vibecode.configureApiKey" },
         { id: "test-ai", name: tr("Kiểm tra kết nối AI"), hint: tr("Thử API key đang dùng"), command: "vibecode.testConnection" },
         { id: "machine", name: tr("Kiểm tra máy"), hint: tr("Máy có đủ công cụ để làm web chưa"), command: "vibecode.checkMachine" },

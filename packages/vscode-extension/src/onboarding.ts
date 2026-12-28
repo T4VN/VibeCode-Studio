@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
-import { currentUiLanguage, type UiLanguage } from "./i18n.ts";
+import { currentUiLanguage, saveUiLanguage, type UiLanguage } from "./i18n.ts";
 import { guideUrl, pageColorsCss, svgIcon } from "./webview-ui-kit.ts";
 
 export type OnboardingTrack = "beginner" | "pro";
@@ -106,6 +106,45 @@ export function buildOnboardingPanelHtml(
     width: 100%;
     max-width: 760px;
     margin: 0 auto;
+  }
+  .lang-bar {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 10px;
+  }
+  .lang-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 999px;
+    border: 1px solid var(--vb-border);
+    background: var(--vb-surface-soft);
+  }
+  .lang-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 4px 0 6px;
+    color: var(--vb-muted);
+  }
+  .lang-pill {
+    min-height: 26px;
+    padding: 3px 10px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--vb-muted);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .lang-pill:hover { color: var(--vb-bright); }
+  .lang-pill.is-on {
+    background: var(--vb-accent);
+    color: var(--vb-on-accent);
+    font-weight: 600;
   }
   .hero {
     display: flex;
@@ -355,6 +394,9 @@ export function buildOnboardingPanelHtml(
       padding: 18px 20px;
       align-items: flex-start;
     }
+    .lang-bar {
+      margin-bottom: 6px;
+    }
     .hero {
       margin-bottom: 14px;
     }
@@ -412,6 +454,13 @@ export function buildOnboardingPanelHtml(
 <body>
   <main class="onboard-shell">
     <div class="onboard-container">
+      <div class="lang-bar">
+        <div class="lang-switch" role="group" aria-label="${en ? "Interface language" : "Ngôn ngữ giao diện"}">
+          <span class="lang-icon" aria-hidden="true">${svgIcon("globe", 13)}</span>
+          <button type="button" class="lang-pill${!en ? " is-on" : ""}" data-ui-lang="vi" aria-pressed="${!en}">Tiếng Việt</button>
+          <button type="button" class="lang-pill${en ? " is-on" : ""}" data-ui-lang="en" aria-pressed="${en}">English</button>
+        </div>
+      </div>
       <header class="hero">
         <div class="hero-logo">${VIBECODE_LOGO_SVG}</div>
         <div class="hero-badge">VIBECODE STUDIO · SETUP</div>
@@ -538,6 +587,12 @@ export function buildOnboardingPanelHtml(
         card.classList.toggle("is-active", on);
         card.querySelector(".mode-tab").setAttribute("aria-pressed", String(on));
       });
+
+    document.querySelectorAll("[data-ui-lang]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        if (!submitted) vscode.postMessage({ type: "setUiLanguage", value: btn.dataset.uiLang });
+      }),
+    );
 
     // The button starts. The rest of the card only changes the mode, and the page stays open.
     document.querySelectorAll("[data-track]").forEach((card) =>
@@ -721,6 +776,9 @@ export class OnboardingPanel implements vscode.Disposable {
         }
       } else if (msg.type === "setMode" && (msg.track === "beginner" || msg.track === "pro")) {
         await savePersona(personaOf(msg.track));
+        this.refresh();
+      } else if (msg.type === "setUiLanguage" && (msg.value === "vi" || msg.value === "en" || msg.value === "auto")) {
+        await saveUiLanguage(msg.value);
         this.refresh();
       } else if (msg.type === "ready") {
         void panel.webview.postMessage({ type: "mode", track: currentTrack() });

@@ -95,6 +95,7 @@
   "cmd.createWorkflow": "Vibecode: Lưu quy trình riêng (/lệnh)",
   "cmd.manageWorkflows": "Vibecode: Quản lý quy trình riêng",
   "cmd.openTeamBoard": "Vibecode: Mở bàn phân vai đội AI",
+  "cmd.switchLanguage": "Vibecode: Đổi ngôn ngữ giao diện (Tiếng Việt / English)",
   "config.postApplyCheck": "Kiểm tra dự án sau khi áp dụng tệp bằng các lệnh bạn đã duyệt cho thư mục này.",
   "config.suggestMemory": "Đề nghị lưu vào ghi chú dự án (.vibecode/memory.md) khi bạn nhắc lại cùng một quy ước. Luôn cho sửa chữ và chờ bạn bấm lưu.",
   "config.showUsage": "Hiện số token, chi phí API ước tính hoặc thông tin hạn mức dưới mỗi câu trả lời."

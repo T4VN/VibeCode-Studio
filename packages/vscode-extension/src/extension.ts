@@ -198,6 +198,7 @@ import {
   currentUiLanguage,
   readUiLanguageSetting,
   resolveUiLanguage,
+  saveUiLanguage,
 } from "./i18n.ts";
 import {
   ONBOARDING_COMPLETED_KEY,
@@ -3160,9 +3161,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       }
       case "setUiLanguage": {
         if (msg.value !== "auto" && msg.value !== "vi" && msg.value !== "en") break;
-        await vscode.workspace
-          .getConfiguration("vibecode")
-          .update("uiLanguage", msg.value, vscode.ConfigurationTarget.Global);
+        await saveUiLanguage(msg.value);
         await this.refresh();
         break;
       }
@@ -3831,6 +3830,19 @@ export function activate(context: vscode.ExtensionContext): void {
   reg("vibecode.checkWebsite", () => sidebarProvider.checkWebsite().catch(showError));
   reg("vibecode.addSchedule", () => sidebarProvider.addSchedule().catch(showError));
   reg("vibecode.openTeamBoard", () => sidebarProvider.openTeamBoard().catch(showError));
+  reg("vibecode.switchLanguage", async () => {
+    const cur = readUiLanguageSetting();
+    const picked = await vscode.window.showQuickPick(
+      [
+        { label: "Tiếng Việt", description: cur === "vi" ? tr("Đang dùng") : "", value: "vi" as const },
+        { label: "English", description: cur === "en" ? tr("Đang dùng") : "", value: "en" as const },
+        { label: tr("Tự động (theo máy)"), description: cur === "auto" ? tr("Đang dùng") : "", value: "auto" as const },
+      ],
+      { title: tr("Chọn ngôn ngữ giao diện"), ignoreFocusOut: true },
+    );
+    if (!picked) return;
+    await saveUiLanguage(picked.value);
+  });
   reg("vibecode.configurePostApplyChecks", () =>
     sidebarProvider.configurePostApplyChecks().catch(showError),
   );

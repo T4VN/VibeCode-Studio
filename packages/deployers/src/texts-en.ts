@@ -1866,4 +1866,14 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Skipped opening the site because the site configuration changed.",
   "AI chưa viết đủ cả 3 tệp đặc tả. Cuộc họp vẫn mở để bạn bấm viết lại nếu cần.":
     "The AI did not output all 3 spec files yet. The meeting stays open so you can generate them again if needed.",
+  "Đổi ngôn ngữ giao diện":
+    "Switch interface language",
+  "Chuyển nhanh giữa Tiếng Việt và English":
+    "Quickly switch between Tiếng Việt and English",
+  "Tự động (theo máy)":
+    "Automatic (follow computer)",
+  "Chọn ngôn ngữ giao diện":
+    "Choose interface language",
+  "Đang dùng":
+    "In use",
 };

@@ -2475,6 +2475,37 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     .vb-combo-opt[aria-selected="true"] { background: var(--vb-accent-soft); color: var(--vb-accent-text); font-weight: 600; }
     .vb-combo-check { width: 14px; flex: none; text-align: center; color: var(--vb-accent-text); font-weight: 700; }
     .vb-combo-opt-text { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+    .vb-lang-pills {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 4px;
+      padding: 3px;
+      margin-bottom: 6px;
+      border-radius: 8px;
+      border: 1px solid var(--vb-border);
+      background: var(--vb-surface-soft);
+    }
+    .vb-lang-pill {
+      min-height: 28px;
+      padding: 4px 6px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--vb-muted);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .vb-lang-pill:hover { color: var(--vb-bright); }
+    .vb-lang-pill.is-on {
+      background: var(--vb-accent);
+      color: var(--vb-on-accent);
+      font-weight: 600;
+    }
     .vb-model-badge small { font-size: inherit; color: var(--vb-muted); }
     .vb-menu-check { flex: 0 0 14px; padding-top: 2px; color: var(--vb-accent-text); }
     .vb-mode-btn:hover { background: var(--vb-hover); color: var(--vb-bright); }
@@ -2871,8 +2902,13 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               ${agentSettings.engine}
               <div>
                 <label for="vb-ui-language">${en ? "Interface language" : "Ngôn ngữ giao diện"}</label>
+                <div class="vb-lang-pills" role="group" aria-label="${en ? "Interface language" : "Ngôn ngữ giao diện"}">
+                  <button type="button" class="vb-lang-pill${langSetting === "vi" ? " is-on" : ""}" data-ui-lang-pick="vi" aria-pressed="${langSetting === "vi"}">Tiếng Việt</button>
+                  <button type="button" class="vb-lang-pill${langSetting === "en" ? " is-on" : ""}" data-ui-lang-pick="en" aria-pressed="${langSetting === "en"}">English</button>
+                  <button type="button" class="vb-lang-pill${langSetting === "auto" ? " is-on" : ""}" data-ui-lang-pick="auto" aria-pressed="${langSetting === "auto"}">${en ? "Auto" : "Tự động"}</button>
+                </div>
                 <select id="vb-ui-language">
-                  <option value="auto" ${langSetting === "auto" ? "selected" : ""}>${en ? "Auto" : "Tự động"}</option>
+                  <option value="auto" ${langSetting === "auto" ? "selected" : ""}>${en ? "Auto (English)" : "Tự động (Tiếng Việt)"}</option>
                   <option value="vi" ${langSetting === "vi" ? "selected" : ""}>Tiếng Việt</option>
                   <option value="en" ${langSetting === "en" ? "selected" : ""}>English</option>
                 </select>
@@ -3640,6 +3676,14 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       document.getElementById("show-usage")?.addEventListener("change", (e) => post({ type: "setShowUsage", value: e.target.value === "on" }));
       document.getElementById("vb-deploy-provider")?.addEventListener("change", (e) => post({ type: "setDeployProvider", provider: e.target.value }));
       document.getElementById("vb-ui-language")?.addEventListener("change", (e) => post({ type: "setUiLanguage", value: e.target.value }));
+      document.querySelectorAll("[data-ui-lang-pick]").forEach((btn) =>
+        btn.addEventListener("click", () => {
+          const val = btn.dataset.uiLangPick;
+          const sel = document.getElementById("vb-ui-language");
+          if (sel && val) sel.value = val;
+          if (val) post({ type: "setUiLanguage", value: val });
+        }),
+      );
       document.querySelectorAll("[data-quick-prompt]").forEach((el) => {
         el.addEventListener("click", () => {
           const prompt = el.dataset.quickPrompt;

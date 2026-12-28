@@ -241,6 +241,11 @@
       {
         "command": "vibecode.openTeamBoard",
         "title": "%cmd.openTeamBoard%"
+      },
+      {
+        "command": "vibecode.switchLanguage",
+        "title": "%cmd.switchLanguage%",
+        "icon": "$(globe)"
       }
     ],
     "menus": {
@@ -284,6 +289,11 @@
           "command": "vibecode.openSettings",
           "when": "view == vibecode.sidebarView",
           "group": "navigation@4"
+        },
+        {
+          "command": "vibecode.switchLanguage",
+          "when": "view == vibecode.sidebarView",
+          "group": "vibecode@1"
         }
       ],
       "scm/title": [
