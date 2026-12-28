@@ -97,18 +97,15 @@ export function buildOnboardingPanelHtml(
     min-height: 100vh;
     display: flex;
     flex-direction: column;
-    align-items: stretch;
-    justify-content: flex-start;
-    padding: 16px 20px 20px;
+    align-items: center;
+    justify-content: center;
+    padding: 40px 24px;
     background: radial-gradient(ellipse 420px 180px at 50% 0%, var(--vb-accent-soft), transparent);
   }
   .onboard-container {
     width: 100%;
-    max-width: none;
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    margin: 0;
+    max-width: 760px;
+    margin: 0 auto;
   }
   .lang-bar {
     display: flex;
@@ -187,7 +184,7 @@ export function buildOnboardingPanelHtml(
   }
   .hero-sub {
     margin: 0;
-    max-width: 680px;
+    max-width: 540px;
     font-size: 13.5px;
     line-height: 1.55;
     color: var(--vb-muted);
@@ -196,8 +193,6 @@ export function buildOnboardingPanelHtml(
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
     gap: 16px;
-    width: 100%;
-    flex: 1;
   }
   /* A folder with its name on a tab, like the steps on the website. */
   .track-card {
@@ -341,7 +336,7 @@ export function buildOnboardingPanelHtml(
     border-color: var(--vb-accent-hover);
   }
   .onboard-footer {
-    margin-top: auto;
+    margin-top: 22px;
     padding-top: 16px;
     border-top: 1px solid var(--vb-border);
     display: flex;
@@ -396,8 +391,8 @@ export function buildOnboardingPanelHtml(
   }
   @media (max-height: 760px) {
     .onboard-shell {
-      padding: 12px 16px;
-      align-items: stretch;
+      padding: 18px 20px;
+      align-items: flex-start;
     }
     .lang-bar {
       margin-bottom: 6px;
