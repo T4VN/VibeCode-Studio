@@ -737,7 +737,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
   }
   .board-backdrop {
     min-height: 100vh;
-    padding: 14px 18px 28px;
+    padding: 0;
     display: flex;
     flex-direction: column;
     align-items: stretch;
@@ -747,11 +747,11 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     width: 100%;
     max-width: none;
     flex: 1;
-    background: var(--vb-surface);
-    border: 1px solid var(--vb-border-strong);
-    border-radius: 14px;
-    box-shadow: 0 12px 32px var(--vb-shadow);
-    padding: 18px 20px 20px;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 14px 16px 18px;
     display: flex;
     flex-direction: column;
     gap: 14px;
@@ -853,6 +853,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 12px;
+    flex: 1;
   }
   @media (max-width: 899px) {
     .tb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
