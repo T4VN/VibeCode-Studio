@@ -377,6 +377,23 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
       )
       .join("");
 
+  const renderComboItems = (selected: string, groups: readonly RoleChoice[][]): string => {
+    const parts: string[] = [];
+    groups.forEach((group, gIdx) => {
+      if (group.length === 0) return;
+      if (gIdx > 0 && parts.length > 0) {
+        parts.push(`<div class="tb-combo-sep" role="separator"></div>`);
+      }
+      for (const [value, label] of group) {
+        const isOn = value === selected;
+        parts.push(
+          `<button type="button" class="tb-combo-opt" role="option" aria-selected="${isOn}" data-combo-value="${escapeHtml(value)}"><span class="tb-combo-check" aria-hidden="true">${isOn ? "✓" : ""}</span><span class="tb-combo-opt-text">${escapeHtml(label)}</span></button>`,
+        );
+      }
+    });
+    return parts.join("");
+  };
+
   const renderSeatSelect = (
     selectId: string,
     slot: TeamBoardSlotId,
@@ -390,9 +407,23 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
     const allGroups: RoleChoice[][] = [[["", sameAsLabel]], ...groups];
     const selectedLabel =
       allGroups.flat().find(([value]) => value === selected)?.[1] ?? sameAsLabel;
-    return `<select id="${selectId}" class="tb-select" data-slot-select="${slot}" title="${escapeHtml(selectedLabel)}">${allGroups
-      .map((g) => renderOptions(selected, g))
-      .join("<hr>")}</select>`;
+    const popId = `${selectId}-pop`;
+    return `<div class="tb-combo" data-combo-for="${selectId}" data-combo-slot="${slot}">
+      <select id="${selectId}" class="tb-native-select" data-slot-select="${slot}" title="${escapeHtml(selectedLabel)}" tabindex="-1" aria-hidden="true">${allGroups
+        .map((g) => renderOptions(selected, g))
+        .join("<hr>")}</select>
+      <button type="button" class="tb-combo-btn" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="${popId}" data-combo-trigger="${selectId}" title="${escapeHtml(selectedLabel)}">
+        <span class="tb-combo-label">${escapeHtml(selectedLabel)}</span>
+        <span class="tb-combo-caret" aria-hidden="true">▾</span>
+      </button>
+      <div id="${popId}" class="tb-combo-pop" popover>
+        <div class="tb-combo-search-wrap">
+          <input type="search" class="tb-combo-search" placeholder="${en ? "Search AI or model…" : "Tìm AI hoặc model…"}" aria-label="${en ? "Search AI or model" : "Tìm AI hoặc model"}" autocomplete="off" />
+        </div>
+        <div class="tb-combo-list" role="listbox">${renderComboItems(selected, allGroups)}</div>
+        <div class="tb-combo-empty" hidden>${en ? "No matching models" : "Không tìm thấy model phù hợp"}</div>
+      </div>
+    </div>`;
   };
 
   const connectedAgentOptions = (...alsoShow: string[]): RoleChoice[] =>
@@ -677,15 +708,16 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
   }
   .board-backdrop {
     min-height: 100vh;
-    padding: 24px 16px 36px;
+    padding: 14px 18px 28px;
     display: flex;
     flex-direction: column;
-    align-items: center;
+    align-items: stretch;
     background: radial-gradient(ellipse 460px 180px at 50% 0%, var(--vb-accent-soft), transparent);
   }
   .board-shell {
     width: 100%;
-    max-width: 820px;
+    max-width: none;
+    flex: 1;
     background: var(--vb-surface);
     border: 1px solid var(--vb-border-strong);
     border-radius: 14px;
@@ -791,12 +823,12 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
   .tb-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 10px;
+    gap: 12px;
   }
-  @media (max-width: 1039px) {
+  @media (max-width: 899px) {
     .tb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
-  @media (max-width: 479px) {
+  @media (max-width: 519px) {
     .tb-grid { grid-template-columns: 1fr; }
   }
   .tb-col {
@@ -835,6 +867,91 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     font-size: 12.5px;
   }
   .tb-textarea { resize: vertical; min-height: 68px; }
+  .tb-native-select { display: none; }
+  .tb-combo { position: relative; width: 100%; }
+  .tb-combo-btn {
+    width: 100%;
+    min-height: 32px;
+    padding: 5px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--vb-border-strong);
+    background: var(--vb-field);
+    color: var(--vb-bright);
+    font: inherit;
+    font-size: 12.5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .tb-combo-btn:hover { border-color: var(--vb-accent-border); }
+  .tb-combo-label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tb-combo-caret { flex: none; color: var(--vb-muted); font-size: 11px; line-height: 1; }
+  .tb-combo-pop {
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--vb-border-strong);
+    border-radius: 10px;
+    background: var(--vb-surface);
+    color: var(--vb-text);
+    box-shadow: 0 12px 32px var(--vb-shadow);
+    width: min(360px, calc(100vw - 24px));
+    max-height: min(360px, 65vh);
+    overflow: hidden;
+  }
+  .tb-combo-pop:popover-open { display: flex; flex-direction: column; position: fixed; }
+  .tb-combo-search-wrap {
+    padding: 8px;
+    border-bottom: 1px solid var(--vb-border);
+    background: var(--vb-surface-soft);
+  }
+  .tb-combo-search {
+    width: 100%;
+    min-height: 30px;
+    padding: 5px 9px;
+    border-radius: 7px;
+    border: 1px solid var(--vb-border-strong);
+    background: var(--vb-field);
+    color: var(--vb-bright);
+    font: inherit;
+    font-size: 12.5px;
+  }
+  .tb-combo-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 5px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .tb-combo-sep { height: 1px; margin: 4px 6px; background: var(--vb-border); }
+  .tb-combo-opt {
+    width: 100%;
+    min-height: 30px;
+    padding: 5px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--vb-text);
+    font: inherit;
+    font-size: 12.5px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .tb-combo-opt:hover, .tb-combo-opt.is-active { background: var(--vb-hover); color: var(--vb-bright); }
+  .tb-combo-opt[aria-selected="true"] {
+    background: var(--vb-accent-soft);
+    color: var(--vb-accent-text);
+    font-weight: 600;
+  }
+  .tb-combo-check { width: 14px; flex: none; text-align: center; color: var(--vb-accent-text); font-weight: 700; }
+  .tb-combo-opt-text { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+  .tb-combo-empty { padding: 12px; text-align: center; font-size: 12px; color: var(--vb-muted); }
   .tb-toggle {
     display: flex;
     align-items: flex-start;
@@ -975,6 +1092,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
       let currentFallback = ${scriptJson([...fallback])};
       let dragging = null;
       let pendingUpdate = null;
+      let activeComboPop = null;
       let statusTimer = 0;
 
       const rootEl = document.getElementById("vb-board-root");
@@ -1002,7 +1120,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
       };
 
       const applyPendingUpdate = () => {
-        if (!pendingUpdate || dragging || dialog?.open) return;
+        if (!pendingUpdate || dragging || dialog?.open || activeComboPop) return;
         const next = pendingUpdate;
         pendingUpdate = null;
         if (rootEl && typeof next.bodyHtml === "string") {
@@ -1173,6 +1291,159 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
         document.getElementById("vb-board-done")?.addEventListener("click", () => post({ type: "close" }));
         document.getElementById("vb-board-reset")?.addEventListener("click", () => post({ type: "resetDefaults" }));
 
+        const normText = (s) =>
+          String(s || "")
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .toLowerCase();
+
+        const placeComboPop = (btn, pop) => {
+          const r = btn.getBoundingClientRect();
+          const popW = Math.min(360, window.innerWidth - 24);
+          pop.style.width = Math.max(popW, Math.round(r.width)) + "px";
+          const left = Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8));
+          const spaceBelow = window.innerHeight - r.bottom - 10;
+          const spaceAbove = r.top - 10;
+          const popH = Math.min(360, pop.scrollHeight || 300);
+          const top =
+            spaceBelow >= Math.min(popH, 180) || spaceBelow >= spaceAbove
+              ? Math.min(r.bottom + 4, window.innerHeight - Math.min(popH, spaceBelow) - 8)
+              : Math.max(8, r.top - Math.min(popH, spaceAbove) - 4);
+          pop.style.left = Math.round(left) + "px";
+          pop.style.top = Math.round(top) + "px";
+        };
+
+        document.querySelectorAll("[data-combo-for]").forEach((wrap) => {
+          const selectId = wrap.dataset.comboFor;
+          const slot = wrap.dataset.comboSlot;
+          const sel = document.getElementById(selectId);
+          const btn = wrap.querySelector("[data-combo-trigger]");
+          const pop = document.getElementById(selectId + "-pop");
+          const search = pop?.querySelector(".tb-combo-search");
+          const list = pop?.querySelector(".tb-combo-list");
+          const empty = pop?.querySelector(".tb-combo-empty");
+          if (!sel || !btn || !pop || !search || !list) return;
+
+          const visibleOpts = () => [...list.querySelectorAll(".tb-combo-opt")].filter((o) => !o.hidden);
+          const setActiveOpt = (opt) => {
+            list.querySelectorAll(".tb-combo-opt.is-active").forEach((o) => o.classList.remove("is-active"));
+            if (opt) {
+              opt.classList.add("is-active");
+              opt.scrollIntoView({ block: "nearest" });
+            }
+          };
+
+          const filterList = (query) => {
+            const tokens = normText(query).trim().split(/\s+/).filter(Boolean);
+            const items = [...list.children];
+            let matchCount = 0;
+            for (const el of items) {
+              if (el.classList.contains("tb-combo-opt")) {
+                const hay = normText(el.textContent);
+                const ok = tokens.every((t) => hay.includes(t));
+                el.hidden = !ok;
+                if (ok) matchCount++;
+              }
+            }
+            // Show separators only when visible options exist both before and after them.
+            let seenOptBefore = false;
+            for (let i = 0; i < items.length; i++) {
+              const el = items[i];
+              if (el.classList.contains("tb-combo-opt") && !el.hidden) {
+                seenOptBefore = true;
+              } else if (el.classList.contains("tb-combo-sep")) {
+                const hasOptAfter = items.slice(i + 1).some((n) => n.classList.contains("tb-combo-opt") && !n.hidden);
+                el.hidden = !seenOptBefore || !hasOptAfter;
+              }
+            }
+            if (empty) empty.hidden = matchCount > 0;
+            const vis = visibleOpts();
+            setActiveOpt(vis.find((o) => o.getAttribute("aria-selected") === "true") || vis[0] || null);
+          };
+
+          const commitOption = (opt) => {
+            const value = opt.dataset.comboValue || "";
+            const label = opt.querySelector(".tb-combo-opt-text")?.textContent?.trim() || "";
+            sel.value = value;
+            sel.title = label;
+            btn.title = label;
+            const lbl = btn.querySelector(".tb-combo-label");
+            if (lbl) lbl.textContent = label;
+            list.querySelectorAll(".tb-combo-opt").forEach((o) => {
+              const on = o === opt;
+              o.setAttribute("aria-selected", on ? "true" : "false");
+              const chk = o.querySelector(".tb-combo-check");
+              if (chk) chk.textContent = on ? "✓" : "";
+            });
+            try { pop.hidePopover(); } catch {}
+            const [agent = "", model = ""] = value.split("|");
+            post({ type: "assignSlot", slot, agent, model });
+          };
+
+          btn.addEventListener("click", () => {
+            if (activeComboPop && activeComboPop !== pop) {
+              try { activeComboPop.hidePopover(); } catch {}
+            }
+            if (pop.matches(":popover-open")) {
+              try { pop.hidePopover(); } catch {}
+              return;
+            }
+            search.value = "";
+            filterList("");
+            try {
+              pop.showPopover();
+            } catch {
+              pop.setAttribute("open", "");
+            }
+            activeComboPop = pop;
+            btn.setAttribute("aria-expanded", "true");
+            placeComboPop(btn, pop);
+            search.focus();
+            const current = list.querySelector('.tb-combo-opt[aria-selected="true"]');
+            if (current && !current.hidden) current.scrollIntoView({ block: "nearest" });
+          });
+
+          const seatLabel = wrap.closest(".tb-seat")?.querySelector('label[for="' + selectId + '"]');
+          if (seatLabel) seatLabel.addEventListener("click", (e) => { e.preventDefault(); btn.click(); });
+
+          search.addEventListener("input", () => filterList(search.value));
+          search.addEventListener("keydown", (e) => {
+            const vis = visibleOpts();
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              if (!vis.length) return;
+              const cur = list.querySelector(".tb-combo-opt.is-active");
+              const idx = Math.max(0, vis.indexOf(cur));
+              const nextIdx = e.key === "ArrowDown" ? (idx + 1) % vis.length : (idx - 1 + vis.length) % vis.length;
+              setActiveOpt(vis[nextIdx]);
+            } else if (e.key === "Enter") {
+              e.preventDefault();
+              const target = list.querySelector(".tb-combo-opt.is-active:not([hidden])") || vis[0];
+              if (target) commitOption(target);
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              try { pop.hidePopover(); } catch {}
+              btn.focus();
+            }
+          });
+
+          list.addEventListener("click", (e) => {
+            const opt = e.target.closest(".tb-combo-opt");
+            if (opt) commitOption(opt);
+          });
+
+          pop.addEventListener("toggle", (e) => {
+            if (e.newState === "closed") {
+              btn.setAttribute("aria-expanded", "false");
+              if (activeComboPop === pop) {
+                activeComboPop = null;
+                applyPendingUpdate();
+              }
+            }
+          });
+        });
+
         document.querySelectorAll("[data-slot-select]").forEach((sel) => {
           sel.addEventListener("change", () => {
             sel.title = sel.selectedOptions?.[0]?.textContent?.trim() || "";
@@ -1280,7 +1551,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
       bindBoardDom();
 
       document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape" && !dialog?.open) {
+        if (e.key === "Escape" && !dialog?.open && !activeComboPop) {
           e.preventDefault();
           post({ type: "close" });
         }
@@ -1296,7 +1567,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
           errorEl.textContent = msg.message || "";
           errorEl.hidden = !msg.message;
         } else if (msg.type === "updateBoard" && typeof msg.bodyHtml === "string") {
-          if (dragging || dialog?.open) {
+          if (dragging || dialog?.open || activeComboPop) {
             pendingUpdate = msg;
           } else {
             pendingUpdate = msg;

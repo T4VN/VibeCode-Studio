@@ -604,4 +604,12 @@ test("Sidebar and Team Board stay in sync: identical ai-team summary line and al
   assert.match(quotedHtml, /class="tb-btn-xs tb-btn-remove"/);
   assert.match(quotedHtml, /data-slot-select="planner" title="/);
   assert.match(quotedHtml, /var\(--vb-backdrop/);
+  assert.match(quotedHtml, /max-width:\s*none/);
+  assert.match(quotedHtml, /role="combobox"/);
+  assert.match(quotedHtml, /class="tb-combo-search" placeholder="Search AI or model…"/);
+  assert.match(quotedHtml, /role="listbox"/);
+  assert.match(quotedHtml, /role="option"/);
+
+  const viBoardHtml = buildTeamBoardHtml(boardState, "vi");
+  assert.match(viBoardHtml, /class="tb-combo-search" placeholder="Tìm AI hoặc model…"/);
 });
