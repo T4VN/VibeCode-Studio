@@ -12,15 +12,25 @@ import {
   extractCrons,
 } from "../packages/vscode-extension/src/automation/cron-templates.ts";
 import {
+  buildN8nDebugPrompt,
   buildN8nGeneratorPrompt,
+  getLatestFailedN8nExecution,
+  getN8nWorkflow,
   listN8nWorkflows,
+  N8nHttpError,
+  n8nLinkKey,
   pushN8nWorkflow,
   readN8nKey,
   serializeN8nKey,
   setN8nWorkflowActive,
+  updateN8nWorkflow,
   validateN8nBaseUrl,
   validateN8nWorkflowJson,
 } from "../packages/vscode-extension/src/automation/n8n-client.ts";
+import {
+  buildN8nPreviewHtml,
+  parseN8nWorkflowGraph,
+} from "../packages/vscode-extension/src/automation/n8n-preview-graph.ts";
 import {
   buildN8nDockerRunCommand,
   buildN8nDockerStopCommand,
@@ -128,8 +138,8 @@ test("n8n: the API key only goes to the address it was saved for", async () => {
 test("n8n on this computer: own port, only reachable from here, container data is checked", () => {
   const env = buildN8nStartEnv(5680, null);
   const zone = process.env.GENERIC_TIMEZONE || Intl.DateTimeFormat().resolvedOptions().timeZone;
-  assert.deepEqual(env, { N8N_LISTEN_ADDRESS: "127.0.0.1", N8N_PORT: "5680", GENERIC_TIMEZONE: zone });
-  assert.ok(buildN8nDockerRunCommand("linux").includes(` -e GENERIC_TIMEZONE=${zone} `));
+  assert.deepEqual(env, { N8N_LISTEN_ADDRESS: "127.0.0.1", N8N_PORT: "5680", N8N_SECURE_COOKIE: "false", GENERIC_TIMEZONE: zone });
+  assert.ok(buildN8nDockerRunCommand("linux").includes(` -e N8N_SECURE_COOKIE=false -e GENERIC_TIMEZONE=${zone} `));
   assert.ok(buildN8nStartEnv(5678, path.join("tools", "n8n")).PATH.startsWith(`tools${path.delimiter}`));
   assert.equal(portOfUrl("http://localhost:5680"), 5680);
   assert.equal(portOfUrl("http://localhost"), 80);
@@ -295,4 +305,171 @@ test("n8n local runtime helpers: Node version support, cross-platform install/st
   assert.equal(envStatus.serverRunning, true);
   assert.equal(typeof envStatus.nodeSupported, "boolean");
   assert.equal(typeof envStatus.dockerAvailable, "boolean");
+});
+
+test("n8n workflow graph parser & visual preview HTML: layout, branches, AI sub-nodes, secret masking & XSS safety", () => {
+  const workflowJson = JSON.stringify({
+    name: "Order <script>alert(1)</script> Flow",
+    settings: { timezone: "Asia/Ho_Chi_Minh" },
+    nodes: [
+      {
+        id: "t1",
+        name: "Webhook Trigger",
+        type: "n8n-nodes-base.webhook",
+        position: [100, 200],
+        parameters: { path: "orders", apiKey: "super-secret-value" },
+      },
+      {
+        id: "c1",
+        name: "Check Total",
+        type: "n8n-nodes-base.if",
+        position: [360, 200],
+        parameters: { value1: "={{$json.total}}" },
+      },
+      {
+        id: "a1",
+        name: "AI Summary",
+        type: "@n8n/n8n-nodes-langchain.agent",
+        position: [620, 140],
+        credentials: { openAiApi: { id: "1", name: "OpenAI" } },
+        notes: "Summarize <b>order</b>",
+      },
+      {
+        id: "m1",
+        name: "OpenAI Model",
+        type: "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+        position: [620, 320],
+        disabled: true,
+      },
+    ],
+    connections: {
+      "Webhook Trigger": { main: [[{ node: "Check Total", type: "main", index: 0 }]] },
+      "Check Total": { main: [[{ node: "AI Summary", type: "main", index: 0 }], []] },
+      "OpenAI Model": { ai_languageModel: [[{ node: "AI Summary", type: "ai_languageModel", index: 0 }]] },
+    },
+  });
+
+  const parsed = parseN8nWorkflowGraph(workflowJson);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  assert.equal(parsed.graph.nodes.length, 4);
+  assert.equal(parsed.graph.edges.length, 3);
+  assert.deepEqual(parsed.graph.credentialNames, ["openAiApi"]);
+  assert.equal(parsed.graph.timezone, "Asia/Ho_Chi_Minh");
+
+  const trigger = parsed.graph.nodes.find((n) => n.id === "t1")!;
+  assert.equal(trigger.category, "trigger");
+  assert.deepEqual(trigger.paramsPreview, [
+    { key: "path", value: "orders" },
+    { key: "apiKey", value: "••••••" },
+  ]);
+
+  const aiEdge = parsed.graph.edges.find((e) => e.isSubNode)!;
+  assert.equal(aiEdge.label, "languageModel");
+  const ifEdge = parsed.graph.edges.find((e) => e.sourceId === "c1")!;
+  assert.equal(ifEdge.label, "true");
+
+  const html = buildN8nPreviewHtml({ fileLabel: "workflows/order.n8n.json", rawText: workflowJson });
+  assert.match(html, /Asia\/Ho_Chi_Minh/);
+  assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
+  assert.doesNotMatch(html, /super-secret-value/);
+  assert.match(html, /data-action="pushToN8n"/);
+
+  // Fallback auto-layout when positions are missing or [0, 0]
+  const noPosJson = JSON.stringify({
+    name: "Auto Layout",
+    nodes: [
+      { id: "1", name: "Start", type: "n8n-nodes-base.manualTrigger" },
+      { id: "2", name: "Settings", type: "n8n-nodes-base.set" },
+    ],
+    connections: { Start: { main: [[{ node: "Settings", type: "main", index: 0 }]] } },
+  });
+  const autoParsed = parseN8nWorkflowGraph(noPosJson);
+  assert.equal(autoParsed.ok, true);
+  if (!autoParsed.ok) return;
+  assert.ok(autoParsed.graph.nodes[1].x > autoParsed.graph.nodes[0].x);
+
+  // Invalid JSON renders clean error card with openJson button
+  const errHtml = buildN8nPreviewHtml({ fileLabel: "workflows/bad.n8n.json", rawText: "{not-json" });
+  assert.match(errHtml, /data-action="openJson"/);
+
+  // Linked workflow renders Update + AI Fix + clickable credentials shortcut
+  const linkedHtml = buildN8nPreviewHtml({
+    fileLabel: "workflows/order.n8n.json",
+    rawText: workflowJson,
+    linkedWorkflow: { id: "99", name: "Order Flow" },
+  });
+  assert.match(linkedHtml, /Cập nhật n8n/);
+  assert.match(linkedHtml, /data-action="debugWorkflow"/);
+  assert.match(linkedHtml, /data-action="openCredentials"/);
+});
+
+test("n8n Phase 1 closed loop: PUT update, GET pull, failed execution redaction & debug prompt", async () => {
+  assert.equal(n8nLinkKey("http://localhost:5678/", "workflows\\btc.n8n.json"), "http://localhost:5678::workflows/btc.n8n.json");
+
+  const payload = { name: "BTC Alert", nodes: [], connections: {}, settings: { timezone: "Asia/Ho_Chi_Minh" } };
+  const putSeen: Array<{ url: string; method?: string; redirect?: RequestRedirect }> = [];
+  const updated = await updateN8nWorkflow("http://localhost:5678", "k1", "42", payload, (async (url, init) => {
+    putSeen.push({ url: String(url), method: init?.method, redirect: init?.redirect });
+    return Response.json({ id: "42", name: "BTC Alert", active: true });
+  }) as typeof fetch);
+  assert.equal(updated.id, "42");
+  assert.equal(putSeen[0].method, "PUT");
+  assert.equal(putSeen[0].redirect, "manual");
+  assert.match(putSeen[0].url, /\/api\/v1\/workflows\/42$/);
+
+  await assert.rejects(
+    updateN8nWorkflow("http://localhost:5678", "k1", "999", payload, (async () => new Response("not found", { status: 404 })) as typeof fetch),
+    (err: unknown) => err instanceof N8nHttpError && err.status === 404,
+  );
+
+  const pulled = await getN8nWorkflow("http://localhost:5678", "k1", "42", (async () =>
+    Response.json({
+      id: "42",
+      name: "BTC Alert",
+      active: false,
+      versionId: "v-internal",
+      nodes: [{ id: "1", name: "Cron", type: "n8n-nodes-base.scheduleTrigger" }],
+      connections: {},
+      settings: { timezone: "Asia/Ho_Chi_Minh" },
+    })) as typeof fetch);
+  assert.equal(pulled.payload.name, "BTC Alert");
+  assert.equal("versionId" in pulled.payload, false);
+
+  const execErr = await getLatestFailedN8nExecution("http://localhost:5678", "k1", "42", (async () =>
+    Response.json({
+      data: [
+        {
+          id: "77",
+          startedAt: "2026-12-28T01:00:00Z",
+          data: {
+            resultData: {
+              lastNodeExecuted: "Send Telegram",
+              error: {
+                message: "Bad Request: chat not found Bearer super-secret-jwt Authorization: Basic abc",
+                description: "Token 123456789:AAH-example-bot-token-0123456789012345 and sk-proj-abcdefghijklmnop1234",
+                httpCode: 400,
+              },
+            },
+          },
+        },
+      ],
+    })) as typeof fetch);
+  assert.ok(execErr);
+  assert.equal(execErr.executionId, "77");
+  assert.equal(execErr.nodeName, "Send Telegram");
+  assert.equal(execErr.httpCode, "400");
+  assert.doesNotMatch(execErr.message, /super-secret-jwt|Basic abc/);
+  assert.doesNotMatch(execErr.description ?? "", /AAH-example-bot-token|sk-proj-/);
+
+  const prompt = buildN8nDebugPrompt({
+    workflowName: "BTC Alert",
+    workflowId: "42",
+    filePath: "workflows/btc.n8n.json",
+    error: execErr,
+    workflowJson: '{"token":"123456789:AAH-example-bot-token-0123456789012345"}',
+  });
+  assert.match(prompt, /<vibe-file path="workflows\/btc\.n8n\.json">/);
+  assert.match(prompt, /Send Telegram/);
+  assert.doesNotMatch(prompt, /AAH-example-bot-token/);
 });

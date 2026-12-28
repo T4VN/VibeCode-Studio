@@ -1,5 +1,46 @@
 import { tr } from "@vibecode/studio-ui";
-import { toSlug } from "@vibecode/deployers";
+import { hideSecrets, toSlug } from "@vibecode/deployers";
+
+export interface N8nWorkflowLink {
+  readonly id: string;
+  readonly name: string;
+}
+
+export type N8nWorkflowLinkMap = Record<string, N8nWorkflowLink>;
+
+export function n8nLinkKey(baseUrl: string, relPath: string): string {
+  const normUrl = baseUrl.trim().replace(/\/+$/, "");
+  const normPath = relPath.replaceAll("\\", "/").replace(/^\.\//, "");
+  return `${normUrl}::${normPath}`;
+}
+
+export class N8nHttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export interface N8nExecutionErrorSummary {
+  readonly executionId: string;
+  readonly workflowId: string;
+  readonly startedAt?: string;
+  readonly stoppedAt?: string;
+  readonly nodeName?: string;
+  readonly message: string;
+  readonly description?: string;
+  readonly httpCode?: string;
+}
+
+const AUTH_HEADER_RE = /\b(Bearer\s+|(?:Authorization|Cookie|Set-Cookie|X-N8N-API-KEY|X-Api-Key)\s*[:=]\s*)([^\r\n;,"']+)/gi;
+
+export function sanitizeExecutionText(raw: string, maxLen = 600): string {
+  const stripped = raw.replace(AUTH_HEADER_RE, "$1[hidden]");
+  const hidden = hideSecrets(stripped).trim();
+  if (hidden.length <= maxLen) return hidden;
+  return `${hidden.slice(0, maxLen - 1)}…`;
+}
 
 export interface N8nWorkflowSummary {
   readonly id: string;
@@ -133,7 +174,7 @@ async function n8nFetch(
     if (missing.length > 0) {
       throw new Error(tr`Chưa bật được: bước ${missing.join(", ")} cần tài khoản đăng nhập. Hãy bấm Mở n8n, chọn tài khoản cho bước đó rồi bật lại.`);
     }
-    throw new Error(tr`n8n báo lỗi HTTP ${res.status}: ${text.slice(0, 200) || res.statusText}`);
+    throw new N8nHttpError(res.status, tr`n8n báo lỗi HTTP ${res.status}: ${text.slice(0, 200) || res.statusText}`);
   }
   return text ? (JSON.parse(text) as unknown) : {};
 }
@@ -168,6 +209,174 @@ export async function pushN8nWorkflow(
   const summary = toWorkflowSummary(data);
   if (!summary) throw new Error(tr("n8n trả về dữ liệu không đúng dạng."));
   return summary;
+}
+
+export async function updateN8nWorkflow(
+  baseUrl: string,
+  apiKey: string,
+  id: string,
+  workflow: N8nWorkflowPayload,
+  fetchImpl: typeof fetch = fetch,
+): Promise<N8nWorkflowSummary> {
+  const data = await n8nFetch(
+    `${baseUrl}/api/v1/workflows/${encodeURIComponent(id)}`,
+    apiKey,
+    { method: "PUT", body: JSON.stringify(workflow) },
+    fetchImpl,
+  );
+  const summary = toWorkflowSummary(data);
+  if (!summary) throw new Error(tr("n8n trả về dữ liệu không đúng dạng."));
+  return summary;
+}
+
+export async function getN8nWorkflow(
+  baseUrl: string,
+  apiKey: string,
+  id: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ id: string; name: string; active: boolean; payload: N8nWorkflowPayload }> {
+  const data = await n8nFetch(
+    `${baseUrl}/api/v1/workflows/${encodeURIComponent(id)}`,
+    apiKey,
+    { method: "GET" },
+    fetchImpl,
+  );
+  const summary = toWorkflowSummary(data);
+  if (!summary) throw new Error(tr("n8n trả về dữ liệu không đúng dạng."));
+  const rec = data as Record<string, unknown>;
+  const validated = validateN8nWorkflowJson(
+    JSON.stringify({
+      name: summary.name,
+      nodes: Array.isArray(rec.nodes) ? rec.nodes : [],
+      connections:
+        typeof rec.connections === "object" && rec.connections !== null && !Array.isArray(rec.connections)
+          ? rec.connections
+          : {},
+      settings:
+        typeof rec.settings === "object" && rec.settings !== null && !Array.isArray(rec.settings)
+          ? rec.settings
+          : {},
+    }),
+  );
+  if (!validated.ok) throw new Error(validated.error);
+  return { id: summary.id, name: summary.name, active: summary.active, payload: validated.payload };
+}
+
+export async function getLatestFailedN8nExecution(
+  baseUrl: string,
+  apiKey: string,
+  workflowId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<N8nExecutionErrorSummary | null> {
+  const data = await n8nFetch(
+    `${baseUrl}/api/v1/executions?workflowId=${encodeURIComponent(workflowId)}&status=error&includeData=true&limit=1`,
+    apiKey,
+    { method: "GET" },
+    fetchImpl,
+  );
+  const items =
+    typeof data === "object" && data !== null && Array.isArray((data as Record<string, unknown>).data)
+      ? ((data as Record<string, unknown>).data as unknown[])
+      : Array.isArray(data)
+        ? data
+        : [];
+  const first = items[0];
+  if (typeof first !== "object" || first === null) return null;
+  const rec = first as Record<string, unknown>;
+  const executionId =
+    typeof rec.id === "string" || typeof rec.id === "number" ? String(rec.id) : "";
+  if (!executionId) return null;
+
+  const execData =
+    typeof rec.data === "object" && rec.data !== null ? (rec.data as Record<string, unknown>) : {};
+  const resultData =
+    typeof execData.resultData === "object" && execData.resultData !== null
+      ? (execData.resultData as Record<string, unknown>)
+      : {};
+
+  let nodeName =
+    typeof resultData.lastNodeExecuted === "string" && resultData.lastNodeExecuted.trim()
+      ? resultData.lastNodeExecuted.trim()
+      : undefined;
+  let rawError: Record<string, unknown> | null =
+    typeof resultData.error === "object" && resultData.error !== null
+      ? (resultData.error as Record<string, unknown>)
+      : null;
+
+  const runData =
+    typeof resultData.runData === "object" && resultData.runData !== null && !Array.isArray(resultData.runData)
+      ? (resultData.runData as Record<string, unknown>)
+      : null;
+  if ((!rawError || !nodeName) && runData) {
+    for (const [nName, runs] of Object.entries(runData)) {
+      if (!Array.isArray(runs)) continue;
+      for (const run of runs) {
+        if (typeof run === "object" && run !== null && typeof (run as Record<string, unknown>).error === "object" && (run as Record<string, unknown>).error !== null) {
+          if (!nodeName) nodeName = nName;
+          if (!rawError) rawError = (run as Record<string, unknown>).error as Record<string, unknown>;
+          break;
+        }
+      }
+      if (rawError && nodeName) break;
+    }
+  }
+
+  const rawMsg =
+    (typeof rawError?.message === "string" && rawError.message.trim()) ||
+    tr("Lần chạy gần nhất trên n8n bị lỗi.");
+  const rawDesc = typeof rawError?.description === "string" ? rawError.description.trim() : "";
+  const httpCode =
+    typeof rawError?.httpCode === "string" || typeof rawError?.httpCode === "number"
+      ? String(rawError.httpCode)
+      : undefined;
+
+  return {
+    executionId,
+    workflowId,
+    ...(typeof rec.startedAt === "string" ? { startedAt: rec.startedAt } : {}),
+    ...(typeof rec.stoppedAt === "string" ? { stoppedAt: rec.stoppedAt } : {}),
+    ...(nodeName ? { nodeName: sanitizeExecutionText(nodeName, 120) } : {}),
+    message: sanitizeExecutionText(rawMsg, 600),
+    ...(rawDesc ? { description: sanitizeExecutionText(rawDesc, 600) } : {}),
+    ...(httpCode ? { httpCode: sanitizeExecutionText(httpCode, 32) } : {}),
+  };
+}
+
+export function buildN8nDebugPrompt(opts: {
+  workflowName: string;
+  workflowId: string;
+  filePath?: string;
+  error: N8nExecutionErrorSummary;
+  workflowJson?: string;
+}): string {
+  const lines = [
+    `Diagnose and fix the failing n8n workflow "${opts.workflowName}" (n8n ID #${opts.workflowId}).`,
+    "",
+    `Execution #${opts.error.executionId}${opts.error.nodeName ? ` failed at node "${opts.error.nodeName}"` : " failed"}:`,
+    `- Error: ${opts.error.message}`,
+  ];
+  if (opts.error.httpCode) lines.push(`- HTTP status: ${opts.error.httpCode}`);
+  if (opts.error.description) lines.push(`- Details: ${opts.error.description}`);
+  lines.push("");
+  if (opts.filePath) {
+    lines.push(
+      `Requirements:`,
+      `- Update the workflow and output the complete fixed valid JSON inside <vibe-file path="${opts.filePath}">...</vibe-file>.`,
+      `- Keep "name", "nodes", "connections", and "settings". NEVER use $env and NEVER hardcode API keys, bot tokens, or passwords.`,
+    );
+  } else {
+    lines.push(
+      `No local .n8n.json file is linked yet. Explain the root cause clearly and tell the user the exact node settings or n8n UI fix needed.`,
+    );
+  }
+  lines.push(
+    "- If the error requires adding credentials or an external ID (such as a Telegram chat_id) in n8n UI, give concise step-by-step instructions and NEVER ask the user to paste API keys or bot tokens into chat.",
+  );
+  if (opts.workflowJson) {
+    const safeJson = sanitizeExecutionText(opts.workflowJson, 16_000);
+    lines.push("", "Current workflow JSON (secrets redacted):", "```json", safeJson, "```");
+  }
+  return lines.join("\n");
 }
 
 export async function setN8nWorkflowActive(

@@ -26,8 +26,10 @@ export {
   AiRequestError,
   DEFAULT_AI_MODELS,
   DEFAULT_CUSTOM_AI_URL,
+  forgetRequestShapes,
+  isLocalAiEndpoint,
   parseVibeFilesFromResponse,
   streamAiGeneration,
   testAiProviderConnection,
 } from "./ai/relay.ts";
-export type { AiEffort, AiFinishReason, AiImage, StreamAiRequest } from "./ai/relay.ts";
+export type { AiEffort, AiFinishReason, AiImage, AiUsage, StreamAiRequest } from "./ai/relay.ts";

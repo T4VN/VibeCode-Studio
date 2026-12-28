@@ -45,9 +45,62 @@ export const SECRET_FILE_GLOBS: readonly string[] = [
   "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".npmrc", ".netrc", ".envrc", ".pypirc", ".pgpass", ".git-credentials",
 ];
 
+const DEPENDENCY_FILES: ReadonlySet<string> = new Set([
+  "package.json",
+  "package-lock.json",
+  "npm-shrinkwrap.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "yarn.lock",
+]);
+
+/** Package manifests and install commands that have already succeeded in a workspace copy. */
+export interface InstalledSetup {
+  readonly manifests: string;
+  readonly commands: readonly string[];
+  readonly hadNodeModules?: boolean;
+}
+
+/**
+ * Turns backslashes, repeated slashes, "." segments, and Windows trailing dots/spaces or stream
+ * suffixes into a canonical forward-slash relative path for security checks.
+ */
+export function normalizeRelPath(relPath: string): string {
+  const parts: string[] = [];
+  for (const raw of (relPath ?? "").trim().replaceAll("\\", "/").split("/")) {
+    if (!raw || raw === ".") continue;
+    const clean = raw === ".." ? raw : raw.replace(/:.*$/, "").replace(/[. ]+$/, "");
+    if (!clean || clean === ".") continue;
+    if (clean === "..") {
+      if (parts.length > 0 && parts[parts.length - 1] !== "..") parts.pop();
+      else parts.push("..");
+    } else {
+      parts.push(clean);
+    }
+  }
+  return parts.join("/");
+}
+
 /** Files that can start a program by themselves, or change what other tools may do. They always wait for a click. */
 export function canRunByItself(relPath: string): boolean {
-  return /(^|\/)(\.(vscode|husky|devcontainer|claude|codex|cursor|gemini)\/|\.github\/(workflows|actions)\/|\.mcp\.json$)/i.test(relPath);
+  const clean = normalizeRelPath(relPath);
+  return /(^|\/)(\.(vscode|husky|devcontainer|claude|codex|cursor|gemini)\/|\.github\/(workflows|actions)\/|\.mcp\.json$)/i.test(clean);
+}
+
+/**
+ * Files that always require an explicit click even in "Accept edits" or trusted workflow steps:
+ * secrets, self-running tool configs, and AI instruction/memory/workflow files.
+ */
+export function alwaysAsks(relPath: string): boolean {
+  const clean = normalizeRelPath(relPath);
+  if (!clean) return false;
+  if (isSecretFile(relPath) || isSecretFile(clean) || canRunByItself(clean)) return true;
+  return (
+    /(^|\/)(AGENTS|CLAUDE|CLAUDE\.local|GEMINI)\.md$/i.test(clean) ||
+    /(^|\/)\.(cursorrules|windsurfrules|clinerules)$/i.test(clean) ||
+    /(^|\/)\.github\/copilot-instructions\.md$/i.test(clean) ||
+    /(^|\/)\.vibecode\/(memory\.md$|workflows(\/|$))/i.test(clean)
+  );
 }
 
 /** Tests one character, or stands for any number of them. */
@@ -368,6 +421,8 @@ async function createContainer(baseDir: string): Promise<string> {
 export class WorkspaceCopy {
   readonly root: string;
   readonly dir: string;
+  /** Tracks which dependency manifests and setup commands were last installed inside `dir`. */
+  installed: InstalledSetup | null = null;
   readonly #container: string;
   readonly #baseline: ReadonlyMap<string, BaseFile>;
   readonly #keepDirs: ReadonlySet<string>;
@@ -543,6 +598,56 @@ export class WorkspaceCopy {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Content fingerprint of every package manifest and lockfile in the copy (root and workspaces,
+   * including git-tracked lockfiles that also appear in .gitignore). Symlinks are never followed.
+   */
+  async dependencyFingerprint(): Promise<string> {
+    const seen = new Set([...this.#baseline.keys(), ...(await walkProject(this.dir, this.#keepDirs))]);
+    const walkDependencyFiles = async (dir: string, relBase: string): Promise<void> => {
+      let items: fs.Dirent[];
+      try {
+        items = await fs.promises.readdir(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const item of items) {
+        if (item.isSymbolicLink()) continue;
+        const rel = relBase ? `${relBase}/${item.name}` : item.name;
+        if (item.isDirectory()) {
+          if (ALWAYS_SKIPPED_DIRS.has(item.name)) continue;
+          await walkDependencyFiles(path.join(dir, item.name), rel);
+        } else if (item.isFile() && DEPENDENCY_FILES.has(item.name)) {
+          seen.add(rel);
+        }
+      }
+    };
+    await walkDependencyFiles(this.dir, "");
+    const candidates = [...seen]
+      .filter(
+        (file) =>
+          DEPENDENCY_FILES.has(path.posix.basename(file)) &&
+          !file.split("/").some((segment) => ALWAYS_SKIPPED_DIRS.has(segment)),
+      )
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const isPlain = linkGuard(this.dir);
+    const entries: [string, string][] = [];
+    for (const file of candidates) {
+      if (!(await isPlain(file))) {
+        entries.push([file, "linked"]);
+        continue;
+      }
+      try {
+        const full = path.join(this.dir, file);
+        const stat = await fs.promises.lstat(full);
+        entries.push([file, stat.isFile() ? hashContent(await fs.promises.readFile(full)) : "non-file"]);
+      } catch {
+        entries.push([file, "missing"]);
+      }
+    }
+    return hashContent(Buffer.from(JSON.stringify(entries)));
   }
 
   async dispose(): Promise<void> {

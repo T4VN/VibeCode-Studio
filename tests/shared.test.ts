@@ -6,9 +6,12 @@ import { buildCfVicodeProjectBundle } from "../packages/deployers/src/cloudflare
 import { scanFilesForLeakedSecrets } from "../packages/deployers/src/security.ts";
 import {
   DEFAULT_AI_MODELS,
+  forgetRequestShapes,
+  isLocalAiEndpoint,
   parseVibeFilesFromResponse,
   streamAiGeneration,
   testAiProviderConnection,
+  type AiUsage,
 } from "../packages/studio-ui/src/ai/relay.ts";
 import {
   CURATED_VSCODE_EXTENSIONS,
@@ -165,15 +168,192 @@ test("Cloudflare starter bundle keeps files in place and skips path traversal", 
   assert.match(bundle.find((f) => f.path === "package.json")?.content ?? "", /"name": "demo-app"/);
 });
 
-test("AI answer parser reads files and rejects path traversal", () => {
+test("AI answer parser reads files, normalizes paths, and rejects path traversal or .git targets", () => {
   const parsed = parseVibeFilesFromResponse(`
 <vibe-file path="index.html"><h1>Xin chào</h1></vibe-file>
+<vibe-file path=".gitignore">node_modules/</vibe-file>
+<vibe-file path=".github//workflows/a.yml">name: CI</vibe-file>
+<vibe-file path="./.vscode//tasks.json">{"version":"2.0.0"}</vibe-file>
 <vibe-file path="../etc/passwd">blocked</vibe-file>
+<vibe-file path="%2e%2e/outside.txt">blocked</vibe-file>
+<vibe-file path="C:/outside.txt">blocked</vibe-file>
+<vibe-file path="a.txt:stream">blocked</vibe-file>
+<vibe-file path="src/folder/">blocked</vibe-file>
+<vibe-file path=".git/config">blocked</vibe-file>
+<vibe-file path=".GIT/hooks/pre-commit">blocked</vibe-file>
+<vibe-file path="sub/.git/config">blocked</vibe-file>
+<vibe-file path="GIT~1/hooks/a">blocked</vibe-file>
+<vibe-file path="a.txt.">blocked</vibe-file>
 <vibe-file path="styles.css">body{margin:0;}</vibe-file>
   `);
-  assert.equal(parsed.length, 2);
-  assert.equal(parsed[0].path, "index.html");
-  assert.equal(parsed[1].path, "styles.css");
+  assert.deepEqual(
+    parsed.map((f) => f.path),
+    [
+      "index.html",
+      ".gitignore",
+      ".github/workflows/a.yml",
+      ".vscode/tasks.json",
+      "styles.css",
+    ],
+  );
+});
+
+test("SSE usage extraction (Gemini, Claude, OpenAI, local) and 3-step custom fallback", async (t) => {
+  t.after(() => forgetRequestShapes());
+  forgetRequestShapes();
+
+  assert.equal(isLocalAiEndpoint("http://localhost:11434/v1/chat/completions"), true);
+  assert.equal(isLocalAiEndpoint("http://127.0.0.1:1234/v1/chat/completions"), true);
+  assert.equal(isLocalAiEndpoint("http://[::1]:11434/v1/chat/completions"), true);
+  assert.equal(isLocalAiEndpoint("https://api.openai.com/v1/chat/completions"), false);
+  assert.equal(isLocalAiEndpoint("not-a-url"), false);
+
+  const sse = (frames: object[]) =>
+    new ReadableStream<Uint8Array>({
+      start(c) {
+        const enc = new TextEncoder();
+        for (const f of frames) c.enqueue(enc.encode(`data: ${JSON.stringify(f)}\n\n`));
+        c.close();
+      },
+    });
+
+  // Gemini usageMetadata (includes thoughtsTokenCount and cachedContentTokenCount)
+  let geminiUsage: AiUsage | undefined;
+  await streamAiGeneration({
+    provider: "gemini",
+    apiKey: "k",
+    systemPrompt: "s",
+    userPrompt: "u",
+    onUsage: (u) => { geminiUsage = u; },
+    fetchImpl: async () =>
+      new Response(
+        sse([
+          {
+            candidates: [{ content: { parts: [{ text: "Hi" }] }, finishReason: "STOP" }],
+            usageMetadata: {
+              promptTokenCount: 1200,
+              candidatesTokenCount: 80,
+              thoughtsTokenCount: 120,
+              cachedContentTokenCount: 900,
+            },
+          },
+        ]),
+        { status: 200 },
+      ),
+  });
+  assert.deepEqual(geminiUsage, { inputTokens: 1200, outputTokens: 200, cachedInputTokens: 900 });
+
+  // Claude message_start + message_delta
+  let claudeUsage: AiUsage | undefined;
+  await streamAiGeneration({
+    provider: "claude",
+    apiKey: "k",
+    systemPrompt: "s",
+    userPrompt: "u",
+    onUsage: (u) => { claudeUsage = u; },
+    fetchImpl: async () =>
+      new Response(
+        sse([
+          {
+            type: "message_start",
+            message: { usage: { input_tokens: 300, cache_read_input_tokens: 700, cache_creation_input_tokens: 100 } },
+          },
+          { type: "content_block_delta", delta: { text: "OK" } },
+          { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 45 } },
+        ]),
+        { status: 200 },
+      ),
+  });
+  assert.deepEqual(claudeUsage, { inputTokens: 1100, outputTokens: 45, cachedInputTokens: 700 });
+
+  // OpenAI final usage chunk
+  let openAiUsage: AiUsage | undefined;
+  await streamAiGeneration({
+    provider: "openai",
+    apiKey: "k",
+    systemPrompt: "s",
+    userPrompt: "u",
+    onUsage: (u) => { openAiUsage = u; },
+    fetchImpl: async () =>
+      new Response(
+        sse([
+          { choices: [{ delta: { content: "Hello" }, finish_reason: "stop" }] },
+          { choices: [], usage: { prompt_tokens: 500, completion_tokens: 60, prompt_tokens_details: { cached_tokens: 200 } } },
+        ]),
+        { status: 200 },
+      ),
+  });
+  assert.deepEqual(openAiUsage, { inputTokens: 500, outputTokens: 60, cachedInputTokens: 200 });
+
+  // Local server that omits usage frames still emits local: true
+  let localUsage: AiUsage | undefined;
+  await streamAiGeneration({
+    provider: "custom",
+    customBaseUrl: "http://127.0.0.1:11434/v1/chat/completions",
+    systemPrompt: "s",
+    userPrompt: "u",
+    onUsage: (u) => { localUsage = u; },
+    fetchImpl: async () =>
+      new Response(sse([{ choices: [{ delta: { content: "Local" }, finish_reason: "stop" }] }]), { status: 200 }),
+  });
+  assert.deepEqual(localUsage, { inputTokens: 0, outputTokens: 0, local: true });
+
+  // 3-step custom fallback: server rejects stream_options (400) -> keeps reasoning_effort on step 2 & remembers shape
+  const seenBodies: Array<Record<string, unknown>> = [];
+  const stepTwoFetch: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+    seenBodies.push(body);
+    if ("stream_options" in body) {
+      return Response.json({ error: { message: "unknown field stream_options" } }, { status: 400 });
+    }
+    return new Response(sse([{ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }]), { status: 200 });
+  };
+
+  await streamAiGeneration({
+    provider: "custom",
+    customBaseUrl: "https://custom-step2.example.com/v1/chat/completions",
+    model: "my-reasoner",
+    effort: "high",
+    systemPrompt: "s",
+    userPrompt: "u",
+    fetchImpl: stepTwoFetch,
+  });
+  assert.equal(seenBodies.length, 2);
+  assert.equal(seenBodies[1].reasoning_effort, "high");
+  assert.equal("stream_options" in seenBodies[1], false);
+
+  // Second call to the same (endpoint, model, effort) starts directly at step 2 (1 request, zero 400s)
+  seenBodies.length = 0;
+  await streamAiGeneration({
+    provider: "custom",
+    customBaseUrl: "https://custom-step2.example.com/v1/chat/completions",
+    model: "my-reasoner",
+    effort: "high",
+    systemPrompt: "s",
+    userPrompt: "u",
+    fetchImpl: stepTwoFetch,
+  });
+  assert.equal(seenBodies.length, 1);
+  assert.equal(seenBodies[0].reasoning_effort, "high");
+
+  // Server rejecting both stream_options and reasoning_effort succeeds on step 3; all-400 failure caches nothing
+  let allFailCalls = 0;
+  await assert.rejects(
+    streamAiGeneration({
+      provider: "custom",
+      customBaseUrl: "https://custom-badmodel.example.com/v1/chat/completions",
+      model: "missing-model",
+      effort: "medium",
+      systemPrompt: "s",
+      userPrompt: "u",
+      fetchImpl: async () => {
+        allFailCalls++;
+        return Response.json({ error: { message: "model not found" } }, { status: 400 });
+      },
+    }),
+    /model not found/,
+  );
+  assert.equal(allFailCalls, 3);
 });
 
 test("AI connection tester reports success and errors", async () => {

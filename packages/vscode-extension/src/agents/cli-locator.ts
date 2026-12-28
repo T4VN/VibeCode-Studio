@@ -87,6 +87,20 @@ export const CLI_INFO: Readonly<Record<CliAgentId, CliInfo>> = {
     usageUrl: "https://opencode.ai/",
     billingEnvVars: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"],
   },
+  kiro: {
+    id: "kiro",
+    label: "Kiro CLI",
+    binary: "kiro-cli",
+    installCommand: {
+      win32: "irm 'https://cli.kiro.dev/install.ps1' | iex",
+      posix: "curl -fsSL https://cli.kiro.dev/install | bash",
+    },
+    installUrl: "https://kiro.dev/cli/",
+    loginArgs: ["login"],
+    statusArgs: [],
+    usageUrl: "https://kiro.dev/",
+    billingEnvVars: ["KIRO_API_KEY"],
+  },
   // The program that the user names in the settings.
   acp: {
     id: "acp",
@@ -131,10 +145,12 @@ function defaultInstallDirs(id: CliAgentId): string[] {
   const dirs = [path.join(os.homedir(), ".local", "bin")];
   if (id === "grok") dirs.unshift(path.join(process.env.GROK_HOME ?? path.join(os.homedir(), ".grok"), "bin"));
   if (id === "opencode") dirs.unshift(path.join(os.homedir(), ".opencode", "bin"));
+  if (id === "kiro") dirs.unshift(path.join(os.homedir(), ".kiro", "bin"));
   if (process.platform === "win32") {
     const local = process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local");
     if (id === "codex") dirs.unshift(path.join(local, "Programs", "OpenAI", "Codex", "bin"));
     if (id === "antigravity") dirs.unshift(path.join(local, "agy", "bin"));
+    if (id === "kiro") dirs.unshift(path.join(local, "Programs", "Kiro", "bin"));
   } else {
     dirs.push("/opt/homebrew/bin", "/usr/local/bin");
   }

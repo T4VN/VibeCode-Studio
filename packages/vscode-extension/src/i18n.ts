@@ -45,4 +45,14 @@ export function currentUiLanguage(): UiLanguage {
   return resolveUiLanguage(setting, env?.language, env?.appName, readSystemLanguage());
 }
 
+/** Saves the user's interface language globally (and in workspace if a project override exists). */
+export async function saveUiLanguage(value: UiLanguageSetting): Promise<void> {
+  const cfg = vscode.workspace.getConfiguration("vibecode");
+  await cfg.update("uiLanguage", value, vscode.ConfigurationTarget.Global);
+  const inProject = cfg.inspect?.("uiLanguage")?.workspaceValue;
+  if (inProject !== undefined && inProject !== value) {
+    await cfg.update("uiLanguage", value, vscode.ConfigurationTarget.Workspace);
+  }
+}
+
 setUiLanguageSource(currentUiLanguage);

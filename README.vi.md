@@ -24,10 +24,16 @@
 
 ## Vì sao chọn Vibecode Studio?
 
-- **Dùng AI bạn đã trả tiền.** Dùng gói Claude, ChatGPT hoặc Google qua CLI chính thức (Claude Code, Codex, Antigravity, và đang thử nghiệm Grok Build, OpenCode cùng AI khác hỗ trợ ACP), API key của bạn (Gemini, OpenAI, Claude), hoặc Ollama trên máy.
+- **Dùng AI bạn đã trả tiền.** Dùng gói Claude, ChatGPT hoặc Google qua CLI chính thức (Claude Code, Codex, Antigravity, và đang thử nghiệm Grok Build, OpenCode, Kiro CLI cùng AI khác hỗ trợ ACP), API key của bạn (Gemini, OpenAI, Claude), hoặc Ollama trên máy.
 - **Bạn luôn quyết định.** Team và Autopilot làm trong bản sao tạm. Bạn xem khác biệt rồi mới bấm Áp dụng. Không ưng thì hoàn tác.
 - **Không qua máy chủ trung gian.** Yêu cầu đi thẳng từ máy bạn tới nhà cung cấp AI. API key lưu trong kho bí mật của hệ điều hành, và phần gửi dữ liệu sử dụng của trình soạn thảo đã được tắt.
 - **Trình soạn thảo quen thuộc.** Dựa trên Code-OSS / VSCodium, dùng extension từ Open VSX.
+
+### Một studio AI cho mọi cấp độ
+
+- **Người mới · Chưa biết code (`Teach`):** Mô tả bằng tiếng Việt, xem giải thích từng bước, xem thử trực tiếp và đưa web lên mạng chỉ với vài cú bấm.
+- **Lập trình viên chuyên nghiệp (`Vibe`):** Trả lời gọn, xem diff từng dòng, điều phối đội AI đa vai, Git tích hợp sẵn, BYOK / Ollama và mở rộng Open VSX.
+- **Trợ lý thực chiến cho `FDE`:** Dựng nhanh MVP trong vài giờ, tạo & sửa lỗi quy trình **n8n** ngay trong editor, chạy lịch **Cloudflare** trên mạng, rà lộ mật khẩu và đăng đa nền tảng tức thì.
 
 ## Tải về
 
@@ -63,17 +69,20 @@ Không cần tài khoản T4VN để dùng AI.
 | | |
 |---|---|
 | **Chat** | Hỏi về code hoặc sửa việc nhỏ, thay đổi nào cũng có bản so sánh. Dán ảnh chụp màn hình và tệp, nhắc tệp bằng `@`, chạy nhiều cuộc trò chuyện cùng lúc |
-| **Bạn chọn quyền của AI** | Chỉ lập kế hoạch, hỏi trước mỗi thay đổi, hoặc tự áp dụng và có nút hoàn tác |
+| **Bạn chọn quyền của AI** | Chỉ lập kế hoạch, hỏi trước mỗi thay đổi, hoặc tự áp dụng và có nút hoàn tác. Tệp bí mật, cấu hình tự chạy và tệp chỉ dẫn AI vẫn luôn chờ bạn bấm |
+| **Kiểm tra sau khi áp dụng** | Chạy bộ lệnh test, typecheck hoặc UI Check mà bạn đã duyệt riêng cho thư mục này ngay sau khi áp dụng tệp |
+| **Ghi chú dự án & `/quy-trình`** | Đề nghị lưu quy ước lặp lại vào `.vibecode/memory.md` có ô sửa câu chữ trước khi lưu, và biến yêu cầu hay dùng thành lệnh `/tên-riêng` |
+| **Token & chi phí dưới câu trả lời** | Hiện số token, chi phí API key ước tính hoặc hạn mức do CLI tự báo ngay dưới mỗi câu trả lời |
 | **Mẫu dựng sẵn** | Bắt đầu với trang giới thiệu, web app React hoặc cửa hàng online mẫu, chạy thử được ngay |
-| **Đặc tả** | Thống nhất yêu cầu trước, rồi giao từng việc cho AI. Có thể tạo từ đoạn code đang chọn hoặc nhánh Git |
-| **Team** | Planner, Coder và Reviewer chia nhau làm. Bạn có thể thêm vai trò và cách kiểm tra riêng |
+| **Đặc tả (`Solo` & `Meeting`)** | Một AI viết đặc tả ngay ở **Solo**, hoặc để ba vai Sản phẩm, Kỹ thuật, Rủi ro góp ý và phản biện một lượt ở **Meeting** để bạn chốt trước khi viết đặc tả |
+| **Team & Bàn phân vai AI** | Planner, Coder và Reviewer chia nhau làm. Kéo thả hoặc bấm chọn model, vai chuyên gia và AI dự phòng ngay trên **Bàn phân vai AI** |
 | **Autopilot** | Giao một mục tiêu để đội tự làm lâu hơn, ngay lúc này hoặc theo lịch. Bạn là người áp dụng kết quả |
 | **Vibe và Teach** | Trả lời gọn cho người đã quen, hoặc giải thích từng bước cho người học |
 | **Đăng web** | Cloudflare, Vercel, Netlify hoặc GitHub Pages bằng tài khoản của bạn. App quét khóa bí mật trước |
 | **Xem thử** | Chạy dự án và mở trang ngay cạnh khung chat. Lệnh nào báo lỗi thì bấm một nút để nhờ AI sửa |
 | **Debug và Git** | Tạo cấu hình `F5`, sửa lỗi được báo và viết nội dung commit |
 | **Tất cả lệnh** | Gõ `/` trong ô chat để tìm mọi việc app làm được |
-| **Tự động hóa** | Việc chạy định kỳ trên mạng, và quy trình n8n chạy trên máy bạn |
+| **Tự động hóa** | Mở giao diện **n8n** ngay trong editor, xem sơ đồ `.n8n.json`, cập nhật (`PUT`), kéo về Git, **Sửa lỗi AI** từ log chạy lỗi và đặt lịch **Cloudflare** trên mạng |
 | **UI Check** (tùy chọn) | Mở thử web bằng trình duyệt ẩn và báo lỗi trang |
 | **Quét bảo mật** | Tìm lỗi phổ biến ngay trên máy, không gọi AI |
 | **Quy tắc website** (tùy chọn) | Nhắc AI về luật dữ liệu (Việt Nam, EU, Mỹ), trang chính sách và SEO. Đây không phải tư vấn pháp lý |

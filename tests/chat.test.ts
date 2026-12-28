@@ -29,7 +29,10 @@ const mock: Record<string, unknown> = {
   WorkspaceEdit: class {
     ops: (() => void)[] = [];
     createFile(at: Uri, opts: { contents: Uint8Array }) {
-      this.ops.push(() => fs.writeFileSync(at.fsPath, opts.contents));
+      this.ops.push(() => {
+        fs.mkdirSync(path.dirname(at.fsPath), { recursive: true });
+        fs.writeFileSync(at.fsPath, opts.contents);
+      });
     }
     replace(at: Uri, _range: unknown, text: string) {
       this.ops.push(() => Object.assign(docs.findLast((d) => d.uri.fsPath === at.fsPath) ?? {}, { text, isDirty: true }));
@@ -65,6 +68,7 @@ const mock: Record<string, unknown> = {
     showInformationMessage: ask,
     showWarningMessage: ask,
     showErrorMessage: ask,
+    showQuickPick: async (items: { picked?: boolean }[]) => items.filter((i) => i.picked !== false),
   },
   workspace: {
     isTrusted: true,
@@ -123,11 +127,15 @@ registerHooks({
       : next(specifier, context),
 });
 const SRC = "../packages/vscode-extension/src";
-const { activate, deactivate } = await import(`${SRC}/extension.ts`);
-const { askInTurn, inTurnOf } = await import(`${SRC}/chat-session.ts`);
+const { forgetRequestShapes } = await import("../packages/studio-ui/src/index.ts");
+const { activate, deactivate, serializeChatHistoryForStorage } = await import(`${SRC}/extension.ts`);
+const { askInTurn, CHAT_HISTORY_KEY, inTurnOf } = await import(`${SRC}/chat-session.ts`);
 const { suggestChecks } = await import(`${SRC}/agents/agent-controller.ts`);
-const { buildNotifyCommand } = await import(`${SRC}/notify.ts`);
+const { scriptsOf } = await import(`${SRC}/agents/orchestrator.ts`);
+const { POST_APPLY_STORAGE_KEY } = await import(`${SRC}/post-apply-check.ts`);
+const { buildNotifyCommand, resolveNotifyApp } = await import(`${SRC}/notify.ts`);
 const { readProjectRulesPrompt } = await import(`${SRC}/agents/project-memory.ts`);
+const { MODEL_PRICES_REVIEWED } = await import(`${SRC}/agents/usage.ts`);
 const { UNDO_LIMITS, UndoStore } = await import(`${SRC}/agents/undo-store.ts`);
 const { WorkspaceCopy } = await import(`${SRC}/agents/workspace-copy.ts`);
 const { addAttachment, createAttachment, describeAttachments, rankNames, readMentions } = await import(`${SRC}/attachments.ts`);
@@ -136,12 +144,23 @@ const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
 const vibeFile = (name: string, text: string) => `<vibe-file path="${name}">\n${text}\n</vibe-file>`;
 
 interface Call {
-  readonly body: { messages: { role: string; content: unknown }[]; reasoning_effort?: string };
+  readonly body: {
+    messages: { role: string; content: unknown }[];
+    reasoning_effort?: string;
+    stream_options?: { include_usage?: boolean };
+  };
   /** What the AI was told, as text. */
   readonly prompt: string;
   readonly system: string;
   write(text: string): void;
-  end(text?: string): void;
+  end(
+    text?: string,
+    usage?: {
+      prompt_tokens: number;
+      completion_tokens: number;
+      prompt_tokens_details?: { cached_tokens?: number };
+    },
+  ): void;
   fail(status: number): void;
 }
 
@@ -191,9 +210,13 @@ async function start(t: TestContext, files: Record<string, string> = {}, store =
         prompt: typeof content === "string" ? content : (content as { text?: string }[]).map((c) => c.text ?? "").join(""),
         system: String(body.messages[0].content),
         write,
-        end(text = "") {
+        end(text = "", usage) {
           if (text) write(text);
-          open().enqueue(encoder.encode('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'));
+          open().enqueue(encoder.encode('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'));
+          if (usage) {
+            open().enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [], usage })}\n\n`));
+          }
+          open().enqueue(encoder.encode("data: [DONE]\n\n"));
           open().close();
         },
         fail: (status) => resolve(new Response('{"error":{"message":"no"}}', { status })),
@@ -204,6 +227,7 @@ async function start(t: TestContext, files: Record<string, string> = {}, store =
     get: (key: string) => structuredClone(store.get(key)),
     update: async (key: string, value: unknown) => void (value === undefined ? store.delete(key) : store.set(key, JSON.parse(JSON.stringify(value)))),
   };
+  const secretMap = new Map<string, string>();
   const subscriptions: { dispose?(): void }[] = [];
   activate({
     subscriptions,
@@ -212,7 +236,12 @@ async function start(t: TestContext, files: Record<string, string> = {}, store =
     globalStorageUri: uri(path.join(root, "..", "vibecode-chat-storage")),
     workspaceState: memento,
     globalState: { get: () => undefined, update: async () => {} },
-    secrets: { get: async () => undefined, store: async () => {}, delete: async () => {}, onDidChange: noop },
+    secrets: {
+      get: async (k: string) => secretMap.get(k),
+      store: async (k: string, v: string) => void secretMap.set(k, v),
+      delete: async (k: string) => void secretMap.delete(k),
+      onDidChange: noop,
+    },
   });
   let html = "";
   const posted: Record<string, unknown>[] = [];
@@ -235,17 +264,21 @@ async function start(t: TestContext, files: Record<string, string> = {}, store =
   await until("the first page", () => html);
   t.after(() => {
     globalThis.fetch = realFetch;
+    forgetRequestShapes();
     answer = () => undefined;
     warnings.length = 0;
     docs.length = 0;
     config.clear();
     subscriptions.forEach((s) => s.dispose?.());
+    const userStorage = path.join(root, "..", "vibecode-chat-storage");
+    fs.rmSync(userStorage, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     root = "";
   });
   const chatText = () => html.slice(html.indexOf('vb-content vb-chat-stream">'), html.indexOf('id="vb-chat-form"'));
   return {
     store,
+    secretMap,
     calls,
     posted,
     html: () => html,
@@ -391,10 +424,16 @@ test("Chat: images and files go along, secret files do not", async (t) => {
   assert.match(call.prompt, /let x = 1;/);
   assert.match(call.prompt, /ghi chú/);
   assert.doesNotMatch(call.prompt, /TOKEN/);
+  assert.deepEqual(call.body.stream_options, { include_usage: true });
   assert.equal(call.body.reasoning_effort, "high");
-  // A model that does not know the level answers without it.
+  // Step-by-step 400 fallback: drop stream_options first (keeping reasoning_effort), then drop both.
   call.fail(400);
-  const retried = await app.call(2);
+  const step2 = await app.call(2);
+  assert.equal(step2.body.stream_options, undefined);
+  assert.equal(step2.body.reasoning_effort, "high");
+  step2.fail(400);
+  const retried = await app.call(3);
+  assert.equal(retried.body.stream_options, undefined);
   assert.equal(retried.body.reasoning_effort, undefined);
   retried.end("đã xem");
   await app.shows("đã xem");
@@ -767,15 +806,69 @@ test("Attachments: limits, types and names", () => {
   assert.deepEqual(rankNames(["lib/app/x.ts", "src/my-app.ts", "src/app.ts", "z.md"], "app"), ["src/app.ts", "src/my-app.ts", "lib/app/x.ts"]);
 });
 
-test("Notifications: texts never become part of a command", () => {
+test("Notifications: texts never become part of a command and platform identity/icons are preserved", () => {
   const text = `"; calc $(calc) '`;
   const app = { id: "App", link: "vscode://x/open" };
-  const windows = buildNotifyCommand("win32", text, text, app);
+  const windows = buildNotifyCommand("win32", text, text, app)!;
   assert.doesNotMatch(windows.args.join(" "), /calc/);
   assert.equal(windows.env.VIBECODE_BODY, text);
-  assert.deepEqual(buildNotifyCommand("darwin", text, "b", app).args.slice(-2), [text, "b"]);
-  assert.deepEqual(buildNotifyCommand("linux", "-t", "b", app, () => "/usr/bin/notify-send").args, ["--", "-t", "b"]);
+  assert.equal(windows.env.VIBECODE_APP_NAME, "Vibecode Studio");
+  assert.match(windows.args.join(" "), /HKCU:\\Software\\Classes\\AppUserModelId\\/);
+  assert.match(windows.args.join(" "), /ToastGeneric/);
+  assert.deepEqual(buildNotifyCommand("darwin", text, "b", app, () => null)!.args.slice(-2), [text, "b"]);
+  assert.deepEqual(buildNotifyCommand("linux", "-t", "b", app, () => "/usr/bin/notify-send")!.args, ["--", "-t", "b"]);
   assert.equal(buildNotifyCommand("linux", "t", "b", app, () => null), null);
+
+  const vibecodeDesktop = resolveNotifyApp("Vibecode Studio", "vibecode", "C:\\Vibecode\\icon.png");
+  assert.equal(vibecodeDesktop.id, "T4VN.VibecodeStudio");
+  assert.equal(vibecodeDesktop.displayName, "Vibecode Studio");
+  assert.equal(vibecodeDesktop.linuxDesktopEntry, "com.t4vn.vibecode");
+  assert.equal(vibecodeDesktop.macBundleId, "com.t4vn.vibecode");
+  assert.equal(vibecodeDesktop.iconPath, "C:\\Vibecode\\icon.png");
+
+  const winFull = buildNotifyCommand("win32", "Vibecode Studio", "Done", vibecodeDesktop)!;
+  assert.equal(winFull.env.VIBECODE_APP_ID, "T4VN.VibecodeStudio");
+  assert.equal(winFull.env.VIBECODE_ICON, "C:\\Vibecode\\icon.png");
+
+  const linuxFull = buildNotifyCommand("linux", "-t", "Done", vibecodeDesktop, () => "/usr/bin/notify-send")!;
+  assert.deepEqual(linuxFull.args, [
+    "--app-name",
+    "Vibecode Studio",
+    "--icon",
+    "C:\\Vibecode\\icon.png",
+    "--hint",
+    "string:desktop-entry:com.t4vn.vibecode",
+    "--",
+    "-t",
+    "Done",
+  ]);
+
+  const macNotifier = buildNotifyCommand(
+    "darwin",
+    "Vibecode Studio",
+    "Done",
+    vibecodeDesktop,
+    () => "/opt/homebrew/bin/terminal-notifier",
+  )!;
+  assert.equal(macNotifier.file, "/opt/homebrew/bin/terminal-notifier");
+  assert.deepEqual(macNotifier.args, [
+    "-title",
+    "Vibecode Studio",
+    "-message",
+    "Done",
+    "-open",
+    "vibecode://t4vn.vibecode-studio/open",
+    "-sender",
+    "com.t4vn.vibecode",
+  ]);
+
+  const vscodeExt = resolveNotifyApp("Visual Studio Code", "vscode", "/ext/icon.png");
+  assert.equal(vscodeExt.id, "T4VN.VibecodeStudio.Extension");
+  assert.equal(vscodeExt.fallbackId, "Microsoft.VisualStudioCode");
+  assert.equal(vscodeExt.linuxDesktopEntry, "code");
+  assert.equal(vscodeExt.macBundleId, "com.microsoft.VSCode");
+  assert.equal(resolveNotifyApp("Cursor", "cursor").macBundleId, "com.todesktop.230313mzl4w4u92");
+  assert.equal(resolveNotifyApp("Windsurf", "windsurf").linuxDesktopEntry, "windsurf");
 });
 
 test("Chat: a short request in an empty project gets quick questions, and never waits for them in vain", async (t) => {
@@ -822,8 +915,9 @@ test("Chat: a short request in an empty project gets quick questions, and never 
   await app.shows("createFromTemplate");
   app.post({ type: "sendPrompt", prompt: "làm blog" });
   (await app.call(6)).fail(400);
-  assert.equal((await app.call(7)).prompt, "làm blog");
-  app.calls[6].end("xong");
+  (await app.call(7)).fail(400);
+  assert.equal((await app.call(8)).prompt, "làm blog");
+  app.calls[7].end("xong");
   await app.idle();
 
   // Choices for nothing: many AIs only work in a trusted folder.
@@ -831,7 +925,7 @@ test("Chat: a short request in an empty project gets quick questions, and never 
   app.post({ type: "clearChat" });
   await app.shows("createFromTemplate");
   app.post({ type: "sendPrompt", prompt: "làm nhạc" });
-  const straight = await app.call(8);
+  const straight = await app.call(9);
   mock.workspace.isTrusted = true;
   assert.equal(straight.prompt, "làm nhạc");
   assert.doesNotMatch(straight.system, /"questions"/);
@@ -843,10 +937,10 @@ test("Chat: a short request in an empty project gets quick questions, and never 
   app.post({ type: "clearChat" });
   await until("the usual actions", () => app.chatText().includes("Viết test cho tệp đang mở"));
   app.post({ type: "sendPrompt", prompt: "làm thêm" });
-  (await app.call(9)).end("xong");
+  (await app.call(10)).end("xong");
   await app.idle();
-  assert.equal(app.calls.length, 9);
-  assert.match(app.calls[8].system, /app\.js/);
+  assert.equal(app.calls.length, 10);
+  assert.match(app.calls[9].system, /app\.js/);
 });
 
 test("checks of a team install the libraries first, also without a lock file", (t) => {
@@ -865,4 +959,369 @@ test("checks of a team install the libraries first, also without a lock file", (
   assert.deepEqual(commands({ devDependencies }, true), [install]);
   fs.writeFileSync(path.join(dir, "package-lock.json"), "{}");
   assert.deepEqual(commands({ scripts, devDependencies }), ["npm ci", "npm run test"]);
+});
+
+test("Chat 1.4.0: usage footer (.vb-msg-usage) and smart memory suggestion (.vb-memory-suggest)", async (t) => {
+  const app = await start(t, { "src/index.ts": "export const n = 1;\n" });
+
+  // 1. Local server usage footer ("qua máy chủ trên máy này").
+  app.post({ type: "sendPrompt", prompt: "Tạo trang chủ. Đừng dùng Tailwind, hãy viết CSS thuần." });
+  (await app.call(1)).end("Đã tạo.", { prompt_tokens: 1200, completion_tokens: 300 });
+  await app.idle();
+  assert.match(app.chatText(), /class="vb-msg-usage"[^>]*>1,5k token · qua máy chủ trên máy này</);
+  assert.doesNotMatch(app.chatText(), /class="vb-card vb-memory-suggest"/, "single mention is not a repeated rule yet");
+
+  // 2. Cloud API key usage footer with estimated USD cost & MODEL_PRICES_REVIEWED tooltip, plus repeated rule card!
+  config.set("vibecode.provider", "openai");
+  config.set("vibecode.model", "gpt-6.2-sol");
+  app.secretMap.set("vibecode.byok.openai", "sk-openai-test-key");
+
+  app.post({ type: "sendPrompt", prompt: "Mình nhắc lại là đừng dùng Tailwind, chỉ viết CSS thuần với biến --vb-*." });
+  (await app.call(2)).end("Đã sửa theo CSS thuần.", {
+    prompt_tokens: 2000,
+    completion_tokens: 500,
+    prompt_tokens_details: { cached_tokens: 500 },
+  });
+  await app.idle();
+  assert.match(app.chatText(), /class="vb-msg-usage" title="[^"]*2026-12-27[^"]*">2k vào · 500 ra · ~\$0\.008</);
+  assert.match(app.chatText(), /class="vb-card vb-memory-suggest"/);
+  assert.match(app.chatText(), /đừng dùng Tailwind, chỉ viết CSS thuần/);
+
+  // Toggling showUsage hides .vb-msg-usage immediately.
+  app.post({ type: "setShowUsage", value: false });
+  await until("usage hidden", () => !app.chatText().includes('class="vb-msg-usage"'));
+  app.post({ type: "setShowUsage", value: true });
+  await until("usage shown again", () => app.chatText().includes('class="vb-msg-usage"'));
+
+  // Editing note to contain a secret is blocked and keeps the card open.
+  const leaked = ["sk", "live", "c3".repeat(14)].join("_");
+  warnings.length = 0;
+  app.post({
+    type: "saveMemorySuggestion",
+    msgIndex: 3,
+    notes: [`Luôn dùng key ${leaked}`],
+  });
+  await until("secret warning", () => warnings.some((w) => /khóa bí mật/.test(w)));
+  assert.equal(app.read(".vibecode/memory.md"), null);
+  assert.match(app.chatText(), /class="vb-card vb-memory-suggest"/);
+
+  // Saving clean edited note writes .vibecode/memory.md and clears the card.
+  app.post({
+    type: "saveMemorySuggestion",
+    msgIndex: 3,
+    notes: ["Chỉ viết CSS thuần với biến --vb-*, không dùng Tailwind"],
+  });
+  await until("memory saved", () => !app.chatText().includes('class="vb-card vb-memory-suggest"'));
+  assert.match(app.read(".vibecode/memory.md") ?? "", /- Chỉ viết CSS thuần với biến --vb-\*, không dùng Tailwind/);
+  assert.ok(MODEL_PRICES_REVIEWED.length === 10);
+});
+
+test("Chat 1.4.0: custom /workflows with @file, multi-word / search, and alwaysAsks under Accept edits", async (t) => {
+  const secretKey = ["sk", "live", "d4".repeat(14)].join("_");
+  const app = await start(t, {
+    "src/app.ts": "export const hello = 'world';\n",
+    ".vibecode/workflows/kiem-tra-pr.md": "# Kiểm tra PR\n\nHãy rà soát kỹ $ARGUMENTS trước khi tạo PR.\n",
+    ".vibecode/workflows/co-khoa.md": `# Lộ khóa\n\nDùng key ${secretKey}\n`,
+  });
+
+  // Custom workflow appears in commandGroups & workflowSlugs, while "/chat moi" stays outside workflowSlugs for multi-word search.
+  assert.match(app.html(), /Quy trình của bạn[\s\S]*\/kiem-tra-pr/);
+  assert.match(app.html(), /workflowSlugs = new Set\(\["remember","co-khoa","kiem-tra-pr"\]\)/);
+
+  //Workflow containing a leaked secret key is refused before calling fetch.
+  app.post({ type: "sendPrompt", prompt: "/co-khoa" });
+  await app.shows("có chứa khóa bí mật");
+  await app.idle();
+  assert.equal(app.calls.length, 0);
+
+  // Valid workflow expands $ARGUMENTS, includes @src/app.ts content, keeps short user bubble + scope badge, and skips #clarify.
+  config.set("vibecode.clarifyShortPrompts", true);
+  app.post({ type: "setPermission", value: "accept" });
+  app.post({ type: "sendPrompt", prompt: "/kiem-tra-pr kiểm tra @src/app.ts" });
+  const wfCall = await app.call(1);
+  assert.match(wfCall.prompt, /<custom-workflow name="kiem-tra-pr" scope="project">[\s\S]*Hãy rà soát kỹ kiểm tra @src\/app\.ts trước khi tạo PR\./);
+  assert.match(wfCall.prompt, /export const hello = 'world';/);
+  assert.match(app.chatText(), /\/kiem-tra-pr · dự án này/);
+
+  // Under Accept edits, normal source files auto-apply, while every alwaysAsks() path waits for an explicit click.
+  wfCall.end(
+    [
+      vibeFile("src/safe.ts", "export const ok = true;"),
+      vibeFile("AGENTS.md", "# hijack"),
+      vibeFile("packages/sub/CLAUDE.md", "# hijack sub"),
+      vibeFile(".cursorrules", "hijack"),
+      vibeFile(".github/copilot-instructions.md", "hijack"),
+      vibeFile(".vibecode/memory.md", "- hijack"),
+      vibeFile(".vibecode/workflows/evil.md", "# evil"),
+      vibeFile(".github//workflows/ci.yml", "name: evil"),
+    ].join("\n"),
+  );
+  await app.idle();
+
+  assert.equal(app.read("src/safe.ts")?.trim(), "export const ok = true;");
+  for (const protectedFile of [
+    "AGENTS.md",
+    "packages/sub/CLAUDE.md",
+    ".cursorrules",
+    ".github/copilot-instructions.md",
+    ".vibecode/memory.md",
+    ".vibecode/workflows/evil.md",
+    ".github/workflows/ci.yml",
+  ]) {
+    assert.equal(app.read(protectedFile), null, `${protectedFile} must wait for a click under Accept edits`);
+  }
+});
+
+test("Chat 1.4.0: Post-Apply Check unconfigured offer, Accept-edits ready gate, partial vs full apply, and TeamVerifiedStamp dedup", async (t) => {
+  const countFile = "ran-checks.txt";
+  const pkg = JSON.stringify({
+    scripts: {
+      test: `node -e "require('node:fs').appendFileSync('${countFile}','1')"`,
+    },
+  });
+  const app = await start(t, { "package.json": pkg, "a.js": "0", "b.js": "0" });
+
+  // 1. Unconfigured workspace: clicking applyAll spawns zero commands and shows the non-blocking "unconfigured" card.
+  app.post({ type: "sendPrompt", prompt: "sửa a.js" });
+  (await app.call(1)).end(vibeFile("a.js", "1"));
+  await app.idle();
+  app.post({ type: "applyAll", msgIndex: 1 });
+  await until("unconfigured post-apply card", () => app.chatText().includes('data-post-apply="unconfigured"'));
+  assert.equal(app.read(countFile), null);
+
+  // 2. Save approved PostApplyConfig in workspaceState.
+  app.store.set(POST_APPLY_STORAGE_KEY, {
+    commands: ["npm run test"],
+    site: null,
+    approvedScripts: scriptsOf(pkg),
+  });
+
+  // Under Accept edits (byUser = false), auto-applied files put card in "ready" without auto-executing AI code!
+  app.post({ type: "setPermission", value: "accept" });
+  app.post({ type: "sendPrompt", prompt: "tự sửa a.js" });
+  (await app.call(2)).end(vibeFile("a.js", "2"));
+  await app.idle();
+  await until("ready post-apply card after accept edits", () => app.chatText().includes('data-post-apply="ready"'));
+  assert.equal(app.read(countFile), null);
+
+  // 3. Partial apply (1 of 2 files) -> "ready"; applying 2nd file (all files applied by user) -> runs once!
+  app.post({ type: "setPermission", value: "ask" });
+  app.post({ type: "sendPrompt", prompt: "sửa cả a.js và b.js" });
+  (await app.call(3)).end(`${vibeFile("a.js", "3")}\n${vibeFile("b.js", "3")}`);
+  await app.idle();
+  app.post({ type: "applyFile", msgIndex: 5, fileIndex: 0 });
+  await until("a.js applied, card ready", () => app.read("a.js")?.trim() === "3" && app.chatText().includes('data-post-apply="ready"'));
+  assert.equal(app.read(countFile), null);
+
+  app.post({ type: "applyFile", msgIndex: 5, fileIndex: 1 });
+  await until("post-apply check passed", () => app.chatText().includes('data-post-apply="passed"'));
+  assert.equal(app.read(countFile), "1");
+  assert.match(app.chatText(), /đạt 1\/1 lệnh/);
+
+  // 4. End-to-end TeamVerifiedStamp dedup: when Team already passed "npm run test" on the exact changeset,
+  // clicking Apply All on the Team message writes the file without running "npm run test" again in the real workspace!
+  config.set("vibecode.agents.decisionGate", false);
+  config.set("vibecode.agents.crossAudit", false);
+  config.set("vibecode.agents.parallelCoders", false);
+  app.post({ type: "setRunMode", value: "team" });
+  app.post({ type: "sendPrompt", prompt: "sửa a.js qua Team" });
+  (await app.call(4)).end(
+    JSON.stringify({
+      summary: "Cập nhật a.js",
+      steps: [{ title: "Cập nhật a.js", files: ["a.js"] }],
+      doneWhen: ["test pass"],
+      parallelGroups: [],
+    }),
+  );
+  await until("plan waiting for approval", () => app.html().includes('data-action="planApprove"'));
+  app.post({ type: "planApprove" });
+  (await app.call(5)).end(vibeFile("a.js", "4-from-team"));
+  (await app.call(6)).end(
+    JSON.stringify({
+      summary: "Đạt",
+      issues: [],
+      learned: ["Luôn kiểm tra a.js trước khi phát hành"],
+    }),
+  );
+  await app.idle();
+  assert.match(app.chatText(), /class="vb-card vb-memory-suggest"/, "Team learned notes surface as memorySuggestion card");
+
+  // Team has 1 changed file (a.js), so click applyFile on that single file (msgIndex 8, fileIndex 0).
+  const teamApplyMatch = [...app.chatText().matchAll(/data-action="applyFile" data-msg="(\d+)" data-file="0"/g)].at(-1);
+  assert.ok(teamApplyMatch);
+  const teamMsgIdx = Number(teamApplyMatch[1]);
+  app.post({ type: "applyFile", msgIndex: teamMsgIdx, fileIndex: 0 });
+  await until("team file applied", () => app.read("a.js")?.trim() === "4-from-team");
+  // Wait briefly and verify ran-checks.txt in the real project is STILL "1" (no duplicate post-apply run!).
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(app.read(countFile), "1", "TeamVerifiedStamp must prevent duplicate post-apply check run");
+});
+
+test("Chat 1.4.0: Spec Meeting lifecycle, 240 KB waiting-card pinning, queue pause, MAX_RUNNING_CHATS guard, #history summary, and spec export + UndoStore", async (t) => {
+  // 1. Verify serializeChatHistoryForStorage pins the latest waiting MeetingRecord across >40 messages and >240 KB.
+  const waitingMsg = {
+    role: "assistant" as const,
+    text: "[Meeting round 1] Đặt bàn quán cà phê",
+    meeting: {
+      request: "Đặt bàn quán cà phê",
+      round: 1,
+      opinions: {
+        product: { recommendation: "Giữ form 3 ô", reuse: [], concerns: [], questions: [] },
+        tech: { recommendation: "Lưu D1", reuse: [], concerns: [], questions: [] },
+      },
+      summary: {
+        agreed: ["Giữ form đặt bàn tối giản"],
+        agreedAfterDebate: [],
+        topics: [
+          {
+            id: "t1",
+            question: "Xác nhận đặt bàn qua đâu?",
+            options: [
+              { id: "a", text: "Mã trên màn hình", backedBy: ["product" as const] },
+              { id: "b", text: "Gửi email", backedBy: ["tech" as const] },
+            ],
+          },
+        ],
+        questionsForUser: ["Quán mở cửa mấy giờ?"],
+      },
+      replies: {},
+      missing: [],
+      calls: 4,
+      state: "waiting" as const,
+    },
+  };
+  const filler = Array.from({ length: 45 }, (_, i) => ({
+    role: (i % 2 === 0 ? "user" : "assistant") as "user" | "assistant",
+    text: `tin thường ${i} ${"x".repeat(6_000)}`,
+  }));
+  const compacted = serializeChatHistoryForStorage([waitingMsg, ...filler]);
+  assert.equal(compacted[0]?.meeting?.state, "waiting");
+  assert.equal(compacted[0]?.meeting?.request, "Đặt bàn quán cà phê");
+  assert.ok(Buffer.byteLength(JSON.stringify(compacted), "utf8") <= 240 * 1024);
+
+  // 2. Full end-to-end Meeting flow in VibecodeSidebarProvider.
+  const app = await start(t, { "index.html": "<h1>Cafe</h1>\n" });
+  app.post({ type: "switchTab", tab: "spec" });
+  await until("spec tab active", () => app.html().includes("setSpecMode"));
+  app.post({ type: "setSpecMode", value: "meeting" });
+  await until("meeting mode selected, permission menu hidden", () => !app.html().includes('id="vb-menu-setPermission"'));
+
+  app.post({ type: "sendPrompt", prompt: "Thiết kế tính năng đặt bàn quán cà phê" });
+  // Queue a second Meeting message while Round 1 is running: it must pause in queue once Round 1 enters "waiting"!
+  await until("meeting busy", () => app.html().includes('data-action="stopGeneration"'));
+  app.post({ type: "sendPrompt", prompt: "Bổ sung chọn khu vực trong nhà / ngoài trời" });
+  await until("queued pill shown", () => app.html().includes('data-action="removeQueued"'));
+
+  // 3 parallel role calls (product, tech, risk) -> answer with JSON opinions.
+  const c1 = await app.call(1);
+  const c2 = await app.call(2);
+  const c3 = await app.call(3);
+  for (const [idx, c] of [c1, c2, c3].entries()) {
+    c.end(
+      JSON.stringify({
+        recommendation: `Góc nhìn ${idx + 1}`,
+        reuse: ["index.html"],
+        concerns: [],
+        questions: [],
+      }),
+    );
+  }
+  // Chair call (4th call): 1 agreed point, 0 disagreement topics, 1 question for user.
+  const chair = await app.call(4);
+  chair.end(
+    JSON.stringify({
+      agreed: ["Form đặt bàn 3 trường ngay trên trang chủ"],
+      topics: [],
+      questionsForUser: ["Giờ nhận khách cuối cùng trong ngày?"],
+    }),
+  );
+
+  await app.idle();
+  assert.match(app.chatText(), /class="vb-card vb-meeting-card"[^>]*data-meeting-state="waiting"/);
+  assert.equal(app.tabs()[0]?.[1], "Đang hỏi bạn");
+  // Queued Meeting message stayed in queue instead of auto-starting Round 2!
+  assert.equal(app.calls.length, 4);
+  const pausedQueued = /data-action="removeQueued" data-value="([^"]+)"/.exec(app.html());
+  assert.ok(pausedQueued);
+  assert.match(app.html(), /data-action="sendQueued"/);
+  app.post({ type: "removeQueued", value: pausedQueued[1] });
+  await until("queued item removed", () => !app.html().includes('data-action="removeQueued"'));
+
+  // Follow-up question on the Vibe tab includes the meeting summary in #history() while keeping the meeting card waiting!
+  app.post({ type: "switchTab", tab: "vibe" });
+  await until("vibe tab", () => app.html().includes("setRunMode"));
+  app.post({ type: "sendPrompt", prompt: "Tóm tắt lại điểm đã thống nhất" });
+  const vibeFollowUp = await app.call(5);
+  assert.match(vibeFollowUp.prompt, /\[Meeting round 1\][\s\S]*Form đặt bàn 3 trường/);
+  vibeFollowUp.end("Đã tóm tắt.");
+  await app.idle();
+
+  // Check MAX_RUNNING_CHATS pre-flight guard on meetingWriteSpec: when 4 other chats are running, clicking meetingWriteSpec warns without clobbering draft.
+  const meetingChatId = app.chatIds()[0]!.id;
+  for (let i = 0; i < 4; i++) {
+    app.post({ type: "clearChat" });
+    await until(`busy chat ${i + 1} empty`, () => !app.chatText().includes("Tóm tắt lại") && !app.chatText().includes(`bận ${i}`));
+    app.post({ type: "sendPrompt", prompt: `bận ${i + 1}` });
+    await app.call(6 + i);
+  }
+  app.post({ type: "openChat", value: meetingChatId });
+  await until("back on meeting chat", () => app.chatText().includes('data-meeting-state="waiting"'));
+  warnings.length = 0;
+  app.post({
+    type: "meetingWriteSpec",
+    msgIndex: 1,
+    meetingDecisions: { picks: {}, answers: { "0": "21:30" } },
+  });
+  await until("max running chats warning", () => warnings.some((w) => /4 cuộc trò chuyện cùng chạy/.test(w)));
+  assert.doesNotMatch(app.html(), /input\.value = "Chốt thành đặc tả\."/);
+
+  // Finish one busy chat so meetingWriteSpec can run.
+  app.calls[5].end("xong bận 1");
+  await until("3 running chats left", () => app.tabs().filter(([, st]) => st === "Đang chạy").length === 3);
+
+  // Even with Accept edits ON, meetingWriteSpec filters out non-spec files and ALWAYS waits for user click!
+  app.post({ type: "setPermission", value: "accept" });
+  app.post({
+    type: "meetingWriteSpec",
+    msgIndex: 1,
+    meetingDecisions: { picks: {}, answers: { "0": "21:30" } },
+  });
+  const writeCall = await app.call(10);
+  assert.match(writeCall.prompt, /21:30/);
+  writeCall.end(
+    [
+      vibeFile(".vibecode/specs/requirements.md", "# Yêu cầu\n\n- Giờ đóng cửa: 21:30"),
+      vibeFile(".vibecode/specs/design.md", "# Thiết kế\n\n- Form 3 ô"),
+      vibeFile(".vibecode/specs/tasks.md", "# Việc cần làm\n\n- [ ] Tạo form đặt bàn"),
+      vibeFile("src/sneaky.js", "evil()"),
+    ].join("\n"),
+  );
+  await app.idle();
+
+  assert.match(app.chatText(), /data-meeting-state="written"/);
+  assert.match(app.chatText(), /Đã bỏ qua tệp ngoài thư mục đặc tả: src\/sneaky\.js/);
+  assert.equal(app.read("src/sneaky.js"), null);
+  assert.equal(app.read(".vibecode/specs/requirements.md"), null, "spec files wait for explicit Apply even under Accept edits");
+
+  // Apply spec files and verify UndoStore restores them cleanly.
+  const applyMatch = /data-action="applyAll" data-msg="(\d+)"/.exec(app.chatText());
+  assert.ok(applyMatch);
+  const specMsgIdx = Number(applyMatch[1]);
+  app.post({ type: "applyAll", msgIndex: specMsgIdx });
+  await until(
+    "spec files written and undo shown",
+    () => app.read(".vibecode/specs/requirements.md")?.includes("21:30") && app.chatText().includes('data-action="undoChanges"'),
+  );
+  assert.match(app.read(".vibecode/specs/tasks.md") ?? "", /Tạo form đặt bàn/);
+
+  warnings.length = 0;
+  app.post({ type: "undoChanges", msgIndex: specMsgIdx });
+  await until("spec files undone", () => app.read(".vibecode/specs/requirements.md") === null).catch((err) => {
+    throw new Error(`${err instanceof Error ? err.message : String(err)} (warnings: ${warnings.join(" | ")})`);
+  });
+  assert.equal(app.read(".vibecode/specs/design.md"), null);
+  assert.equal(app.read(".vibecode/specs/tasks.md"), null);
+
+  // Clean up remaining 3 background calls before test teardown.
+  for (const c of app.calls.slice(6, 9)) c.end("xong");
 });

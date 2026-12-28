@@ -111,6 +111,7 @@ const APP_COLORS_CSS = `
       --vb-danger-border: rgba(248, 81, 73, 0.45);
       --vb-focus: #38a872;
       --vb-shadow: rgba(0, 0, 0, 0.28);
+      --vb-backdrop: rgba(0, 0, 0, 0.52);
     }
     body.vscode-light, body.vscode-high-contrast-light {
       --vb-bg: var(--vscode-sideBar-background, #ffffff);
@@ -139,6 +140,7 @@ const APP_COLORS_CSS = `
       --vb-danger-border: rgba(196, 41, 28, 0.42);
       --vb-focus: #186f47;
       --vb-shadow: rgba(20, 64, 43, 0.12);
+      --vb-backdrop: rgba(16, 36, 26, 0.36);
     }`;
 
 /** The same rules for both sets of colours. */
@@ -160,7 +162,7 @@ const THEME_COLORS_CSS = `
       color-scheme: light dark;
       --vb-bg: var(--vscode-sideBar-background);
       --vb-rail: var(--vscode-editorGroupHeader-tabsBackground, var(--vscode-sideBar-background));
-      --vb-surface: var(--vscode-editorWidget-background);
+      --vb-surface: var(--vscode-editorWidget-background, var(--vscode-sideBar-background));
       --vb-surface-soft: color-mix(in srgb, var(--vscode-foreground) 5%, transparent);
       --vb-field: var(--vscode-input-background);
       --vb-code: var(--vscode-textCodeBlock-background, var(--vb-surface-soft));
@@ -186,6 +188,7 @@ const THEME_COLORS_CSS = `
       --vb-danger-border: color-mix(in srgb, var(--vb-danger) 45%, transparent);
       --vb-focus: var(--vscode-focusBorder);
       --vb-shadow: var(--vscode-widget-shadow, transparent);
+      --vb-backdrop: color-mix(in srgb, var(--vscode-foreground) 32%, transparent);
     }`;
 
 let inVibecodeStudio = false;

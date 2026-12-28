@@ -11,6 +11,8 @@ export interface Schedule {
   readonly hour: number;
   readonly minute: number;
   readonly budgetMinutes: number;
+  /** Package install commands for a fresh workspace copy, run only when manifests change. */
+  readonly setupCommands?: readonly string[];
   /** Commands the user approved, and the package.json scripts they had seen when doing so. */
   readonly checks: readonly string[];
   readonly approvedScripts: string;

@@ -34,9 +34,11 @@ registerHooks({
 
 const ext = (file: string) => import(`../packages/vscode-extension/src/${file}`);
 const { buildSidebarHtml } = await ext("sidebar-webview.ts");
+const { buildTeamBoardHtml } = await ext("team-board.ts");
 const { buildOnboardingPanelHtml } = await ext("onboarding.ts");
 const { buildFeedbackHtml } = await ext("feedback-form.ts");
 const { VibecodeN8nViewProvider } = await ext("automation/n8n-view.ts");
+const { buildN8nPreviewHtml } = await ext("automation/n8n-preview-graph.ts");
 const { VibecodeCronViewProvider } = await ext("automation/cron-view.ts");
 
 async function renderView(provider: { resolveWebviewView(view: unknown): void; refresh(): Promise<void> }): Promise<string> {
@@ -52,8 +54,74 @@ const sidebarState = {
   activeFilePath: "src/index.ts", gitSummary: "main", diagnosticCount: 2, ecosystem: [{ id: "a.b", label: "AB", pack: "debug", installed: false }], isBusy: false,
   messages: [
     { role: "user", text: "Hello" },
-    { role: "assistant", text: "Done", files: [{ path: "a.ts", content: "1" }], applied: ["a.ts"] },
-    { role: "assistant", text: "Done", changes: [{ path: "b.ts", kind: "added", content: "1", baseHash: null, binary: false }, { path: "c.ts", kind: "deleted", content: null, baseHash: "x", binary: true }], filesNotSaved: true },
+    {
+      role: "assistant",
+      text: "Done",
+      files: [{ path: "a.ts", content: "1" }],
+      applied: ["a.ts"],
+      postApply: {
+        state: "done",
+        checks: [{ command: "npm test", result: "passed" }],
+        changedByChecks: ["a.ts"],
+      },
+      memorySuggestion: {
+        id: "mem-1",
+        source: "chat",
+        notes: ["Use pnpm in this workspace"],
+        more: 1,
+      },
+      usage: {
+        source: "api",
+        calls: 4,
+        inputTokens: 3200,
+        outputTokens: 840,
+        costUsd: 0.01,
+      },
+    },
+    {
+      role: "assistant",
+      text: "Meeting summary",
+      meeting: {
+        request: "Add booking page",
+        round: 1,
+        calls: 6,
+        state: "waiting",
+        sameModel: true,
+        missing: ["risk"],
+        opinions: {
+          product: { recommendation: "Keep booking form short", reuse: ["index.html"], concerns: ["Mobile layout"], questions: [] },
+          tech: { recommendation: "Store in D1", reuse: ["db.ts"], concerns: [], questions: [] },
+        },
+        summary: {
+          agreed: ["Keep existing header"],
+          agreedAfterDebate: ["Confirm bookings manually in v1"],
+          topics: [
+            {
+              id: "t1",
+              question: "Require phone OTP?",
+              options: [
+                { id: "a", text: "Callback confirmation", backedBy: ["product"] },
+                { id: "b", text: "SMS OTP", backedBy: ["tech"] },
+              ],
+            },
+          ],
+          questionsForUser: ["Opening hours?"],
+        },
+        replies: {
+          product: { stances: [{ topicId: "t1", optionId: "a", reason: "No SMS fee" }] },
+        },
+      },
+    },
+    {
+      role: "assistant",
+      text: "Done",
+      changes: [
+        { path: "b.ts", kind: "added", content: "1", baseHash: null, binary: false },
+        { path: "c.ts", kind: "deleted", content: null, baseHash: "x", binary: true },
+      ],
+      filesNotSaved: true,
+      postApply: { state: "ready", checks: [] },
+    },
   ],
   agentSettings: {
     engine: "claude-code", roles: { planner: "claude-code", coder: "codex", reviewer: "" }, secondaryCoder: "antigravity", models: {}, roleModels: {},
@@ -72,17 +140,54 @@ const sidebarState = {
     { id: "git", label: "Git", state: "outdated", found: "", purpose: "History", url: "https://git-scm.com/downloads" },
     { id: "cf", label: "Cloudflare cf", state: "missing", found: "", purpose: "Cloudflare", command: "npm install -g cf" },
   ],
-  progress: [], awaitingPlan: true, hasWorkspaceFolder: true, undoableMessages: [], siteRules: "ecommerce", deployProvider: "cloudflare",
+  progress: [], awaitingPlan: true, hasWorkspaceFolder: true, undoableMessages: [], siteRules: "ecommerce", siteRegion: "all", deployProvider: "cloudflare",
+  postApplyCheck: true,
+  suggestMemory: true,
+  showUsage: true,
+  specMode: "meeting",
+  workflows: [{ slug: "review-pr", title: "Review PR", scope: "project", filePath: ".vibecode/workflows/review-pr.md" }],
 };
 
 async function allPages(lang: "vi" | "en"): Promise<Map<string, string>> {
   vscodeState.vibecodeTestLanguage = lang;
   const pages = new Map<string, string>();
-  for (const activeTab of ["vibe", "spec", "deploy", "settings"])
+  for (const activeTab of ["vibe", "spec", "deploy", "settings"] as const)
     pages.set(`sidebar ${activeTab}`, buildSidebarHtml({ ...sidebarState, activeTab, uiLanguage: lang }));
-  for (const track of ["beginner", "pro"]) pages.set(`welcome ${track}`, buildOnboardingPanelHtml(track, lang));
+  pages.set("sidebar spec solo", buildSidebarHtml({ ...sidebarState, activeTab: "spec", specMode: "solo", uiLanguage: lang }));
+  pages.set(
+    "team board",
+    buildTeamBoardHtml(
+      {
+        provider: sidebarState.provider as "gemini",
+        model: sidebarState.model,
+        configuredProviders: sidebarState.configuredProviders as ["gemini"],
+        cliStatuses: sidebarState.cliStatuses as never,
+        agentSettings: sidebarState.agentSettings as never,
+        agentModels: sidebarState.agentModels as never,
+      },
+      lang,
+    ),
+  );
+  for (const track of ["beginner", "pro"] as const) pages.set(`welcome ${track}`, buildOnboardingPanelHtml(track, lang));
   pages.set("feedback", buildFeedbackHtml("Vibecode Studio"));
   pages.set("n8n", await renderView(new VibecodeN8nViewProvider({ getNamedSecret: async () => undefined }, async () => {})));
+  pages.set(
+    "n8n preview",
+    buildN8nPreviewHtml({
+      fileLabel: "workflows/sample.n8n.json",
+      rawText: JSON.stringify({
+        name: "Sample Flow",
+        settings: { timezone: "Asia/Ho_Chi_Minh" },
+        nodes: [
+          { id: "1", name: "Trigger", type: "n8n-nodes-base.manualTrigger", position: [0, 0] },
+          { id: "2", name: "AI", type: "@n8n/n8n-nodes-langchain.agent", position: [240, 0], credentials: { openAiApi: {} } },
+        ],
+        connections: { Trigger: { main: [[{ node: "AI", type: "main", index: 0 }]] } },
+      }),
+      statusMessage: "Sample status",
+      pushedWorkflow: { id: "42", name: "Sample Flow" },
+    }),
+  );
   pages.set("cron", await renderView(new VibecodeCronViewProvider(async () => {})));
   return pages;
 }

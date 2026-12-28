@@ -36,6 +36,32 @@ export interface AiImage {
 /** How long a model thinks before it answers. */
 export type AiEffort = "low" | "medium" | "high" | "max";
 
+export interface AiUsage {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  /** Tokens served from prompt cache (included inside inputTokens). */
+  readonly cachedInputTokens?: number;
+  /** True when talking to a local server on this machine (localhost / 127.0.0.1 / [::1]). */
+  readonly local?: boolean;
+}
+
+export function isLocalAiEndpoint(endpoint: string): boolean {
+  try {
+    const { hostname } = new URL(endpoint.trim());
+    const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "0.0.0.0";
+  } catch {
+    return false;
+  }
+}
+
+const requestShapes = new Map<string, number>();
+
+/** Clears remembered fallback request shapes between tests. */
+export function forgetRequestShapes(): void {
+  requestShapes.clear();
+}
+
 export interface StreamAiRequest {
   readonly provider: AiProviderId;
   readonly apiKey?: string;
@@ -48,10 +74,35 @@ export interface StreamAiRequest {
   /** Left out for the model's own default. A model that does not know it answers without it. */
   readonly effort?: AiEffort;
   readonly onToken?: (chunk: string) => void;
+  /** Called once before onFinish when token usage is reported or the endpoint is local. */
+  readonly onUsage?: (usage: AiUsage) => void;
   /** Called once, after the last token. */
   readonly onFinish?: (reason: AiFinishReason) => void;
   readonly fetchImpl?: typeof fetch;
   readonly signal?: AbortSignal;
+}
+
+function normalizeVibeFilePath(raw: string): string | null {
+  const normalized = raw.trim().replaceAll("\\", "/");
+  if (
+    !normalized ||
+    normalized.endsWith("/") ||
+    normalized.includes(":") ||
+    /[\u0000-\u001f]/.test(normalized) ||
+    /%2e|%2f|%5c/i.test(normalized)
+  ) {
+    return null;
+  }
+  const rawSegments = normalized.split("/");
+  if (rawSegments.some((s) => s === "..")) return null;
+  const segments = rawSegments.filter((s) => s !== "" && s !== ".");
+  if (
+    segments.length === 0 ||
+    segments.some((s) => s === ".." || /[. ]$/.test(s) || /^(\.git[. ]*|git~\d+)$/i.test(s))
+  ) {
+    return null;
+  }
+  return segments.join("/");
 }
 
 export function parseVibeFilesFromResponse(rawText: string): VirtualFile[] {
@@ -60,12 +111,10 @@ export function parseVibeFilesFromResponse(rawText: string): VirtualFile[] {
   let match: RegExpExecArray | null;
 
   while ((match = regex.exec(rawText)) !== null) {
-    const rawPath = match[1].trim().replaceAll("\\", "/").replace(/^\/+/, "");
-    if (!rawPath || rawPath.includes("..") || rawPath.startsWith(".git")) {
-      continue;
-    }
+    const cleanPath = normalizeVibeFilePath(match[1]);
+    if (!cleanPath) continue;
     const content = match[2].replace(/^\r?\n/, "").replace(/\s+$/, "\n");
-    files.push({ path: rawPath, content });
+    files.push({ path: cleanPath, content });
   }
 
   return files;
@@ -154,21 +203,39 @@ const FINISH_REASONS: Readonly<Record<string, AiFinishReason>> = {
 export async function streamAiGeneration(req: StreamAiRequest): Promise<string> {
   const fetchFn = req.fetchImpl ?? ((input, init) => fetch(input, init));
   const images = req.images ?? [];
-  /** Which levels exist differs from model to model, and the providers have no list of them. */
-  const post = async (url: string, headers: Record<string, string>, body: object, effort: object): Promise<Response> => {
-    const send = (content: object) =>
-      fetchFn(url, { method: "POST", headers, signal: req.signal, body: JSON.stringify(content) });
-    if (!req.effort) return send(body);
-    const res = await send({ ...body, ...effort });
-    if (res.status !== 400 && res.status !== 422) return res;
-    return send(body);
+  /** Which levels and stream options exist differs from server to server; remember the working shape per session. */
+  const post = async (
+    url: string,
+    model: string,
+    headers: Record<string, string>,
+    body: object,
+    shapes: readonly object[],
+  ): Promise<Response> => {
+    const send = (extra: object) =>
+      fetchFn(url, { method: "POST", headers, signal: req.signal, body: JSON.stringify({ ...body, ...extra }) });
+    if (shapes.length <= 1) return send(shapes[0] ?? {});
+    const key = `${url}\0${model}\0${req.effort ?? ""}`;
+    const startAt = Math.min(requestShapes.get(key) ?? 0, shapes.length - 1);
+    for (let i = startAt; i < shapes.length; i++) {
+      const res = await send(shapes[i]);
+      if (res.status !== 400 && res.status !== 422) {
+        if (res.ok) requestShapes.set(key, i);
+        return res;
+      }
+      if (i === shapes.length - 1) return res;
+    }
+    return send({});
   };
+
   let fullText = "";
   let finish: AiFinishReason = "unknown";
+  let usage: AiUsage | undefined;
+  const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
   const setFinish = (reason: unknown) => {
     if (typeof reason === "string") finish = FINISH_REASONS[reason] ?? "unknown";
   };
   const done = (): string => {
+    if (usage) req.onUsage?.(usage);
     req.onFinish?.(finish);
     return fullText;
   };
@@ -182,8 +249,12 @@ export async function streamAiGeneration(req: StreamAiRequest): Promise<string> 
   if (req.provider === "gemini") {
     const model = req.model ?? DEFAULT_AI_MODELS.gemini;
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
+    const effortShape = {
+      generationConfig: { thinkingConfig: { thinkingLevel: req.effort === "max" ? "HIGH" : req.effort?.toUpperCase() } },
+    };
     const res = await post(
       endpoint,
+      model,
       { "Content-Type": "application/json", "x-goog-api-key": req.apiKey ?? "" },
       {
         systemInstruction: { parts: [{ text: req.systemPrompt }] },
@@ -197,18 +268,35 @@ export async function streamAiGeneration(req: StreamAiRequest): Promise<string> 
           },
         ],
       },
-      { generationConfig: { thinkingConfig: { thinkingLevel: req.effort === "max" ? "HIGH" : req.effort?.toUpperCase() } } },
+      req.effort ? [effortShape, {}] : [{}],
     );
     await readSseLines(await openStream(res, "Gemini"), (data) => {
-      const { candidates, promptFeedback } = data as {
+      const { candidates, promptFeedback, usageMetadata } = data as {
         candidates?: Array<{
           content?: { parts?: Array<{ text?: string; thought?: boolean }> };
           finishReason?: string;
         }>;
         promptFeedback?: { blockReason?: string };
+        usageMetadata?: {
+          promptTokenCount?: unknown;
+          candidatesTokenCount?: unknown;
+          thoughtsTokenCount?: unknown;
+          cachedContentTokenCount?: unknown;
+        };
       };
       const parts = candidates?.[0]?.content?.parts ?? [];
       emit(parts.map((p) => (p.thought ? "" : (p.text ?? ""))).join(""));
+      if (usageMetadata && typeof usageMetadata === "object") {
+        const cached =
+          usageMetadata.cachedContentTokenCount !== undefined
+            ? num(usageMetadata.cachedContentTokenCount)
+            : undefined;
+        usage = {
+          inputTokens: num(usageMetadata.promptTokenCount),
+          outputTokens: num(usageMetadata.candidatesTokenCount) + num(usageMetadata.thoughtsTokenCount),
+          ...(cached !== undefined ? { cachedInputTokens: cached } : {}),
+        };
+      }
       setFinish(promptFeedback?.blockReason ? "SAFETY" : candidates?.[0]?.finishReason);
     });
     return done();
@@ -216,8 +304,10 @@ export async function streamAiGeneration(req: StreamAiRequest): Promise<string> 
 
   if (req.provider === "claude") {
     const model = req.model ?? DEFAULT_AI_MODELS.claude;
+    const effortShape = { output_config: { effort: req.effort } };
     const res = await post(
       "https://api.anthropic.com/v1/messages",
+      model,
       {
         "Content-Type": "application/json",
         "x-api-key": req.apiKey ?? "",
@@ -244,15 +334,54 @@ export async function streamAiGeneration(req: StreamAiRequest): Promise<string> 
           },
         ],
       },
-      { output_config: { effort: req.effort } },
+      req.effort ? [effortShape, {}] : [{}],
     );
+    let claudeIn = 0;
+    let claudeOut = 0;
+    let claudeCached: number | undefined;
+    let claudeSawUsage = false;
     await readSseLines(await openStream(res, "Anthropic"), (data) => {
-      const { type, delta } = data as {
+      const { type, delta, message, usage: deltaUsage } = data as {
         type?: string;
         delta?: { text?: string; stop_reason?: string };
+        message?: { usage?: Record<string, unknown> };
+        usage?: Record<string, unknown>;
       };
+      if (type === "message_start" && message?.usage && typeof message.usage === "object") {
+        const u = message.usage;
+        claudeIn = num(u.input_tokens) + num(u.cache_read_input_tokens) + num(u.cache_creation_input_tokens);
+        if (u.cache_read_input_tokens !== undefined) claudeCached = num(u.cache_read_input_tokens);
+        if (u.output_tokens !== undefined) claudeOut = num(u.output_tokens);
+        claudeSawUsage = true;
+      }
       if (type === "content_block_delta" && delta?.text) emit(delta.text);
-      if (type === "message_delta") setFinish(delta?.stop_reason);
+      if (type === "message_delta") {
+        if (deltaUsage && typeof deltaUsage === "object") {
+          if (deltaUsage.output_tokens !== undefined) claudeOut = num(deltaUsage.output_tokens);
+          if (
+            deltaUsage.input_tokens !== undefined ||
+            deltaUsage.cache_read_input_tokens !== undefined ||
+            deltaUsage.cache_creation_input_tokens !== undefined
+          ) {
+            claudeIn =
+              num(deltaUsage.input_tokens) +
+              num(deltaUsage.cache_read_input_tokens) +
+              num(deltaUsage.cache_creation_input_tokens);
+          }
+          if (deltaUsage.cache_read_input_tokens !== undefined) {
+            claudeCached = num(deltaUsage.cache_read_input_tokens);
+          }
+          claudeSawUsage = true;
+        }
+        setFinish(delta?.stop_reason);
+      }
+      if (claudeSawUsage) {
+        usage = {
+          inputTokens: claudeIn,
+          outputTokens: claudeOut,
+          ...(claudeCached !== undefined ? { cachedInputTokens: claudeCached } : {}),
+        };
+      }
     });
     return done();
   }
@@ -263,6 +392,10 @@ export async function streamAiGeneration(req: StreamAiRequest): Promise<string> 
       ? customUrl || DEFAULT_CUSTOM_AI_URL
       : "https://api.openai.com/v1/chat/completions";
   const model = req.model ?? DEFAULT_AI_MODELS[req.provider];
+  const local = req.provider === "custom" && isLocalAiEndpoint(endpoint);
+  if (local) {
+    usage = { inputTokens: 0, outputTokens: 0, local: true };
+  }
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
@@ -272,8 +405,18 @@ export async function streamAiGeneration(req: StreamAiRequest): Promise<string> 
   } else if (req.provider === "custom") {
     headers.Authorization = "Bearer ollama";
   }
+  const streamOpts = { stream_options: { include_usage: true } };
+  const shapes: readonly object[] =
+    req.provider === "custom"
+      ? req.effort
+        ? [{ ...streamOpts, reasoning_effort: req.effort }, { reasoning_effort: req.effort }, {}]
+        : [streamOpts, {}]
+      : req.effort
+        ? [{ ...streamOpts, reasoning_effort: req.effort }, streamOpts]
+        : [streamOpts];
   const res = await post(
     endpoint,
+    model,
     headers,
     {
       model,
@@ -294,13 +437,28 @@ export async function streamAiGeneration(req: StreamAiRequest): Promise<string> 
         },
       ],
     },
-    { reasoning_effort: req.effort },
+    shapes,
   );
   await readSseLines(await openStream(res, "OpenAI-compatible"), (data) => {
-    const { choices } = data as {
+    const { choices, usage: rawUsage } = data as {
       choices?: Array<{ delta?: { content?: string }; finish_reason?: string | null }>;
+      usage?: {
+        prompt_tokens?: unknown;
+        completion_tokens?: unknown;
+        prompt_tokens_details?: { cached_tokens?: unknown };
+      } | null;
     };
     emit(choices?.[0]?.delta?.content ?? "");
+    if (rawUsage && typeof rawUsage === "object") {
+      const cachedRaw = rawUsage.prompt_tokens_details?.cached_tokens;
+      const cached = cachedRaw !== undefined ? num(cachedRaw) : undefined;
+      usage = {
+        inputTokens: num(rawUsage.prompt_tokens),
+        outputTokens: num(rawUsage.completion_tokens),
+        ...(cached !== undefined ? { cachedInputTokens: cached } : {}),
+        ...(local ? { local: true } : {}),
+      };
+    }
     setFinish(choices?.[0]?.finish_reason);
   });
   return done();

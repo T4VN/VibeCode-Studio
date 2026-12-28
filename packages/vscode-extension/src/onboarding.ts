@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
-import { currentUiLanguage, type UiLanguage } from "./i18n.ts";
+import { currentUiLanguage, saveUiLanguage, type UiLanguage } from "./i18n.ts";
 import { guideUrl, pageColorsCss, svgIcon } from "./webview-ui-kit.ts";
 
 export type OnboardingTrack = "beginner" | "pro";
@@ -106,6 +106,45 @@ export function buildOnboardingPanelHtml(
     width: 100%;
     max-width: 760px;
     margin: 0 auto;
+  }
+  .lang-bar {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 10px;
+  }
+  .lang-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 999px;
+    border: 1px solid var(--vb-border);
+    background: var(--vb-surface-soft);
+  }
+  .lang-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 4px 0 6px;
+    color: var(--vb-muted);
+  }
+  .lang-pill {
+    min-height: 26px;
+    padding: 3px 10px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--vb-muted);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .lang-pill:hover { color: var(--vb-bright); }
+  .lang-pill.is-on {
+    background: var(--vb-accent);
+    color: var(--vb-on-accent);
+    font-weight: 600;
   }
   .hero {
     display: flex;
@@ -350,6 +389,51 @@ export function buildOnboardingPanelHtml(
     outline: 2px solid var(--vb-focus);
     outline-offset: 2px;
   }
+  @media (max-height: 760px) {
+    .onboard-shell {
+      padding: 18px 20px;
+      align-items: flex-start;
+    }
+    .lang-bar {
+      margin-bottom: 6px;
+    }
+    .hero {
+      margin-bottom: 14px;
+    }
+    .hero-logo {
+      margin-bottom: 8px;
+      transform: scale(0.86);
+    }
+    .hero-badge {
+      margin-bottom: 6px;
+    }
+    .hero-title {
+      font-size: 20px;
+      margin-bottom: 4px;
+    }
+    .hero-sub {
+      font-size: 12.5px;
+      line-height: 1.4;
+    }
+    .mode-tab {
+      min-height: 36px;
+      padding: 6px 14px 6px 12px;
+    }
+    .card-body {
+      padding: 14px 16px 16px;
+    }
+    .card-desc {
+      margin-bottom: 10px;
+    }
+    .feature-list {
+      margin-bottom: 12px;
+      gap: 6px;
+    }
+    .onboard-footer {
+      margin-top: 12px;
+      padding-top: 10px;
+    }
+  }
   @media (max-width: 560px) {
     .onboard-shell {
       padding: 24px 16px;
@@ -370,6 +454,13 @@ export function buildOnboardingPanelHtml(
 <body>
   <main class="onboard-shell">
     <div class="onboard-container">
+      <div class="lang-bar">
+        <div class="lang-switch" role="group" aria-label="${en ? "Interface language" : "Ngôn ngữ giao diện"}">
+          <span class="lang-icon" aria-hidden="true">${svgIcon("globe", 13)}</span>
+          <button type="button" class="lang-pill${!en ? " is-on" : ""}" data-ui-lang="vi" aria-pressed="${!en}">Tiếng Việt</button>
+          <button type="button" class="lang-pill${en ? " is-on" : ""}" data-ui-lang="en" aria-pressed="${en}">English</button>
+        </div>
+      </div>
       <header class="hero">
         <div class="hero-logo">${VIBECODE_LOGO_SVG}</div>
         <div class="hero-badge">VIBECODE STUDIO · SETUP</div>
@@ -386,21 +477,21 @@ export function buildOnboardingPanelHtml(
           ${modeTab("beginner", svgIcon("graduation", 17), "Teach")}
           <div class="card-body">
           <div class="card-top">
-            <h2 class="card-title">${en ? "Beginner · New to Coding" : "Người mới · Chưa biết code"}</h2>
-            <span class="track-pill">${en ? "Guided · Step-by-Step" : "Guided · Cầm tay chỉ việc"}</span>
+            <h2 class="card-title">${en ? "Guided · Step-by-Step" : "Có hướng dẫn · Giải thích từng bước"}</h2>
+            <span class="track-pill">${en ? "Teach · Clear &amp; Guided" : "Teach · Dễ hiểu"}</span>
           </div>
           <p class="card-desc">${
             en
-              ? "For product builders, founders, creators, or anyone getting started with AI."
-              : "Dành cho người làm sản phẩm, kinh doanh, sáng tạo nội dung hoặc mới làm quen AI."
+              ? "Best if you are new to coding, non-technical, or want clear step-by-step explanations (BA, PM, founders, creators...)."
+              : "Phù hợp khi bạn mới bắt đầu, không chuyên code, hoặc muốn AI giải thích rõ từng bước (BA, PM, chủ sản phẩm, kinh doanh...)."
           }</p>
           <ul class="feature-list">
             <li class="feature-item">
               <span class="feature-check">${checkSvg}</span>
               <span>${
                 en
-                  ? "Clear step-by-step explanations in Teach Mode"
-                  : "AI giải thích dễ hiểu từng bước bằng tiếng Việt (Teach Mode)"
+                  ? "Clear step-by-step explanations with review before applying (Teach Mode)"
+                  : "AI giải thích dễ hiểu từng bước, duyệt trước khi áp dụng (Teach Mode)"
               }</span>
             </li>
             <li class="feature-item">
@@ -415,13 +506,13 @@ export function buildOnboardingPanelHtml(
               <span class="feature-check">${checkSvg}</span>
               <span>${
                 en
-                  ? "Build websites, n8n workflows &amp; 24/7 scheduled jobs without terminal commands"
-                  : "Tạo web, quy trình n8n &amp; lịch chạy tự động 24/7 không cần gõ lệnh"
+                  ? "Build websites, specs, n8n workflows &amp; 24/7 scheduled jobs without terminal commands"
+                  : "Tạo web, đặc tả, quy trình n8n &amp; lịch chạy 24/7 không cần gõ lệnh"
               }</span>
             </li>
           </ul>
           <button type="button" class="cta" data-select="beginner">${
-            en ? "Start with Step-by-Step Guide →" : "Bắt đầu với Hướng dẫn từng bước →"
+            en ? "Start in Teach Mode →" : "Bắt đầu với chế độ Teach →"
           }</button>
           </div>
         </article>
@@ -430,42 +521,42 @@ export function buildOnboardingPanelHtml(
           ${modeTab("pro", svgIcon("sparkle", 17), "Vibe")}
           <div class="card-body">
           <div class="card-top">
-            <h2 class="card-title">${en ? "Experienced · Developer" : "Đã biết code · Developer"}</h2>
-            <span class="track-pill">${en ? "Pro · Full Speed" : "Pro · Tốc độ tối đa"}</span>
+            <h2 class="card-title">${en ? "Fast · Full Control" : "Tốc độ cao · Chủ động quy trình"}</h2>
+            <span class="track-pill">${en ? "Vibe · Pro Workflow" : "Vibe · Chuyên sâu"}</span>
           </div>
           <p class="card-desc">${
             en
-              ? "For software engineers who want full control over architecture and source code."
-              : "Dành cho lập trình viên, kỹ sư phần mềm muốn kiểm soát sâu kiến trúc và mã nguồn."
+              ? "For Developers, BAs, PMs, QA, FDEs, or anyone comfortable with software workflows who wants direct, concise output."
+              : "Dành cho Developer, BA, PM, QA, FDE hoặc bất kỳ ai đã quen quy trình sản phẩm và muốn AI đi thẳng vào việc."
           }</p>
           <ul class="feature-list">
             <li class="feature-item">
               <span class="feature-check">${checkSvg}</span>
               <span>${
                 en
-                  ? "Fast inline diffs, F5 Auto-Debug, Vibecode Specs &amp; Security check"
-                  : "Diff gọn nhanh, F5 Auto-Debug, Vibecode Specs &amp; Check bảo mật"
+                  ? "Concise diffs, F5 Auto-Debug, Spec Meetings &amp; security checks"
+                  : "Diff gọn nhanh, F5 Auto-Debug, họp Đặc tả (Spec Meeting) &amp; quét bảo mật"
               }</span>
             </li>
             <li class="feature-item">
               <span class="feature-check">${checkSvg}</span>
               <span>${
                 en
-                  ? "Multi-Agent Team: Opus orchestration + parallel Agy &amp; Codex + Cross-Audit"
-                  : "Multi-Agent Team: Opus điều phối + Agy &amp; Codex song song + Cross-Audit"
+                  ? "Multi-Agent AI Role Board: orchestration, parallel coding &amp; cross-audit"
+                  : "Đội AI đa vai (AI Role Board): điều phối, code song song &amp; phản biện chéo"
               }</span>
             </li>
             <li class="feature-item">
               <span class="feature-check">${checkSvg}</span>
               <span>${
                 en
-                  ? "1-Click multi-cloud deploy (Cloudflare, Vercel, Netlify, GitHub Pages)"
-                  : "Deploy 1-Click đa nền tảng (Cloudflare, Vercel, Netlify, GitHub Pages)"
+                  ? "n8n automation, 24/7 schedules &amp; 1-click multi-cloud deploy"
+                  : "Tự động hóa n8n, lịch chạy 24/7 &amp; deploy 1-Click lên nhiều nền tảng"
               }</span>
             </li>
           </ul>
           <button type="button" class="cta" data-select="pro">${
-            en ? "Enter Developer Mode →" : "Vào thẳng chế độ Developer →"
+            en ? "Start in Vibe Mode →" : "Vào thẳng chế độ Vibe →"
           }</button>
           </div>
         </article>
@@ -496,6 +587,12 @@ export function buildOnboardingPanelHtml(
         card.classList.toggle("is-active", on);
         card.querySelector(".mode-tab").setAttribute("aria-pressed", String(on));
       });
+
+    document.querySelectorAll("[data-ui-lang]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        if (!submitted) vscode.postMessage({ type: "setUiLanguage", value: btn.dataset.uiLang });
+      }),
+    );
 
     // The button starts. The rest of the card only changes the mode, and the page stays open.
     document.querySelectorAll("[data-track]").forEach((card) =>
@@ -679,6 +776,9 @@ export class OnboardingPanel implements vscode.Disposable {
         }
       } else if (msg.type === "setMode" && (msg.track === "beginner" || msg.track === "pro")) {
         await savePersona(personaOf(msg.track));
+        this.refresh();
+      } else if (msg.type === "setUiLanguage" && (msg.value === "vi" || msg.value === "en" || msg.value === "auto")) {
+        await saveUiLanguage(msg.value);
         this.refresh();
       } else if (msg.type === "ready") {
         void panel.webview.postMessage({ type: "mode", track: currentTrack() });

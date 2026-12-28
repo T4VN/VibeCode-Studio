@@ -1,10 +1,31 @@
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import { setHostApp } from "../packages/vscode-extension/src/webview-ui-kit.ts";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
+
+registerHooks({
+  resolve: (specifier, context, next) =>
+    specifier === "vscode"
+      ? {
+          url: `data:text/javascript,${encodeURIComponent(`
+            export const ViewColumn = { One: 1 };
+            export const env = { appName: "Vibecode Studio", language: "vi" };
+            export const workspace = { getConfiguration: () => ({ get: (_k, fb) => fb }) };
+            export const Uri = { parse: (p) => ({ path: p }), joinPath: (b, ...p) => ({ path: [b?.path || "", ...p].join("/") }) };
+            export const window = { createWebviewPanel: () => ({ webview: { html: "", postMessage: async () => true, onDidReceiveMessage: () => ({ dispose() {} }) }, reveal() {}, onDidDispose: () => ({ dispose() {} }), dispose() {} }) };
+            export default { ViewColumn, env, workspace, Uri, window };
+          `)}`,
+          shortCircuit: true,
+        }
+      : next(specifier, context),
+});
+
+const { buildTeamBoardHtml } = await import("../packages/vscode-extension/src/team-board.ts");
+
 import { autoModelLabel, listApiModels, readAgyModels, readCliModels } from "../packages/vscode-extension/src/agents/models.ts";
 import { fileURLToPath } from "node:url";
 import { createApiBackend } from "../packages/vscode-extension/src/agents/api-backend.ts";
@@ -19,7 +40,12 @@ import {
 import { sanitizeCustomRoles } from "../packages/vscode-extension/src/agents/custom-roles.ts";
 import { buildSidebarHtml, formatTokens } from "../packages/vscode-extension/src/sidebar-webview.ts";
 import {
+  buildReReviewAddendum,
+  COPY_SETUP_COMMANDS,
+  isCopySetupCommand,
   runTeam,
+  splitSetupAndChecks,
+  type PlanDecision,
   type TeamDecision,
   type TeamHooks,
   type TeamRequest,
@@ -434,27 +460,58 @@ test("Agent Settings UI: renders CLI account, plan badge, quota summary, daily u
   assert.doesNotMatch(html, /#0078d4|#2f81f7|#4493f8|#60a5fa|#6d55e8|#5e47db|#a394ff|#8f7cff/i);
 
   // One list holds AI and model together, and only what is connected.
-  const choices = (id: string): string[] =>
-    [...(new RegExp(`<select id="${id}">([\\s\\S]*?)</select>`).exec(html)?.[1] ?? "").matchAll(/value="([^"]*)" (selected)?>([^<]*)/g)]
+  const choicesFrom = (sourceHtml: string, id: string): string[] =>
+    [...(new RegExp(`<select id="${id}"[^>]*>([\\s\\S]*?)</select>`).exec(sourceHtml)?.[1] ?? "").matchAll(/value="([^"]*)"(?:\s*(selected))?\s*>([^<]*)/g)]
       .map(([, value, selected, label]) => `${selected ? "*" : ""}${value}=${label}`);
-  assert.deepEqual(choices("vb-engine"), [
+  assert.deepEqual(choicesFrom(html, "vb-engine"), [
     "*claude-code|=Để Claude Code tự chọn",
     "antigravity|=Để Antigravity tự chọn",
     "antigravity|gemini-x=Antigravity · Gemini &lt;/script&gt; X",
   ]);
-  assert.ok(choices("vb-role-planner").includes("*antigravity|=Antigravity · Như ô chat (Gemini &lt;/script&gt; X)"));
+  // Left sidebar ai-team card is slimmed to summary + 2 presets + 1 primary openTeamBoard button.
+  assert.doesNotMatch(html, /id="vb-role-planner"/);
+  assert.match(html, /data-action="presetOpusDualAudit"/);
+  assert.match(html, /data-action="presetClaudeAgyTeam"/);
+  assert.match(html, /class="vb-btn vb-btn-primary" data-action="openTeamBoard"/);
+
+  // Detailed role selects and fallback list live on buildTeamBoardHtml().
+  const boardHtml = buildTeamBoardHtml({
+    provider: "gemini",
+    model: "gemini-3.5-flash-lite",
+    configuredProviders: [],
+    agentSettings: {
+      engine: "claude-code",
+      roles: { planner: "antigravity", coder: "codex", reviewer: "" },
+      secondaryCoder: "",
+      models: { antigravity: "gemini-x" },
+      roleModels: { reviewer: "retired" },
+      parallelCoders: true,
+      crossAudit: true,
+      decisionGate: true,
+      template: "standard",
+      fallback: [],
+      customRoles: [],
+    },
+    agentModels: { antigravity: [{ id: "gemini-x", name: "Gemini </script> X" }] },
+    cliStatuses: [
+      { id: "claude-code", path: "/bin/claude", version: "2.1.358", auth: "signed-in" },
+      { id: "antigravity", path: "/bin/agy", version: "1.6.4", auth: "signed-in" },
+      { id: "codex", path: null, version: null, auth: "unknown" },
+    ],
+  });
+  assert.ok(choicesFrom(boardHtml, "vb-role-planner").includes("*antigravity|=Antigravity · Như ô chat (Gemini &lt;/script&gt; X)"));
   // A choice from before is shown with its reason, for that job only.
-  assert.ok(choices("vb-role-coder").includes("*codex|=Codex (chưa kết nối)"));
-  assert.ok(!choices("vb-role-planner").join().includes("codex"));
-  assert.ok(choices("vb-role-reviewer").includes("*claude-code|retired=Claude Code · retired (không có trong danh sách)"));
-  assert.deepEqual(choices("vb-fallback-0").map((c) => c.split("=")[0]), ["*", "claude-code", "antigravity"]);
+  assert.ok(choicesFrom(boardHtml, "vb-role-coder").includes("*codex|=Codex (chưa kết nối)"));
+  assert.ok(!choicesFrom(boardHtml, "vb-role-planner").join().includes("codex"));
+  assert.ok(choicesFrom(boardHtml, "vb-role-reviewer").includes("*claude-code|retired=Claude Code · retired (không có trong danh sách)"));
+  assert.deepEqual(choicesFrom(boardHtml, "vb-fallback-add").map((c) => c.split("=")[0]), ["", "claude-code", "antigravity"]);
 
   // The AI comes first, the rest is folded into groups that say how they are set, and saving waits for a change.
   const at = (text: string) => html.indexOf(text);
   assert.ok(at('id="vb-engine"') < at('data-keep="accounts"') && at('data-keep="accounts"') < at('data-keep="api-key"'));
   assert.ok(at('data-keep="api-key"') < at('data-keep="ai-team"') && at('data-keep="ai-team"') < at('data-keep="project"'));
   assert.doesNotMatch(html, /data-keep="(accounts|api-key|ai-team|project)" open/);
-  assert.match(html, /Lập kế hoạch: Antigravity\. Viết code: Codex\./);
+  assert.match(html, /Lập kế hoạch: Antigravity · Viết code: Codex · Rà soát: Claude Code \(retired\)/);
   assert.match(html, /id="vb-save-bar" hidden/);
 });
 
@@ -1524,4 +1581,245 @@ test("Team: the planner is only asked for pages when they are opened, and only p
     assert.equal(JSON.stringify(backends.planner.seen[0].outputSchema).includes('"pages"'), askPages);
     assert.equal(backends.planner.seen[0].prompt.includes("pages:"), askPages);
   }
+});
+
+function installFakeNpmCi(t: TestContext): { readonly count: () => number } {
+  const binDir = tempDir(t);
+  const logFile = path.join(binDir, "npm-ci.log");
+  if (process.platform === "win32") {
+    fs.writeFileSync(
+      path.join(binDir, "npm.cmd"),
+      `@echo off\r\nif "%1"=="ci" echo ci>>"${logFile}"\r\nexit /b 0\r\n`,
+      "utf8",
+    );
+  } else {
+    const sh = path.join(binDir, "npm");
+    fs.writeFileSync(sh, `#!/bin/sh\nif [ "$1" = "ci" ]; then echo ci >> "${logFile}"; fi\nexit 0\n`, {
+      mode: 0o755,
+    });
+  }
+  const origPath = process.env.PATH ?? "";
+  process.env.PATH = `${binDir}${path.delimiter}${origPath}`;
+  t.after(() => {
+    process.env.PATH = origPath;
+  });
+  return {
+    count: () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8").trim().split(/\r?\n/).filter(Boolean).length : 0),
+  };
+}
+
+test("Team PR 1: setupCommands skip re-install on Retest, re-run on root/monorepo manifest or git-tracked lockfile change, guard scripts before setup, and capture linter edits", async (t) => {
+  assert.equal(isCopySetupCommand("npm ci"), true);
+  assert.equal(isCopySetupCommand("npm test"), false);
+  assert.ok(COPY_SETUP_COMMANDS.has("pnpm install --frozen-lockfile"));
+  const legacy: Extract<PlanDecision, { action: "approve" }> = {
+    action: "approve",
+    checks: ["npm ci", "npm test"],
+  };
+  assert.deepEqual(splitSetupAndChecks(legacy), {
+    setupCommands: ["npm ci"],
+    checks: ["npm test"],
+  });
+
+  const npmSpy = installFakeNpmCi(t);
+  const helperDir = tempDir(t);
+  const counterFile = path.join(helperDir, "test-runs.log");
+  const checkScript = path.join(helperDir, "check.mjs");
+  fs.writeFileSync(
+    checkScript,
+    `import fs from "node:fs";\nfs.appendFileSync(${JSON.stringify(counterFile)}, "1\\n");\nprocess.exit(fs.readFileSync("a.js", "utf8").includes("bad") ? 1 : 0);\n`,
+    "utf8",
+  );
+  const checkCmd = `node "${checkScript}"`;
+
+  // 1) Legacy PlanDecision with ["npm ci", checkCmd]: Retest after failed check runs checkCmd twice, but "npm ci" ONLY ONCE!
+  const run1 = await team(
+    t,
+    {
+      planner: [answer(PLAN)],
+      coder: [edit("bad\n"), edit("good\n")],
+      reviewer: [answer(PASS)],
+    },
+    {
+      files: { "package.json": JSON.stringify({ name: "demo", scripts: { test: "echo ok" } }) },
+      checks: ["npm ci", checkCmd],
+    },
+  );
+  const res1 = await run1.outcome;
+  const testRuns = fs.readFileSync(counterFile, "utf8").trim().split(/\r?\n/).length;
+  assert.equal(res1.status, "done");
+  assert.equal(npmSpy.count(), 1, "npm ci must run only once when manifests/lockfiles are unchanged");
+  assert.equal(testRuns, 2, "test check must run on both initial and Retest rounds");
+  assert.deepEqual(
+    res1.checks.map((c) => [c.command, c.passed]),
+    [
+      ["npm ci", true],
+      [checkCmd, true],
+    ],
+  );
+
+  // 2) Monorepo subpackage change (packages/web/package.json) triggers re-install on Retest, and scripts drift asks BEFORE npm ci!
+  const beforeMono = npmSpy.count();
+  let askedScripts: readonly string[] | null = null;
+  const monoRun = await team(
+    t,
+    {
+      planner: [answer(PLAN)],
+      coder: [
+        edit("v1\n", "a.js"),
+        (req) => {
+          writeTree(req.cwd, {
+            "a.js": "v2\n",
+            "packages/web/package.json": JSON.stringify({ name: "@demo/web", dependencies: { zod: "^3.0.0" } }),
+            "package.json": JSON.stringify({ name: "demo", scripts: { postinstall: "echo changed" } }),
+          });
+        },
+      ],
+      reviewer: [answer(FAIL), answer(PASS)],
+    },
+    {
+      files: {
+        "package.json": JSON.stringify({ name: "demo", scripts: { test: "echo ok" } }),
+        "packages/web/package.json": JSON.stringify({ name: "@demo/web", dependencies: {} }),
+      },
+      hooks: {
+        approvePlan: async () => ({ action: "approve", setupCommands: ["npm ci"], checks: [] }),
+        approveChangedScripts: async (cmds) => {
+          // approveChangedScripts must fire BEFORE the 2nd npm ci executes!
+          assert.equal(npmSpy.count() - beforeMono, 1);
+          askedScripts = cmds;
+          return true;
+        },
+      },
+    },
+  );
+  const monoRes = await monoRun.outcome;
+  assert.equal(monoRes.status, "done");
+  assert.deepEqual(askedScripts, ["npm ci"]);
+  assert.equal(npmSpy.count() - beforeMono, 2, "changing packages/web/package.json must re-run npm ci");
+
+  // 3) Git-tracked lockfile that is ALSO named in .gitignore updates dependencyFingerprint() when modified in copy
+  const lockRoot = path.join(tempDir(t), "git-ignored-lock");
+  writeTree(lockRoot, {
+    "package.json": JSON.stringify({ name: "lock-test" }),
+    "package-lock.json": '{"lockfileVersion":3,"packages":{}}\n',
+    ".gitignore": "package-lock.json\n",
+  });
+  execFileSync("git", ["init", "-q"], { cwd: lockRoot });
+  execFileSync("git", ["add", "-f", "package.json", "package-lock.json", ".gitignore"], { cwd: lockRoot });
+  const lockCopy = await WorkspaceCopy.create({ root: lockRoot, baseDir: path.join(tempDir(t), "copies") });
+  t.after(() => void lockCopy.dispose());
+  const fpBefore = await lockCopy.dependencyFingerprint();
+  fs.writeFileSync(path.join(lockCopy.dir, "package-lock.json"), '{"lockfileVersion":3,"packages":{"x":{}}}\n');
+  const fpAfter = await lockCopy.dependencyFingerprint();
+  assert.notEqual(fpAfter, fpBefore, "git-tracked lockfile in .gitignore must change dependencyFingerprint()");
+
+  // 4) Check command (e.g. linter --fix) modifying a file updates TeamOutcome.changes
+  const linterCmd = `node -e "const fs=require('fs');fs.writeFileSync('a.js',fs.readFileSync('a.js','utf8')+'// lint-fixed\\n')"`;
+  const lintRun = await team(
+    t,
+    { planner: [answer(PLAN)], coder: [edit("const x = 1;\n")], reviewer: [answer(PASS)] },
+    { hooks: { approvePlan: async () => ({ action: "approve", setupCommands: [], checks: [linterCmd] }) } },
+  );
+  const lintRes = await lintRun.outcome;
+  assert.deepEqual(
+    lintRes.changes.map((c) => [c.path, c.content]),
+    [["a.js", "const x = 1;\n// lint-fixed\n"]],
+  );
+});
+
+test("Team PR 1 & PR 2: Re-review receives only previous high-severity issues, and TeamOutcome sums usage & API costUsd", async (t) => {
+  assert.equal(buildReReviewAddendum([]), "");
+
+  // 1) Round 0 fails at checks (before Review) -> Round 1 Review is the FIRST review, so no Previous high-severity issues block!
+  const checkOnce = `node -e "process.exit(require('fs').readFileSync('a.js','utf8').includes('fail-check')?1:0)"`;
+  const afterFailedCheck = await team(
+    t,
+    {
+      planner: [answer(PLAN)],
+      coder: [edit("fail-check\n"), edit("passes-check\n")],
+      reviewer: [answer(PASS)],
+    },
+    { checks: [checkOnce] },
+  );
+  await afterFailedCheck.outcome;
+  assert.doesNotMatch(
+    afterFailedCheck.backends.reviewer.seen[0].prompt,
+    /Previous high-severity issues/,
+  );
+
+  // 2) Round 0 Review reports 2 "high" issues and 1 "low" issue -> Round 1 Re-review gets ONLY the 2 "high" issues, AND usage + costUsd sum cleanly
+  const firstReview = {
+    summary: "Needs fixes",
+    issues: [
+      { severity: "high", file: "a.js", message: "HIGH_ONE: missing validation" },
+      { severity: "low", file: "a.js", message: "LOW_NIT: rename variable" },
+      { severity: "high", file: "src/b.js", message: "HIGH_TWO: race condition" },
+    ],
+  };
+
+  const withUsage = (step: Step, usage: { inputTokens: number; outputTokens: number; cachedInputTokens?: number }, costUsd?: number): Step =>
+    (req) => ({
+      ...(step(req) ?? {}),
+      usage,
+      ...(costUsd !== undefined ? { costUsd } : {}),
+    });
+
+  const reReviewRun = await team(
+    t,
+    {
+      planner: [withUsage(answer(PLAN), { inputTokens: 100, outputTokens: 40 })],
+      coder: [
+        withUsage(edit("round0\n"), { inputTokens: 250, outputTokens: 90, cachedInputTokens: 50 }, 0.012),
+        withUsage(edit("round1-fixed\n"), { inputTokens: 300, outputTokens: 110, cachedInputTokens: 80 }, 0.018),
+      ],
+      reviewer: [
+        withUsage(answer(firstReview), { inputTokens: 150, outputTokens: 50 }),
+        withUsage(answer(PASS), { inputTokens: 180, outputTokens: 45 }),
+      ],
+    },
+    {
+      request: {
+        customRoles: [
+          {
+            id: "sec",
+            name: "Security",
+            stage: "before-plan",
+            access: "read",
+            instructions: "Check auth",
+            member: {
+              backend: scripted([
+                withUsage(() => ({ text: "No auth issues" }), { inputTokens: 70, outputTokens: 25 }, 0.005),
+              ]),
+            },
+          },
+        ],
+      },
+    },
+  );
+  const res = await reReviewRun.outcome;
+  assert.equal(res.status, "done");
+  assert.doesNotMatch(reReviewRun.backends.reviewer.seen[0].prompt, /Previous high-severity issues/);
+  const reReviewPrompt = reReviewRun.backends.reviewer.seen[1].prompt;
+  assert.match(reReviewPrompt, /Previous high-severity issues reported in the last review round/);
+  assert.match(reReviewPrompt, /1\. \[a\.js\] HIGH_ONE: missing validation/);
+  assert.match(reReviewPrompt, /2\. \[src\/b\.js\] HIGH_TWO: race condition/);
+  assert.doesNotMatch(reReviewPrompt, /LOW_NIT/);
+
+  assert.deepEqual(res.usage, {
+    inputTokens: 70 + 100 + 250 + 150 + 300 + 180,
+    outputTokens: 25 + 40 + 90 + 50 + 110 + 45,
+    cachedInputTokens: 130,
+  });
+  assert.ok(Math.abs((res.costUsd ?? 0) - 0.035) < 1e-9);
+
+  // Pure CLI team leaves costUsd undefined
+  const cliOnly = await (
+    await team(t, {
+      planner: [withUsage(answer(PLAN), { inputTokens: 50, outputTokens: 20 })],
+      coder: [withUsage(edit("ok\n"), { inputTokens: 80, outputTokens: 30 })],
+      reviewer: [withUsage(answer(PASS), { inputTokens: 60, outputTokens: 15 })],
+    })
+  ).outcome;
+  assert.equal(cliOnly.costUsd, undefined);
 });

@@ -57,8 +57,9 @@ Homepage: https://vibecode.t4vn.com
 Installed-Size: ${installedKb}
 Depends: ${DEPENDS.join(", ")}
 Description: ${product.nameLong}
- A code editor with AI, based on Code-OSS / VSCodium. It uses your own API key,
- your Claude, ChatGPT or Google plan, or Ollama on your computer.
+ Free, open-source AI coding team for beginners (Teach), pro devs (Vibe),
+ and FDEs. Built on Code-OSS / VSCodium with BYOK, official CLIs, Ollama,
+ n8n workflows, and 1-click multi-cloud deployment.
 `,
     [`usr/share/applications/${id}.desktop`]: `[Desktop Entry]
 Name=${product.nameLong}

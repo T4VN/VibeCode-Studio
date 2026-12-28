@@ -3,7 +3,7 @@
   "publisher": "t4vn",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "license": "MIT",
   "homepage": "https://vibecode.t4vn.com",
   "repository": {
@@ -34,13 +34,28 @@
     "ai",
     "agent",
     "multi-agent",
+    "vibe-coding",
     "coding-assistant",
     "teach",
-    "cloudflare",
-    "n8n",
+    "fde",
     "byok",
+    "local-ai",
+    "privacy",
     "claude",
-    "gemini"
+    "claude-code",
+    "codex",
+    "gemini",
+    "antigravity",
+    "kiro",
+    "ollama",
+    "acp",
+    "n8n",
+    "autopilot",
+    "spec",
+    "cloudflare",
+    "vercel",
+    "netlify",
+    "deploy"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -225,6 +240,32 @@
         "command": "vibecode.generateCommitMessage",
         "title": "%cmd.generateCommitMessage%",
         "icon": "$(sparkle)"
+      },
+      {
+        "command": "vibecode.configurePostApplyChecks",
+        "title": "%cmd.configurePostApplyChecks%"
+      },
+      {
+        "command": "vibecode.createWorkflow",
+        "title": "%cmd.createWorkflow%"
+      },
+      {
+        "command": "vibecode.manageWorkflows",
+        "title": "%cmd.manageWorkflows%"
+      },
+      {
+        "command": "vibecode.openTeamBoard",
+        "title": "%cmd.openTeamBoard%"
+      },
+      {
+        "command": "vibecode.switchLanguage",
+        "title": "%cmd.switchLanguage%",
+        "icon": "$(globe)"
+      },
+      {
+        "command": "vibecode.previewN8nWorkflow",
+        "title": "%cmd.previewN8nWorkflow%",
+        "icon": "$(open-preview)"
       }
     ],
     "menus": {
@@ -268,11 +309,23 @@
           "command": "vibecode.openSettings",
           "when": "view == vibecode.sidebarView",
           "group": "navigation@4"
+        },
+        {
+          "command": "vibecode.switchLanguage",
+          "when": "view == vibecode.sidebarView",
+          "group": "vibecode@1"
         }
       ],
       "scm/title": [
         {
           "command": "vibecode.generateCommitMessage",
+          "group": "navigation"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "vibecode.previewN8nWorkflow",
+          "when": "resourceFilename =~ /\\.n8n\\.json$/",
           "group": "navigation"
         }
       ]
@@ -349,6 +402,7 @@
             "antigravity",
             "grok",
             "opencode",
+            "kiro",
             "acp"
           ],
           "default": "api",
@@ -383,6 +437,24 @@
           "scope": "application",
           "description": "%config.notifications%"
         },
+        "vibecode.postApplyCheck": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "%config.postApplyCheck%"
+        },
+        "vibecode.suggestMemory": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "%config.suggestMemory%"
+        },
+        "vibecode.showUsage": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "%config.showUsage%"
+        },
         "vibecode.agents.effort": {
           "type": "string",
           "enum": [
@@ -405,6 +477,7 @@
             "antigravity",
             "grok",
             "opencode",
+            "kiro",
             "acp",
             "api-gemini",
             "api-openai",
@@ -424,6 +497,7 @@
             "antigravity",
             "grok",
             "opencode",
+            "kiro",
             "acp",
             "api-gemini",
             "api-openai",
@@ -449,6 +523,7 @@
             "antigravity",
             "grok",
             "opencode",
+            "kiro",
             "acp",
             "api-gemini",
             "api-openai",
@@ -527,6 +602,7 @@
               "antigravity",
               "grok",
               "opencode",
+              "kiro",
               "acp",
               "api-gemini",
               "api-openai",
@@ -568,6 +644,12 @@
           "default": "",
           "scope": "machine",
           "description": "%config.agents.opencodePath%"
+        },
+        "vibecode.agents.kiroPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "%config.agents.kiroPath%"
         },
         "vibecode.agents.acpPath": {
           "type": "string",

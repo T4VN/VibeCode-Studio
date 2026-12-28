@@ -48,6 +48,10 @@ export const DEFAULT_UI_LIMITS: UiCheckLimits = {
 export interface UiCheckRequest {
   readonly dir: string;
   readonly site: SiteSource;
+  /** Already running local origin owned by Vibecode (e.g. LivePreview), so no second server is started or closed. */
+  readonly existingOrigin?: string;
+  /** Controls whether progress lines mention the temporary copy or the real project. */
+  readonly targetLabel?: "copy" | "project";
   /** Besides the start page, which is always opened. */
   readonly pages: readonly string[];
   readonly browserPath?: string;
@@ -317,16 +321,38 @@ export async function runUiCheck(req: UiCheckRequest): Promise<UiCheckReport> {
   const findings: UiFinding[] = [];
   try {
     signal.throwIfAborted();
-    req.onProgress(tr("UI Check · đang mở web trong bản sao tạm"));
-    site =
-      req.site.kind === "static"
-        ? await serveStatic(path.join(req.dir, req.site.dir ?? ""))
-        : await startDevServer({
-            command: req.site.command, dir: req.dir, env: req.env, signal, startMs: limits.startMs, maxMs: limits.totalMs + 10_000,
-          });
-    signal.throwIfAborted();
+    req.onProgress(
+      req.targetLabel === "project"
+        ? tr("UI Check · đang mở thử trang web")
+        : tr("UI Check · đang mở web trong bản sao tạm"),
+    );
+    let origin: string;
+    if (req.existingOrigin) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 300);
+        signal.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            resolve();
+          },
+          { once: true },
+        );
+      });
+      signal.throwIfAborted();
+      origin = req.existingOrigin.replace(/\/+$/, "");
+      if (!isLocal(origin)) return uiNotRun(tr("UI Check chỉ mở trang chạy ngay trên máy này."));
+    } else {
+      site =
+        req.site.kind === "static"
+          ? await serveStatic(path.join(req.dir, req.site.dir ?? ""))
+          : await startDevServer({
+              command: req.site.command, dir: req.dir, env: req.env, signal, startMs: limits.startMs, maxMs: limits.totalMs + 10_000,
+            });
+      signal.throwIfAborted();
+      origin = site.origin;
+    }
     browser = await Browser.launch(found, signal);
-    const { origin } = site;
     const folders = [req.dir, req.dir.replaceAll("\\", "/")].map((d) => d + (d.includes("\\") ? path.sep : "/"));
     const tidy = (text: string): string =>
       [`${origin}/`, ...folders].reduce((out, part) => out.replaceAll(part, part.startsWith("http") ? "/" : ""), text);

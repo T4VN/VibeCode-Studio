@@ -1604,4 +1604,356 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Feedback",
   "Gửi lỗi hoặc ý tưởng cho T4VN":
     "Send a bug or an idea to T4VN",
+
+  // --- 1.4.0 Part 1: Post-Apply Check ---
+  "Tự kiểm tra sau khi áp dụng tệp?":
+    "Run checks automatically after applying files?",
+  "Chọn lệnh kiểm tra":
+    "Choose checks",
+  "Chọn lệnh kiểm tra sau khi áp dụng":
+    "Choose post-apply checks",
+  "Chọn lệnh tự kiểm tra dự án sau khi áp dụng tệp":
+    "Choose commands that check the project after applying files",
+  "Đổi lệnh":
+    "Change checks",
+  "Đã áp dụng tệp. Chạy kiểm tra?":
+    "Files applied. Run the checks?",
+  "Chạy kiểm tra":
+    "Run checks",
+  "Chưa xong sau {0} phút: {1}":
+    "Not finished after {0} {0|minute|minutes}: {1}",
+  "Lệnh kiểm tra đã sửa thêm: {0}":
+    "The checks also changed: {0}",
+  "Đã dừng vì có thay đổi mới.":
+    "Stopped because of newer changes.",
+  "Không chạy được lệnh: {0}":
+    "Could not run the command: {0}",
+  "Đã dừng kiểm tra.":
+    "Checks stopped.",
+  "Trang web hoặc lệnh mở trang đã khác lần bạn duyệt. Vẫn mở?":
+    "The site or the command that opens it is not the one you approved. Open it anyway?",
+  "Các lệnh chạy trên dự án thật của bạn, gồm cả code AI vừa viết. Bỏ chọn lệnh bạn không muốn.":
+    "The commands run in your real project, including code the AI just wrote. Clear the ones you do not want.",
+  "Dừng kiểm tra":
+    "Stop check",
+  "Đang kiểm tra sau khi áp dụng: {0}":
+    "Checking after apply: {0}",
+  "Kiểm tra sau khi áp dụng: đạt {0}/{1} lệnh.":
+    "Post-apply check: {0}/{1} {1|command|commands} passed.",
+  "Chưa chạy kiểm tra vì lệnh trong package.json đã thay đổi.":
+    "Checks were skipped because the scripts in package.json changed.",
+  "Lệnh trong package.json đã thay đổi kể từ lần bạn duyệt. Vẫn chạy kiểm tra?":
+    "The scripts in package.json changed since you approved them. Run the checks anyway?",
+  "Chạy và lưu duyệt":
+    "Run and update approval",
+  "Bỏ qua lần này":
+    "Skip this time",
+  "Kiểm tra sau khi áp dụng":
+    "Post-apply check",
+  "Chưa chọn lệnh kiểm tra nào cho dự án này.":
+    "No post-apply checks chosen for this project yet.",
+  "Đã lưu lệnh kiểm tra sau khi áp dụng.":
+    "Saved post-apply checks for this project.",
+  "UI Check · đang mở thử trang web":
+    "UI Check · opening website",
+  "UI Check chỉ mở trang chạy ngay trên máy này.":
+    "UI Check only opens pages running on this computer.",
+  "Dự án này chưa có lệnh kiểm tra tự động hoặc trang web để mở.":
+    "This project has no automated check commands or website to open yet.",
+
+  // --- 1.4.0 Part 2: Smart Memory, Custom Workflows & Usage Footer ---
+  "Lưu vào ghi chú dự án?":
+    "Save to project notes?",
+  "Sửa lại cho gọn nếu cần. Từ lượt sau mọi AI đều đọc ghi chú này.":
+    "Edit the wording if needed. Every AI will read this note in later turns.",
+  "Lưu vào ghi chú":
+    "Save to notes",
+  "Ghi chú có dấu hiệu chứa khóa bí mật nên app chưa lưu. Hãy xóa phần nhạy cảm rồi thử lại.":
+    "This note looks like it contains a secret key, so it was not saved. Remove the secret part and try again.",
+  "Đề nghị lưu ghi chú dự án":
+    "Suggest project notes",
+  "Hiện token và chi phí ước tính":
+    "Show tokens and estimated cost",
+  "Quy trình của bạn":
+    "Your workflows",
+  "dự án này":
+    "this project",
+  "máy này":
+    "this computer",
+  "Lưu quy trình riêng (/lệnh)":
+    "Save custom workflow (/command)",
+  "Biến yêu cầu hay dùng thành lệnh /tên-riêng":
+    "Turn a frequent request into a /custom-name command",
+  "Quản lý quy trình riêng":
+    "Manage custom workflows",
+  "Mở sửa hoặc xóa các lệnh /tên-riêng":
+    "Edit or delete your /custom-name commands",
+  "Lưu quy trình này cho đâu?":
+    "Where should this workflow be saved?",
+  "Dự án này (.vibecode/workflows)":
+    "This project (.vibecode/workflows)",
+  "Máy này (dùng cho mọi dự án)":
+    "This computer (available in all projects)",
+  "Tên lệnh (gõ sau dấu /, ví dụ: kiem-tra-pr)":
+    "Command name (typed after /, e.g. review-pr)",
+  "Chỉ dùng chữ thường a-z, số 0-9 và dấu gạch ngang (2 đến 40 ký tự), không trùng lệnh có sẵn.":
+    "Use only lowercase a-z, digits 0-9 and hyphens (2 to 40 characters), without matching a built-in command.",
+  "Tiêu đề ngắn cho quy trình (hiện trong danh sách /)":
+    "Short title for this workflow (shown in the / list)",
+  "Ví dụ: Kiểm tra bảo mật và test trước khi đăng":
+    "Example: Check security and tests before publishing",
+  "Đã có quy trình \"/{0}\". Ghi đè tệp hiện tại?":
+    "Workflow \"/{0}\" already exists. Overwrite the current file?",
+  "Đã tạo quy trình \"/{0}\". Hãy viết nội dung rồi lưu tệp.":
+    "Created workflow \"/{0}\". Write the steps and save the file.",
+  "+ Tạo quy trình riêng mới...":
+    "+ Create new custom workflow...",
+  "Chưa có quy trình riêng nào. Tạo quy trình mới?":
+    "No custom workflows yet. Create a new one?",
+  "Chọn thao tác cho quy trình \"/{0}\"":
+    "Choose an action for workflow \"/{0}\"",
+  "Đã xóa quy trình \"/{0}\".":
+    "Deleted workflow \"/{0}\".",
+  "Quy trình \"/{0}\" có chứa khóa bí mật nên app không gửi cho AI. Hãy mở tệp và xóa khóa trước.":
+    "The workflow \"/{0}\" contains a secret key, so it was not sent to the AI. Open the file and remove the key first.",
+  "Mở tệp để sửa":
+    "Open file to edit",
+  "Xóa quy trình":
+    "Delete workflow",
+  "Xóa quy trình \"/{0}\"?":
+    "Delete workflow \"/{0}\"?",
+  "{0} vào · {1} ra":
+    "{0} in · {1} out",
+  "{0} lượt gọi":
+    "{0} {0|call|calls}",
+  "qua máy chủ trên máy này":
+    "via a server on this computer",
+  "Qua máy chủ trên máy này":
+    "Via a server on this computer",
+  "phần API key: {0}":
+    "API key part: {0}",
+  "**Điều nên nhớ về dự án:**":
+    "**Worth remembering about this project:**",
+  "Còn {0} câu chưa hiện.":
+    "{0} more {0|note|notes} not shown.",
+  "Ước tính theo bảng giá công khai ngày {0}, không phải hóa đơn thực tế.":
+    "Estimate from public prices as of {0}, not an actual bill.",
+  "Viết yêu cầu chi tiết cho AI tại đây. Dùng $ARGUMENTS ở chỗ muốn chèn phần gõ thêm sau lệnh.":
+    "Write the detailed instructions for the AI here. Put $ARGUMENTS where extra text typed after the command should go.",
+
+  // --- 1.4.0 Part 3: Spec Meeting Mode & AI Role Board ---
+  "Solo":
+    "Solo",
+  "Một AI viết đặc tả ngay.":
+    "One AI writes the spec right away.",
+  "Meeting":
+    "Meeting",
+  "Ba AI góp ý và phản biện, bạn chốt rồi mới viết đặc tả.":
+    "Three AIs weigh in and debate; you decide before the spec is written.",
+  "Sản phẩm":
+    "Product",
+  "Kỹ thuật":
+    "Engineering",
+  "Rủi ro":
+    "Risk",
+  "Góp ý riêng: xong {0}/3":
+    "Independent opinions: {0}/3 done",
+  "Chủ trì đang tổng hợp ý kiến":
+    "Summarizing agreements and trade-offs",
+  "Phản biện: {0} chỗ trái ý":
+    "Debate: {0} {0|point|points} of disagreement",
+  "Cuộc họp đã dừng vì một AI tự ý sửa tệp trong bản sao chỉ đọc.":
+    "The meeting stopped because an AI edited files in the read-only copy.",
+  "Chưa đủ góc nhìn để mở cuộc họp (cần ít nhất 2 AI trả lời). Hãy thử chế độ Solo hoặc kiểm tra kết nối AI.":
+    "Not enough perspectives to hold a meeting (at least 2 AIs must respond). Try Solo mode or check your AI connections.",
+  "Kết quả cuộc họp":
+    "Meeting summary",
+  "{0} lượt gọi AI":
+    "{0} AI {0|call|calls}",
+  "Vòng {0}":
+    "Round {0}",
+  "Đã thống nhất ({0})":
+    "Agreed ({0})",
+  "Thống nhất sau phản biện":
+    "Agreed after debate",
+  "Cần bạn chọn":
+    "Needs your decision",
+  "Câu hỏi cho bạn":
+    "Questions for you",
+  "Câu trả lời của bạn (có thể bỏ trống)":
+    "Your answer (optional)",
+  "Ý bổ sung cho vòng sau hoặc khi viết đặc tả (không bắt buộc)":
+    "Extra instructions for the next round or spec (optional)",
+  "Bỏ trống sẽ ghi vào Câu hỏi còn mở, AI không tự điền.":
+    "Leave blank to keep under Open Questions; AI will not guess.",
+  "Góp ý của từng vai":
+    "Each role's notes",
+  "Khuyến nghị":
+    "Recommendation",
+  "Dùng lại được":
+    "Can reuse",
+  " Tái sử dụng: {0}":
+    " Reuse: {0}",
+  "Lưu ý":
+    "Concerns",
+  "Câu hỏi":
+    "Questions",
+  "Vắng: {0}":
+    "Absent: {0}",
+  "Cả ba vai đang dùng cùng một AI nên góc nhìn có thể giống nhau.":
+    "All three roles use the same AI, so their views may overlap.",
+  "Đổi phân vai":
+    "Change roles",
+  "Chốt thành đặc tả":
+    "Write spec",
+  "Đã chốt đặc tả":
+    "Spec written",
+  "Đang viết 3 tệp đặc tả theo quyết định của bạn":
+    "Writing the 3 spec files from your decisions",
+  "Họp thêm (4 đến 7 lượt AI)":
+    "Meet another round (4 to 7 AI calls)",
+  "Bỏ cuộc họp":
+    "Discard meeting",
+  "Đã đóng":
+    "Closed",
+  "Chốt thành đặc tả.":
+    "Write the spec.",
+  "Họp thêm một vòng.":
+    "Meet for another round.",
+  "Thử lại tổng hợp.":
+    "Retry the summary.",
+  "Cuộc họp trước đang chờ bạn chốt.":
+    "The previous meeting is waiting for your decision.",
+  "Chưa lưu được cài đặt đội AI. Kiểm tra tệp settings.json rồi thử lại.":
+    "Could not save the AI team settings. Check settings.json and try again.",
+  "Chưa tổng hợp được kết quả cuộc họp.":
+    "Could not summarize the meeting notes.",
+  "Thử lại tổng hợp":
+    "Retry summary",
+  "Đã bỏ qua tệp ngoài thư mục đặc tả: {0}":
+    "Ignored files outside the spec folder: {0}",
+  "AI chưa xuất ra tệp đặc tả hợp lệ trong .vibecode/specs/.":
+    "The AI did not output valid spec files under .vibecode/specs/.",
+  "Tùy chỉnh đội AI →":
+    "Customize AI Team →",
+  "Tùy chỉnh đội AI…":
+    "Customize AI Team…",
+  "Bàn phân vai AI":
+    "AI Role Board",
+  "Phân vai cho Team, Autopilot và Meeting":
+    "Assign roles for Team, Autopilot, and Meeting",
+  "Đã lưu":
+    "Saved",
+  "Đặt lại mặc định":
+    "Reset defaults",
+  "Xong":
+    "Done",
+  "Kéo AI vào ghế bên dưới, hoặc bấm thẳng vào ghế để chọn.":
+    "Drag an AI into a seat below, or click a seat to choose.",
+  "Họp: Sản phẩm":
+    "Meeting: Product",
+  "Họp: Kỹ thuật":
+    "Meeting: Engineering",
+  "Họp: Rủi ro":
+    "Meeting: Risk",
+  "Đường dẫn quy trình không hợp lệ hoặc đi qua liên kết.":
+    "The workflow path is not valid or goes through a link.",
+  "Hãy xác nhận tin cậy thư mục này trước khi lưu quy trình dự án.":
+    "Trust this folder before saving a project workflow.",
+  "Không xác định được thư mục lưu quy trình trên máy này.":
+    "Could not find the workflow folder on this computer.",
+  "Đã bỏ qua mở trang vì trang web đã thay đổi.":
+    "Skipped opening the site because the site configuration changed.",
+  "AI chưa viết đủ cả 3 tệp đặc tả. Cuộc họp vẫn mở để bạn bấm viết lại nếu cần.":
+    "The AI did not output all 3 spec files yet. The meeting stays open so you can generate them again if needed.",
+  "Đổi ngôn ngữ giao diện":
+    "Switch interface language",
+  "Chuyển nhanh giữa Tiếng Việt và English":
+    "Quickly switch between Tiếng Việt and English",
+  "Tự động (theo máy)":
+    "Automatic (follow computer)",
+  "Chọn ngôn ngữ giao diện":
+    "Choose interface language",
+  "Đang dùng":
+    "In use",
+  "Kích hoạt":
+    "Trigger",
+  "Điều kiện":
+    "Logic",
+  "Cấu hình":
+    "Settings",
+  "Hành động":
+    "Action",
+  "Mở quy trình trên n8n":
+    "Open workflow in n8n",
+  "Mở JSON để sửa":
+    "Open JSON to fix",
+  "Loại bước":
+    "Step type",
+  "Mã node":
+    "Node type",
+  "Tài khoản cần chọn":
+    "Required credentials",
+  "Tham số":
+    "Parameters",
+  "Không có":
+    "None",
+  "{0} bước":
+    "{0} {0|step|steps}",
+  "{0} kết nối":
+    "{0} {0|connection|connections}",
+  "Cần {0} tài khoản":
+    "Needs {0} {0|credential|credentials}",
+  "Xem JSON":
+    "View JSON",
+  "Thu nhỏ":
+    "Zoom out",
+  "Phóng to":
+    "Zoom in",
+  "Vừa khung":
+    "Fit to view",
+  "Đóng":
+    "Close",
+  "Sơ đồ: {0}":
+    "Diagram: {0}",
+  "Mở ngoài trình duyệt":
+    "Open in external browser",
+  "n8n chưa chạy tại {0}. Hãy khởi động n8n ở mục Kết nối n8n trước rồi bấm Mở n8n.":
+    "n8n is not running at {0}. Start n8n under Connect n8n first, then click Open n8n.",
+  "Đã mở n8n trong khung bên phải ({0}).":
+    "Opened n8n in the right pane ({0}).",
+  "Sơ đồ":
+    "Diagram",
+  "Hãy mở một tệp .n8n.json trước để xem sơ đồ.":
+    "Open a .n8n.json file first to preview the workflow.",
+  "Lần chạy gần nhất trên n8n bị lỗi.":
+    "The latest n8n execution failed.",
+  "Mở trang tài khoản trên n8n":
+    "Open credentials page in n8n",
+  "Cập nhật n8n":
+    "Update on n8n",
+  "Sửa lỗi AI":
+    "AI Fix",
+  "Đã cập nhật \"{0}\" trên n8n.":
+    "Updated \"{0}\" on n8n.",
+  "Báo giá BTC / Vàng → Telegram":
+    "BTC / Gold Alerts → Telegram",
+  "Đơn hàng Form → Sheets + Telegram":
+    "Order Form → Sheets + Telegram",
+  "Chatbot AI trên n8n":
+    "AI Chatbot on n8n",
+  "Không lưu quy trình vì phát hiện khóa bí mật: {0}":
+    "Did not save workflow because a secret was detected: {0}",
+  "Ghi đè tệp quy trình?":
+    "Overwrite workflow file?",
+  "Tệp {0} đã tồn tại. Thay bằng bản mới nhất trên n8n?":
+    "The file {0} already exists. Replace it with the latest version from n8n?",
+  "Đã kéo \"{0}\" về {1}.":
+    "Pulled \"{0}\" to {1}.",
+  "Quy trình này chưa có lần chạy lỗi nào trên n8n.":
+    "This workflow has no failed executions on n8n yet.",
+  "Sửa lỗi quy trình n8n: {0}":
+    "Fix n8n workflow error: {0}",
+  "Kéo về":
+    "Pull",
 };

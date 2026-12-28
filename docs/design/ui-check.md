@@ -2,10 +2,12 @@
 
 | | |
 |---|---|
-| Trạng thái | **Giai đoạn 1 đã làm.** Tắt sẵn, chỉ báo lỗi, chặn Internet |
-| Ngày | 2026-12-25 |
-| Phạm vi | `packages/vscode-extension`, chế độ Team, Autopilot và lịch chạy. Chat không đổi |
+| Trạng thái | **Giai đoạn 1 đã làm (mở rộng cho Kiểm tra sau khi áp dụng ở 1.4.0).** Tắt sẵn, chỉ báo lỗi, chặn Internet |
+| Ngày | 2026-12-25 (cập nhật 2026-12-27) |
+| Phạm vi | `packages/vscode-extension`, chế độ Team, Autopilot, lịch chạy và Kiểm tra sau khi áp dụng (`post-apply-check.ts`) |
 | Liên quan | [Agent CLI và multi-agent](agent-cli-multi-agent.md) |
+
+> **Cập nhật 1.4.0 (2026-12-27):** Người dùng cũng có thể chọn `UI Check` trong danh sách **Kiểm tra sau khi áp dụng** (`vibecode.postApplyCheck`, lưu trong `workspaceState` kèm bản chụp `approvedScripts` và `SiteSource`). Khi chạy trên thư mục dự án thật, nếu **Xem thử** (`LivePreview.activeOriginFor(root)`) đang mở sẵn cùng thư mục thì `runUiCheck` tái sử dụng trực tiếp địa chỉ đó (`existingOrigin`, `targetLabel: "project"`) để không mở chồng máy chủ thứ hai và không đóng máy chủ của người dùng khi xong. Nếu `package.json` hoặc cách mở trang web thay đổi so với lần duyệt, app hỏi lại bằng hộp thoại xác nhận; tệp do `Accept edits` tự ghi luôn chờ người dùng bấm **Chạy kiểm tra**. Kết quả `UI Check` vẫn chỉ hiện cho người dùng, không tạo nút **Nhờ AI sửa** và không bao giờ đi vào câu nhắc của AI.
 
 ## 1. Tóm tắt
 

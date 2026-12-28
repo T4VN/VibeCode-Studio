@@ -1,6 +1,6 @@
 {
-  "displayName": "Vibecode Studio - AI Coding, Teach, Debug & Deploy (T4VN)",
-  "description": "Zero-Backend BYOK AI Coding, Teaching, Debugging & Cloudflare Deployments inside VS Code.",
+  "displayName": "Vibecode Studio — AI Coding Team, Teach, n8n & Deploy",
+  "description": "Free, open-source AI coding team for beginners (Teach), pro devs (Vibe) & FDEs. Use Claude, Codex, Antigravity, Kiro, BYOK or Ollama, n8n & 1-click deploy safely.",
   "capabilities.untrustedWorkspaces": "Inspection, deployment, and automation commands only run in trusted workspaces.",
   "viewsContainers.activity": "Vibecode Studio",
   "viewsContainers.n8n": "n8n Automation",
@@ -89,6 +89,16 @@
   "config.agents.effort": "How long every AI thinks. Empty lets each AI decide.",
   "config.agents.grokPath": "Full path of the Grok Build program, when it is not found by itself.",
   "config.agents.opencodePath": "Full path of the OpenCode program (opencode.exe on Windows), when it is not found by itself.",
+  "config.agents.kiroPath": "Full path of the Kiro CLI program (kiro-cli.exe on Windows), when it is not found by itself.",
   "config.agents.acpPath": "Full path of another AI program that speaks the Agent Client Protocol (ACP). Use only programs you trust: they run on your computer with your rights.",
-  "config.agents.acpArgs": "Arguments that start this program in ACP mode, for example [\"acp\"]. Arguments that turn off its permission step are refused."
+  "config.agents.acpArgs": "Arguments that start this program in ACP mode, for example [\"acp\"]. Arguments that turn off its permission step are refused.",
+  "cmd.configurePostApplyChecks": "Vibecode: Choose Post-Apply Checks",
+  "cmd.createWorkflow": "Vibecode: Save Custom Workflow (/command)",
+  "cmd.manageWorkflows": "Vibecode: Manage Custom Workflows",
+  "cmd.openTeamBoard": "Vibecode: Open AI Team Role Board",
+  "cmd.switchLanguage": "Vibecode: Switch Interface Language (Tiếng Việt / English)",
+  "cmd.previewN8nWorkflow": "Vibecode: Preview n8n Workflow",
+  "config.postApplyCheck": "Check the project after applying files, using only commands you approved for this folder.",
+  "config.suggestMemory": "Offer to save repeated conventions to project notes (.vibecode/memory.md). Always lets you edit the wording and waits for your confirmation.",
+  "config.showUsage": "Show token counts, estimated API cost, or CLI-reported quota below each answer."
 }

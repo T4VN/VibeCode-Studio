@@ -10,13 +10,18 @@ import { pageColorsCss, setHostApp } from "../packages/vscode-extension/src/webv
 import { inflateRawSync } from "node:zlib";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const expectedVersion = (
+  JSON.parse(readFileSync(path.join(rootDir, "packages", "vscode-extension", "package.json"), "utf8")) as {
+    version: string;
+  }
+).version;
 const extBundlePath = path.join(rootDir, "packages", "vscode-extension", "dist", "extension.cjs");
 const vsixPath = path.join(
   rootDir,
   "packages",
   "vscode-extension",
   "build",
-  "vibecode-studio-1.3.0.vsix",
+  `vibecode-studio-${expectedVersion}.vsix`,
 );
 const staleVsixPath = path.join(
   rootDir,
@@ -41,7 +46,7 @@ test("Pages use the editor's theme colours, and green only in Vibecode Studio", 
   assert.deepEqual(names(inVsCode), names(inApp));
 
   const srcDir = path.join(rootDir, "packages", "vscode-extension", "src");
-  for (const page of ["onboarding.ts", "sidebar-webview.ts", "automation/cron-view.ts", "automation/n8n-view.ts"]) {
+  for (const page of ["onboarding.ts", "sidebar-webview.ts", "team-board.ts", "automation/cron-view.ts", "automation/n8n-view.ts", "automation/n8n-preview-graph.ts"]) {
     const source = readFileSync(path.join(srcDir, page), "utf8");
     assert.doesNotMatch(source, /color: ?#|rgba\((?:109|143|94), ?/, `${page} must take its colours from pageColorsCss()`);
     for (const [, name] of source.matchAll(/var\((--vb-[\w-]+)/g)) {
@@ -98,6 +103,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     html: string;
     disposed: boolean;
     revealCount: number;
+    posted: unknown[];
     sendMessage: (msg: Record<string, unknown>) => Promise<void>;
     panel: {
       viewType: string;
@@ -149,6 +155,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       },
       disposed: false,
       revealCount: 0,
+      posted: [],
       sendMessage: async (msg: Record<string, unknown>) => {
         await messageListener?.(msg);
       },
@@ -178,7 +185,10 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
             messageListener = cb;
             return { dispose() {} };
           },
-          postMessage: async () => true,
+          postMessage: async (msg: unknown) => {
+            record.posted.push(msg);
+            return true;
+          },
         },
         reveal: () => {
           record.revealCount += 1;
@@ -293,6 +303,8 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
   const existingFiles = new Set(["/ws/main.py", "/ws/pyproject.toml", "/ws/src/index.ts"]);
   const builds: string[] = [];
   let buildExitCode = 0;
+  let failNextConfigUpdate = false;
+  let delayConfigUpdateMs = 0;
   const taskEnded = new Set<(e: unknown) => void>();
   const vscodeMock = {
     Task: class {
@@ -501,9 +513,20 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       asRelativePath: (uri: MockUri) => uri.path.replace(/^\/ws\//, ""),
       getWorkspaceFolder: () => undefined,
       getConfiguration: (section: string) => ({
-        get: (key: string) => configMap.get(`${section}.${key}`),
+        get: (key: string, fallback?: unknown) => {
+          const full = `${section}.${key}`;
+          return configMap.has(full) ? configMap.get(full) : fallback;
+        },
         update: async (key: string, val: unknown) => {
-          configMap.set(`${section}.${key}`, val);
+          if (delayConfigUpdateMs > 0) {
+            await new Promise((r) => setTimeout(r, delayConfigUpdateMs));
+          }
+          if (failNextConfigUpdate) {
+            failNextConfigUpdate = false;
+            throw new Error("Simulated corrupt settings.json");
+          }
+          if (val === undefined) configMap.delete(`${section}.${key}`);
+          else configMap.set(`${section}.${key}`, val);
         },
       }),
       onDidChangeConfiguration: (cb: (e: { affectsConfiguration: (s: string) => boolean }) => void) => {
@@ -939,25 +962,21 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     await onMessageCb?.({ type: "clearChat" });
     await new Promise((r) => setTimeout(r, 30));
 
-    // Verify Custom Roles (presets + free-form add, move, toggle, remove) in Settings tab
+    // Verify slimmed AI Team card in Settings tab + TeamBoardPanel (openTeamBoard, presets, saveAgents isolation, serialized writes & error rollback)
     await onMessageCb?.({ type: "switchTab", tab: "settings" });
     await new Promise((r) => setTimeout(r, 30));
-    assert.match(renderedHtml, /Thêm vai trò riêng cho đội/);
-    assert.match(renderedHtml, /data-action="addPresetRole"/);
-    assert.match(renderedHtml, /id="vb-open-custom-role"/);
-
-    // Verify Secondary Coder, Decision Gate, Cross-Audit, Role Model pin, and Opus Dual-Audit preset in Settings tab
-    assert.match(renderedHtml, /id="vb-role-secondary-coder"/);
-    assert.match(renderedHtml, /id="vb-decision-gate"/);
-    assert.match(renderedHtml, /id="vb-cross-audit"/);
+    assert.match(renderedHtml, /data-keep="ai-team"/);
     assert.match(renderedHtml, /data-action="presetOpusDualAudit"/);
+    assert.match(renderedHtml, /data-action="presetClaudeAgyTeam"/);
+    assert.match(renderedHtml, /class="vb-btn vb-btn-primary" data-action="openTeamBoard"/);
+    assert.doesNotMatch(renderedHtml, /id="vb-role-secondary-coder"/);
+    assert.doesNotMatch(renderedHtml, /id="vb-open-custom-role"/);
 
     configMap.set("vibecode.agents.fallback", ["codex"]);
     await onMessageCb?.({ type: "presetOpusDualAudit" });
-    // Asks the AI programs on this computer, which can take a while when it is busy.
     for (
       let i = 0;
-      i < 500 && !renderedHtml.includes('value="claude-code|opus" selected');
+      i < 500 && !renderedHtml.includes("Lập kế hoạch: Claude Code");
       i++
     ) {
       await new Promise((r) => setTimeout(r, 40));
@@ -975,42 +994,66 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       reviewer: "opus",
     });
     assert.deepEqual(configMap.get("vibecode.agents.fallback"), ["codex"], "The user's own list stays");
-    assert.match(renderedHtml, /value="claude-code\|opus" selected/);
 
+    // Open TeamBoardPanel via sidebar openTeamBoard button; invoking vibecode.openTeamBoard command reveals singleton tab
+    await onMessageCb?.({ type: "openTeamBoard" });
+    await new Promise((r) => setTimeout(r, 30));
+    const teamBoardPanels = createdWebviewPanels.filter((p) => p.viewType === "vibecode.teamBoard");
+    assert.equal(teamBoardPanels.length, 1, "Expected openTeamBoard to open vibecode.teamBoard panel");
+    const teamBoard = teamBoardPanels[0];
+    assert.equal(teamBoard.title, "Bàn phân vai AI");
+    assert.match(teamBoard.html, /id="vb-role-planner"/);
+    assert.match(teamBoard.html, /id="vb-role-secondary-coder"/);
+    assert.match(teamBoard.html, /id="vb-decision-gate"/);
+    assert.match(teamBoard.html, /id="vb-cross-audit"/);
+    assert.match(teamBoard.html, /data-action="addPresetRole"/);
+    assert.match(teamBoard.html, /id="vb-open-custom-role"/);
+    assert.match(teamBoard.html, /value="claude-code\|opus" selected/);
+
+    await registeredCommands.get("vibecode.openTeamBoard")!();
+    assert.equal(
+      createdWebviewPanels.filter((p) => p.viewType === "vibecode.teamBoard").length,
+      1,
+      "Re-opening Team Board must reveal existing panel instead of opening a second tab",
+    );
+    assert.equal(teamBoard.revealCount, 1);
+
+    // Saving primary chat AI from left sidebar ONLY writes engine + engineModel without wiping team roles, pins, toggles, or fallback
     await onMessageCb?.({
       type: "saveAgents",
       engine: "antigravity",
       engineModel: "gemini-x",
-      planner: "claude-code",
-      plannerModel: "sonnet",
-      coder: "antigravity",
-      coderModel: "pro",
-      uiCheck: true,
-      secondaryCoder: "codex",
-      reviewer: "claude-code",
-      parallel: true,
-      crossAudit: false,
-      decisionGate: false,
-      template: "standard",
-      fallback: ["api-custom"],
     });
-    await new Promise((r) => setTimeout(r, 30));
+    for (let i = 0; i < 500 && !configMap.get("vibecode.agents.models"); i++) {
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    assert.equal(configMap.get("vibecode.engine"), "antigravity");
+    assert.deepEqual(configMap.get("vibecode.agents.models"), { antigravity: "gemini-x" });
+    assert.equal(configMap.get("vibecode.agents.planner"), "claude-code");
+    assert.equal(configMap.get("vibecode.agents.coder"), "antigravity");
     assert.equal(configMap.get("vibecode.agents.secondaryCoder"), "codex");
-    assert.equal(configMap.get("vibecode.agents.crossAudit"), false);
-    assert.equal(configMap.get("vibecode.agents.decisionGate"), false);
+    assert.equal(configMap.get("vibecode.agents.reviewer"), "claude-code");
     assert.deepEqual(configMap.get("vibecode.agents.roleModels"), {
-      planner: "sonnet",
-      coder: "pro",
+      planner: "opus",
       reviewer: "opus",
     });
-    assert.equal(configMap.get("vibecode.agents.uiCheck"), true);
-    assert.deepEqual(configMap.get("vibecode.agents.models"), { antigravity: "gemini-x" });
-    await onMessageCb?.({ type: "saveAgents", engine: "antigravity", engineModel: "" });
-    await new Promise((r) => setTimeout(r, 30));
-    assert.deepEqual(configMap.get("vibecode.agents.models"), {}, "An empty model goes back to the default");
-    configMap.set("vibecode.agents.uiCheck", false);
+    assert.deepEqual(configMap.get("vibecode.agents.fallback"), ["codex"]);
+    assert.equal(configMap.get("vibecode.agents.parallelCoders"), true);
+    assert.equal(configMap.get("vibecode.agents.crossAudit"), true);
+    assert.equal(configMap.get("vibecode.agents.decisionGate"), true);
 
-    // The other team has one coder and no pinned models, whatever was chosen before.
+    await onMessageCb?.({ type: "saveAgents", engine: "antigravity", engineModel: "" });
+    for (
+      let i = 0;
+      i < 150 && Object.keys((configMap.get("vibecode.agents.models") as Record<string, unknown>) ?? {}).length > 0;
+      i++
+    ) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.deepEqual(configMap.get("vibecode.agents.models"), {}, "An empty model goes back to the default");
+    assert.equal(configMap.get("vibecode.agents.planner"), "claude-code", "Clearing chat model pin must not wipe planner role");
+
+    // The other team preset has one coder and no pinned models, whatever was chosen before.
     await onMessageCb?.({ type: "presetClaudeAgyTeam" });
     for (let i = 0; i < 150 && configMap.get("vibecode.agents.template") !== "ui"; i++) {
       await new Promise((r) => setTimeout(r, 40));
@@ -1018,9 +1061,55 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     assert.equal(configMap.get("vibecode.agents.secondaryCoder"), "");
     assert.deepEqual(configMap.get("vibecode.agents.roleModels"), {});
 
-    await onMessageCb?.({ type: "addPresetRole", preset: "ui-ux-designer" });
-    await new Promise((r) => setTimeout(r, 30));
-    await onMessageCb?.({
+    // Rapid back-to-back TeamBoardPatch writes serialize cleanly without overwriting each other's roleModels
+    delayConfigUpdateMs = 10;
+    try {
+      void teamBoard.sendMessage({
+        type: "assignSlot",
+        slot: "planner",
+        agent: "claude-code",
+        model: "sonnet",
+      });
+      void teamBoard.sendMessage({
+        type: "assignSlot",
+        slot: "reviewer",
+        agent: "antigravity",
+        model: "pro",
+      });
+      for (
+        let i = 0;
+        i < 500 &&
+        (configMap.get("vibecode.agents.roleModels") as Record<string, string> | undefined)?.reviewer !== "pro";
+        i++
+      ) {
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      await new Promise((r) => setTimeout(r, 40));
+      assert.deepEqual(configMap.get("vibecode.agents.roleModels"), {
+        planner: "sonnet",
+        reviewer: "pro",
+      });
+    } finally {
+      delayConfigUpdateMs = 0;
+    }
+
+    // Write failure posts error banner to TeamBoardPanel without corrupting subsequent writes
+    teamBoard.posted.length = 0;
+    failNextConfigUpdate = true;
+    await teamBoard.sendMessage({
+      type: "setToggle",
+      key: "uiCheck",
+      value: true,
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.ok(
+      teamBoard.posted.some((m) => (m as { type?: string }).type === "error"),
+      "Failed config write must post an error message to TeamBoardPanel",
+    );
+
+    // Custom specialist lifecycle through TeamBoardPanel (addPresetRole, saveCustomRole locking edit outside after-code, moveCustomRole, toggleCustomRole, removeCustomRole)
+    await teamBoard.sendMessage({ type: "addPresetRole", presetId: "ui-ux-designer" });
+    await teamBoard.sendMessage({
       type: "saveCustomRole",
       role: {
         id: "",
@@ -1032,7 +1121,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
         enabled: true,
       },
     });
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise((r) => setTimeout(r, 50));
     const rolesAfterAdd = configMap.get("vibecode.agents.customRoles") as Array<{
       id: string;
       name: string;
@@ -1044,20 +1133,28 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     assert.equal(rolesAfterAdd[1].name, "Architect");
     assert.equal(rolesAfterAdd[1].access, "read");
 
-    await onMessageCb?.({ type: "moveCustomRole", roleId: rolesAfterAdd[1].id, dir: "up" });
-    await new Promise((r) => setTimeout(r, 30));
+    await teamBoard.sendMessage({
+      type: "moveCustomRole",
+      roleId: rolesAfterAdd[1].id,
+      stage: "before-plan",
+      index: 0,
+    });
+    await new Promise((r) => setTimeout(r, 40));
     const rolesAfterMove = configMap.get("vibecode.agents.customRoles") as Array<{ id: string }>;
     assert.equal(rolesAfterMove[0].id, rolesAfterAdd[1].id);
 
-    await onMessageCb?.({ type: "toggleCustomRole", roleId: rolesAfterAdd[1].id });
-    await new Promise((r) => setTimeout(r, 30));
+    await teamBoard.sendMessage({ type: "toggleCustomRole", roleId: rolesAfterAdd[1].id });
+    await new Promise((r) => setTimeout(r, 40));
     const rolesAfterToggle = configMap.get("vibecode.agents.customRoles") as Array<{ enabled: boolean }>;
     assert.equal(rolesAfterToggle[0].enabled, false);
 
-    await onMessageCb?.({ type: "removeCustomRole", roleId: "ui-ux-designer" });
-    await onMessageCb?.({ type: "removeCustomRole", roleId: rolesAfterAdd[1].id });
-    await new Promise((r) => setTimeout(r, 30));
+    await teamBoard.sendMessage({ type: "removeCustomRole", roleId: "ui-ux-designer" });
+    await teamBoard.sendMessage({ type: "removeCustomRole", roleId: rolesAfterAdd[1].id });
+    await new Promise((r) => setTimeout(r, 40));
     assert.deepEqual(configMap.get("vibecode.agents.customRoles"), []);
+
+    await teamBoard.sendMessage({ type: "close" });
+    assert.equal(teamBoard.disposed, true);
 
     // Verify cliUsage action opens official provider usage pages in external browser
     const urlsBeforeCliUsage = openedUrls.length;
@@ -1103,12 +1200,28 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     assert.match(n8nHtml, /#1d7d4f/);
     assert.doesNotMatch(n8nHtml, /#0078d4|#2f81f7|#6d55e8|#5e47db|#a394ff|#8f7cff/i);
 
-    // Verify 1-click Get API Key opens /settings/api and modal installN8n works cleanly even when onDidCloseTerminal is omitted
-    const urlsBeforeN8nKey = openedUrls.length;
+    // Verify 1-click Get API Key opens /settings/api inside the editor pane, openN8nExternal opens external browser, and previewN8nWorkflow opens WebviewPanel
+    const execBeforeN8nKey = executedCommands.length;
     await n8nOnMessage?.({ type: "openApiKeySettings" });
     assert.ok(
-      openedUrls.slice(urlsBeforeN8nKey).some((u) => u.includes("/settings/api")),
-      "Expected Get API Key to open /settings/api in browser",
+      executedCommands
+        .slice(execBeforeN8nKey)
+        .some((c) => c.cmd === "simpleBrowser.show" && String(c.args[0] ?? "").includes("/settings/api")),
+      "Expected Get API Key to open /settings/api inside editor pane via simpleBrowser.show",
+    );
+    const urlsBeforeExternalN8n = openedUrls.length;
+    await n8nOnMessage?.({ type: "openN8nExternal" });
+    assert.ok(
+      openedUrls.slice(urlsBeforeExternalN8n).some((u) => u.startsWith("http://localhost:5678")),
+      "Expected openN8nExternal to open n8n in external browser",
+    );
+    const panelsBeforeN8nPreview = createdWebviewPanels.length;
+    await registeredCommands.get("vibecode.previewN8nWorkflow")!(
+      MockUri.from({ scheme: "file", path: "/ws/workflows/demo.n8n.json" }),
+    );
+    assert.ok(
+      createdWebviewPanels.slice(panelsBeforeN8nPreview).some((p) => p.viewType === "vibecode.n8nWorkflowPreview"),
+      "Expected vibecode.previewN8nWorkflow to open a WebviewPanel",
     );
     const origInfoMsg = vscodeMock.window.showInformationMessage;
     try {
@@ -1586,8 +1699,8 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     assert.ok(enOnboard, "Expected English onboarding panel to open");
     assert.equal(enOnboard.title, "Welcome to Vibecode Studio");
     assert.match(enOnboard.html, /<html lang="en">/);
-    assert.match(enOnboard.html, /Beginner · New to Coding/);
-    assert.match(enOnboard.html, /Enter Developer Mode/);
+    assert.match(enOnboard.html, /Guided · Step-by-Step/);
+    assert.match(enOnboard.html, /Start in Vibe Mode/);
     enOnboard.panel.dispose();
 
     for (const s of reloadSubs) s.dispose?.();
@@ -1603,7 +1716,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
   }
 
   // 8. Verify .vsix packaging & Code-OSS assemble-distro --verify
-  assert.equal(existsSync(vsixPath), true, "Expected vibecode-studio-1.3.0.vsix to exist");
+  assert.equal(existsSync(vsixPath), true, `Expected vibecode-studio-${expectedVersion}.vsix to exist`);
   assert.equal(existsSync(staleVsixPath), false, "Expected stale vibecode-studio-1.0.0.vsix to be removed");
   const verifyOut = execFileSync(
     process.execPath,
@@ -1681,11 +1794,12 @@ test("VS Code Marketplace & Open VSX package compliance (package.json, optional 
     assert.ok(typeof nlsVi[key] === "string" && nlsVi[key].length > 0, `Missing key "${key}" in package.nls.vi.json`);
   }
 
+  const rootPkg = JSON.parse(readFileSync(path.join(rootDir, "package.json"), "utf8")) as { version: string };
   assert.equal(pkg.name, "vibecode-studio");
-  assert.equal(pkg.version, "1.3.0");
+  assert.equal(pkg.version, rootPkg.version);
   assert.equal(pkg.publisher, "t4vn");
   assert.equal(pkg.displayName, "%displayName%");
-  assert.equal(nlsEn.displayName, "Vibecode Studio - AI Coding, Teach, Debug & Deploy (T4VN)");
+  assert.equal(nlsEn.displayName, "Vibecode Studio — AI Coding Team, Teach, n8n & Deploy");
   assert.equal(pkg.homepage, "https://vibecode.t4vn.com");
   assert.deepEqual(pkg.repository, {
     type: "git",
@@ -1775,11 +1889,11 @@ test("VS Code Marketplace & Open VSX package compliance (package.json, optional 
   const manifestXml = vsixEntries.get("extension.vsixmanifest")!.toString("utf8");
   assert.match(
     manifestXml,
-    /<Identity Language="en-US" Id="vibecode-studio" Version="1\.3\.0" Publisher="t4vn"\/>/,
+    new RegExp(`<Identity Language="en-US" Id="vibecode-studio" Version="${expectedVersion.replaceAll(".", "\\.")}" Publisher="t4vn"/>`),
   );
   assert.match(
     manifestXml,
-    /<DisplayName>Vibecode Studio - AI Coding, Teach, Debug &amp; Deploy \(T4VN\)<\/DisplayName>/,
+    /<DisplayName>Vibecode Studio — AI Coding Team, Teach, n8n &amp; Deploy<\/DisplayName>/,
   );
   assert.match(manifestXml, /<GalleryFlags>Public<\/GalleryFlags>/);
   assert.match(manifestXml, /<Tags>[^<]*multi-agent[^<]*<\/Tags>/);
@@ -1892,7 +2006,7 @@ test("Extension webviews enforce responsive narrow-sidebar/split-pane CSS, WCAG 
   const onboardingEnHtml = buildOnboardingPanelHtml("pro", "en");
   assert.match(onboardingEnHtml, /<html lang="en">/);
   assert.match(onboardingEnHtml, /<title>Welcome to Vibecode Studio<\/title>/);
-  assert.match(onboardingEnHtml, /Experienced · Developer/);
+  assert.match(onboardingEnHtml, /Fast · Full Control/);
   assert.doesNotMatch(onboardingEnHtml, /#0078d4|#2f81f7|#6d55e8|#5e47db|#a394ff|#8f7cff/i);
 });
 
@@ -2021,7 +2135,7 @@ test("OnboardingPanel revives persisted tabs, disposes completed/duplicate zombi
     const onboardingMod = await import(
       `../packages/vscode-extension/src/onboarding.ts?welcome-fix=${Date.now()}`
     );
-    const { OnboardingPanel, ONBOARDING_COMPLETED_KEY } = onboardingMod;
+    const { OnboardingPanel, ONBOARDING_COMPLETED_KEY, buildOnboardingPanelHtml } = onboardingMod;
     const state = new Map<string, unknown>();
     const ctx = {
       extensionUri: { path: "/ext/vibecode" },
@@ -2147,10 +2261,124 @@ test("OnboardingPanel revives persisted tabs, disposes completed/duplicate zombi
     // Calling open() after revive() reuses the revived panel instead of creating a 2nd panel
     ob2.open();
     assert.equal(createdPanels.length, 0);
+    assert.match(revived.html, /@media \(max-height: 760px\)/);
     ob2.dispose();
+    const enWelcome = buildOnboardingPanelHtml("pro", "en");
+    assert.match(enWelcome, /data-ui-lang="vi"/);
+    assert.match(enWelcome, /data-ui-lang="en"/);
   } finally {
     hook.deregister();
     delete (globalThis as Record<string, unknown>)[mockKey];
   }
+
+  // Verify third-party VS Code theme fallback for --vb-surface and multiline memory <textarea>
+  const { pageColorsCss } = await import("../packages/vscode-extension/src/webview-ui-kit.ts");
+  assert.match(pageColorsCss(), /--vb-surface:\s*var\(--vscode-editorWidget-background,\s*var\(--vscode-sideBar-background\)\)/);
+  const { buildSidebarHtml } = await import("../packages/vscode-extension/src/sidebar-webview.ts");
+  const memHtml = buildSidebarHtml({
+    activeTab: "vibe",
+    persona: "teach",
+    provider: "gemini",
+    model: "gemini-3.1-flash-lite",
+    customBaseUrl: "",
+    userLabel: null,
+    configuredProviders: [],
+    activeFilePath: null,
+    gitSummary: "",
+    diagnosticCount: 0,
+    messages: [
+      {
+        role: "assistant",
+        text: "ok",
+        memorySuggestion: { id: "m1", source: "chat", notes: ["Always keep CSS responsive."] },
+      },
+    ],
+    ecosystem: [],
+    isBusy: false,
+    agentSettings: {
+      engine: "claude-code",
+      roles: { planner: "", coder: "", reviewer: "" },
+      secondaryCoder: "",
+      roleModels: { planner: "", coder: "", secondaryCoder: "", reviewer: "" },
+      models: {},
+      efforts: {},
+      parallelCoders: false,
+      crossAudit: false,
+      decisionGate: false,
+      uiCheck: false,
+      teamTemplate: "standard",
+      customRoles: [],
+      fallback: [],
+      acpCommand: "",
+      acpArgs: [],
+    },
+    agentModels: {},
+    cliStatuses: [],
+    runMode: "chat",
+    schedules: [],
+    progress: [],
+    awaitingPlan: false,
+    hasWorkspaceFolder: true,
+    undoableMessages: [],
+    siteRules: null,
+    siteRegion: "all",
+    deployProvider: "cloudflare",
+    suggestMemory: true,
+  });
+  assert.match(memHtml, /<textarea class="vb-memory-input" data-memory-note="0" rows="2"/);
+  const settingsHtml = buildSidebarHtml({
+    activeTab: "settings",
+    persona: "teach",
+    provider: "gemini",
+    model: "gemini-3.1-flash-lite",
+    customBaseUrl: "",
+    userLabel: null,
+    configuredProviders: [],
+    activeFilePath: null,
+    gitSummary: "",
+    diagnosticCount: 0,
+    messages: [],
+    ecosystem: [],
+    isBusy: false,
+    agentSettings: {
+      engine: "claude-code",
+      roles: { planner: "", coder: "", reviewer: "" },
+      secondaryCoder: "",
+      roleModels: { planner: "", coder: "", secondaryCoder: "", reviewer: "" },
+      models: {},
+      efforts: {},
+      parallelCoders: false,
+      crossAudit: false,
+      decisionGate: false,
+      uiCheck: false,
+      teamTemplate: "standard",
+      customRoles: [],
+      fallback: [],
+      acpCommand: "",
+      acpArgs: [],
+    },
+    agentModels: {},
+    cliStatuses: [],
+    runMode: "chat",
+    schedules: [],
+    progress: [],
+    awaitingPlan: false,
+    hasWorkspaceFolder: true,
+    undoableMessages: [],
+    siteRules: null,
+    siteRegion: "all",
+    deployProvider: "cloudflare",
+  });
+  assert.match(settingsHtml, /<select id="vb-engine" data-searchable="true">/);
+  assert.match(settingsHtml, /<select id="vb-model" data-searchable="true"/);
+  assert.match(settingsHtml, /<select id="site-rules" data-searchable="true">/);
+  assert.match(settingsHtml, /data-ui-lang-pick="vi"/);
+  assert.match(settingsHtml, /data-ui-lang-pick="en"/);
+  assert.match(settingsHtml, /data-ui-lang-pick="auto"/);
+
+  // Extension manifest exposes quick language switching
+  const pkgJson = JSON.parse((await import("node:fs")).readFileSync(path.resolve("packages/vscode-extension/package.json"), "utf8"));
+  assert.ok(pkgJson.contributes.commands.some((c: { command: string }) => c.command === "vibecode.switchLanguage"));
+  assert.ok(pkgJson.contributes.menus["view/title"].some((m: { command: string }) => m.command === "vibecode.switchLanguage"));
 });
 

@@ -1,38 +1,49 @@
 # Vibecode Studio (`t4vn.vibecode-studio`)
 
-Zero-Backend BYOK AI Coding, Multi-Agent Team Review, Step-by-Step Teaching, Debugging, Local Automation, and Multi-Cloud Deployments inside VS Code.
+**Free, open-source AI coding team for beginners (`Teach`), pro developers (`Vibe`), and Forward Deployed Engineers (`FDE`).**  
+An AI team plans, codes, and reviews in an isolated copy of your project — your real files only change when you inspect the diff and click **Apply**.
 
-![Vibecode Studio in VS Code](https://vibecode.t4vn.com/app-dark.webp)
+[![MIT License](https://img.shields.io/badge/license-MIT-1f7a4d)](https://github.com/T4VN/VibeCode-Studio/blob/main/LICENSE)
+[![Website](https://img.shields.io/badge/Website-vibecode.t4vn.com-1f7a4d)](https://vibecode.t4vn.com/en/)
+[![Desktop App](https://img.shields.io/badge/Desktop-Win%20%7C%20macOS%20%7C%20Linux-1f7a4d)](https://vibecode.t4vn.com/en/download)
+
+![Vibecode Studio in VS Code](https://vibecode.t4vn.com/app-dark-en.webp)
 
 ---
 
 ## English Overview
 
-**Vibecode Studio** brings a multi-agent coding team, beginner-friendly teaching mode, local security checks, and 1-click deployments directly into Visual Studio Code without routing your code or keys through any intermediary AI backend.
+### Built for 3 Levels
+- **Beginners & Non-Coders (`Teach`):** Describe websites and tools in plain English or Vietnamese, get step-by-step explanations, preview live, and publish with zero terminal friction.
+- **Professional Developers (`Vibe`):** Concise responses, line-by-line native diffs, coordinated multi-agent roles, built-in Git commits, `F5` debug setup, and full local control.
+- **Forward Deployed Engineers (`FDE`):** Ship live MVPs in hours, design & debug local **n8n** workflows inside the editor, run **Cloudflare** online cron jobs, scan for leaked secrets, and deploy across clouds in 1 click.
 
-- **Zero-Backend BYOK & Official Subscriptions:** Connect your existing **Claude Code**, **Codex**, or **Antigravity** CLI subscription, enter your own **Google Gemini**, **OpenAI**, or **Anthropic Claude** API key (stored in your OS Keychain via VS Code `SecretStorage`), or run 100% offline with **Ollama** / **LM Studio**. Requests go straight from your machine to your chosen AI provider.
-- **Chat With Files and Pictures:** Paste screenshots and copied files with `Ctrl+V`, name project files with `@`, keep a list of chats and run up to four at the same time. Choose **Plan only**, **Ask me** or **Accept edits** (with Undo), and how long the AI thinks. **Grok Build**, **OpenCode** and other ACP agents are supported as an experiment.
-- **Specs and All Commands:** Agree on requirements with clear criteria, then give the AI one task at a time. Type `/` in the chat box to search everything the app can do.
-- **Multi-Agent Team & Safe Copy Review:** Run a coordinated team (Planner, Dual Parallel Coders, Peer Cross-Audit, Reviewer, plus Custom Roles) inside an isolated temporary staging copy of your project. Your real workspace files only change when you inspect the native VS Code Diff and click **Apply** (with Undo).
-- **Beginner (`Teach`) & Pro (`Vibe`) Modes:** Switch anytime between **Teach** mode (step-by-step guided explanations for learners) and **Vibe** mode (concise code and architecture output for experienced engineers).
-- **1-Click Multi-Cloud Deploy, Local n8n & Cron Automation:** Built-in pre-deploy secret key scanner before publishing to **Cloudflare** (`cf dev` / `cf deploy`), **Vercel**, **Netlify**, or **GitHub Pages**, plus dedicated Activity Bar views for local **n8n** workflows and scheduled **Cron** jobs.
-- **Local Security & Quality Checks:** Offline Strix SAST rules, local headless browser **UI Check**, 1-click `F5` debug setup (`.vscode/launch.json` and `.vscode/tasks.json`), `@problems` QuickFix lightbulbs, AI Git Commit generation, and optional website checks for law (Vietnam, EU, US), policy pages and SEO.
-- **Optional Vibecode Emerald Themes:** Ships with optional **Vibecode Dark** and **Vibecode Light** color themes (`Ctrl+K Ctrl+T` -> `Vibecode Dark` / `Vibecode Light`). Installing the extension never overrides your existing VS Code theme or telemetry settings.
+### Key Features
+- **Use the AI You Already Have (Zero Middleman Server):** Connect **Claude Code**, **Codex**, or **Antigravity** CLI subscriptions, use **Grok Build**, **OpenCode**, **Kiro CLI**, or custom ACP agents (experimental), enter your own **Google Gemini**, **OpenAI**, or **Anthropic Claude** API key (stored in OS Keychain via `SecretStorage`), or run 100% offline with **Ollama**. Requests go straight from your machine to your provider.
+- **Multi-Agent Team & Drag-and-Drop AI Role Board:** Coordinate Planner, Dual Parallel Coders, Peer Cross-Audit, Reviewer, Custom Specialists, and Quota Fallbacks inside a temporary staging copy. Your workspace stays untouched until you click **Apply** (with **Undo**).
+- **Spec `Solo` & `Meeting`:** Write a structured spec directly in **Solo**, or let Product, Engineering, and Risk debate trade-offs and collect open questions in **Meeting** before generating requirements, design, and tasks.
+- **Power Chat & Bilingual UI:** Run up to 4 concurrent chat tabs, paste images/files (`Ctrl+V`), reference files with `@`, choose **Plan only**, **Ask me**, or **Accept edits** (with undo), save conventions to `.vibecode/memory.md`, create reusable `/workflow-name` commands, track token/cost/quota footers, and switch **English / Tiếng Việt** anytime.
+- **Embedded n8n Automation & Visual Workflow Preview:** Open **n8n** directly inside the editor pane, preview `.n8n.json` files as an interactive node graph, push/update (`PUT`), pull changes back to Git, inspect failed executions with **AI Fix** (secrets redacted), and deploy 24/7 **Cloudflare Cron** jobs.
+- **1-Click Multi-Cloud Deploy & Local Checks:** Pre-deploy secret scanner before publishing to **Cloudflare** (`cf dev` / `cf deploy`), **Vercel**, **Netlify**, or **GitHub Pages**, plus **Post-Apply Check**, offline Strix SAST rules, headless browser **UI Check**, `F5` debug generation, `@problems` QuickFixes, and optional Website Rules (VN/EU/US privacy & SEO).
+- **Optional Vibecode Emerald Themes:** Ships with optional **Vibecode Dark** and **Vibecode Light** themes (`Ctrl+K Ctrl+T`) without overriding your existing VS Code theme or telemetry settings.
 
 ---
 
 ## Tổng quan (Tiếng Việt)
 
-**Vibecode Studio** mang đội ngũ AI đa tác tử, chế độ hướng dẫn từng bước cho người mới, công cụ rà soát bảo mật trên máy và tính năng đưa web lên mạng chỉ với 1 cú nhấp vào ngay trong Visual Studio Code.
+### Một Studio AI Cho Mọi Cấp Độ
+- **Người mới · Chưa biết code (`Teach`):** Mô tả bằng tiếng Việt tự nhiên, xem giải thích từng bước dễ hiểu, xem thử trực tiếp và đưa web lên mạng chỉ với vài cú bấm.
+- **Lập trình viên chuyên nghiệp (`Vibe`):** Trả lời gọn, xem diff từng dòng, điều phối đội AI đa vai, viết commit Git, tạo cấu hình debug `F5` và giữ toàn quyền mã nguồn trên máy.
+- **Kỹ sư triển khai thực chiến (`FDE`):** Dựng nhanh MVP trong vài giờ, thiết kế & sửa lỗi quy trình **n8n** ngay trong editor, chạy lịch **Cloudflare Cron** 24/7, rà lộ khóa bí mật và đăng đa nền tảng tức thì.
 
-- **BYOK Không Máy Chủ Trung Gian & Gói Đăng Ký Chính Thức:** Dùng trực tiếp gói **Claude Code**, **Codex**, **Antigravity CLI** sẵn có trên máy, nhập API key **Gemini / OpenAI / Claude** (lưu an toàn trong két hệ điều hành qua `SecretStorage`), hoặc chạy nội bộ 100% với **Ollama**. Yêu cầu đi thẳng từ máy bạn tới nhà cung cấp AI đã chọn.
-- **Chat Kèm Ảnh và Tệp:** Dán ảnh chụp màn hình và tệp đang copy bằng `Ctrl+V`, nhắc tệp trong dự án bằng `@`, giữ danh sách trò chuyện và chạy tối đa bốn cuộc cùng lúc. Chọn **Plan only**, **Ask me** hoặc **Accept edits** (có hoàn tác), và mức suy nghĩ của AI. **Grok Build**, **OpenCode** và AI khác qua ACP đang ở mức thử nghiệm.
-- **Đặc Tả và Tất Cả Lệnh:** Thống nhất yêu cầu có tiêu chí rõ ràng, rồi giao từng việc cho AI. Gõ `/` trong ô chat để tìm mọi việc app làm được.
-- **Đội Ngũ Đa Tác Tử & Duyệt Bản Sao An Toàn:** Lập kế hoạch (Planner), hai AI viết code song song (Dual Coders), kiểm tra chéo (Cross-Audit), rà soát (Reviewer) và thêm vai trò tùy chỉnh trên bản sao tạm. Thư mục dự án thật chỉ thay đổi khi bạn xem Diff và bấm **Áp dụng** (có nút hoàn tác).
-- **Hai Chế Độ `Teach` (Người Mới) & `Vibe` (Chuyên Nghiệp):** Chuyển nhanh giữa giải thích từng bước dễ hiểu hoặc trả lời ngắn gọn, tập trung vào mã nguồn.
-- **Đăng Web Đa Nền Tảng, n8n & Lịch Chạy Tự Động:** Tự động quét lộ khóa bí mật trước khi đăng lên **Cloudflare**, **Vercel**, **Netlify**, **GitHub Pages**, kèm khung quản lý quy trình **n8n** trên máy và xuất lịch **Cron**.
-- **Kiểm Tra Bảo Mật & Chất Lượng Ngay Trên Máy:** Quét mã nguồn Strix SAST ngoại tuyến, mở trình duyệt ẩn kiểm tra giao diện (**UI Check**), tự tạo cấu hình gỡ lỗi `F5` và kiểm tra website về luật (Việt Nam, EU, Mỹ), trang chính sách và SEO (tùy chọn).
-- **Giao Diện Xanh Vibecode Tùy Chọn:** Kèm 2 giao diện màu dịu mắt **Vibecode Dark** và **Vibecode Light** (`Ctrl+K Ctrl+T`), không tự ý đổi giao diện hay cài đặt sẵn có của VS Code.
+### Tính Năng Nổi Bật
+- **Dùng AI Bạn Đang Có (Không Máy Chủ Trung Gian):** Kết nối gói **Claude Code**, **Codex**, **Antigravity CLI**, thử nghiệm **Grok Build**, **OpenCode**, **Kiro CLI** và agent **ACP** tùy chọn, nhập API key **Gemini / OpenAI / Claude** (lưu trong két hệ điều hành qua `SecretStorage`), hoặc chạy ngoại tuyến 100% với **Ollama**.
+- **Đội Ngũ Đa Tác Tử & Bàn Phân Vai Kéo Thả:** Planner, hai AI viết code song song, kiểm tra chéo (Cross-Audit), Reviewer, vai chuyên gia tùy chỉnh và AI dự phòng cùng làm trên bản sao tạm. Dự án thật chỉ đổi khi bạn bấm **Áp dụng** (có **Hoàn tác**).
+- **Đặc Tả `Solo` & `Meeting`:** Viết đặc tả ngay ở **Solo**, hoặc để 3 vai Sản phẩm – Kỹ thuật – Rủi ro phản biện và chốt câu hỏi mở ở **Meeting** trước khi sinh bộ tài liệu đặc tả.
+- **Chat Đa Luồng & Song Ngữ Việt / Anh:** Chạy tới 4 tab chat cùng lúc, dán ảnh/tệp (`Ctrl+V`), nhắc tệp bằng `@`, chọn **Plan only / Ask me / Accept edits**, gợi ý lưu `.vibecode/memory.md`, lệnh `/tên-riêng`, hiện token/chi phí/hạn mức và đổi nhanh **Tiếng Việt / English**.
+- **Tích Hợp n8n Ngay Trong Editor & Sơ Đồ Trực Quan:** Mở giao diện **n8n** ngay khung bên phải, xem trước `.n8n.json` dạng sơ đồ node, đẩy/cập nhật (`PUT`), kéo ngược về Git (`Kéo về`), tự đọc log lỗi đã che bí mật để **Sửa lỗi AI**, kèm mẫu **Cloudflare Cron** chạy 24/7.
+- **Đăng Web Đa Nền Tảng & Kiểm Tra Trên Máy:** Quét lộ khóa bí mật trước khi đăng **Cloudflare**, **Vercel**, **Netlify**, **GitHub Pages**, kèm **Post-Apply Check**, quét Strix SAST, kiểm tra giao diện **UI Check**, thiết lập `F5` debug và quy tắc website (luật VN/EU/Mỹ & SEO, tùy chọn).
+- **Giao Diện Xanh Vibecode Tùy Chọn:** Kèm 2 theme **Vibecode Dark** và **Vibecode Light** (`Ctrl+K Ctrl+T`), không tự ý thay đổi cài đặt sẵn có của VS Code.
 
 ---
 
@@ -42,8 +53,10 @@ Zero-Backend BYOK AI Coding, Multi-Agent Team Review, Step-by-Step Teaching, Deb
 |---|---|
 | Open Vibecode Studio Sidebar | `Ctrl+Alt+I` (`Cmd+Alt+I` on macOS) |
 | Auto-Configure `F5` Debug | `Ctrl+Alt+D` (`Cmd+Alt+D` on macOS) |
-| Welcome & Track Setup | `Vibecode: Màn hình chào mừng và thiết lập` |
-| Switch `Vibe` / `Teach` Mode | `Vibecode: Đổi giữa Vibe và Teach` |
+| Open AI Team Role Board | `Vibecode: Open AI Team Role Board` |
+| Preview `.n8n.json` Workflow Graph | `Vibecode: Preview n8n Workflow` |
+| Switch `Vibe` / `Teach` Mode | `Vibecode: Switch Between Vibe and Teach` |
+| Switch Interface Language (`VI` / `EN`) | `Vibecode: Switch Interface Language (Tiếng Việt / English)` |
 | Switch Color Theme (Optional) | `Preferences: Color Theme` -> `Vibecode Dark` / `Vibecode Light` |
 
 ---
@@ -54,4 +67,4 @@ Zero-Backend BYOK AI Coding, Multi-Agent Team Review, Step-by-Step Teaching, Deb
 - **Standalone Desktop IDE (Windows / macOS / Linux):** [https://vibecode.t4vn.com/download](https://vibecode.t4vn.com/download)
 - **Source Code & Issues:** [https://github.com/T4VN/VibeCode-Studio](https://github.com/T4VN/VibeCode-Studio)
 - **Privacy Policy:** [https://vibecode.t4vn.com/privacy](https://vibecode.t4vn.com/privacy)
-- **License:** MIT License - Copyright (c) T4VN
+- **License:** MIT License — Copyright (c) T4VN

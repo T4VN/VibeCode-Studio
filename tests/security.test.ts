@@ -9,13 +9,16 @@ registerHooks({
   resolve: (name, context, next) =>
     name === "vscode" ? { url: "data:text/javascript,export default {}; export class EventEmitter {}", shortCircuit: true } : next(name, context),
 });
-const { canRunByItself, isSecretFile, SECRET_FILE_GLOBS } = await import("../packages/vscode-extension/src/agents/workspace-copy.ts");
+const { alwaysAsks, canRunByItself, isSecretFile, normalizeRelPath, SECRET_FILE_GLOBS } = await import(
+  "../packages/vscode-extension/src/agents/workspace-copy.ts"
+);
 const { sanitizeRelativeWorkspacePath } = await import("../packages/vscode-extension/src/diff-apply.ts");
 
 test("other names for .git and the Windows forms of a name are refused", () => {
   for (const file of [
     ".git/hooks/a", ".GIT/config", ".git./hooks/a", ".git /hooks/a", ".git::$INDEX_ALLOCATION/hooks/a",
     "GIT~1/hooks/a", "sub/git~2/config", "a.txt:stream", "a.txt.", "../a", "C:/a",
+    "a//b", "a/b/", ".", "./a", "a/./b",
   ]) {
     assert.equal(sanitizeRelativeWorkspacePath(file), null, file);
   }
@@ -31,10 +34,61 @@ test("the patterns for a CLI name the same files as isSecretFile", () => {
 });
 
 test("files that can start a program are not applied without a click", () => {
-  for (const file of [".vscode/tasks.json", ".husky/pre-commit", ".github/workflows/a.yml", "app/.vscode/settings.json", ".mcp.json", ".claude/settings.json"]) {
+  assert.equal(normalizeRelPath("./app\\.vscode//tasks.json."), "app/.vscode/tasks.json");
+  assert.equal(normalizeRelPath("sub/../.vibecode//memory.md::$DATA"), ".vibecode/memory.md");
+  for (const file of [
+    ".vscode/tasks.json",
+    ".husky/pre-commit",
+    ".github/workflows/a.yml",
+    ".github//workflows/a.yml",
+    ".vscode\\tasks.json",
+    "./.vscode/tasks.json",
+    "app/./.vscode//settings.json",
+    ".mcp.json",
+    ".mcp.json.",
+    ".mcp.json::$DATA",
+    ".claude/settings.json",
+    "sub/../.cursor/mcp.json",
+  ]) {
     assert.ok(canRunByItself(file), file);
   }
   for (const file of ["src/app.ts", ".github/README.md", "vscode/a.ts", ".gitignore"]) assert.ok(!canRunByItself(file), file);
+});
+
+test("alwaysAsks covers secrets, self-running configs, AI instructions, memory and workflows", () => {
+  for (const file of [
+    ".env",
+    ".env.production",
+    ".npmrc.",
+    ".vscode/tasks.json",
+    ".github//workflows/deploy.yml",
+    "AGENTS.md",
+    "packages/web/agents.md",
+    "CLAUDE.md",
+    "CLAUDE.local.md",
+    "sub/GEMINI.md",
+    ".cursorrules",
+    "packages/app/.windsurfrules",
+    ".clinerules",
+    ".github/copilot-instructions.md",
+    ".vibecode/memory.md",
+    ".vibecode//memory.md",
+    ".vibecode/workflows/release.md",
+    "./.vibecode/workflows",
+  ]) {
+    assert.ok(alwaysAsks(file), file);
+  }
+  for (const file of [
+    "",
+    "src/app.ts",
+    "README.md",
+    ".env.example",
+    ".github/README.md",
+    "docs/agents-guide.md",
+    ".vibecode/notes.txt",
+  ]) {
+    assert.ok(!alwaysAsks(file), file);
+  }
 });
 
 test("keys of common services are found, and hidden from an AI", () => {
