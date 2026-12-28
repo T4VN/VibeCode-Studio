@@ -133,7 +133,7 @@ const { askInTurn, CHAT_HISTORY_KEY, inTurnOf } = await import(`${SRC}/chat-sess
 const { suggestChecks } = await import(`${SRC}/agents/agent-controller.ts`);
 const { scriptsOf } = await import(`${SRC}/agents/orchestrator.ts`);
 const { POST_APPLY_STORAGE_KEY } = await import(`${SRC}/post-apply-check.ts`);
-const { buildNotifyCommand } = await import(`${SRC}/notify.ts`);
+const { buildNotifyCommand, resolveNotifyApp } = await import(`${SRC}/notify.ts`);
 const { readProjectRulesPrompt } = await import(`${SRC}/agents/project-memory.ts`);
 const { MODEL_PRICES_REVIEWED } = await import(`${SRC}/agents/usage.ts`);
 const { UNDO_LIMITS, UndoStore } = await import(`${SRC}/agents/undo-store.ts`);
@@ -806,15 +806,69 @@ test("Attachments: limits, types and names", () => {
   assert.deepEqual(rankNames(["lib/app/x.ts", "src/my-app.ts", "src/app.ts", "z.md"], "app"), ["src/app.ts", "src/my-app.ts", "lib/app/x.ts"]);
 });
 
-test("Notifications: texts never become part of a command", () => {
+test("Notifications: texts never become part of a command and platform identity/icons are preserved", () => {
   const text = `"; calc $(calc) '`;
   const app = { id: "App", link: "vscode://x/open" };
-  const windows = buildNotifyCommand("win32", text, text, app);
+  const windows = buildNotifyCommand("win32", text, text, app)!;
   assert.doesNotMatch(windows.args.join(" "), /calc/);
   assert.equal(windows.env.VIBECODE_BODY, text);
-  assert.deepEqual(buildNotifyCommand("darwin", text, "b", app).args.slice(-2), [text, "b"]);
-  assert.deepEqual(buildNotifyCommand("linux", "-t", "b", app, () => "/usr/bin/notify-send").args, ["--", "-t", "b"]);
+  assert.equal(windows.env.VIBECODE_APP_NAME, "Vibecode Studio");
+  assert.match(windows.args.join(" "), /HKCU:\\Software\\Classes\\AppUserModelId\\/);
+  assert.match(windows.args.join(" "), /ToastGeneric/);
+  assert.deepEqual(buildNotifyCommand("darwin", text, "b", app, () => null)!.args.slice(-2), [text, "b"]);
+  assert.deepEqual(buildNotifyCommand("linux", "-t", "b", app, () => "/usr/bin/notify-send")!.args, ["--", "-t", "b"]);
   assert.equal(buildNotifyCommand("linux", "t", "b", app, () => null), null);
+
+  const vibecodeDesktop = resolveNotifyApp("Vibecode Studio", "vibecode", "C:\\Vibecode\\icon.png");
+  assert.equal(vibecodeDesktop.id, "T4VN.VibecodeStudio");
+  assert.equal(vibecodeDesktop.displayName, "Vibecode Studio");
+  assert.equal(vibecodeDesktop.linuxDesktopEntry, "com.t4vn.vibecode");
+  assert.equal(vibecodeDesktop.macBundleId, "com.t4vn.vibecode");
+  assert.equal(vibecodeDesktop.iconPath, "C:\\Vibecode\\icon.png");
+
+  const winFull = buildNotifyCommand("win32", "Vibecode Studio", "Done", vibecodeDesktop)!;
+  assert.equal(winFull.env.VIBECODE_APP_ID, "T4VN.VibecodeStudio");
+  assert.equal(winFull.env.VIBECODE_ICON, "C:\\Vibecode\\icon.png");
+
+  const linuxFull = buildNotifyCommand("linux", "-t", "Done", vibecodeDesktop, () => "/usr/bin/notify-send")!;
+  assert.deepEqual(linuxFull.args, [
+    "--app-name",
+    "Vibecode Studio",
+    "--icon",
+    "C:\\Vibecode\\icon.png",
+    "--hint",
+    "string:desktop-entry:com.t4vn.vibecode",
+    "--",
+    "-t",
+    "Done",
+  ]);
+
+  const macNotifier = buildNotifyCommand(
+    "darwin",
+    "Vibecode Studio",
+    "Done",
+    vibecodeDesktop,
+    () => "/opt/homebrew/bin/terminal-notifier",
+  )!;
+  assert.equal(macNotifier.file, "/opt/homebrew/bin/terminal-notifier");
+  assert.deepEqual(macNotifier.args, [
+    "-title",
+    "Vibecode Studio",
+    "-message",
+    "Done",
+    "-open",
+    "vibecode://t4vn.vibecode-studio/open",
+    "-sender",
+    "com.t4vn.vibecode",
+  ]);
+
+  const vscodeExt = resolveNotifyApp("Visual Studio Code", "vscode", "/ext/icon.png");
+  assert.equal(vscodeExt.id, "T4VN.VibecodeStudio.Extension");
+  assert.equal(vscodeExt.fallbackId, "Microsoft.VisualStudioCode");
+  assert.equal(vscodeExt.linuxDesktopEntry, "code");
+  assert.equal(vscodeExt.macBundleId, "com.microsoft.VSCode");
+  assert.equal(resolveNotifyApp("Cursor", "cursor").macBundleId, "com.todesktop.230313mzl4w4u92");
+  assert.equal(resolveNotifyApp("Windsurf", "windsurf").linuxDesktopEntry, "windsurf");
 });
 
 test("Chat: a short request in an empty project gets quick questions, and never waits for them in vain", async (t) => {

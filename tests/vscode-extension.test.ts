@@ -46,7 +46,7 @@ test("Pages use the editor's theme colours, and green only in Vibecode Studio", 
   assert.deepEqual(names(inVsCode), names(inApp));
 
   const srcDir = path.join(rootDir, "packages", "vscode-extension", "src");
-  for (const page of ["onboarding.ts", "sidebar-webview.ts", "team-board.ts", "automation/cron-view.ts", "automation/n8n-view.ts"]) {
+  for (const page of ["onboarding.ts", "sidebar-webview.ts", "team-board.ts", "automation/cron-view.ts", "automation/n8n-view.ts", "automation/n8n-preview-graph.ts"]) {
     const source = readFileSync(path.join(srcDir, page), "utf8");
     assert.doesNotMatch(source, /color: ?#|rgba\((?:109|143|94), ?/, `${page} must take its colours from pageColorsCss()`);
     for (const [, name] of source.matchAll(/var\((--vb-[\w-]+)/g)) {
@@ -1200,12 +1200,28 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     assert.match(n8nHtml, /#1d7d4f/);
     assert.doesNotMatch(n8nHtml, /#0078d4|#2f81f7|#6d55e8|#5e47db|#a394ff|#8f7cff/i);
 
-    // Verify 1-click Get API Key opens /settings/api and modal installN8n works cleanly even when onDidCloseTerminal is omitted
-    const urlsBeforeN8nKey = openedUrls.length;
+    // Verify 1-click Get API Key opens /settings/api inside the editor pane, openN8nExternal opens external browser, and previewN8nWorkflow opens WebviewPanel
+    const execBeforeN8nKey = executedCommands.length;
     await n8nOnMessage?.({ type: "openApiKeySettings" });
     assert.ok(
-      openedUrls.slice(urlsBeforeN8nKey).some((u) => u.includes("/settings/api")),
-      "Expected Get API Key to open /settings/api in browser",
+      executedCommands
+        .slice(execBeforeN8nKey)
+        .some((c) => c.cmd === "simpleBrowser.show" && String(c.args[0] ?? "").includes("/settings/api")),
+      "Expected Get API Key to open /settings/api inside editor pane via simpleBrowser.show",
+    );
+    const urlsBeforeExternalN8n = openedUrls.length;
+    await n8nOnMessage?.({ type: "openN8nExternal" });
+    assert.ok(
+      openedUrls.slice(urlsBeforeExternalN8n).some((u) => u.startsWith("http://localhost:5678")),
+      "Expected openN8nExternal to open n8n in external browser",
+    );
+    const panelsBeforeN8nPreview = createdWebviewPanels.length;
+    await registeredCommands.get("vibecode.previewN8nWorkflow")!(
+      MockUri.from({ scheme: "file", path: "/ws/workflows/demo.n8n.json" }),
+    );
+    assert.ok(
+      createdWebviewPanels.slice(panelsBeforeN8nPreview).some((p) => p.viewType === "vibecode.n8nWorkflowPreview"),
+      "Expected vibecode.previewN8nWorkflow to open a WebviewPanel",
     );
     const origInfoMsg = vscodeMock.window.showInformationMessage;
     try {

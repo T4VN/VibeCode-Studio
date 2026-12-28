@@ -148,7 +148,7 @@ import {
   type Attachment,
 } from "./attachments.ts";
 import { inTurnOf, ChatSession, loadChats, saveChats, type QueuedMessage } from "./chat-session.ts";
-import { notifyUser } from "./notify.ts";
+import { notifyUser, setNotifyIconPath } from "./notify.ts";
 import { registerAccountProvider } from "./account-provider.ts";
 import { VibecodeCronViewProvider } from "./automation/cron-view.ts";
 import { VibecodeN8nViewProvider } from "./automation/n8n-view.ts";
@@ -3631,6 +3631,9 @@ function watchFiles(glob: string, changed: () => void, edits: boolean): vscode.D
 
 export function activate(context: vscode.ExtensionContext): void {
   setHostApp(vscode.env.appName);
+  if (context.extensionPath) {
+    setNotifyIconPath(path.join(context.extensionPath, "media", "icon.png"));
+  }
   const auth = new T4vnVscodeAuth();
   const secrets = new VscodeSecretKeyStore(context.secrets);
   const proposedProvider = new VibecodeProposedContentProvider();
@@ -3697,7 +3700,7 @@ export function activate(context: vscode.ExtensionContext): void {
     await vscode.commands.executeCommand("vibecode.sidebarView.focus");
     await sidebarProvider.runPrompt(prompt, "vibe", shown);
   };
-  const n8nViewProvider = new VibecodeN8nViewProvider(secrets, runPromptInMainSidebar);
+  const n8nViewProvider = new VibecodeN8nViewProvider(secrets, runPromptInMainSidebar, context.workspaceState);
   const cronViewProvider = new VibecodeCronViewProvider(runPromptInMainSidebar);
 
   const retainHiddenWebview = { webviewOptions: { retainContextWhenHidden: true } } as const;
@@ -3763,6 +3766,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
       if (e.affectsConfiguration("vibecode.uiLanguage")) {
         void n8nViewProvider.refresh();
+        void n8nViewProvider.refreshPreviews();
         void cronViewProvider.refresh();
         if (!sidebarProvider.isWritingTeamBoard) teamBoardPanel.refresh();
         void sidebarProvider.languageChanged();
@@ -3775,7 +3779,10 @@ export function activate(context: vscode.ExtensionContext): void {
       ...watchFiles("**/.vibecode/specs/*.md", () => void sidebarProvider.refreshSpec(), true),
       ...watchFiles("**/.vibecode/workflows/*.md", () => void sidebarProvider.refresh(), true),
       ...watchFiles("**/package.json", () => sidebarProvider.showNotices(), true),
-      ...watchFiles("**/*.n8n.json", () => void n8nViewProvider.refresh(), false),
+      ...watchFiles("**/*.n8n.json", () => {
+        void n8nViewProvider.refresh();
+        void n8nViewProvider.refreshPreviews();
+      }, false),
       ...watchFiles("**/{cloudflare.config.ts,wrangler.toml,wrangler.jsonc,wrangler.json}", () => void cronViewProvider.refresh(), true),
     );
   }
@@ -3830,6 +3837,17 @@ export function activate(context: vscode.ExtensionContext): void {
   reg("vibecode.checkWebsite", () => sidebarProvider.checkWebsite().catch(showError));
   reg("vibecode.addSchedule", () => sidebarProvider.addSchedule().catch(showError));
   reg("vibecode.openTeamBoard", () => sidebarProvider.openTeamBoard().catch(showError));
+  context.subscriptions.push({ dispose: () => n8nViewProvider.dispose() });
+  reg("vibecode.previewN8nWorkflow", (rawUri?: unknown) => {
+    const uri =
+      rawUri && typeof (rawUri as vscode.Uri).fsPath === "string" ? (rawUri as vscode.Uri) : undefined;
+    const target = uri ?? vscode.window.activeTextEditor?.document.uri;
+    if (!target || !target.fsPath.toLowerCase().endsWith(".n8n.json")) {
+      void vscode.window.showInformationMessage(tr("Hãy mở một tệp .n8n.json trước để xem sơ đồ."));
+      return;
+    }
+    void n8nViewProvider.openPreview(target).catch(showError);
+  });
   reg("vibecode.switchLanguage", async () => {
     const cur = readUiLanguageSetting();
     const picked = await vscode.window.showQuickPick(

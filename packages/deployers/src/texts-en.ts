@@ -1876,4 +1876,84 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Choose interface language",
   "Đang dùng":
     "In use",
+  "Kích hoạt":
+    "Trigger",
+  "Điều kiện":
+    "Logic",
+  "Cấu hình":
+    "Settings",
+  "Hành động":
+    "Action",
+  "Mở quy trình trên n8n":
+    "Open workflow in n8n",
+  "Mở JSON để sửa":
+    "Open JSON to fix",
+  "Loại bước":
+    "Step type",
+  "Mã node":
+    "Node type",
+  "Tài khoản cần chọn":
+    "Required credentials",
+  "Tham số":
+    "Parameters",
+  "Không có":
+    "None",
+  "{0} bước":
+    "{0} {0|step|steps}",
+  "{0} kết nối":
+    "{0} {0|connection|connections}",
+  "Cần {0} tài khoản":
+    "Needs {0} {0|credential|credentials}",
+  "Xem JSON":
+    "View JSON",
+  "Thu nhỏ":
+    "Zoom out",
+  "Phóng to":
+    "Zoom in",
+  "Vừa khung":
+    "Fit to view",
+  "Đóng":
+    "Close",
+  "Sơ đồ: {0}":
+    "Diagram: {0}",
+  "Mở ngoài trình duyệt":
+    "Open in external browser",
+  "n8n chưa chạy tại {0}. Hãy khởi động n8n ở mục Kết nối n8n trước rồi bấm Mở n8n.":
+    "n8n is not running at {0}. Start n8n under Connect n8n first, then click Open n8n.",
+  "Đã mở n8n trong khung bên phải ({0}).":
+    "Opened n8n in the right pane ({0}).",
+  "Sơ đồ":
+    "Diagram",
+  "Hãy mở một tệp .n8n.json trước để xem sơ đồ.":
+    "Open a .n8n.json file first to preview the workflow.",
+  "Lần chạy gần nhất trên n8n bị lỗi.":
+    "The latest n8n execution failed.",
+  "Mở trang tài khoản trên n8n":
+    "Open credentials page in n8n",
+  "Cập nhật n8n":
+    "Update on n8n",
+  "Sửa lỗi AI":
+    "AI Fix",
+  "Đã cập nhật \"{0}\" trên n8n.":
+    "Updated \"{0}\" on n8n.",
+  "Báo giá BTC / Vàng → Telegram":
+    "BTC / Gold Alerts → Telegram",
+  "Đơn hàng Form → Sheets + Telegram":
+    "Order Form → Sheets + Telegram",
+  "Chatbot AI trên n8n":
+    "AI Chatbot on n8n",
+  "Không lưu quy trình vì phát hiện khóa bí mật: {0}":
+    "Did not save workflow because a secret was detected: {0}",
+  "Ghi đè tệp quy trình?":
+    "Overwrite workflow file?",
+  "Tệp {0} đã tồn tại. Thay bằng bản mới nhất trên n8n?":
+    "The file {0} already exists. Replace it with the latest version from n8n?",
+  "Đã kéo \"{0}\" về {1}.":
+    "Pulled \"{0}\" to {1}.",
+  "Quy trình này chưa có lần chạy lỗi nào trên n8n.":
+    "This workflow has no failed executions on n8n yet.",
+  "Sửa lỗi quy trình n8n: {0}":
+    "Fix n8n workflow error: {0}",
+  "Kéo về":
+    "Pull",
 };

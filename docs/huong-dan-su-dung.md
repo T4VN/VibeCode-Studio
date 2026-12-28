@@ -587,10 +587,10 @@ Biểu tượng **quy trình** ở cột ngoài cùng bên trái giúp bạn ch�
 
 1. Bấm **Kiểm tra lại** để app xem máy đã có gì. n8n cần **Node.js 24 trở lên** hoặc **Docker**.
 2. Chọn **Cài n8n**, **Chạy thử, không cài** hoặc **Chạy nền bằng Docker**. App cho xem lệnh trước khi chạy.
-3. Bấm **Mở n8n**, tạo tài khoản, rồi bấm **Lấy API key** để tạo key và **Nhập API key** để dán key vào app. Key lưu trong kho bí mật của hệ điều hành và chỉ dùng cho địa chỉ n8n đang đặt. Đổi địa chỉ thì cần nhập lại key.
-4. Mô tả việc cần làm và bấm **Tạo quy trình**. AI trả lời trong tab **Trợ lý**: xem lại, bấm **✓ Áp dụng** để lưu tệp vào thư mục `workflows/`, rồi làm theo phần cấu hình AI ghi kèm.
-5. Ở mục **Quy trình trong dự án**, bấm **Đưa lên n8n**. Quy trình hiện ở mục **Quy trình trên n8n**, đang tắt.
-6. Bấm **Mở** để điền các giá trị trong bước **Settings** và chọn tài khoản cho bước cần đăng nhập, rồi bấm **Bật**. Từ lúc đó n8n tự chạy đúng giờ, miễn là n8n đang mở.
+3. Bấm **Mở n8n** để mở giao diện n8n ngay trong khung bên phải (hoặc **Mở ngoài trình duyệt** nếu muốn mở bằng Chrome/Edge), tạo tài khoản, rồi bấm **Lấy API key** để tạo key và **Nhập API key** để dán key vào app. Key lưu trong kho bí mật của hệ điều hành và chỉ dùng cho địa chỉ n8n đang đặt. Đổi địa chỉ thì cần nhập lại key.
+4. Mô tả việc cần làm (hoặc chọn mẫu thực chiến như *Báo giá BTC / Vàng → Telegram*, *Đơn hàng Form → Sheets + Telegram*, *Chatbot AI trên n8n*) và bấm **Tạo quy trình**. AI trả lời trong tab **Trợ lý**: xem lại, bấm **✓ Áp dụng** để lưu tệp vào thư mục `workflows/`, rồi làm theo phần cấu hình AI ghi kèm.
+5. Ở mục **Quy trình trong dự án**, bấm **Sơ đồ** để xem trước luồng các bước trực quan ngay trong khung bên phải (hoặc **JSON** để xem mã tệp), rồi bấm **Đưa lên n8n** (lần sau sẽ thành **Cập nhật** trực tiếp lên đúng quy trình đã gắn). Quy trình hiện ở mục **Quy trình trên n8n**, đang tắt.
+6. Bấm **Mở** để mở quy trình trong khung bên phải, điền các giá trị trong bước **Settings** và chọn tài khoản cho bước cần đăng nhập, rồi bấm **Bật**. Nếu sửa trực tiếp trên n8n, có thể bấm **Kéo về** để đồng bộ lại tệp trong dự án; nếu chạy thử bị lỗi, bấm **Sửa lỗi AI** để app lấy log lỗi (đã che bí mật) nhờ AI sửa. Từ lúc đó n8n tự chạy đúng giờ, miễn là n8n đang mở.
 
 **Ví dụ:** gõ "8 giờ sáng mỗi ngày, lấy tỷ giá ngoại tệ rồi cập nhật lên website của quán qua webhook". Giờ trong quy trình là giờ trên máy bạn.
 

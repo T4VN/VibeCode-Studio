@@ -246,6 +246,11 @@
         "command": "vibecode.switchLanguage",
         "title": "%cmd.switchLanguage%",
         "icon": "$(globe)"
+      },
+      {
+        "command": "vibecode.previewN8nWorkflow",
+        "title": "%cmd.previewN8nWorkflow%",
+        "icon": "$(open-preview)"
       }
     ],
     "menus": {
@@ -299,6 +304,13 @@
       "scm/title": [
         {
           "command": "vibecode.generateCommitMessage",
+          "group": "navigation"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "vibecode.previewN8nWorkflow",
+          "when": "resourceFilename =~ /\\.n8n\\.json$/",
           "group": "navigation"
         }
       ]
@@ -375,6 +387,7 @@
             "antigravity",
             "grok",
             "opencode",
+            "kiro",
             "acp"
           ],
           "default": "api",
@@ -449,6 +462,7 @@
             "antigravity",
             "grok",
             "opencode",
+            "kiro",
             "acp",
             "api-gemini",
             "api-openai",
@@ -468,6 +482,7 @@
             "antigravity",
             "grok",
             "opencode",
+            "kiro",
             "acp",
             "api-gemini",
             "api-openai",
@@ -493,6 +508,7 @@
             "antigravity",
             "grok",
             "opencode",
+            "kiro",
             "acp",
             "api-gemini",
             "api-openai",
@@ -571,6 +587,7 @@
               "antigravity",
               "grok",
               "opencode",
+              "kiro",
               "acp",
               "api-gemini",
               "api-openai",
@@ -612,6 +629,12 @@
           "default": "",
           "scope": "machine",
           "description": "%config.agents.opencodePath%"
+        },
+        "vibecode.agents.kiroPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "%config.agents.kiroPath%"
         },
         "vibecode.agents.acpPath": {
           "type": "string",

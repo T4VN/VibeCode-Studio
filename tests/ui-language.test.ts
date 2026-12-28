@@ -38,6 +38,7 @@ const { buildTeamBoardHtml } = await ext("team-board.ts");
 const { buildOnboardingPanelHtml } = await ext("onboarding.ts");
 const { buildFeedbackHtml } = await ext("feedback-form.ts");
 const { VibecodeN8nViewProvider } = await ext("automation/n8n-view.ts");
+const { buildN8nPreviewHtml } = await ext("automation/n8n-preview-graph.ts");
 const { VibecodeCronViewProvider } = await ext("automation/cron-view.ts");
 
 async function renderView(provider: { resolveWebviewView(view: unknown): void; refresh(): Promise<void> }): Promise<string> {
@@ -170,6 +171,23 @@ async function allPages(lang: "vi" | "en"): Promise<Map<string, string>> {
   for (const track of ["beginner", "pro"] as const) pages.set(`welcome ${track}`, buildOnboardingPanelHtml(track, lang));
   pages.set("feedback", buildFeedbackHtml("Vibecode Studio"));
   pages.set("n8n", await renderView(new VibecodeN8nViewProvider({ getNamedSecret: async () => undefined }, async () => {})));
+  pages.set(
+    "n8n preview",
+    buildN8nPreviewHtml({
+      fileLabel: "workflows/sample.n8n.json",
+      rawText: JSON.stringify({
+        name: "Sample Flow",
+        settings: { timezone: "Asia/Ho_Chi_Minh" },
+        nodes: [
+          { id: "1", name: "Trigger", type: "n8n-nodes-base.manualTrigger", position: [0, 0] },
+          { id: "2", name: "AI", type: "@n8n/n8n-nodes-langchain.agent", position: [240, 0], credentials: { openAiApi: {} } },
+        ],
+        connections: { Trigger: { main: [[{ node: "AI", type: "main", index: 0 }]] } },
+      }),
+      statusMessage: "Sample status",
+      pushedWorkflow: { id: "42", name: "Sample Flow" },
+    }),
+  );
   pages.set("cron", await renderView(new VibecodeCronViewProvider(async () => {})));
   return pages;
 }

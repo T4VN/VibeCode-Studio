@@ -5,6 +5,7 @@ import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { closestEffort, decidePermission, probeAcp, UNSAFE_ARGS } from "../packages/vscode-extension/src/agents/acp-backend.ts";
 import { createCliBackend } from "../packages/vscode-extension/src/agents/backends.ts";
+import { CLI_INFO } from "../packages/vscode-extension/src/agents/cli-locator.ts";
 import { quotaEndsAt, RETRY_AFTER_MS } from "../packages/vscode-extension/src/agents/quota.ts";
 import type { AcpAgentId, AgentEvent, AgentRunRequest } from "../packages/vscode-extension/src/agents/types.ts";
 
@@ -124,6 +125,13 @@ test("ACP: Grok and OpenCode start with their commands turned off", async (t) =>
   // The settings of the project itself would win over these rules.
   fs.writeFileSync(path.join(cwd, "opencode.json"), "{}");
   assert.equal((await run("opencode", "ok", cwd)).result.status, "failed");
+
+  const kiro = await run("kiro", "ok", cwd);
+  assert.equal(kiro.result.status, "ok");
+  assert.equal(JSON.parse(kiro.result.text).args.at(-1), "acp");
+  assert.equal(CLI_INFO.kiro.binary, "kiro-cli");
+  assert.deepEqual(CLI_INFO.kiro.loginArgs, ["login"]);
+  assert.equal(UNSAFE_ARGS.test("--trust-all-tools"), true);
 });
 
 test("ACP: arguments that skip the permission step are refused", async (t) => {

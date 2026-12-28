@@ -1,12 +1,13 @@
 import type { AiEffort, AiImage } from "@vibecode/studio-ui";
 
 /** Agents that are spoken to over the Agent Client Protocol. "acp" is one that the user names. */
-export type AcpAgentId = "grok" | "opencode" | "acp";
+export type AcpAgentId = "grok" | "opencode" | "kiro" | "acp";
 export type CliAgentId = "claude-code" | "codex" | "antigravity" | AcpAgentId;
 
-export const CLI_AGENT_IDS: readonly CliAgentId[] = ["claude-code", "codex", "antigravity", "grok", "opencode", "acp"];
+export const CLI_AGENT_IDS: readonly CliAgentId[] = ["claude-code", "codex", "antigravity", "grok", "opencode", "kiro", "acp"];
 
-export const isAcpAgentId = (id: unknown): id is AcpAgentId => id === "grok" || id === "opencode" || id === "acp";
+export const isAcpAgentId = (id: unknown): id is AcpAgentId =>
+  id === "grok" || id === "opencode" || id === "kiro" || id === "acp";
 
 export function isCliAgentId(value: unknown): value is CliAgentId {
   return CLI_AGENT_IDS.includes(value as CliAgentId);

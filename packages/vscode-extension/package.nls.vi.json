@@ -89,6 +89,7 @@
   "config.agents.effort": "Mọi AI nghĩ kỹ tới mức nào. Để trống thì mỗi AI tự quyết định.",
   "config.agents.grokPath": "Đường dẫn đầy đủ của chương trình Grok Build, khi app không tự tìm thấy.",
   "config.agents.opencodePath": "Đường dẫn đầy đủ của chương trình OpenCode (opencode.exe trên Windows), khi app không tự tìm thấy.",
+  "config.agents.kiroPath": "Đường dẫn đầy đủ của chương trình Kiro CLI (kiro-cli.exe trên Windows), khi app không tự tìm thấy.",
   "config.agents.acpPath": "Đường dẫn đầy đủ của một chương trình AI khác có hỗ trợ Agent Client Protocol (ACP). Chỉ dùng chương trình bạn tin tưởng, vì nó chạy trên máy với quyền của bạn.",
   "config.agents.acpArgs": "Tham số để chạy chương trình này ở chế độ ACP, ví dụ [\"acp\"]. App từ chối các tham số tắt bước xin phép.",
   "cmd.configurePostApplyChecks": "Vibecode: Chọn lệnh kiểm tra sau khi áp dụng",
@@ -96,6 +97,7 @@
   "cmd.manageWorkflows": "Vibecode: Quản lý quy trình riêng",
   "cmd.openTeamBoard": "Vibecode: Mở bàn phân vai đội AI",
   "cmd.switchLanguage": "Vibecode: Đổi ngôn ngữ giao diện (Tiếng Việt / English)",
+  "cmd.previewN8nWorkflow": "Vibecode: Xem sơ đồ quy trình n8n",
   "config.postApplyCheck": "Kiểm tra dự án sau khi áp dụng tệp bằng các lệnh bạn đã duyệt cho thư mục này.",
   "config.suggestMemory": "Đề nghị lưu vào ghi chú dự án (.vibecode/memory.md) khi bạn nhắc lại cùng một quy ước. Luôn cho sửa chữ và chờ bạn bấm lưu.",
   "config.showUsage": "Hiện số token, chi phí API ước tính hoặc thông tin hạn mức dưới mỗi câu trả lời."

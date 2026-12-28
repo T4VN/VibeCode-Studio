@@ -1,18 +1,27 @@
+import { scanFilesForLeakedSecrets, toSlug } from "@vibecode/deployers";
 import { tr, uiLanguage } from "@vibecode/studio-ui";
 import * as vscode from "vscode";
 import { runInVibecodeTerminal } from "../deploy-debug.ts";
 import type { VscodeSecretKeyStore } from "../secrets.ts";
 import { escapeHtml, pageColorsCss, svgIcon } from "../webview-ui-kit.ts";
 import {
+  buildN8nDebugPrompt,
   buildN8nGeneratorPrompt,
+  getLatestFailedN8nExecution,
+  getN8nWorkflow,
   listN8nWorkflows,
+  N8nHttpError,
+  n8nLinkKey,
   pushN8nWorkflow,
   readN8nKey,
   serializeN8nKey,
   setN8nWorkflowActive,
+  updateN8nWorkflow,
   validateN8nBaseUrl,
   validateN8nWorkflowJson,
   type N8nConnection,
+  type N8nWorkflowLink,
+  type N8nWorkflowLinkMap,
   type N8nWorkflowSummary,
 } from "./n8n-client.ts";
 import {
@@ -22,13 +31,16 @@ import {
   buildN8nStartCommand,
   buildN8nStartEnv,
   buildNodeInstallCommand,
+  checkN8nServerHealth,
   detectN8nLocalEnv,
   MIN_N8N_NODE_MAJOR,
   portOfUrl,
   type N8nLocalEnvStatus,
 } from "./n8n-runtime.ts";
+import { N8nWorkflowPreviewManager } from "./n8n-preview.ts";
 
 const N8N_SECRET_KEY = "n8nApiKey";
+const N8N_LINKS_KEY = "vibecode.n8nWorkflowLinks";
 const DEFAULT_N8N_URL = "http://localhost:5678";
 const HEALTH_POLL_MAX_ATTEMPTS = 12;
 const HEALTH_POLL_INTERVAL_MS = 2500;
@@ -36,12 +48,20 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 
 const N8N_RECIPES: readonly { readonly label: string; readonly goal: string }[] = [
   {
-    label: "Viết và đăng bài",
-    goal: "Daily schedule -> AI writes SEO article -> generate cover image -> upload & publish to CMS/WordPress + notify Telegram",
+    label: "Báo giá BTC / Vàng → Telegram",
+    goal: "Every 5 minutes schedule -> parallel HTTP Request nodes for BTC/USDT, Gold price, and USD/VND -> Merge -> Code node filtering price spike threshold or 08:00/17:00 summary -> send Telegram message",
   },
   {
-    label: "Theo dõi giá vàng",
-    goal: "Hourly schedule -> fetch gold price API -> AI summarizes trend -> upsert into database & alert Telegram if price spikes",
+    label: "Đơn hàng Form → Sheets + Telegram",
+    goal: "n8n Form Trigger (customer name, phone, product, note) -> append row to Google Sheets -> send order notification to Telegram",
+  },
+  {
+    label: "Chatbot AI trên n8n",
+    goal: "When chat message received (Hosted Chat Trigger) -> AI Agent node with Buffer Window Memory and OpenAI-compatible Chat Model (works with BYOK or Ollama)",
+  },
+  {
+    label: "Viết và đăng bài",
+    goal: "Daily schedule -> AI writes SEO article -> generate cover image -> upload & publish to CMS/WordPress + notify Telegram",
   },
   {
     label: "Tổng hợp tin mới",
@@ -68,13 +88,84 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
   #statusError = false;
   readonly #secrets: VscodeSecretKeyStore;
   readonly #runAgentPrompt: (prompt: string, shown: string) => Promise<void>;
+  readonly #previews: N8nWorkflowPreviewManager;
+  readonly #workspaceState?: vscode.Memento;
+  #memoryLinks: N8nWorkflowLinkMap = {};
 
   constructor(
     secrets: VscodeSecretKeyStore,
     runAgentPrompt: (prompt: string, shown: string) => Promise<void>,
+    workspaceState?: vscode.Memento,
   ) {
     this.#secrets = secrets;
     this.#runAgentPrompt = runAgentPrompt;
+    this.#workspaceState = workspaceState;
+    this.#previews = new N8nWorkflowPreviewManager({
+      openN8nUrl: (url, external) => this.#openN8nUrl(url, external),
+      pushFile: (uri) => this.#pushLocalWorkflowUri(uri),
+      getBaseUrl: () => this.#getBaseUrl(),
+      getLinkedWorkflow: (uri) => this.#getLinkForUri(uri),
+      debugWorkflow: (id, name) => this.#debugWorkflowById(id, name),
+    });
+  }
+
+  #readLinks(): N8nWorkflowLinkMap {
+    return this.#workspaceState?.get<N8nWorkflowLinkMap>(N8N_LINKS_KEY) ?? this.#memoryLinks;
+  }
+
+  async #saveLink(baseUrl: string, relPath: string, link: N8nWorkflowLink): Promise<void> {
+    const next: N8nWorkflowLinkMap = {
+      ...this.#readLinks(),
+      [n8nLinkKey(baseUrl, relPath)]: link,
+    };
+    this.#memoryLinks = next;
+    await this.#workspaceState?.update(N8N_LINKS_KEY, next);
+  }
+
+  #relPathOf(uri: vscode.Uri): string {
+    const folders = vscode.workspace.workspaceFolders?.length ?? 0;
+    return vscode.workspace.asRelativePath(uri, folders > 1).replaceAll("\\", "/");
+  }
+
+  #getLinkForUri(uri: vscode.Uri): N8nWorkflowLink | null {
+    const check = validateN8nBaseUrl(this.#getBaseUrl());
+    if (!check.ok) return null;
+    const links = this.#readLinks();
+    return links[n8nLinkKey(check.url, this.#relPathOf(uri))] ?? null;
+  }
+
+  #findLocalFileByRemoteId(baseUrl: string, id: string): LocalFile | undefined {
+    const links = this.#readLinks();
+    const normUrl = baseUrl.trim().replace(/\/+$/, "");
+    return this.#localFiles.find((f) => {
+      const link = links[n8nLinkKey(normUrl, f.label)];
+      return link?.id === id;
+    });
+  }
+
+  async openPreview(uri: vscode.Uri): Promise<void> {
+    await this.#previews.open(uri);
+  }
+
+  async refreshPreviews(uri?: vscode.Uri): Promise<void> {
+    await this.#previews.refreshForUri(uri);
+  }
+
+  dispose(): void {
+    this.#stopHealthPolling();
+    this.#previews.dispose();
+  }
+
+  async #openN8nUrl(url: string, external = false): Promise<void> {
+    if (external) {
+      await vscode.env.openExternal(vscode.Uri.parse(url));
+      return;
+    }
+    try {
+      await vscode.commands.executeCommand("simpleBrowser.show", url);
+    } catch {
+      await vscode.env.openExternal(vscode.Uri.parse(url));
+    }
   }
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
@@ -148,11 +239,12 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
           this.#statusMessage = tr`n8n đang chạy tại ${localUrl}.`;
           this.#statusError = false;
           await this.refresh();
+          void this.#openN8nUrl(localUrl);
           void vscode.window
-            .showInformationMessage(tr`n8n đang chạy tại ${localUrl}.`, tr("Mở n8n"))
+            .showInformationMessage(tr`n8n đang chạy tại ${localUrl}.`, tr("Mở ngoài trình duyệt"))
             .then((choice) => {
-              if (choice === tr("Mở n8n")) {
-                void vscode.env.openExternal(vscode.Uri.parse(localUrl));
+              if (choice === tr("Mở ngoài trình duyệt")) {
+                void this.#openN8nUrl(localUrl, true);
               }
             });
           return;
@@ -331,7 +423,7 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
           await this.refresh();
           return;
         }
-        await vscode.env.openExternal(vscode.Uri.parse(`${check.url}/settings/api`));
+        await this.#openN8nUrl(`${check.url}/settings/api`);
         return;
       }
       case "checkEnv": {
@@ -458,7 +550,39 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
           await this.refresh();
           return;
         }
-        await vscode.env.openExternal(vscode.Uri.parse(check.url));
+        let isLoopback = false;
+        try {
+          isLoopback = LOOPBACK_HOSTS.has(new URL(check.url).hostname.toLowerCase());
+        } catch {
+          isLoopback = false;
+        }
+        if (isLoopback && this.#envStatus?.serverRunning !== true) {
+          const running = await checkN8nServerHealth(check.url);
+          if (!running) {
+            this.#statusMessage = tr`n8n chưa chạy tại ${check.url}. Hãy khởi động n8n ở mục Kết nối n8n trước rồi bấm Mở n8n.`;
+            this.#statusError = true;
+            await this.refresh();
+            return;
+          }
+          if (this.#envStatus) {
+            this.#envStatus = { ...this.#envStatus, serverRunning: true };
+          }
+        }
+        await this.#openN8nUrl(check.url);
+        this.#statusMessage = tr`Đã mở n8n trong khung bên phải (${check.url}).`;
+        this.#statusError = false;
+        await this.refresh();
+        return;
+      }
+      case "openN8nExternal": {
+        const check = validateN8nBaseUrl(this.#getBaseUrl());
+        if (!check.ok) {
+          this.#statusMessage = check.error;
+          this.#statusError = true;
+          await this.refresh();
+          return;
+        }
+        await this.#openN8nUrl(check.url, true);
         return;
       }
       case "openFolder": {
@@ -486,33 +610,21 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
         await vscode.window.showTextDocument(doc);
         return;
       }
+      case "previewFile": {
+        const uri = this.#localFiles.find((f) => f.uri.toString() === msg.file)?.uri;
+        if (!uri) return;
+        await this.#previews.open(uri);
+        return;
+      }
       case "pushFile": {
         const uri = this.#localFiles.find((f) => f.uri.toString() === msg.file)?.uri;
         if (!uri) return;
-        const checkUrl = validateN8nBaseUrl(this.#getBaseUrl());
-        if (!checkUrl.ok) {
-          this.#statusMessage = checkUrl.error;
+        const result = await this.#pushLocalWorkflowUri(uri);
+        if (!result.ok) {
+          this.#statusMessage = result.error;
           this.#statusError = true;
           await this.refresh();
-          return;
         }
-        const apiKey = await this.#getApiKey(checkUrl.url);
-        if (!apiKey) {
-          this.#statusMessage = tr("Hãy nhập API key cho địa chỉ n8n này trước khi đưa quy trình lên.");
-          this.#statusError = true;
-          await this.refresh();
-          return;
-        }
-        const bytes = await vscode.workspace.fs.readFile(uri);
-        const validated = validateN8nWorkflowJson(new TextDecoder().decode(bytes));
-        if (!validated.ok) {
-          this.#statusMessage = validated.error;
-          this.#statusError = true;
-          await this.refresh();
-          return;
-        }
-        const created = await pushN8nWorkflow(checkUrl.url, apiKey, validated.payload);
-        await this.#refreshAfterChange(tr`Đã đưa "${created.name}" lên n8n.`);
         return;
       }
       case "toggleWorkflow": {
@@ -530,9 +642,153 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
         const id = typeof msg.id === "string" ? msg.id : "";
         const server = id ? await this.#getListedConnection() : null;
         if (!server) return;
-        await vscode.env.openExternal(vscode.Uri.parse(`${server.url}/workflow/${encodeURIComponent(id)}`));
+        await this.#openN8nUrl(`${server.url}/workflow/${encodeURIComponent(id)}`);
         return;
       }
+      case "pullWorkflow": {
+        const id = typeof msg.id === "string" ? msg.id : "";
+        if (!id) return;
+        await this.#pullRemoteWorkflow(id);
+        return;
+      }
+      case "debugWorkflow": {
+        const id = typeof msg.id === "string" ? msg.id : "";
+        if (!id) return;
+        const wfName = this.#workflows.find((w) => w.id === id)?.name || `#${id}`;
+        const note = await this.#debugWorkflowById(id, wfName);
+        if (note) {
+          this.#statusMessage = note;
+          this.#statusError = false;
+          await this.refresh();
+        }
+        return;
+      }
+    }
+  }
+
+  async #pullRemoteWorkflow(id: string): Promise<void> {
+    const folder = vscode.workspace.workspaceFolders?.[0];
+    if (!folder) {
+      this.#statusMessage = tr("Mở thư mục dự án để tạo và lưu quy trình.");
+      this.#statusError = true;
+      await this.refresh();
+      return;
+    }
+    const server = await this.#getListedConnection();
+    if (!server) return;
+
+    const pulled = await getN8nWorkflow(server.url, server.apiKey, id);
+    const formatted = `${JSON.stringify(pulled.payload, null, 2)}\n`;
+    const mapped = this.#findLocalFileByRemoteId(server.url, id);
+    const relPath = mapped ? mapped.label : `workflows/${toSlug(pulled.name, 40) || `workflow-${id}`}.n8n.json`;
+    const findings = scanFilesForLeakedSecrets([{ path: relPath, content: formatted }]);
+    if (findings.length > 0) {
+      this.#statusMessage = tr`Không lưu quy trình vì phát hiện khóa bí mật: ${findings[0]}`;
+      this.#statusError = true;
+      await this.refresh();
+      return;
+    }
+
+    const targetUri = mapped ? mapped.uri : vscode.Uri.joinPath(folder.uri, ...relPath.split("/"));
+    let exists = false;
+    try {
+      await vscode.workspace.fs.stat(targetUri);
+      exists = true;
+    } catch {
+      exists = false;
+    }
+    if (exists) {
+      const answer = await vscode.window.showInformationMessage(
+        tr("Ghi đè tệp quy trình?"),
+        { modal: true, detail: tr`Tệp ${relPath} đã tồn tại. Thay bằng bản mới nhất trên n8n?` },
+        tr("Ghi đè"),
+      );
+      if (answer !== tr("Ghi đè")) return;
+    }
+
+    const lastSlash = relPath.lastIndexOf("/");
+    if (lastSlash > 0) {
+      await vscode.workspace.fs.createDirectory(
+        vscode.Uri.joinPath(folder.uri, ...relPath.slice(0, lastSlash).split("/")),
+      );
+    }
+    await vscode.workspace.fs.writeFile(targetUri, new TextEncoder().encode(formatted));
+    await this.#saveLink(server.url, relPath, { id: pulled.id, name: pulled.name });
+    this.#statusMessage = tr`Đã kéo "${pulled.name}" về ${relPath}.`;
+    this.#statusError = false;
+    await this.refresh();
+    await this.#previews.refreshForUri(targetUri);
+  }
+
+  async #debugWorkflowById(id: string, wfName: string): Promise<string | null> {
+    const checkUrl = validateN8nBaseUrl(this.#getBaseUrl());
+    if (!checkUrl.ok) return checkUrl.error;
+    const apiKey = await this.#getApiKey(checkUrl.url);
+    if (!apiKey) {
+      return tr("Hãy nhập API key cho địa chỉ n8n này trước.");
+    }
+    const execErr = await getLatestFailedN8nExecution(checkUrl.url, apiKey, id);
+    if (!execErr) {
+      return tr("Quy trình này chưa có lần chạy lỗi nào trên n8n.");
+    }
+    const mapped = this.#findLocalFileByRemoteId(checkUrl.url, id);
+    let workflowJson: string | undefined;
+    if (mapped) {
+      try {
+        workflowJson = new TextDecoder().decode(await vscode.workspace.fs.readFile(mapped.uri));
+      } catch {
+        workflowJson = undefined;
+      }
+    }
+    const prompt = buildN8nDebugPrompt({
+      workflowName: wfName,
+      workflowId: id,
+      filePath: mapped?.label,
+      error: execErr,
+      workflowJson,
+    });
+    await this.#runAgentPrompt(prompt, tr`Sửa lỗi quy trình n8n: ${wfName}`);
+    return null;
+  }
+
+  async #pushLocalWorkflowUri(
+    uri: vscode.Uri,
+  ): Promise<{ ok: true; id: string; name: string; baseUrl: string; updated: boolean } | { ok: false; error: string }> {
+    const checkUrl = validateN8nBaseUrl(this.#getBaseUrl());
+    if (!checkUrl.ok) return { ok: false, error: checkUrl.error };
+    const apiKey = await this.#getApiKey(checkUrl.url);
+    if (!apiKey) {
+      return { ok: false, error: tr("Hãy nhập API key cho địa chỉ n8n này trước khi đưa quy trình lên.") };
+    }
+    try {
+      const bytes = await vscode.workspace.fs.readFile(uri);
+      const validated = validateN8nWorkflowJson(new TextDecoder().decode(bytes));
+      if (!validated.ok) return { ok: false, error: validated.error };
+      const relPath = this.#relPathOf(uri);
+      const existing = this.#getLinkForUri(uri);
+      let saved: N8nWorkflowSummary;
+      let updated = false;
+      if (existing) {
+        try {
+          saved = await updateN8nWorkflow(checkUrl.url, apiKey, existing.id, validated.payload);
+          updated = true;
+        } catch (err) {
+          if (err instanceof N8nHttpError && err.status === 404) {
+            saved = await pushN8nWorkflow(checkUrl.url, apiKey, validated.payload);
+          } else {
+            throw err;
+          }
+        }
+      } else {
+        saved = await pushN8nWorkflow(checkUrl.url, apiKey, validated.payload);
+      }
+      await this.#saveLink(checkUrl.url, relPath, { id: saved.id, name: saved.name });
+      await this.#refreshAfterChange(
+        updated ? tr`Đã cập nhật "${saved.name}" trên n8n.` : tr`Đã đưa "${saved.name}" lên n8n.`,
+      );
+      return { ok: true, id: saved.id, name: saved.name, baseUrl: checkUrl.url, updated };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   }
 
@@ -564,6 +820,7 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
           <span class="vb-pill-running">${tr("● Đang chạy")}</span>
         </div>
         <div class="vb-muted">${tr("Địa chỉ:")} <code>${escapeHtml(hostLabel)}</code>${env.dockerContainerRunning ? " (Docker)" : ""}</div>
+        <button type="button" class="vb-btn vb-btn-primary" data-action="openN8nUi">${svgIcon("globe", 13)}<span>${tr("Mở n8n")}</span></button>
         ${
           env.dockerContainerRunning && env.dockerExposed
             ? `<div class="vb-muted">${tr("⚠ Máy khác trong mạng cũng mở được n8n này. Hãy tạo lại để chỉ máy này dùng, dữ liệu vẫn giữ.")}</div>
@@ -658,15 +915,17 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
       : data.localFiles.length === 0
         ? tr("<div class=\"vb-muted\">Chưa có quy trình nào.</div>")
         : data.localFiles
-            .map(
-              (f) => `<div class="vb-row">
-                <span class="vb-path" title="${escapeHtml(f.label)}">${escapeHtml(f.label)}</span>
+            .map((f) => {
+              const linked = this.#getLinkForUri(f.uri);
+              return `<div class="vb-row">
+                <span class="vb-path" title="${escapeHtml(f.label)}">${escapeHtml(f.label)}${linked ? ` <span class="vb-muted">#${escapeHtml(linked.id)}</span>` : ""}</span>
                 <div class="vb-row-actions">
-                  <button type="button" class="vb-btn-sm" data-action="openFile" data-file="${escapeHtml(f.uri.toString())}">${tr("Mở")}</button>
-                  <button type="button" class="vb-btn-sm vb-btn-primary" data-action="pushFile" data-file="${escapeHtml(f.uri.toString())}">${tr("Đưa lên n8n")}</button>
+                  <button type="button" class="vb-btn-sm" data-action="previewFile" data-file="${escapeHtml(f.uri.toString())}">${tr("Sơ đồ")}</button>
+                  <button type="button" class="vb-btn-sm" data-action="openFile" data-file="${escapeHtml(f.uri.toString())}">${tr("JSON")}</button>
+                  <button type="button" class="vb-btn-sm vb-btn-primary" data-action="pushFile" data-file="${escapeHtml(f.uri.toString())}">${linked ? tr("Cập nhật") : tr("Đưa lên n8n")}</button>
                 </div>
-              </div>`,
-            )
+              </div>`;
+            })
             .join("");
 
     const remoteHtml =
@@ -681,6 +940,8 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
                 </div>
                 <div class="vb-row-actions">
                   <button type="button" class="vb-btn-sm" data-action="toggleWorkflow" data-id="${escapeHtml(w.id)}" data-active="${w.active ? "1" : "0"}">${w.active ? tr("Tắt") : tr("Bật")}</button>
+                  <button type="button" class="vb-btn-sm" data-action="pullWorkflow" data-id="${escapeHtml(w.id)}">${tr("Kéo về")}</button>
+                  <button type="button" class="vb-btn-sm" data-action="debugWorkflow" data-id="${escapeHtml(w.id)}">${tr("Sửa lỗi AI")}</button>
                   <button type="button" class="vb-btn-sm" data-action="openWorkflow" data-id="${escapeHtml(w.id)}">${tr("Mở")}</button>
                 </div>
               </div>`,
@@ -773,6 +1034,7 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
       <button type="button" class="vb-btn" data-action="refreshWorkflows">${svgIcon("refresh", 13)}<span>${tr("Tải danh sách")}</span></button>
       <button type="button" class="vb-btn" data-action="openN8nUi">${svgIcon("globe", 13)}<span>${tr("Mở n8n")}</span></button>
     </div>
+    <button type="button" class="vb-btn" data-action="openN8nExternal">${svgIcon("globe", 13)}<span>${tr("Mở ngoài trình duyệt")}</span></button>
   </div>
 
   <script nonce="${nonce}">

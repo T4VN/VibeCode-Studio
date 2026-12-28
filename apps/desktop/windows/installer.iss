@@ -56,6 +56,11 @@ Type: filesandordirs; Name: "{app}\resources\app\node-compile-cache"
 Name: "{group}\{#AppName}"; Filename: "{app}\{#ExeName}"; AppUserModelID: "{#AppUserModelId}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#ExeName}"; Tasks: desktopicon; AppUserModelID: "{#AppUserModelId}"
 
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\{#AppUserModelId}"; ValueType: string; ValueName: "DisplayName"; ValueData: "{#AppName}"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\{#AppUserModelId}"; ValueType: string; ValueName: "IconUri"; ValueData: "{app}\resources\app\extensions\t4vn.vibecode-studio\media\icon.png"
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\{#AppUserModelId}"; ValueType: dword; ValueName: "ShowInSettings"; ValueData: "1"
+
 [Run]
 Filename: "{app}\{#ExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\{#ExeName}"; Parameters: "{code:GetRelaunchArgs}"; Flags: nowait postinstall skipifnotsilent; Check: ShouldRelaunch

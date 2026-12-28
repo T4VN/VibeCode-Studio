@@ -85,6 +85,7 @@ const PATH_SETTINGS: Readonly<Record<CliAgentId, string>> = {
   antigravity: "agents.antigravityPath",
   grok: "agents.grokPath",
   opencode: "agents.opencodePath",
+  kiro: "agents.kiroPath",
   acp: "agents.acpPath",
 };
 

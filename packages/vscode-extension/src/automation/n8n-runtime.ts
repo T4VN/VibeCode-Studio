@@ -88,6 +88,7 @@ export function buildN8nStartEnv(port: number, n8nPath: string | null): Record<s
   return {
     N8N_LISTEN_ADDRESS: "127.0.0.1",
     N8N_PORT: String(port),
+    N8N_SECURE_COOKIE: "false",
     GENERIC_TIMEZONE: timeZone(),
     // n8n can be installed in a folder that the terminal does not search.
     ...(n8nPath ? { PATH: [path.dirname(n8nPath), process.env.PATH ?? ""].join(path.delimiter) } : {}),
@@ -109,7 +110,7 @@ export function buildN8nDockerRunCommand(
   port = 5678,
 ): string {
   const runCmd =
-    `docker run -d --restart unless-stopped --name vibecode-n8n -p 127.0.0.1:${port}:5678 -e GENERIC_TIMEZONE=${timeZone().replace(/[^\w+/-]/g, "")} -v ${N8N_VOLUME}:${N8N_DATA_DIR} docker.n8n.io/n8nio/n8n`;
+    `docker run -d --restart unless-stopped --name vibecode-n8n -p 127.0.0.1:${port}:5678 -e N8N_SECURE_COOKIE=false -e GENERIC_TIMEZONE=${timeZone().replace(/[^\w+/-]/g, "")} -v ${N8N_VOLUME}:${N8N_DATA_DIR} docker.n8n.io/n8nio/n8n`;
   if (recreate) return `docker rm -f vibecode-n8n; ${runCmd}`;
   if (platform === "win32") {
     return `docker start vibecode-n8n 2>$null; if ($LASTEXITCODE -ne 0) { ${runCmd} }`;

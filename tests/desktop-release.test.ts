@@ -852,3 +852,12 @@ test("The build turns on the app's look once, keeps checksums right and names th
   write(path.join(dir, "out", main), "changed upstream");
   assert.throws(() => applyWorkbenchLook(dir), /default of workbench\.experimental\.modernUI was not found/);
 });
+
+test("Windows installer registers AppUserModelId with DisplayName, IconUri, and ShowInSettings", () => {
+  const iss = fs.readFileSync(path.join(desktopDir, "windows", "installer.iss"), "utf8");
+  assert.match(iss, /\[Registry\]/);
+  assert.match(iss, /Software\\Classes\\AppUserModelId\\\{#AppUserModelId\}/);
+  assert.match(iss, /ValueName:\s*"DisplayName";\s*ValueData:\s*"\{#AppName\}";\s*Flags:\s*uninsdeletekey/);
+  assert.match(iss, /ValueName:\s*"IconUri";\s*ValueData:\s*"\{app\}\\resources\\app\\extensions\\t4vn\.vibecode-studio\\media\\icon\.png"/);
+  assert.match(iss, /ValueName:\s*"ShowInSettings";\s*ValueData:\s*"1"/);
+});
