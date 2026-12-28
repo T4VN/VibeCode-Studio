@@ -388,7 +388,9 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
     const current = agent || (pinnedModel ? fallbackAgent : null);
     const { selected, groups } = buildRoleModelChoices(state, current, pinnedModel ?? "", false, en);
     const allGroups: RoleChoice[][] = [[["", sameAsLabel]], ...groups];
-    return `<select id="${selectId}" class="tb-select" data-slot-select="${slot}">${allGroups
+    const selectedLabel =
+      allGroups.flat().find(([value]) => value === selected)?.[1] ?? sameAsLabel;
+    return `<select id="${selectId}" class="tb-select" data-slot-select="${slot}" title="${escapeHtml(selectedLabel)}">${allGroups
       .map((g) => renderOptions(selected, g))
       .join("<hr>")}</select>`;
   };
@@ -436,7 +438,7 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
         <button type="button" class="tb-btn-xs" data-role-move="down" data-role-id="${escapeHtml(role.id)}" title="${en ? "Move down" : "Chuyển xuống"}" aria-label="${escapeHtml(en ? `Move ${role.name} down` : `Chuyển ${role.name} xuống`)}" ${idxInStage >= totalInStage - 1 ? "disabled" : ""}>↓</button>
         <button type="button" class="tb-btn-xs" data-action="toggleCustomRole" data-role-id="${escapeHtml(role.id)}">${role.enabled ? (en ? "Disable" : "Tắt") : en ? "Enable" : "Bật"}</button>
         <button type="button" class="tb-btn-xs" data-edit-role="${escapeHtml(role.id)}">${en ? "Edit" : "Sửa"}</button>
-        <button type="button" class="tb-btn-xs" data-action="removeCustomRole" data-role-id="${escapeHtml(role.id)}" aria-label="${escapeHtml(en ? `Remove role ${role.name}` : `Xóa vai trò ${role.name}`)}" title="${en ? "Remove role" : "Xóa vai trò"}">✕</button>
+        <button type="button" class="tb-btn-xs tb-btn-remove" data-action="removeCustomRole" data-role-id="${escapeHtml(role.id)}" aria-label="${escapeHtml(en ? `Remove role ${role.name}` : `Xóa vai trò ${role.name}`)}" title="${en ? "Remove role" : "Xóa vai trò"}">✕</button>
       </div>
     </div>`;
   };
@@ -791,7 +793,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 10px;
   }
-  @media (max-width: 759px) {
+  @media (max-width: 1039px) {
     .tb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   @media (max-width: 479px) {
@@ -891,18 +893,24 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
   .tb-role-sub { font-size: 11.5px; color: var(--vb-muted); }
   .tb-badge { color: var(--vb-accent-text); font-weight: 600; }
   .tb-role-note { font-size: 11.5px; color: var(--vb-muted); word-break: break-word; }
-  .tb-role-actions { display: flex; flex-wrap: wrap; gap: 3px; }
+  .tb-role-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
   .tb-btn-xs {
-    min-height: 22px;
-    min-width: 22px;
-    padding: 2px 6px;
-    border-radius: 5px;
+    min-height: 28px;
+    min-width: 28px;
+    padding: 3px 8px;
+    border-radius: 6px;
     border: 1px solid var(--vb-border);
     background: var(--vb-surface);
     color: var(--vb-text);
     font: inherit;
     font-size: 11.5px;
     cursor: pointer;
+  }
+  .tb-btn-remove { margin-left: auto; }
+  .tb-btn-remove:hover:not(:disabled) {
+    border-color: var(--vb-danger-border);
+    color: var(--vb-danger);
+    background: var(--vb-danger-soft);
   }
   .tb-btn-xs:hover:not(:disabled) { border-color: var(--vb-accent-border); color: var(--vb-bright); }
   .tb-btn-xs:disabled { opacity: 0.4; cursor: default; }
@@ -950,7 +958,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     color: var(--vb-bright);
     box-shadow: 0 16px 40px var(--vb-shadow);
   }
-  dialog.tb-dialog::backdrop { background: var(--vb-shadow); }
+  dialog.tb-dialog::backdrop { background: var(--vb-backdrop); }
   .tb-dialog-form { display: flex; flex-direction: column; gap: 10px; }
   .tb-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 </style>
@@ -1167,6 +1175,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
 
         document.querySelectorAll("[data-slot-select]").forEach((sel) => {
           sel.addEventListener("change", () => {
+            sel.title = sel.selectedOptions?.[0]?.textContent?.trim() || "";
             const [agent = "", model = ""] = (sel.value || "").split("|");
             post({ type: "assignSlot", slot: sel.dataset.slotSelect, agent, model });
           });

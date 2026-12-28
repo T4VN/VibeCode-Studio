@@ -78,8 +78,8 @@ export const noFileLabel = (en: boolean): string => (en ? "no file open" : "chư
 /** The name first: files of one long folder must not look the same when the row is narrow. */
 function renderFilePath(path: string): string {
   const cut = path.lastIndexOf("/") + 1;
-  const folder = cut > 0 ? ` <span class="vb-file-dir">${escapeHtml(path.slice(0, cut - 1))}</span>` : "";
-  return `<span class="vb-file-path" title="${escapeHtml(path)}">${escapeHtml(path.slice(cut))}${folder}</span>`;
+  const folder = cut > 0 ? `<span class="vb-file-dir">${escapeHtml(path.slice(0, cut - 1))}</span>` : "";
+  return `<span class="vb-file-path" title="${escapeHtml(path)}"><span class="vb-file-name">${escapeHtml(path.slice(cut))}</span>${folder}</span>`;
 }
 
 function getRunModeChoices(en: boolean): readonly (MenuChoice & { readonly value: RunMode })[] {
@@ -1410,7 +1410,7 @@ function renderMemorySuggestionCard(
           .slice(0, 5)
           .map(
             (note, idx) =>
-              `<input type="text" class="vb-memory-input" data-memory-note="${idx}" maxlength="200" value="${escapeHtml(note)}" aria-label="${en ? `Suggested note ${idx + 1}` : `Ghi chú gợi ý ${idx + 1}`}" />`,
+              `<textarea class="vb-memory-input" data-memory-note="${idx}" rows="2" maxlength="200" aria-label="${en ? `Suggested note ${idx + 1}` : `Ghi chú gợi ý ${idx + 1}`}">${escapeHtml(note)}</textarea>`,
           )
           .join("")}
       </div>
@@ -1844,7 +1844,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     .vb-content {
       flex: 1;
       overflow-y: auto;
-      padding: 12px;
+      padding: 12px 12px 32px;
       display: flex;
       flex-direction: column;
       gap: 11px;
@@ -1907,7 +1907,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       gap: 6px;
     }
     .vb-msg-user .vb-rewind { position: absolute; top: 5px; right: 5px; }
-    .vb-chats-btn { position: relative; }
+    .vb-chats-btn { position: relative; margin-left: 2px; }
     .vb-dot {
       position: absolute;
       top: 3px;
@@ -1935,6 +1935,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       scroll-padding: 0 10px;
       overflow-x: auto;
       scrollbar-width: none;
+      border-right: 1px solid var(--vb-border);
     }
     .vb-chat-bar {
       display: flex;
@@ -1994,7 +1995,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     .vb-chat-tab-open > span:last-child { display: grid; min-width: 0; line-height: 1.3; }
     .vb-chat-tab b { overflow: hidden; font-size: 12px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
     .vb-chat-tab small { font-size: 11px; white-space: nowrap; }
-    .vb-chat-tab .vb-pill-x { margin-right: 5px; }
+    .vb-chat-tab .vb-pill-x { margin: 0 4px 0 2px; }
     .vb-chat-row { display: flex; align-items: center; gap: 2px; }
     .vb-chat-row .vb-menu-item { flex: 1; min-width: 0; }
     .vb-chat-name { min-width: 0; }
@@ -2107,13 +2108,26 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       flex-shrink: 0;
     }
     .vb-file-path {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
       font-family: var(--vscode-editor-font-family, monospace);
       font-size: 12px;
+      line-height: 1.3;
+    }
+    .vb-file-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--vb-bright);
+    }
+    .vb-file-dir {
+      color: var(--vb-muted);
+      font-size: 11px;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .vb-file-dir { color: var(--vb-muted); font-size: 11.5px; margin-left: 4px; }
     .vb-file-tag { flex-shrink: 0; white-space: nowrap; }
     .vb-file-actions { display: flex; flex-wrap: wrap; gap: 4px; flex-shrink: 0; max-width: 100%; }
     .vb-btn, .vb-btn-sm {
@@ -2205,9 +2219,9 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     .vb-git-line .vb-pill-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .vb-git-line .vb-mode-btn { flex: none; margin-left: auto; }
     .vb-pill-x {
-      min-width: 24px;
-      min-height: 24px;
-      margin: -2px -7px -2px 0;
+      min-width: 26px;
+      min-height: 26px;
+      margin: -2px -5px -2px 0;
       border: 0;
       border-radius: 6px;
       background: transparent;
@@ -2325,8 +2339,8 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     .vb-model-badge { min-width: 0; max-width: 100%; flex: 0 1 auto; }
     .vb-model-badge span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
     .vb-mode-btn {
-      min-height: 24px;
-      min-width: 24px;
+      min-height: 28px;
+      min-width: 28px;
       border: 0;
       border-radius: 6px;
       background: transparent;
@@ -2662,6 +2676,19 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       flex-direction: column;
       gap: 5px;
     }
+    .vb-memory-input {
+      width: 100%;
+      min-height: 44px;
+      padding: 6px 8px;
+      border: 1px solid var(--vb-border-strong);
+      border-radius: 7px;
+      background: var(--vb-field);
+      color: var(--vb-bright);
+      font: inherit;
+      font-size: 12.5px;
+      line-height: 1.4;
+      resize: vertical;
+    }
     .vb-msg-usage {
       font-size: 11.5px;
       color: var(--vb-muted);
@@ -2678,7 +2705,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         line-height: 1.2;
       }
       .vb-grid-2, .vb-onboard-steps { grid-template-columns: 1fr; }
-      .vb-content { padding: 10px 8px; }
+      .vb-content { padding: 10px 8px 28px; }
       .vb-composer-wrap { padding: 4px 8px 6px; }
     }
   </style>

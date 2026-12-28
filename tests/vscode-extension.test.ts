@@ -2245,10 +2245,67 @@ test("OnboardingPanel revives persisted tabs, disposes completed/duplicate zombi
     // Calling open() after revive() reuses the revived panel instead of creating a 2nd panel
     ob2.open();
     assert.equal(createdPanels.length, 0);
+    assert.match(revived.html, /@media \(max-height: 760px\)/);
     ob2.dispose();
   } finally {
     hook.deregister();
     delete (globalThis as Record<string, unknown>)[mockKey];
   }
+
+  // Verify third-party VS Code theme fallback for --vb-surface and multiline memory <textarea>
+  const { pageColorsCss } = await import("../packages/vscode-extension/src/webview-ui-kit.ts");
+  assert.match(pageColorsCss(), /--vb-surface:\s*var\(--vscode-editorWidget-background,\s*var\(--vscode-sideBar-background\)\)/);
+  const { buildSidebarHtml } = await import("../packages/vscode-extension/src/sidebar-webview.ts");
+  const memHtml = buildSidebarHtml({
+    activeTab: "vibe",
+    persona: "teach",
+    provider: "gemini",
+    model: "gemini-3.1-flash-lite",
+    customBaseUrl: "",
+    userLabel: null,
+    configuredProviders: [],
+    activeFilePath: null,
+    gitSummary: "",
+    diagnosticCount: 0,
+    messages: [
+      {
+        role: "assistant",
+        text: "ok",
+        memorySuggestion: { id: "m1", source: "chat", notes: ["Always keep CSS responsive."] },
+      },
+    ],
+    ecosystem: [],
+    isBusy: false,
+    agentSettings: {
+      engine: "claude-code",
+      roles: { planner: "", coder: "", reviewer: "" },
+      secondaryCoder: "",
+      roleModels: { planner: "", coder: "", secondaryCoder: "", reviewer: "" },
+      models: {},
+      efforts: {},
+      parallelCoders: false,
+      crossAudit: false,
+      decisionGate: false,
+      uiCheck: false,
+      teamTemplate: "standard",
+      customRoles: [],
+      fallback: [],
+      acpCommand: "",
+      acpArgs: [],
+    },
+    agentModels: {},
+    cliStatuses: [],
+    runMode: "chat",
+    schedules: [],
+    progress: [],
+    awaitingPlan: false,
+    hasWorkspaceFolder: true,
+    undoableMessages: [],
+    siteRules: null,
+    siteRegion: "all",
+    deployProvider: "cloudflare",
+    suggestMemory: true,
+  });
+  assert.match(memHtml, /<textarea class="vb-memory-input" data-memory-note="0" rows="2"/);
 });
 

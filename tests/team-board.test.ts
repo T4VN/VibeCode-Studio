@@ -601,4 +601,7 @@ test("Sidebar and Team Board stay in sync: identical ai-team summary line and al
     "en",
   );
   assert.match(quotedHtml, /aria-label="Remove role Role &quot;Quote&quot; &lt;Admin&gt;"/);
+  assert.match(quotedHtml, /class="tb-btn-xs tb-btn-remove"/);
+  assert.match(quotedHtml, /data-slot-select="planner" title="/);
+  assert.match(quotedHtml, /var\(--vb-backdrop/);
 });

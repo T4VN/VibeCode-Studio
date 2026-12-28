@@ -350,6 +350,48 @@ export function buildOnboardingPanelHtml(
     outline: 2px solid var(--vb-focus);
     outline-offset: 2px;
   }
+  @media (max-height: 760px) {
+    .onboard-shell {
+      padding: 18px 20px;
+      align-items: flex-start;
+    }
+    .hero {
+      margin-bottom: 14px;
+    }
+    .hero-logo {
+      margin-bottom: 8px;
+      transform: scale(0.86);
+    }
+    .hero-badge {
+      margin-bottom: 6px;
+    }
+    .hero-title {
+      font-size: 20px;
+      margin-bottom: 4px;
+    }
+    .hero-sub {
+      font-size: 12.5px;
+      line-height: 1.4;
+    }
+    .mode-tab {
+      min-height: 36px;
+      padding: 6px 14px 6px 12px;
+    }
+    .card-body {
+      padding: 14px 16px 16px;
+    }
+    .card-desc {
+      margin-bottom: 10px;
+    }
+    .feature-list {
+      margin-bottom: 12px;
+      gap: 6px;
+    }
+    .onboard-footer {
+      margin-top: 12px;
+      padding-top: 10px;
+    }
+  }
   @media (max-width: 560px) {
     .onboard-shell {
       padding: 24px 16px;
