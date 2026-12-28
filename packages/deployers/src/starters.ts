@@ -497,6 +497,10 @@ footer nav a { font-size: .95rem; }
 
 function fdeRagChatbot(name: string, lang: StarterLanguage): DeployFile[] {
   const t = (vi: string, en: string): string => (lang === "vi" ? vi : en);
+  const kbDoc = t(
+    "# Tài liệu nội bộ mẫu\n\n- Chính sách đổi trả: Khách hàng được đổi trả hoặc hoàn tiền trong vòng 7 ngày kể từ ngày mua kèm hóa đơn gốc.\n- Giờ làm việc: 08:30 - 17:30 (T2 - T6).\n",
+    "# Sample Knowledge Base\n\n- Refund policy: Customers may request a refund or exchange within 7 days of purchase with the original receipt.\n- Support hours: 8:30 AM - 5:30 PM (Mon - Fri).\n",
+  );
   const body = `  <main class="wrap">
     <section class="hero">
       <h1>${name}</h1>
@@ -530,18 +534,30 @@ document.getElementById("ask").addEventListener("click", () => {
     },
     {
       path: "docs/knowledge-base.md",
-      content: t("# Tài liệu nội bộ mẫu\n\n- Chính sách đổi trả: 7 ngày kèm hóa đơn.\n- Giờ làm việc: 08:30 - 17:30 (T2 - T6).\n", "# Sample Knowledge Base\n\n- Refund policy: 7 days with receipt.\n- Support hours: 8:30 AM - 5:30 PM (Mon - Fri).\n"),
+      content: kbDoc,
     },
     {
-      path: ".vibecode/evals/rag-golden.eval.json",
+      path: ".vibecode/evals/rag-starter.eval.json",
       content: `${JSON.stringify({
         name: t("Kiểm thử RAG nội bộ", "Internal RAG Golden Eval"),
-        prompts: ["Answer using docs/knowledge-base.md: {{input}}"],
+        prompts: [
+          t(
+            "Chỉ dựa vào tài liệu chính sách dưới đây để trả lời ngắn gọn.\n\nTài liệu:\n{{context}}\n\nCâu hỏi: {{input}}",
+            "Answer concisely using ONLY the policy context below.\n\nContext:\n{{context}}\n\nQuestion: {{input}}",
+          ),
+        ],
         tests: [
           {
             id: "refund-policy",
-            vars: { input: t("Chính sách đổi trả bao nhiêu ngày?", "How many days is the refund policy?") },
-            assert: [{ type: "icontains", value: "7" }, { type: "max-length", threshold: 400 }],
+            vars: {
+              context: kbDoc,
+              input: t("Chính sách đổi trả bao nhiêu ngày?", "How many days is the refund policy?"),
+            },
+            assert: [
+              { type: "icontains", value: "7" },
+              { type: "icontains", value: t("hóa đơn", "receipt") },
+              { type: "max-length", threshold: 400 },
+            ],
           },
         ],
       }, null, 2)}\n`,
@@ -563,12 +579,45 @@ function fdeAutomationHybrid(name: string, lang: StarterLanguage): DeployFile[] 
       <p><label>${t("Tên khách hàng", "Customer name")}<br><input name="customer" required style="width:100%;padding:8px;margin-top:4px" /></label></p>
       <p><label>${t("Nội dung yêu cầu", "Request details")}<br><textarea name="note" rows="3" required style="width:100%;padding:8px;margin-top:4px"></textarea></label></p>
       <button class="button" type="submit">${t("Gửi yêu cầu", "Submit")}</button>
-      <p id="status" style="margin-top:10px"></p>
+      <p id="status" role="status" aria-live="polite" style="margin-top:10px"></p>
     </form>
   </main>`;
   return [
-    { path: "index.html", content: page({ lang, body, css: "styles.css", title: name, description: t("Tự động hóa Hybrid", "Hybrid Automation Starter") }) },
+    { path: "index.html", content: page({ lang, body, css: "styles.css", script: "app.js", title: name, description: t("Tự động hóa Hybrid", "Hybrid Automation Starter") }) },
     { path: "styles.css", content: BASE_CSS },
+    {
+      path: "app.js",
+      content: `const form = document.getElementById("intake");
+const statusEl = document.getElementById("status");
+if (form && statusEl) {
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    statusEl.textContent = ${JSON.stringify(t("Đang gửi...", "Submitting..."))};
+    const fd = new FormData(form);
+    const body = {
+      customer: String(fd.get("customer") ?? "").trim(),
+      note: String(fd.get("note") ?? "").trim(),
+    };
+    try {
+      const res = await fetch("/api/intake", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.ok === false) {
+        statusEl.textContent = ${JSON.stringify(t("Gửi thất bại (mã ", "Submission failed (status "))} + res.status + ").";
+        return;
+      }
+      statusEl.textContent = ${JSON.stringify(t("Đã gửi yêu cầu thành công.", "Request submitted."))};
+      form.reset();
+    } catch {
+      statusEl.textContent = ${JSON.stringify(t("Chưa kết nối được tới /api/intake.", "Could not reach /api/intake."))};
+    }
+  });
+}
+`,
+    },
     {
       path: "worker/intake.ts",
       content: `export interface Env {
@@ -577,9 +626,21 @@ function fdeAutomationHybrid(name: string, lang: StarterLanguage): DeployFile[] 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
-    const payload = await request.json();
+    let payload: unknown;
+    try {
+      payload = await request.json();
+    } catch {
+      return Response.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
+    }
     if (env.N8N_WEBHOOK_URL) {
-      await fetch(env.N8N_WEBHOOK_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      const upstream = await fetch(env.N8N_WEBHOOK_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!upstream.ok) {
+        return Response.json({ ok: false, status: upstream.status }, { status: 502 });
+      }
     }
     return Response.json({ ok: true, receivedAt: new Date().toISOString() });
   },
@@ -618,7 +679,21 @@ function fdeOpsPortal(name: string, lang: StarterLanguage): DeployFile[] {
     {
       path: "ops.js",
       content: `fetch("data/sample-tickets.json").then((r) => r.json()).then((rows) => {
-  document.getElementById("tickets").innerHTML = rows.map((t) => '<article class="card"><h3>' + t.id + '</h3><p>' + t.summary + '</p><small>' + t.status + '</small></article>').join("");
+  const container = document.getElementById("tickets");
+  if (!container || !Array.isArray(rows)) return;
+  const cards = rows.map((t) => {
+    const card = document.createElement("article");
+    card.className = "card";
+    const h3 = document.createElement("h3");
+    h3.textContent = String(t.id ?? "");
+    const p = document.createElement("p");
+    p.textContent = String(t.summary ?? "");
+    const small = document.createElement("small");
+    small.textContent = String(t.status ?? "");
+    card.append(h3, p, small);
+    return card;
+  });
+  container.replaceChildren(...cards);
 });
 `,
     },

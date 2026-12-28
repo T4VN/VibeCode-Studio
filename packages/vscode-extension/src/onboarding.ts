@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
+import type { IdePersona } from "@vibecode/studio-ui";
 import { currentUiLanguage, saveUiLanguage, type UiLanguage } from "./i18n.ts";
 import { guideUrl, pageColorsCss, svgIcon } from "./webview-ui-kit.ts";
 
@@ -86,7 +87,7 @@ export function buildOnboardingPanelHtml(
     margin: 0;
     padding: 0;
     min-height: 100%;
-    background-color: var(--vscode-editor-background, #191919);
+    background-color: var(--vscode-editor-background, var(--vb-bg));
     color: var(--vb-bright);
     font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
     font-size: 13px;
@@ -214,6 +215,7 @@ export function buildOnboardingPanelHtml(
     align-items: center;
     gap: 9px;
     min-height: 42px;
+    max-width: calc(100% - 18px);
     margin: 0 0 -1px;
     padding: 8px 18px 8px 14px;
     border: 1px solid var(--line);
@@ -315,6 +317,10 @@ export function buildOnboardingPanelHtml(
     font-weight: 600;
     cursor: pointer;
     transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
     text-align: center;
   }
   .cta:focus-visible {
@@ -434,6 +440,11 @@ export function buildOnboardingPanelHtml(
       padding-top: 10px;
     }
   }
+  @media (max-width: 900px) {
+    .track-grid {
+      grid-template-columns: 1fr;
+    }
+  }
   @media (max-width: 560px) {
     .onboard-shell {
       padding: 24px 16px;
@@ -511,9 +522,9 @@ export function buildOnboardingPanelHtml(
               }</span>
             </li>
           </ul>
-          <button type="button" class="cta" data-select="beginner">${
-            en ? "Start in Teach Mode →" : "Bắt đầu với chế độ Teach →"
-          }</button>
+          <button type="button" class="cta" data-select="beginner"><span>${
+            en ? "Start in Teach Mode" : "Bắt đầu với chế độ Teach"
+          }</span>${svgIcon("arrowRight", 14)}</button>
           </div>
         </article>
 
@@ -555,9 +566,9 @@ export function buildOnboardingPanelHtml(
               }</span>
             </li>
           </ul>
-          <button type="button" class="cta" data-select="pro">${
-            en ? "Start in Vibe Mode →" : "Vào thẳng chế độ Vibe →"
-          }</button>
+          <button type="button" class="cta" data-select="pro"><span>${
+            en ? "Start in Vibe Mode" : "Vào thẳng chế độ Vibe"
+          }</span>${svgIcon("arrowRight", 14)}</button>
           </div>
         </article>
 
@@ -599,9 +610,9 @@ export function buildOnboardingPanelHtml(
               }</span>
             </li>
           </ul>
-          <button type="button" class="cta" data-select="fde">${
-            en ? "Open FDE Workbench →" : "Mở FDE Workbench →"
-          }</button>
+          <button type="button" class="cta" data-select="fde"><span>${
+            en ? "Open FDE Workbench" : "Mở FDE Workbench"
+          }</span>${svgIcon("arrowRight", 14)}</button>
           </div>
         </article>
       </section>
@@ -667,20 +678,28 @@ export function buildOnboardingPanelHtml(
 </html>`;
 }
 
-/** Vibe or Teach, the same setting as under the chat box and in the status bar. */
-export async function savePersona(persona: "dev" | "teach"): Promise<void> {
+/** Vibe, Teach, or FDE — application-scoped so workspace settings cannot hijack the user's mode. */
+export async function savePersona(persona: IdePersona): Promise<void> {
   const cfg = vscode.workspace.getConfiguration("vibecode");
   await cfg.update("persona", persona, vscode.ConfigurationTarget.Global);
-  // A value in the project wins over the user's own, so the choice would have no effect.
-  const inProject = cfg.inspect?.("persona")?.workspaceValue;
-  if (inProject !== undefined && inProject !== persona) {
-    await cfg.update("persona", persona, vscode.ConfigurationTarget.Workspace);
-  }
 }
 
-const personaOf = (track: OnboardingTrack) => (track === "beginner" ? "teach" : "dev");
+export async function saveFdeEnabled(enabled: boolean): Promise<void> {
+  const cfg = vscode.workspace.getConfiguration("vibecode");
+  await Promise.resolve(cfg.update("fde.enabled", enabled, vscode.ConfigurationTarget.Global)).catch(() => undefined);
+}
+
+export const trackOfPersona = (persona: string | undefined): OnboardingTrack =>
+  persona === "teach" ? "beginner" : persona === "fde" ? "fde" : "pro";
+
+const personaOf = (track: OnboardingTrack): IdePersona =>
+  track === "beginner" ? "teach" : track === "fde" ? "fde" : "dev";
+
 const currentTrack = (context?: vscode.ExtensionContext): OnboardingTrack => {
-  if (vscode.workspace.getConfiguration("vibecode").get<string>("persona") === "teach") return "beginner";
+  const p = vscode.workspace.getConfiguration("vibecode").get<string>("persona");
+  if (p === "teach") return "beginner";
+  if (p === "fde") return "fde";
+  if (p === "dev") return "pro";
   if (context?.globalState?.get<string>(ONBOARDING_TRACK_KEY) === "fde") return "fde";
   return "pro";
 };
@@ -694,10 +713,8 @@ export async function applyOnboardingTrack(
   await context.globalState?.update(ONBOARDING_TRACK_KEY, track);
   await context.globalState?.update(ONBOARDING_GUIDE_VISIBLE_KEY, track === "beginner");
   await context.globalState?.update(ONBOARDING_STEP_KEY, 0);
+  await saveFdeEnabled(track === "fde");
   if (track === "fde") {
-    await Promise.resolve(
-      vscode.workspace.getConfiguration("vibecode").update("fde.enabled", true, vscode.ConfigurationTarget.Workspace),
-    ).catch(() => undefined);
     await Promise.resolve(vscode.commands.executeCommand("vibecode.openFdeWorkbench")).catch(() => undefined);
   }
   await vscode.commands.executeCommand("vibecode.sidebarView.focus");
@@ -723,12 +740,14 @@ function hasTabFileUri(tab: vscode.Tab): boolean {
 
 export class OnboardingPanel implements vscode.Disposable {
   readonly #context: vscode.ExtensionContext;
+  readonly #onChanged: (() => void) | undefined;
   #panel: vscode.WebviewPanel | null = null;
   #closing = false;
   #onChosen: ((track: OnboardingTrack) => void) | undefined;
 
-  constructor(context: vscode.ExtensionContext) {
+  constructor(context: vscode.ExtensionContext, onChanged?: () => void) {
     this.#context = context;
+    this.#onChanged = onChanged;
   }
 
   open(onChosen?: (track: OnboardingTrack) => void): void {
@@ -830,10 +849,13 @@ export class OnboardingPanel implements vscode.Disposable {
       } else if (msg.type === "setMode" && (msg.track === "beginner" || msg.track === "pro" || msg.track === "fde")) {
         await savePersona(personaOf(msg.track));
         await this.#context.globalState?.update(ONBOARDING_TRACK_KEY, msg.track);
+        await saveFdeEnabled(msg.track === "fde");
         this.refresh();
+        this.#onChanged?.();
       } else if (msg.type === "setUiLanguage" && (msg.value === "vi" || msg.value === "en" || msg.value === "auto")) {
         await saveUiLanguage(msg.value);
         this.refresh();
+        this.#onChanged?.();
       } else if (msg.type === "ready") {
         void panel.webview.postMessage({ type: "mode", track: currentTrack(this.#context) });
       } else if (msg.type === "dismiss") {
@@ -843,7 +865,7 @@ export class OnboardingPanel implements vscode.Disposable {
         }
       }
     });
-    panel.webview.html = buildOnboardingPanelHtml(currentTrack(), lang);
+    panel.webview.html = buildOnboardingPanelHtml(currentTrack(this.#context), lang);
   }
 
   #collectAllTabs(): vscode.Tab[] {

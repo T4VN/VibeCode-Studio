@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
+import { scanFilesForLeakedSecrets } from "@vibecode/deployers";
 import type { Attachment } from "./attachments.ts";
 import type { AppliedChanges } from "./agents/change-apply.ts";
 import { sanitizeMeetingRecord, type SpecRunMode } from "./agents/meeting.ts";
@@ -8,7 +9,7 @@ import type { AgentId } from "./agents/types.ts";
 import { parseSavedUndo, type SavedUndo } from "./agents/undo-store.ts";
 import { parseMessageUsage, serializeMessageUsage } from "./agents/usage.ts";
 import type { ClarifyQuestion } from "./clarify.ts";
-import type { FileChange } from "./agents/workspace-copy.ts";
+import { isSecretFile, type FileChange, type ProposedFileBase } from "./agents/workspace-copy.ts";
 import { parsePostApplyReport, serializePostApplyReport } from "./post-apply-check.ts";
 import type { RunMode, SidebarChatMessage } from "./sidebar-webview.ts";
 
@@ -184,7 +185,32 @@ export function serializeChatHistoryForStorage(messages: readonly SidebarChatMes
   let pinnedSaved: SidebarChatMessage | undefined;
   const recent = window.map((m): SidebarChatMessage => {
     const proposed = [...(m.files ?? []), ...(m.changes ?? [])];
-    const fits = proposed.reduce((sum, f) => sum + (f.content?.length ?? 0), 0) <= MAX_SAVED_FILES_CHARS;
+    const proposedChars = proposed.reduce((sum, f) => sum + (f.content?.length ?? 0), 0);
+    const fits = proposedChars <= MAX_SAVED_FILES_CHARS;
+    let remainingBaseBudget = Math.max(0, MAX_SAVED_FILES_CHARS - proposedChars);
+    const canKeepBaseText = (filePath: string, text: string | null | undefined): text is string => {
+      if (typeof text !== "string" || text.length > remainingBaseBudget) return false;
+      if (isSecretFile(filePath)) return false;
+      if (scanFilesForLeakedSecrets([{ path: filePath, content: text }]).length > 0) return false;
+      remainingBaseBudget -= text.length;
+      return true;
+    };
+    const sanitizedChanges = m.changes?.map((c): FileChange => {
+      if (typeof c.baseContent !== "string") return c;
+      if (canKeepBaseText(c.path, c.baseContent)) return c;
+      const { baseContent: _drop, ...rest } = c;
+      return rest;
+    });
+    const sanitizedFileBases = m.fileBases
+      ? Object.fromEntries(
+          Object.entries(m.fileBases).map(([p, base]): [string, ProposedFileBase] => [
+            p,
+            canKeepBaseText(p, base.baseContent)
+              ? { baseHash: base.baseHash, baseContent: base.baseContent }
+              : { baseHash: base.baseHash },
+          ]),
+        )
+      : undefined;
     const postApply = serializePostApplyReport(m.postApply);
     const memorySuggestion = serializeMemorySuggestion(m.memorySuggestion);
     const usage = serializeMessageUsage(m.usage);
@@ -211,7 +237,8 @@ export function serializeChatHistoryForStorage(messages: readonly SidebarChatMes
           : {
               ...saved,
               ...(m.files?.length ? { files: m.files } : {}),
-              ...(m.changes?.length ? { changes: m.changes } : {}),
+              ...(sanitizedFileBases && Object.keys(sanitizedFileBases).length ? { fileBases: sanitizedFileBases } : {}),
+              ...(sanitizedChanges?.length ? { changes: sanitizedChanges } : {}),
             };
     if (m === pinnedRaw) pinnedSaved = out;
     return out;
@@ -286,8 +313,28 @@ export function deserializeChatHistory(raw: unknown): SidebarChatMessage[] {
             content: c.content,
             binary: c.binary,
             baseHash: c.baseHash,
+            ...(typeof (c as { baseContent?: unknown }).baseContent === "string"
+              ? { baseContent: (c as { baseContent: string }).baseContent }
+              : {}),
           }))
       : undefined;
+    const fileBases =
+      rec.fileBases && typeof rec.fileBases === "object" && !Array.isArray(rec.fileBases)
+        ? Object.fromEntries(
+            Object.entries(rec.fileBases as Record<string, unknown>).flatMap(([k, v]): [string, ProposedFileBase][] => {
+              if (!v || typeof v !== "object") return [];
+              const bv = v as Record<string, unknown>;
+              if (bv.baseHash !== null && typeof bv.baseHash !== "string") return [];
+              return [[
+                k,
+                {
+                  baseHash: bv.baseHash as string | null,
+                  ...(typeof bv.baseContent === "string" ? { baseContent: bv.baseContent } : {}),
+                },
+              ]];
+            }),
+          )
+        : undefined;
     const action = rec.action === "openFolder" || rec.action === "runPlan" ? rec.action : undefined;
     const strings = (value: unknown) => (Array.isArray(value) ? value.filter((p): p is string => typeof p === "string") : []);
     const applied = strings(rec.applied);
@@ -301,6 +348,7 @@ export function deserializeChatHistory(raw: unknown): SidebarChatMessage[] {
       role,
       text: rec.text,
       ...(files?.length ? { files } : {}),
+      ...(fileBases && Object.keys(fileBases).length ? { fileBases } : {}),
       ...(changes?.length ? { changes } : {}),
       ...(applied.length ? { applied } : {}),
       ...(attached.length ? { attached } : {}),

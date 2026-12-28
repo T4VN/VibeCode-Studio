@@ -793,8 +793,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       const lane1ForkPaths = changedSince(await fork.changes(), beforeMap);
       const clashes = await copy.merge(fork);
       if (clashes.length === 0) {
-        const lane1Only = new Set([...lane1ForkPaths].filter((p) => !lane0Paths.has(p)));
-        return { lane0Paths, lane1Paths: lane1Only };
+        return { lane0Paths, lane1Paths: lane1ForkPaths };
       }
       hooks.onProgress(tr`Hai người cùng sửa ${clashes.slice(0, 3).join(", ")}. Đang làm lại phần thứ hai`);
     } finally {

@@ -46,7 +46,7 @@ test("Pages use the editor's theme colours, and green only in Vibecode Studio", 
   assert.deepEqual(names(inVsCode), names(inApp));
 
   const srcDir = path.join(rootDir, "packages", "vscode-extension", "src");
-  for (const page of ["onboarding.ts", "sidebar-webview.ts", "team-board.ts", "automation/cron-view.ts", "automation/n8n-view.ts", "automation/n8n-preview-graph.ts"]) {
+  for (const page of ["onboarding.ts", "sidebar-webview.ts", "team-board.ts", "fde/fde-workbench.ts", "feedback-form.ts", "automation/cron-view.ts", "automation/n8n-view.ts", "automation/n8n-preview-graph.ts"]) {
     const source = readFileSync(path.join(srcDir, page), "utf8");
     assert.doesNotMatch(source, /color: ?#|rgba\((?:109|143|94), ?/, `${page} must take its colours from pageColorsCss()`);
     for (const [, name] of source.matchAll(/var\((--vb-[\w-]+)/g)) {
@@ -949,6 +949,11 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     await new Promise((r) => setTimeout(r, 30));
     assert.equal(configMap.get("vibecode.persona"), "teach");
     assert.match(renderedHtml, /aria-checked="true" data-action="setPersona" data-value="teach"/);
+    await onMessageCb?.({ type: "setPersona", value: "fde" });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(configMap.get("vibecode.persona"), "fde");
+    assert.equal(globalStateMap.get("vibecode.onboardingTrack"), "fde");
+    assert.ok(statusItems.some((item) => item.text.includes("Vibecode: FDE")));
     await onMessageCb?.({ type: "setPersona", value: "dev" });
     await onMessageCb?.({ type: "setRunMode", value: "team" });
     await onMessageCb?.({ type: "setRunMode", value: "something else" });
@@ -1383,6 +1388,13 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       assert.equal(secondOnboarding.revealCount, 1);
 
       // The rest of the card only changes the mode: the page stays open and follows the setting.
+      await secondOnboarding.sendMessage({ type: "setMode", track: "fde" });
+      assert.equal(configMap.get("vibecode.persona"), "fde");
+      assert.equal(globalStateMap.get("vibecode.onboardingTrack"), "fde");
+      assert.equal(secondOnboarding.disposed, false);
+      await registeredCommands.get("vibecode.startOnboarding")!();
+      assert.match(secondOnboarding.html, /class="track-card is-active" data-track="fde"/);
+
       await secondOnboarding.sendMessage({ type: "setMode", track: "pro" });
       assert.equal(configMap.get("vibecode.persona"), "dev");
       assert.equal(secondOnboarding.disposed, false);
@@ -1504,8 +1516,20 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       configMap.set("vibecode.persona", "dev");
     }
 
-    // 5. Verify Dev <-> Teach persona toggle
+    // 5. Verify 3-mode Vibe (dev) -> Teach -> FDE -> Vibe -> Teach persona cycle
     assert.equal(configMap.get("vibecode.persona"), "dev");
+    await registeredCommands.get("vibecode.toggleTeachMode")!();
+    assert.equal(configMap.get("vibecode.persona"), "teach");
+    assert.equal(configMap.get("vibecode.fde.enabled"), false);
+    assert.ok(statusItems.some((item) => item.text.includes("Vibecode: Teach")));
+    await registeredCommands.get("vibecode.toggleTeachMode")!();
+    assert.equal(configMap.get("vibecode.persona"), "fde");
+    assert.equal(configMap.get("vibecode.fde.enabled"), true);
+    assert.ok(statusItems.some((item) => item.text.includes("Vibecode: FDE")));
+    await registeredCommands.get("vibecode.toggleTeachMode")!();
+    assert.equal(configMap.get("vibecode.persona"), "dev");
+    assert.equal(configMap.get("vibecode.fde.enabled"), false);
+    assert.ok(statusItems.some((item) => item.text.includes("Vibecode: Vibe")));
     await registeredCommands.get("vibecode.toggleTeachMode")!();
     assert.equal(configMap.get("vibecode.persona"), "teach");
 
@@ -1681,7 +1705,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       "Expected T4VN status bar item to localize to English",
     );
     assert.ok(
-      statusItems.some((item) => (item.tooltip ?? "").includes("Click to switch between Vibe")),
+      statusItems.some((item) => (item.tooltip ?? "").includes("Click to switch mode: Vibe")),
       "Expected Persona status bar tooltip to localize to English",
     );
 
@@ -2372,13 +2396,33 @@ test("OnboardingPanel revives persisted tabs, disposes completed/duplicate zombi
   assert.match(settingsHtml, /<select id="vb-engine" data-searchable="true">/);
   assert.match(settingsHtml, /<select id="vb-model" data-searchable="true"/);
   assert.match(settingsHtml, /<select id="site-rules" data-searchable="true">/);
+  assert.match(settingsHtml, /GitHub Copilot CLI/);
+  assert.match(settingsHtml, /overscroll-behavior:\s*contain/);
+  assert.match(settingsHtml, /const closeOpenPopovers = \(\) =>/);
+  assert.match(settingsHtml, /window\.addEventListener\(\s*"scroll"/);
+  assert.match(settingsHtml, /window\.addEventListener\(\s*"wheel"/);
+  assert.match(settingsHtml, /window\.addEventListener\("blur", closeOpenPopovers\)/);
+  assert.match(settingsHtml, /window\.addEventListener\("resize", closeOpenPopovers\)/);
+  assert.doesNotMatch(settingsHtml, /opt\.scrollIntoView\(\{\s*block:\s*"nearest"\s*\}\)/);
+  assert.match(settingsHtml, /id="vb-ui-language" class="vb-lang-pills" role="group" aria-labelledby="vb-ui-language-label"/);
+  assert.doesNotMatch(settingsHtml, /<select[^>]*id="vb-ui-language"/);
   assert.match(settingsHtml, /data-ui-lang-pick="vi"/);
   assert.match(settingsHtml, /data-ui-lang-pick="en"/);
   assert.match(settingsHtml, /data-ui-lang-pick="auto"/);
 
-  // Extension manifest exposes quick language switching
+  // n8n view enforces <= 1 primary CTA per card (dockerExposed setup box & multi-file local workflows)
+  const n8nSource = readFileSync(path.join(rootDir, "packages/vscode-extension/src/automation/n8n-view.ts"), "utf8");
+  assert.match(n8nSource, /const isExposed = Boolean\(env\.dockerContainerRunning && env\.dockerExposed\);/);
+  assert.match(n8nSource, /class="vb-btn\$\{isExposed \? "" : " vb-btn-primary"\}" data-action="openN8nUi"/);
+  assert.match(n8nSource, /class="vb-btn-sm\$\{idx === 0 \? " vb-btn-primary" : ""\}" data-action="pushFile"/);
+
+  // Extension manifest exposes quick language switching, application-scoped 3-mode persona, and GitHub Copilot CLI (ACP)
   const pkgJson = JSON.parse((await import("node:fs")).readFileSync(path.resolve("packages/vscode-extension/package.json"), "utf8"));
   assert.ok(pkgJson.contributes.commands.some((c: { command: string }) => c.command === "vibecode.switchLanguage"));
   assert.ok(pkgJson.contributes.menus["view/title"].some((m: { command: string }) => m.command === "vibecode.switchLanguage"));
+  assert.equal(pkgJson.contributes.configuration.properties["vibecode.persona"].scope, "application");
+  assert.deepEqual(pkgJson.contributes.configuration.properties["vibecode.persona"].enum, ["dev", "teach", "fde"]);
+  assert.ok(pkgJson.contributes.configuration.properties["vibecode.engine"].enum.includes("copilot"));
+  assert.equal(pkgJson.contributes.configuration.properties["vibecode.agents.copilotPath"].scope, "machine");
 });
 

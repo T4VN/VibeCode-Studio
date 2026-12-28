@@ -512,7 +512,7 @@ export function buildN8nPreviewHtml(opts: {
     .pill-btn { cursor: pointer; font-family: inherit; font-size: inherit; }
     .pill-btn:hover { background: var(--vb-surface); }
     .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-    .vb-btn-sm { min-height: 28px; border-radius: 7px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-bright); cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 500; padding: 4px 10px; display: inline-flex; align-items: center; gap: 5px; }
+    .vb-btn-sm { min-height: 28px; border-radius: 7px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-bright); cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 500; padding: 4px 10px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
     .vb-btn-sm:hover { border-color: var(--vb-accent-border); }
     .vb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent-line); color: var(--vb-on-accent); }
     .vb-btn-primary:hover { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); }
@@ -593,16 +593,16 @@ export function buildN8nPreviewHtml(opts: {
           ${nodesHtml}
         </div>
         <div class="zoom-bar">
-          <button type="button" class="vb-btn-sm" id="zoom-out" title="${tr("Thu nhỏ")}">-</button>
+          <button type="button" class="vb-btn-sm" id="zoom-out" aria-label="${tr("Thu nhỏ")}" title="${tr("Thu nhỏ")}">${svgIcon("minus", 13)}</button>
           <span class="zoom-label" id="zoom-label">100%</span>
-          <button type="button" class="vb-btn-sm" id="zoom-in" title="${tr("Phóng to")}">+</button>
+          <button type="button" class="vb-btn-sm" id="zoom-in" aria-label="${tr("Phóng to")}" title="${tr("Phóng to")}">${svgIcon("plus", 13)}</button>
           <button type="button" class="vb-btn-sm" id="zoom-fit">${tr("Vừa khung")}</button>
         </div>
       </div>
       <aside class="inspector" id="n8n-inspector" hidden>
         <div class="ins-head">
           <div class="ins-title" id="ins-name"></div>
-          <button type="button" class="vb-btn-sm" id="ins-close" aria-label="${tr("Đóng")}">×</button>
+          <button type="button" class="vb-btn-sm" id="ins-close" aria-label="${tr("Đóng")}" title="${tr("Đóng")}">${svgIcon("close", 13)}</button>
         </div>
         <div id="ins-body"></div>
       </aside>

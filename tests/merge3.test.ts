@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { diffLineHunks, merge3Text } from "../packages/vscode-extension/src/agents/merge3.ts";
+
+test("merge3: merges 2-tab and 3-tab edits across large line shifts (+45 top, -12 middle, edit bottom)", () => {
+  const baseLines: string[] = [
+    "// header",
+    'import { a } from "./a.ts";',
+    "",
+    ...Array.from({ length: 20 }, (_, i) => `const mid${i} = ${i};`),
+    "",
+    "export function calcTotal(price: number) {",
+    "  return price;",
+    "}",
+    "",
+  ];
+  const base = baseLines.join("\n");
+
+  // Tab 1 inserts 45 helper lines at top.
+  const tab1Lines = [
+    "// header",
+    'import { a } from "./a.ts";',
+    ...Array.from({ length: 45 }, (_, i) => `const helper${i} = ${i};`),
+    "",
+    ...baseLines.slice(3),
+  ];
+  const tab1 = tab1Lines.join("\n");
+
+  // Tab 2 deletes 12 lines in middle (indices 5..16) and modifies calcTotal at bottom.
+  const tab2Lines = [
+    ...baseLines.slice(0, 5),
+    ...baseLines.slice(17, -4),
+    "export function calcTotal(price: number, tax = 0.1) {",
+    "  return price * (1 + tax);",
+    "}",
+    "",
+  ];
+  const tab2 = tab2Lines.join("\n");
+
+  const m12 = merge3Text(base, tab1, tab2);
+  assert.equal(m12.ok, true);
+  if (!m12.ok) return;
+  assert.equal(m12.changed, true);
+  assert.match(m12.content, /const helper44 = 44;/);
+  assert.doesNotMatch(m12.content, /const mid6 = 6;/);
+  assert.match(m12.content, /const mid18 = 18;/);
+  assert.match(m12.content, /calcTotal\(price: number, tax = 0\.1\)/);
+
+  // Tab 3 edits mid18 (from original base) after Tab 1 + Tab 2 already merged.
+  const tab3 = base.replace("const mid18 = 18;", "const mid18 = 180;");
+  const m123 = merge3Text(base, m12.content, tab3);
+  assert.equal(m123.ok, true);
+  if (!m123.ok) return;
+  assert.match(m123.content, /const helper44 = 44;/);
+  assert.match(m123.content, /const mid18 = 180;/);
+  assert.match(m123.content, /calcTotal\(price: number, tax = 0\.1\)/);
+});
+
+test("merge3: preserves CRLF and BOM of ours when theirs uses LF", () => {
+  const base = "\uFEFFconst a = 1;\r\nconst b = 2;\r\nconst c = 3;\r\n";
+  const ours = "\uFEFFconst a = 10;\r\nconst b = 2;\r\nconst c = 3;\r\n";
+  const theirs = "const a = 1;\nconst b = 2;\nconst c = 30;\n";
+  const res = merge3Text(base, ours, theirs);
+  assert.equal(res.ok, true);
+  if (!res.ok) return;
+  assert.equal(res.content, "\uFEFFconst a = 10;\r\nconst b = 2;\r\nconst c = 30;\r\n");
+});
+
+test("merge3: merges identical same-line edits cleanly", () => {
+  const base = "const x = 1;\nconst y = 2;\n";
+  const ours = "const x = 42;\nconst y = 2;\n";
+  const theirs = "const x = 42;\nconst y = 2;\n";
+  const res = merge3Text(base, ours, theirs);
+  assert.deepEqual(res, { ok: true, content: ours, changed: false });
+});
+
+test("merge3: merges disjoint ES/TS imports and deduplicates identical imports, rejects colliding bindings", () => {
+  const base = 'import { a } from "./a.ts";\n\nexport const x = a;\n';
+  const ours = 'import { a } from "./a.ts";\nimport { b } from "./b.ts";\n\nexport const x = a;\n';
+  const theirs = 'import { a } from "./a.ts";\nimport { b } from "./b.ts";\nimport { c } from "./c.ts";\n\nexport const x = a;\n';
+  const ok = merge3Text(base, ours, theirs);
+  assert.equal(ok.ok, true);
+  if (!ok.ok) return;
+  assert.equal(ok.content.match(/from "\.\/b\.ts"/g)?.length, 1);
+  assert.match(ok.content, /from "\.\/c\.ts"/);
+
+  const colliding = 'import { a } from "./a.ts";\nimport { b } from "./other-b.ts";\n\nexport const x = a;\n';
+  const conflict = merge3Text(base, ours, colliding);
+  assert.deepEqual(conflict, { ok: false, conflicts: 1 });
+});
+
+test("merge3: merges disjoint top-level balanced declarations at EOF, rejects duplicate function names", () => {
+  const base = "export function one() {\n  return 1;\n}\n";
+  const ours = `${base}\nexport function two() {\n  return 2;\n}\n`;
+  const theirs = `${base}\nexport function three() {\n  return 3;\n}\n`;
+  const ok = merge3Text(base, ours, theirs);
+  assert.equal(ok.ok, true);
+  if (!ok.ok) return;
+  assert.match(ok.content, /function two\(\)/);
+  assert.match(ok.content, /function three\(\)/);
+
+  const dup = `${base}\nexport function two() {\n  return 22;\n}\n`;
+  const conflict = merge3Text(base, ours, dup);
+  assert.deepEqual(conflict, { ok: false, conflicts: 1 });
+});
+
+test("merge3: refuses same-line conflicts, 0-gap adjacent edits, inside-function insertions, and competing new files", () => {
+  // Same-line conflicting logic
+  assert.deepEqual(
+    merge3Text("if (a) {\n  run();\n}\n", "if (a && b) {\n  run();\n}\n", "if (a || c) {\n  run();\n}\n"),
+    { ok: false, conflicts: 1 },
+  );
+  // 0-gap adjacent line modifications
+  assert.deepEqual(
+    merge3Text("line1\nline2\nline3\n", "LINE1\nline2\nline3\n", "line1\nLINE2\nline3\n"),
+    { ok: false, conflicts: 1 },
+  );
+  // Competing insertions inside a function body (depth > 0)
+  assert.deepEqual(
+    merge3Text("function f() {\n  return 0;\n}\n", "function f() {\n  const x = 1;\n  return 0;\n}\n", "function f() {\n  const y = 2;\n  return 0;\n}\n"),
+    { ok: false, conflicts: 1 },
+  );
+  // Competing new-file creations
+  assert.deepEqual(merge3Text("", "file from tab 1\n", "file from tab 2\n"), { ok: false, conflicts: 1 });
+  // Empty diff smoke check
+  assert.deepEqual(diffLineHunks(["a", "b"], ["a", "b"]), []);
+});

@@ -44,10 +44,17 @@ function openProblems(outcome: TeamOutcome): string {
 const fingerprint = (outcome: TeamOutcome | null): string =>
   JSON.stringify((outcome?.changes ?? []).map((c) => [c.path, c.kind, c.content]));
 
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
 export async function runAutopilot(req: AutopilotRequest): Promise<AutopilotOutcome> {
-  const maxRounds = req.maxRounds ?? MAX_AUTOPILOT_ROUNDS;
-  const deadline = AbortSignal.timeout(req.budgetMs);
-  const signal = AbortSignal.any([req.signal, deadline]);
+  const rawMaxRounds = req.maxRounds ?? MAX_AUTOPILOT_ROUNDS;
+  const unlimitedRounds = rawMaxRounds <= 0 || !Number.isFinite(rawMaxRounds);
+  const maxRounds = unlimitedRounds ? Number.POSITIVE_INFINITY : Math.floor(rawMaxRounds);
+  const deadline =
+    req.budgetMs > 0 && Number.isFinite(req.budgetMs)
+      ? AbortSignal.timeout(Math.min(Math.floor(req.budgetMs), MAX_TIMEOUT_MS))
+      : null;
+  const signal = deadline ? AbortSignal.any([req.signal, deadline]) : req.signal;
   const rounds: string[] = [];
   const learned: string[] = [];
   let last: TeamOutcome | null = null;
@@ -71,11 +78,15 @@ export async function runAutopilot(req: AutopilotRequest): Promise<AutopilotOutc
       error,
     };
   };
-  const interrupted = (): AutopilotStop => (req.signal.aborted ? "user" : deadline.aborted ? "time" : "agent");
+  const interrupted = (): AutopilotStop => (req.signal.aborted ? "user" : deadline?.aborted ? "time" : "agent");
 
-  for (let round = 1; round <= maxRounds; round++) {
+  for (let round = 1; unlimitedRounds || round <= maxRounds; round++) {
     if (signal.aborted) return end(interrupted());
-    req.onProgress(tr`Autopilot · vòng ${round}, tối đa ${maxRounds}`);
+    req.onProgress(
+      unlimitedRounds
+        ? tr`Autopilot · vòng ${round} (không giới hạn)`
+        : tr`Autopilot · vòng ${round}, tối đa ${maxRounds}`,
+    );
     const problems = last ? openProblems(last) : "";
     const note = [
       "Nobody is watching this run, so do not ask questions. Plan only the next part of the goal that fits in one round.",

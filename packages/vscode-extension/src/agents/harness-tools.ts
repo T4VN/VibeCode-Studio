@@ -1,7 +1,11 @@
+import { createHash } from "node:crypto";
 import dns from "node:dns/promises";
 import fs from "node:fs";
+import https from "node:https";
 import net from "node:net";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { Worker } from "node:worker_threads";
 import { hideSecrets, tr } from "@vibecode/deployers";
 import type { AiToolDefinition } from "@vibecode/studio-ui";
 import { runProcess } from "./cli-process.ts";
@@ -36,7 +40,8 @@ export interface HarnessToolExecutionContext {
   readonly lookupImpl?: (hostname: string) => Promise<readonly { address: string }[]>;
   readonly mcpTools?: readonly { readonly tool: McpToolInfo; readonly server: McpServerConfig; readonly token?: string }[];
   readonly seenFiles: Set<string>;
-  readonly projectFiles: ReadonlySet<string>;
+  readonly fullyReadFiles?: Set<string>;
+  readonly projectFiles: Set<string>;
   readonly deniedTools: string[];
   readonly touchedFiles: Set<string>;
   readonly onEvent?: (event: { readonly type: "tool"; readonly name: string; readonly target?: string }) => void;
@@ -49,12 +54,231 @@ const MAX_READ_LINES = 400;
 const MAX_READ_CHARS = 24_000;
 const MAX_CMD_OUTPUT_CHARS = 8_000;
 const MAX_WEB_OUTPUT_CHARS = 16_000;
+const MAX_WEB_DOWNLOAD_BYTES = 512 * 1024;
 const MAX_WEB_REDIRECTS = 3;
+const MAX_TOOL_NAME_LEN = 64;
+const REGEX_WORKER_TIMEOUT_MS = 250;
+
+const fallbackFullyRead = new WeakMap<HarnessToolExecutionContext, Set<string>>();
+
+function getFullyReadSet(ctx: HarnessToolExecutionContext): Set<string> {
+  if (ctx.fullyReadFiles) return ctx.fullyReadFiles;
+  let set = fallbackFullyRead.get(ctx);
+  if (!set) {
+    set = new Set<string>();
+    fallbackFullyRead.set(ctx, set);
+  }
+  return set;
+}
+
+async function awaitApproval(
+  ctx: HarnessToolExecutionContext,
+  req: HarnessApprovalRequest,
+): Promise<boolean> {
+  if (!ctx.requestApproval || ctx.signal.aborted) return false;
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      resolve(false);
+    };
+    ctx.signal.addEventListener("abort", onAbort, { once: true });
+    ctx.requestApproval!(req).then(
+      (ok) => {
+        ctx.signal.removeEventListener("abort", onAbort);
+        if (settled) return;
+        settled = true;
+        resolve(!ctx.signal.aborted && Boolean(ok));
+      },
+      () => {
+        ctx.signal.removeEventListener("abort", onAbort);
+        if (settled) return;
+        settled = true;
+        resolve(false);
+      },
+    );
+  });
+}
+
+const REGEX_GREP_WORKER_SCRIPT = `
+const { parentPort, workerData } = require("node:worker_threads");
+const fs = require("node:fs");
+const path = require("node:path");
+try {
+  const re = new RegExp(workerData.query, "i");
+  const hits = [];
+  for (const rel of workerData.files) {
+    if (hits.length >= workerData.maxMatches) break;
+    let buf;
+    try {
+      buf = fs.readFileSync(path.join(workerData.cwd, rel));
+    } catch {
+      continue;
+    }
+    if (buf.includes(0)) continue;
+    const lines = buf.toString("utf8").split(/\\r?\\n/);
+    for (let i = 0; i < lines.length && hits.length < workerData.maxMatches; i++) {
+      const line = lines[i];
+      if (re.test(line)) hits.push(rel + ":" + (i + 1) + ": " + line.slice(0, 200));
+    }
+  }
+  parentPort.postMessage({ ok: true, hits });
+} catch (err) {
+  parentPort.postMessage({ ok: false, error: err && err.message ? err.message : String(err) });
+}
+`;
+
+async function runBoundedRegexGrep(opts: {
+  readonly cwd: string;
+  readonly files: readonly string[];
+  readonly query: string;
+  readonly maxMatches: number;
+  readonly signal: AbortSignal;
+  readonly timeoutMs?: number;
+}): Promise<
+  | { readonly status: "ok"; readonly hits: readonly string[] }
+  | { readonly status: "timeout" }
+  | { readonly status: "invalid" }
+> {
+  try {
+    new RegExp(opts.query, "i");
+  } catch {
+    return { status: "invalid" };
+  }
+  opts.signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(REGEX_GREP_WORKER_SCRIPT, {
+      eval: true,
+      workerData: {
+        cwd: opts.cwd,
+        files: opts.files,
+        query: opts.query,
+        maxMatches: opts.maxMatches,
+      },
+    });
+    let done = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      opts.signal.removeEventListener("abort", onAbort);
+    };
+    const onAbort = () => {
+      if (done) return;
+      done = true;
+      cleanup();
+      void worker.terminate();
+      reject(opts.signal.reason ?? new DOMException("Aborted", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      cleanup();
+      void worker.terminate();
+      resolve({ status: "timeout" });
+    }, opts.timeoutMs ?? REGEX_WORKER_TIMEOUT_MS);
+    opts.signal.addEventListener("abort", onAbort, { once: true });
+
+    worker.on("message", (msg: { ok?: boolean; hits?: string[] }) => {
+      if (done) return;
+      done = true;
+      cleanup();
+      void worker.terminate();
+      if (msg?.ok && Array.isArray(msg.hits)) {
+        resolve({ status: "ok", hits: msg.hits });
+      } else {
+        resolve({ status: "invalid" });
+      }
+    });
+    worker.on("error", () => {
+      if (done) return;
+      done = true;
+      cleanup();
+      void worker.terminate();
+      resolve({ status: "invalid" });
+    });
+  });
+}
+
+async function readResponseTextCapped(res: Response, maxBytes: number): Promise<string | null> {
+  const rawLen = res.headers.get("content-length");
+  const declared = rawLen !== null && rawLen.trim() !== "" ? Number(rawLen) : Number.NaN;
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await res.body?.cancel().catch(() => {});
+    return null;
+  }
+  if (!res.body) {
+    const text = await res.text();
+    return Buffer.byteLength(text, "utf8") > maxBytes ? null : text;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          return null;
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+export function buildMcpToolFunctionMap<T extends { readonly tool: McpToolInfo }>(
+  entries: readonly T[],
+): ReadonlyMap<string, T> {
+  const map = new Map<string, T>();
+  for (const entry of entries) {
+    const raw = `mcp__${entry.tool.serverId}__${entry.tool.name}`.replace(/[^a-zA-Z0-9_-]+/g, "_");
+    const hash = createHash("sha256")
+      .update(`${entry.tool.serverId}\0${entry.tool.name}`)
+      .digest("hex")
+      .slice(0, 6);
+    let candidate =
+      raw.length <= MAX_TOOL_NAME_LEN
+        ? raw
+        : `${raw.slice(0, MAX_TOOL_NAME_LEN - 7)}_${hash}`;
+    if (map.has(candidate)) {
+      const hashed = `${raw.slice(0, Math.min(raw.length, MAX_TOOL_NAME_LEN - 7))}_${hash}`;
+      if (!map.has(hashed)) {
+        candidate = hashed;
+      } else {
+        let seq = 2;
+        while (true) {
+          const suffix = `_${seq}`;
+          const next = `${hashed.slice(0, MAX_TOOL_NAME_LEN - suffix.length)}${suffix}`;
+          if (!map.has(next)) {
+            candidate = next;
+            break;
+          }
+          seq++;
+        }
+      }
+    }
+    map.set(candidate, entry);
+  }
+  return map;
+}
 
 export function scrubHarnessOutput(text: string): string {
   return hideSecrets(text)
-    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi, "Bearer [Token hidden]")
-    .replace(/\b([A-Z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD))\s*=\s*([^\s"'`]{4,})/g, "$1=[Secret hidden]");
+    .replace(/\bBearer\s+(?!\[[^\]]*hidden\])(?:"[^"\r\n]{6,}"|'[^'\r\n]{6,}'|[A-Za-z0-9._~+/=-]{8,})/gi, "Bearer [Token hidden]")
+    .replace(
+      /\b([A-Za-z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD|AUTH_KEY|PRIVATE_KEY|ACCESS_KEY))\s*([=:])\s*(?!\[[^\]]*hidden\])(?:"[^"\r\n]+"|'[^'\r\n]+'|`[^`\r\n]+`|[^\s"'`]{4,})/gi,
+      "$1$2[Secret hidden]",
+    )
+    .replace(
+      /(^|\s)(--?(?:api[-_]?key|token|secret|password|passwd|bearer))(\s*=\s*|\s+)(?!\[[^\]]*hidden\])(?:"[^"\r\n]+"|'[^'\r\n]+'|`[^`\r\n]+`|[^\s"'`-][^\s"'`]{3,})/gi,
+      "$1$2$3[Secret hidden]",
+    );
 }
 
 const cleanPath = (raw: string): string => raw.trim().replaceAll("\\", "/").replace(/^\.\//, "");
@@ -90,39 +314,113 @@ function readTextSafe(cwd: string, rel: string): string | null {
   }
 }
 
-function isPrivateOrReservedIp(rawIp: string): boolean {
-  const ip = rawIp.trim().replace(/^\[|\]$/g, "").toLowerCase();
-  const mappedV4 = ip.startsWith("::ffff:") ? ip.slice(7) : null;
-  if (mappedV4 && net.isIPv4(mappedV4)) return isPrivateOrReservedIp(mappedV4);
+function isPrivateOrReservedIpv4Octets(a: number, b: number, c: number, d: number): boolean {
+  if ([a, b, c, d].some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true; // Link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // IETF protocol / TEST-NET-1
+  if (a === 198 && (b === 18 || b === 19)) return true; // Benchmarking 198.18.0.0/15
+  if (a === 198 && b === 51 && c === 100) return true; // TEST-NET-2
+  if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+  if (a >= 224) return true; // Multicast & future/broadcast reserved
+  return false;
+}
 
+function isEmbeddedIpv4WordsReserved(hi: number, lo: number): boolean {
+  return isPrivateOrReservedIpv4Octets((hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff);
+}
+
+function expandIpv6Groups(ip: string): number[] | null {
+  if (!net.isIPv6(ip)) return null;
+  let normalized = ip;
+  const lastColon = normalized.lastIndexOf(":");
+  if (lastColon !== -1 && normalized.slice(lastColon + 1).includes(".")) {
+    const v4Part = normalized.slice(lastColon + 1);
+    if (!net.isIPv4(v4Part)) return null;
+    const [o0, o1, o2, o3] = v4Part.split(".").map((n) => Number.parseInt(n, 10));
+    const hi = ((o0 << 8) | o1).toString(16);
+    const lo = ((o2 << 8) | o3).toString(16);
+    normalized = `${normalized.slice(0, lastColon)}:${hi}:${lo}`;
+  }
+  const halves = normalized.split("::");
+  if (halves.length > 2) return null;
+  const parseSide = (side: string): number[] =>
+    side
+      ? side.split(":").map((g) => (/^[0-9a-f]{1,4}$/.test(g) ? Number.parseInt(g, 16) : Number.NaN))
+      : [];
+  const left = parseSide(halves[0]);
+  const right = halves.length === 2 ? parseSide(halves[1]) : [];
+  const missing = 8 - (left.length + right.length);
+  if ((halves.length === 1 && missing !== 0) || (halves.length === 2 && missing < 1)) {
+    return null;
+  }
+  const groups = [...left, ...Array<number>(missing).fill(0), ...right];
+  if (groups.length !== 8 || groups.some((g) => !Number.isInteger(g) || g < 0 || g > 0xffff)) {
+    return null;
+  }
+  return groups;
+}
+
+function isPrivateOrReservedIp(rawIp: string): boolean {
+  const ip = rawIp.trim().replace(/^\[|\]$/g, "").split("%")[0].toLowerCase();
   if (net.isIPv4(ip)) {
-    const parts = ip.split(".").map((n) => Number.parseInt(n, 10));
-    const [a, b] = parts;
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
-    if (a >= 224) return true; // Multicast / reserved
-    return false;
+    const [a, b, c, d] = ip.split(".").map((n) => Number.parseInt(n, 10));
+    return isPrivateOrReservedIpv4Octets(a, b, c, d);
   }
-  if (net.isIPv6(ip)) {
-    if (ip === "::" || ip === "::1") return true;
-    if (ip.startsWith("fc") || ip.startsWith("fd")) return true; // Unique local
-    if (/^fe[89ab]/.test(ip)) return true; // Link-local fe80::/10
-    if (ip.startsWith("ff")) return true; // Multicast
-    return false;
+  const groups = expandIpv6Groups(ip);
+  if (!groups) return true;
+  const [g0, g1, g2, g3, g4, g5, g6, g7] = groups;
+
+  // ::/96 covers unspecified (::), loopback (::1), and deprecated IPv4-compatible (::w.x.y.z)
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return true;
+  // IPv4-mapped ::ffff:0:0/96 (both dotted-quad and URL-normalized hex ::ffff:7f00:1)
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff) {
+    return isEmbeddedIpv4WordsReserved(g6, g7);
   }
-  return true;
+  // IPv4-translated ::ffff:0:0:0/96 (RFC 2765 SIIT)
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0xffff && g5 === 0) {
+    return isEmbeddedIpv4WordsReserved(g6, g7);
+  }
+  // NAT64 well-known prefix 64:ff9b::/96 & local-use 64:ff9b:1::/48 (RFC 6052 / RFC 8215)
+  if (g0 === 0x0064 && g1 === 0xff9b) {
+    if (g2 === 0x0001) return true;
+    if (g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return isEmbeddedIpv4WordsReserved(g6, g7);
+  }
+  // 6to4 2002::/16 embeds IPv4 in g1:g2
+  if (g0 === 0x2002 && isEmbeddedIpv4WordsReserved(g1, g2)) return true;
+  // Teredo 2001:0000::/32
+  if (g0 === 0x2001 && g1 === 0x0000) return true;
+  // Benchmarking 2001:2::/48 & Documentation 2001:db8::/32
+  if (g0 === 0x2001 && g1 === 0x0002 && g2 === 0x0000) return true;
+  if (g0 === 0x2001 && g1 === 0x0db8) return true;
+  // Discard-only 0100::/64 (RFC 6666)
+  if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true;
+  // Unique-local fc00::/7
+  if ((g0 & 0xfe00) === 0xfc00) return true;
+  // Link-local fe80::/10 & deprecated site-local fec0::/10
+  if ((g0 & 0xffc0) === 0xfe80 || (g0 & 0xffc0) === 0xfec0) return true;
+  // Multicast ff00::/8
+  if ((g0 & 0xff00) === 0xff00) return true;
+
+  return false;
+}
+
+export interface ValidatedHttpsTarget {
+  readonly url: URL;
+  readonly pinnedAddress: string;
+  readonly family: 4 | 6;
 }
 
 /**
- * Validates that a URL is public HTTPS and does not resolve to loopback, private, or metadata IPs.
+ * Validates that a URL is public HTTPS and resolves to a public IP (returning the pinned connect IP).
  */
-export async function assertSafePublicHttpsUrl(
+export async function resolveSafePublicHttpsTarget(
   rawUrl: string,
   lookupImpl?: (hostname: string) => Promise<readonly { address: string }[]>,
-): Promise<URL> {
+): Promise<ValidatedHttpsTarget> {
   let url: URL;
   try {
     url = new URL(rawUrl.trim());
@@ -136,21 +434,96 @@ export async function assertSafePublicHttpsUrl(
     throw new Error(tr("Không đặt thông tin đăng nhập trong URL."));
   }
   const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  if (!host || host === "localhost" || host.endsWith(".local") || host.endsWith(".internal")) {
+  if (!host || host.includes("%") || host === "localhost" || host.endsWith(".local") || host.endsWith(".internal")) {
     throw new Error(tr`Đã chặn địa chỉ nội bộ: ${host}`);
   }
   if (net.isIP(host)) {
     if (isPrivateOrReservedIp(host)) {
       throw new Error(tr`Đã chặn địa chỉ IP nội bộ: ${host}`);
     }
-    return url;
+    return { url, pinnedAddress: host, family: net.isIPv6(host) ? 6 : 4 };
   }
   const lookup = lookupImpl ?? (async (h: string) => dns.lookup(h, { all: true }));
   const records = await lookup(host);
   if (!records.length || records.some((r) => isPrivateOrReservedIp(r.address))) {
     throw new Error(tr`Đã chặn tên miền trỏ về IP nội bộ: ${host}`);
   }
-  return url;
+  const pinnedAddress = records[0].address.trim().replace(/^\[|\]$/g, "");
+  return {
+    url,
+    pinnedAddress,
+    family: net.isIPv6(pinnedAddress) ? 6 : 4,
+  };
+}
+
+/**
+ * Validates that a URL is public HTTPS and does not resolve to loopback, private, or metadata IPs.
+ */
+export async function assertSafePublicHttpsUrl(
+  rawUrl: string,
+  lookupImpl?: (hostname: string) => Promise<readonly { address: string }[]>,
+): Promise<URL> {
+  const target = await resolveSafePublicHttpsTarget(rawUrl, lookupImpl);
+  return target.url;
+}
+
+function pinnedHttpsGet(target: ValidatedHttpsTarget, signal: AbortSignal): Promise<Response> {
+  const host = target.url.hostname.replace(/^\[|\]$/g, "");
+  return new Promise<Response>((resolve, reject) => {
+    const req = https.request(
+      target.url,
+      {
+        method: "GET",
+        ...(net.isIP(host) ? {} : { servername: host }),
+        lookup: (_hostname, opts, cb) => {
+          const wantAll = typeof opts === "object" && opts !== null && "all" in opts && Boolean(opts.all);
+          if (wantAll) {
+            (cb as (err: NodeJS.ErrnoException | null, addresses: Array<{ address: string; family: number }>) => void)(
+              null,
+              [{ address: target.pinnedAddress, family: target.family }],
+            );
+          } else {
+            (cb as (err: NodeJS.ErrnoException | null, address: string, family: number) => void)(
+              null,
+              target.pinnedAddress,
+              target.family,
+            );
+          }
+        },
+      },
+      (incoming) => {
+        signal.removeEventListener("abort", onAbort);
+        const status = incoming.statusCode ?? 500;
+        const headers = new Headers();
+        for (const [k, v] of Object.entries(incoming.headers)) {
+          if (Array.isArray(v)) headers.set(k, v.join(", "));
+          else if (typeof v === "string") headers.set(k, v);
+        }
+        const nullBody = status === 204 || status === 205 || status === 304 || (status >= 300 && status < 400);
+        if (nullBody) {
+          incoming.resume();
+          resolve(new Response(null, { status, headers }));
+          return;
+        }
+        const webStream = Readable.toWeb(incoming) as unknown as ReadableStream<Uint8Array>;
+        resolve(new Response(webStream, { status, headers }));
+      },
+    );
+    const onAbort = () => {
+      req.destroy(signal.reason instanceof Error ? signal.reason : new Error("Request aborted"));
+    };
+    if (signal.aborted) {
+      onAbort();
+      reject(signal.reason ?? new Error("Request aborted"));
+      return;
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+    req.on("error", (err) => {
+      signal.removeEventListener("abort", onAbort);
+      reject(err);
+    });
+    req.end();
+  });
 }
 
 function htmlToCompactText(html: string): string {
@@ -259,7 +632,7 @@ export function buildHarnessToolDefinitions(opts: {
     );
   }
 
-  if (opts.allowCommand !== false) {
+  if (opts.access === "edit" && opts.allowCommand !== false) {
     defs.push({
       name: "run_check_command",
       description: "Propose running a single verification command in the project (requires user approval).",
@@ -287,9 +660,10 @@ export function buildHarnessToolDefinitions(opts: {
     });
   }
 
-  for (const entry of opts.mcpTools ?? []) {
+  const mcpMap = buildMcpToolFunctionMap(opts.mcpTools ?? []);
+  for (const [fnName, entry] of mcpMap) {
     defs.push({
-      name: `mcp__${entry.tool.serverId}__${entry.tool.name}`,
+      name: fnName,
       description: `[MCP: ${entry.tool.serverName}] ${entry.tool.description}`.trim(),
       inputSchema: entry.tool.inputSchema,
     });
@@ -333,16 +707,22 @@ export async function executeHarnessTool(
       if (!query || query.length > 200) {
         return finish({ content: "Invalid search query.", isError: true }, "error");
       }
-      let matcher: RegExp | null = null;
       if (args.isRegex === true) {
-        // Guard against nested quantifiers.
-        if (
-          /(\+|\*|\{[^}]*\})\s*(\+|\*|\{[^}]*\})/.test(query) ||
-          /\([^)]*(\+|\*|\{[^}]*\})[^)]*\)\s*(\+|\*|\{[^}]*\})/.test(query)
-        ) {
-          return finish({ content: "Unsafe regex pattern rejected.", isError: true }, "error");
+        const res = await runBoundedRegexGrep({
+          cwd: ctx.cwd,
+          files: [...ctx.projectFiles],
+          query,
+          maxMatches: MAX_GREP_MATCHES,
+          signal: ctx.signal,
+        });
+        if (res.status === "timeout") {
+          return finish({ content: "Regex search timed out.", isError: true }, "error", query);
         }
-        matcher = new RegExp(query, "i");
+        if (res.status === "invalid") {
+          return finish({ content: "Invalid regular expression.", isError: true }, "error", query);
+        }
+        ctx.onEvent?.({ type: "tool", name: "Grep", target: query });
+        return finish({ content: res.hits.join("\n") || "(no matches)" }, "ok", query);
       }
       const lower = query.toLowerCase();
       const hits: string[] = [];
@@ -353,8 +733,7 @@ export async function executeHarnessTool(
         const lines = text.split(/\r?\n/);
         for (let i = 0; i < lines.length && hits.length < MAX_GREP_MATCHES; i++) {
           const line = lines[i];
-          const matched = matcher ? matcher.test(line) : line.toLowerCase().includes(lower);
-          if (matched) hits.push(`${rel}:${i + 1}: ${line.slice(0, 200)}`);
+          if (line.toLowerCase().includes(lower)) hits.push(`${rel}:${i + 1}: ${line.slice(0, 200)}`);
         }
       }
       ctx.onEvent?.({ type: "tool", name: "Grep", target: query });
@@ -378,10 +757,14 @@ export async function executeHarnessTool(
         lines.length,
         typeof args.endLine === "number" ? Math.floor(args.endLine) : start + MAX_READ_LINES - 1,
       );
-      const slice = lines.slice(start - 1, Math.min(end, start + MAX_READ_LINES - 1)).join("\n");
+      const actualEnd = Math.min(end, start + MAX_READ_LINES - 1);
+      const slice = lines.slice(start - 1, actualEnd).join("\n");
+      if (start === 1 && actualEnd >= lines.length && slice.length <= MAX_READ_CHARS) {
+        getFullyReadSet(ctx).add(rel);
+      }
       const body = slice.length > MAX_READ_CHARS ? `${slice.slice(0, MAX_READ_CHARS)}\n...(truncated)` : slice;
       ctx.onEvent?.({ type: "tool", name: "Read", target: rel });
-      return finish({ content: `Lines ${start}-${Math.min(end, start + MAX_READ_LINES - 1)} of ${rel}:\n${body}` }, "ok", rel);
+      return finish({ content: `Lines ${start}-${actualEnd} of ${rel}:\n${body}` }, "ok", rel);
     }
 
     if (name === "edit_file" || name === "write_file" || name === "delete_file") {
@@ -395,6 +778,9 @@ export async function executeHarnessTool(
 
       if (name === "delete_file") {
         fs.rmSync(fullPath, { force: true });
+        ctx.projectFiles.delete(rel);
+        ctx.seenFiles.delete(rel);
+        getFullyReadSet(ctx).delete(rel);
         ctx.touchedFiles.add(rel);
         ctx.onEvent?.({ type: "tool", name: "Delete", target: rel });
         return finish({ content: `Deleted ${rel}` }, "ok", rel);
@@ -421,6 +807,16 @@ export async function executeHarnessTool(
         if (idx === -1) {
           return finish({ content: `Target block not found in ${rel}.`, isError: true }, "error", rel);
         }
+        if (normBefore.indexOf(normTarget, idx + normTarget.length) !== -1) {
+          return finish(
+            {
+              content: `Target block appears multiple times in ${rel}. Include more surrounding context lines to make it unique.`,
+              isError: true,
+            },
+            "error",
+            rel,
+          );
+        }
         const updated = normBefore.slice(0, idx) + normReplacement + normBefore.slice(idx + normTarget.length);
         fs.writeFileSync(fullPath, useCrlf ? updated.replaceAll("\n", "\r\n") : updated);
         ctx.seenFiles.add(rel);
@@ -430,34 +826,54 @@ export async function executeHarnessTool(
       }
 
       // write_file
-      if (ctx.projectFiles.has(rel) && !ctx.seenFiles.has(rel)) {
-        return finish({ content: `Read ${rel} before overwriting it.`, isError: true }, "error", rel);
+      const fullyRead = getFullyReadSet(ctx);
+      if (ctx.projectFiles.has(rel) && !fullyRead.has(rel)) {
+        return finish(
+          {
+            content: ctx.seenFiles.has(rel)
+              ? `Read the entire file ${rel} before overwriting it, or use edit_file.`
+              : `Read ${rel} before overwriting it.`,
+            isError: true,
+          },
+          "error",
+          rel,
+        );
       }
       const content = typeof args.content === "string" ? args.content : "";
+      const lf = content.replaceAll("\r\n", "\n");
       const before = readTextSafe(ctx.cwd, rel);
-      let next = before !== null && !/\n$/.test(before) && before !== "" ? content : content.endsWith("\n") ? content : `${content}\n`;
+      let next =
+        before !== null && !/\n$/.test(before) && before !== ""
+          ? lf
+          : lf.endsWith("\n")
+            ? lf
+            : `${lf}\n`;
       if (before?.includes("\r\n")) next = next.replaceAll("\n", "\r\n");
       fs.mkdirSync(path.dirname(fullPath), { recursive: true });
       fs.writeFileSync(fullPath, next);
+      ctx.projectFiles.add(rel);
       ctx.seenFiles.add(rel);
+      fullyRead.add(rel);
       ctx.touchedFiles.add(rel);
       ctx.onEvent?.({ type: "tool", name: "Write", target: rel });
       return finish({ content: `Wrote ${rel}` }, "ok", rel);
     }
 
     if (name === "run_check_command") {
+      if (ctx.access !== "edit") {
+        ctx.deniedTools.push(name);
+        return finish({ content: "Tool run_check_command is not allowed in read-only mode.", isError: true }, "denied");
+      }
       const command = typeof args.command === "string" ? args.command.trim() : "";
       if (isDisallowedShellCommand(command)) {
         ctx.deniedTools.push(name);
         return finish({ content: "Command rejected by safety policy.", isError: true }, "denied", command);
       }
-      const approved =
-        ctx.requestApproval &&
-        (await ctx.requestApproval({
-          kind: "command",
-          title: tr("Cho phép AI chạy lệnh kiểm tra?"),
-          detail: command,
-        }));
+      const approved = await awaitApproval(ctx, {
+        kind: "command",
+        title: tr("Cho phép AI chạy lệnh kiểm tra?"),
+        detail: command,
+      });
       if (!approved) {
         ctx.deniedTools.push(name);
         return finish({ content: "User declined running the command.", isError: true }, "denied", command);
@@ -495,63 +911,85 @@ export async function executeHarnessTool(
         return finish({ content: "Web fetch is disabled.", isError: true }, "denied");
       }
       const rawUrl = typeof args.url === "string" ? args.url : "";
-      let currentUrl = await assertSafePublicHttpsUrl(rawUrl, ctx.lookupImpl);
-      const approved =
-        ctx.requestApproval &&
-        (await ctx.requestApproval({
-          kind: "web-fetch",
-          title: tr("Cho phép AI đọc trang web công khai?"),
-          detail: currentUrl.toString(),
-        }));
+      let currentTarget = await resolveSafePublicHttpsTarget(rawUrl, ctx.lookupImpl);
+      const approved = await awaitApproval(ctx, {
+        kind: "web-fetch",
+        title: tr("Cho phép AI đọc trang web công khai?"),
+        detail: currentTarget.url.toString(),
+      });
       if (!approved) {
         ctx.deniedTools.push(name);
-        return finish({ content: "User declined web fetch.", isError: true }, "denied", currentUrl.toString());
+        return finish({ content: "User declined web fetch.", isError: true }, "denied", currentTarget.url.toString());
       }
-      ctx.onEvent?.({ type: "tool", name: "Fetch", target: currentUrl.hostname });
-      const fetchImpl = ctx.fetchImpl ?? ((input, init) => fetch(input, init));
+      ctx.onEvent?.({ type: "tool", name: "Fetch", target: currentTarget.url.hostname });
       let res: Response | null = null;
       for (let hop = 0; hop <= MAX_WEB_REDIRECTS; hop++) {
-        res = await fetchImpl(currentUrl.toString(), {
-          method: "GET",
-          redirect: "manual",
-          signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(15_000)]),
-        });
+        const hopSignal = AbortSignal.any([ctx.signal, AbortSignal.timeout(15_000)]);
+        res = ctx.fetchImpl
+          ? await ctx.fetchImpl(currentTarget.url.toString(), {
+              method: "GET",
+              redirect: "manual",
+              signal: hopSignal,
+            })
+          : await pinnedHttpsGet(currentTarget, hopSignal);
         if (res.status >= 300 && res.status < 400) {
           const location = res.headers.get("location");
+          await res.body?.cancel().catch(() => {});
           if (!location || hop === MAX_WEB_REDIRECTS) {
-            return finish({ content: "Too many redirects.", isError: true }, "error", currentUrl.toString());
+            return finish({ content: "Too many redirects.", isError: true }, "error", currentTarget.url.toString());
           }
-          currentUrl = await assertSafePublicHttpsUrl(new URL(location, currentUrl).toString(), ctx.lookupImpl);
+          const nextTarget = await resolveSafePublicHttpsTarget(
+            new URL(location, currentTarget.url).toString(),
+            ctx.lookupImpl,
+          );
+          if (nextTarget.url.origin.toLowerCase() !== currentTarget.url.origin.toLowerCase()) {
+            const redirectApproved = await awaitApproval(ctx, {
+              kind: "web-fetch",
+              title: tr("Cho phép AI đọc trang web công khai?"),
+              detail: nextTarget.url.toString(),
+            });
+            if (!redirectApproved) {
+              ctx.deniedTools.push(name);
+              return finish({ content: "User declined cross-domain redirect.", isError: true }, "denied", nextTarget.url.toString());
+            }
+          }
+          currentTarget = nextTarget;
           continue;
         }
         break;
       }
       if (!res || !res.ok) {
-        return finish({ content: `HTTP ${res?.status ?? "error"}`, isError: true }, "error", currentUrl.toString());
+        return finish({ content: `HTTP ${res?.status ?? "error"}`, isError: true }, "error", currentTarget.url.toString());
       }
-      const rawBody = await res.text();
+      const rawBody = await readResponseTextCapped(res, MAX_WEB_DOWNLOAD_BYTES);
+      if (rawBody === null) {
+        return finish({ content: "Response exceeds 512 KB limit.", isError: true }, "error", currentTarget.url.toString());
+      }
       const contentType = res.headers.get("content-type")?.toLowerCase() ?? "";
       const plain = contentType.includes("html") ? htmlToCompactText(rawBody) : rawBody;
       const scrubbed = scrubHarnessOutput(plain);
       const truncated =
         scrubbed.length > MAX_WEB_OUTPUT_CHARS ? `${scrubbed.slice(0, MAX_WEB_OUTPUT_CHARS)}\n...(truncated)` : scrubbed;
-      return finish({ content: truncated || "(empty response)" }, "ok", currentUrl.toString());
+      return finish({ content: truncated || "(empty response)" }, "ok", currentTarget.url.toString());
     }
 
     if (name.startsWith("mcp__")) {
-      const entry = ctx.mcpTools?.find((m) => `mcp__${m.tool.serverId}__${m.tool.name}` === name);
+      const mcpMap = buildMcpToolFunctionMap(ctx.mcpTools ?? []);
+      const entry = mcpMap.get(name);
       if (!entry) {
         return finish({ content: `Unknown MCP tool: ${name}`, isError: true }, "error");
       }
-      const autoAllowed = isMcpToolReadOnly(entry.tool, entry.server);
+      const autoAllowed = ctx.requestApproval
+        ? isMcpToolReadOnly(entry.tool, entry.server)
+        : entry.server.access === "read" &&
+          entry.tool.readOnlyHint === true &&
+          isMcpToolReadOnly(entry.tool, entry.server);
       if (!autoAllowed) {
-        const approved =
-          ctx.requestApproval &&
-          (await ctx.requestApproval({
-            kind: "mcp-tool",
-            title: tr`Cho phép gọi công cụ MCP "${entry.tool.name}" (${entry.server.name})?`,
-            detail: JSON.stringify(args).slice(0, 300),
-          }));
+        const approved = await awaitApproval(ctx, {
+          kind: "mcp-tool",
+          title: tr`Cho phép gọi công cụ MCP "${entry.tool.name}" (${entry.server.name})?`,
+          detail: JSON.stringify(args).slice(0, 300),
+        });
         if (!approved) {
           ctx.deniedTools.push(name);
           return finish({ content: "User declined MCP tool call.", isError: true }, "denied", name);

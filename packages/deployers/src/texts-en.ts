@@ -679,12 +679,12 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "n8n on this computer",
   "Kiểm tra lại":
     "Check again",
-  "● Đang chạy":
-    "● Running",
+  "Đang chạy":
+    "Running",
   "Địa chỉ:":
     "Address:",
-  "⚠ Máy khác trong mạng cũng mở được n8n này. Hãy tạo lại để chỉ máy này dùng, dữ liệu vẫn giữ.":
-    "⚠ Other computers in the network can open this n8n too. Create it again so that only this computer can. The data stays.",
+  "Máy khác trong mạng cũng mở được n8n này. Hãy tạo lại để chỉ máy này dùng, dữ liệu vẫn giữ.":
+    "Other computers in the network can open this n8n too. Create it again so that only this computer can. The data stays.",
   "Tạo lại cho an toàn":
     "Create again, safely",
   "Dừng Docker":
@@ -797,6 +797,10 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Blocked an unsafe path: \"{0}\"",
   "So sánh: {0}":
     "Compare: {0}",
+  "So sánh (đã gộp thay đổi mới): {0}":
+    "Compare (merged with newer changes): {0}",
+  "So sánh (cần gộp tay): {0}":
+    "Compare (manual merge needed): {0}",
   "{0} tệp đã có trong dự án.":
     "{0} {0|file|files} already {0|exists|exist} in the project.",
   "{0}\n\nGhi đè sẽ thay toàn bộ nội dung các tệp này.":
@@ -889,6 +893,8 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Changed but not saved: {0}. Save these files yourself.",
   "Đã áp dụng {0} tệp.":
     "Applied {0} {0|file|files}.",
+  "Đã áp dụng {0} tệp (tự gộp an toàn {1} tệp có thay đổi từ tab khác).":
+    "Applied {0} {0|file|files} (safely merged {1} {1|file|files} changed in another tab).",
   "Vibecode đang làm việc. Hãy dừng lượt đang chạy trước.":
     "Vibecode is working. Stop the current run first.",
   "{0}{1}\n\n> Để AI phân tích và sửa giúp, hãy nhập API key trong **Cài đặt**. Để quét sâu bằng Docker, bấm **Quét sâu bằng Strix** trong tab **Đăng web**.":
@@ -1834,8 +1840,8 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Ignored files outside the spec folder: {0}",
   "AI chưa xuất ra tệp đặc tả hợp lệ trong .vibecode/specs/.":
     "The AI did not output valid spec files under .vibecode/specs/.",
-  "Tùy chỉnh đội AI →":
-    "Customize AI Team →",
+  "Tùy chỉnh đội AI":
+    "Customize AI Team",
   "Tùy chỉnh đội AI…":
     "Customize AI Team…",
   "Bàn phân vai AI":
@@ -2042,4 +2048,62 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Eval \"{0}\": {1}/{2} passed ({3}%), P95 {4}ms, regressions: {5}.",
   "Đã tạo {0}.":
     "Created {0}.",
+  "Autopilot · vòng {0} (không giới hạn)":
+    "Autopilot · round {0} (unlimited)",
+  "Tùy chỉnh thời gian...":
+    "Custom duration...",
+  "Nhập số phút hoặc giờ (ví dụ: 45, 90m, 6h)":
+    "Enter minutes or hours (e.g. 45, 90m, 6h)",
+  "Không giới hạn thời gian":
+    "No time limit",
+  "Chạy tới khi hoàn thành mục tiêu (cẩn thận tốn hạn mức / tiền API)":
+    "Run until the goal is finished (watch your quota / API spend)",
+  "Autopilot: thời gian tùy chỉnh":
+    "Autopilot: custom duration",
+  "Nhập số phút hoặc giờ (ví dụ: 45, 90m, 1.5h, 6h — tối đa 168h)":
+    "Enter minutes or hours (e.g. 45, 90m, 1.5h, 6h — up to 168h)",
+  "Nhập thời gian hợp lệ từ 1 phút đến 168 giờ (ví dụ: 45, 90m, 6h).":
+    "Enter a valid duration between 1 minute and 168 hours (e.g. 45, 90m, 6h).",
+  "Autopilot: giới hạn số vòng (tùy chọn)":
+    "Autopilot: round limit (optional)",
+  "Nhập số vòng tối đa (1–500), hoặc để trống để không giới hạn số vòng.":
+    "Enter maximum rounds (1–500), or leave blank for unlimited rounds.",
+  "Để trống = không giới hạn số vòng":
+    "Leave blank = unlimited rounds",
+  "Nhập số nguyên từ 1 đến 500, hoặc để trống.":
+    "Enter a whole number from 1 to 500, or leave blank.",
+  "VD: Internal Docs MCP":
+    "e.g. Internal Docs MCP",
+  "Mở FDE Workbench":
+    "Open FDE Workbench",
+  "Quản lý MCP, chạy AI Eval và xem Run Trace":
+    "Manage MCP servers, run AI Evals, and inspect Run Traces",
+  "Chạy kiểm thử AI (Eval)":
+    "Run AI Evals",
+  "Chạy bộ Golden Dataset .eval.json trong dự án":
+    "Run .eval.json Golden Dataset suites in this project",
+  "Xuất tài liệu bàn giao":
+    "Generate Handover Runbook",
+  "Tạo docs/HANDOVER.md từ cấu trúc dự án":
+    "Create docs/HANDOVER.md from the project structure",
+  "Đã chuyển sang FDE: AI ưu tiên kiểm thử Eval, bảo mật và bàn giao vận hành.":
+    "Switched to FDE: AI prioritizes Eval checks, security, and operational handover.",
+  "Chuyển giữa Vibe, Teach và FDE":
+    "Switch between Vibe, Teach, and FDE",
+  "Tính năng FDE đang tắt. Bật FDE Workbench và kiểm thử AI Eval?":
+    "FDE features are turned off. Enable FDE Workbench and AI Evals?",
+  "Bật FDE":
+    "Enable FDE",
+  "Bộ Eval \"{0}\" có cảnh báo dữ liệu nhạy cảm. Vẫn gửi tới AI?":
+    "Eval suite \"{0}\" has sensitive-data warnings. Send to AI anyway?",
+  "Vẫn chạy":
+    "Run anyway",
+  "Đã hủy chạy Eval do cảnh báo dữ liệu nhạy cảm.":
+    "Cancelled Eval run due to sensitive-data warnings.",
+  "Đã chặn chạy tự động Eval \"{0}\" vì có cảnh báo dữ liệu nhạy cảm.":
+    "Blocked unattended Eval \"{0}\" due to sensitive-data warnings.",
+  "Tệp Eval {0} chưa có ca kiểm thử nào (tests rỗng).":
+    "Eval file {0} has no test cases (empty tests).",
+  "Ca kiểm thử \"{0}\" trong {1} có assertion không hợp lệ: \"{2}\".":
+    "Test case \"{0}\" in {1} has an unsupported assertion: \"{2}\".",
 };

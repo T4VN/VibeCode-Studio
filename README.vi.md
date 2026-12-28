@@ -24,7 +24,7 @@
 
 ## Vì sao chọn Vibecode Studio?
 
-- **Dùng AI bạn đã trả tiền.** Dùng gói Claude, ChatGPT hoặc Google qua CLI chính thức (Claude Code, Codex, Antigravity, và đang thử nghiệm Grok Build, OpenCode, Kiro CLI cùng AI khác hỗ trợ ACP), API key của bạn (Gemini, OpenAI, Claude), hoặc Ollama trên máy.
+- **Dùng AI bạn đã trả tiền.** Dùng gói Claude, ChatGPT, Google hoặc GitHub Copilot qua CLI chính thức (Claude Code, Codex, Antigravity, và đang thử nghiệm Grok Build, OpenCode, Kiro CLI, GitHub Copilot CLI cùng AI khác hỗ trợ ACP), API key của bạn (Gemini, OpenAI, Claude), hoặc Ollama trên máy.
 - **Bạn luôn quyết định.** Team và Autopilot làm trong bản sao tạm. Bạn xem khác biệt rồi mới bấm Áp dụng. Không ưng thì hoàn tác.
 - **Không qua máy chủ trung gian.** Yêu cầu đi thẳng từ máy bạn tới nhà cung cấp AI. API key lưu trong kho bí mật của hệ điều hành, và phần gửi dữ liệu sử dụng của trình soạn thảo đã được tắt.
 - **Trình soạn thảo quen thuộc.** Dựa trên Code-OSS / VSCodium, dùng extension từ Open VSX.
@@ -33,7 +33,7 @@
 
 - **Người mới · Chưa biết code (`Teach`):** Mô tả bằng tiếng Việt, xem giải thích từng bước, xem thử trực tiếp và đưa web lên mạng chỉ với vài cú bấm.
 - **Lập trình viên chuyên nghiệp (`Vibe`):** Trả lời gọn, xem diff từng dòng, điều phối đội AI đa vai, Git tích hợp sẵn, BYOK / Ollama và mở rộng Open VSX.
-- **Trợ lý thực chiến cho `FDE`:** Dựng nhanh MVP trong vài giờ, tạo & sửa lỗi quy trình **n8n** ngay trong editor, chạy lịch **Cloudflare** trên mạng, rà lộ mật khẩu và đăng đa nền tảng tức thì.
+- **Trợ lý thực chiến cho `FDE`:** Mở **FDE Workbench** dùng AI Harness cục bộ & máy chủ **MCP** có kiểm soát quyền, chạy **AI Eval** cục bộ (tương thích Promptfoo) và xem **Run Trace**, khởi tạo mẫu FDE, xuất tài liệu bàn giao `docs/HANDOVER.md`, gỡ lỗi **n8n** ngay trong editor và đăng đa nền tảng 1-Click.
 
 ## Tải về
 
@@ -69,15 +69,16 @@ Không cần tài khoản T4VN để dùng AI.
 | | |
 |---|---|
 | **Chat** | Hỏi về code hoặc sửa việc nhỏ, thay đổi nào cũng có bản so sánh. Dán ảnh chụp màn hình và tệp, nhắc tệp bằng `@`, chạy nhiều cuộc trò chuyện cùng lúc |
-| **Bạn chọn quyền của AI** | Chỉ lập kế hoạch, hỏi trước mỗi thay đổi, hoặc tự áp dụng và có nút hoàn tác. Tệp bí mật, cấu hình tự chạy và tệp chỉ dẫn AI vẫn luôn chờ bạn bấm |
-| **Kiểm tra sau khi áp dụng** | Chạy bộ lệnh test, typecheck hoặc UI Check mà bạn đã duyệt riêng cho thư mục này ngay sau khi áp dụng tệp |
+| **Bạn chọn quyền của AI** | Chỉ lập kế hoạch, hỏi trước mỗi thay đổi, hoặc tự áp dụng và có nút hoàn tác. Tệp bí mật, cấu hình tự chạy, bộ Eval và tệp chỉ dẫn AI vẫn luôn chờ bạn bấm |
+| **Kiểm tra sau khi áp dụng** | Chạy bộ lệnh test, typecheck, AI Eval cục bộ hoặc UI Check mà bạn đã duyệt riêng cho thư mục này ngay sau khi áp dụng tệp |
+| **FDE Workbench (`MCP` · `Eval` · `Trace`)** | Kết nối máy chủ MCP HTTPS/localhost có kiểm soát (`SecretStorage` lưu token), chạy Golden Dataset `.eval.json` (có LLM-as-a-Judge & xuất YAML Promptfoo), xem nhật ký Run Trace cục bộ (vòng đệm 25 lượt trong `workspaceState`, giữ sạch Git và không gửi telemetry) và xuất `docs/HANDOVER.md` |
 | **Ghi chú dự án & `/quy-trình`** | Đề nghị lưu quy ước lặp lại vào `.vibecode/memory.md` có ô sửa câu chữ trước khi lưu, và biến yêu cầu hay dùng thành lệnh `/tên-riêng` |
 | **Token & chi phí dưới câu trả lời** | Hiện số token, chi phí API key ước tính hoặc hạn mức do CLI tự báo ngay dưới mỗi câu trả lời |
-| **Mẫu dựng sẵn** | Bắt đầu với trang giới thiệu, web app React hoặc cửa hàng online mẫu, chạy thử được ngay |
+| **Mẫu dựng sẵn** | Bắt đầu với trang giới thiệu, web app React, cửa hàng online mẫu, hoặc 3 mẫu FDE (RAG Chatbot, Tự động hóa Hybrid, Cổng vận hành Ops) |
 | **Đặc tả (`Solo` & `Meeting`)** | Một AI viết đặc tả ngay ở **Solo**, hoặc để ba vai Sản phẩm, Kỹ thuật, Rủi ro góp ý và phản biện một lượt ở **Meeting** để bạn chốt trước khi viết đặc tả |
 | **Team & Bàn phân vai AI** | Planner, Coder và Reviewer chia nhau làm. Kéo thả hoặc bấm chọn model, vai chuyên gia và AI dự phòng ngay trên **Bàn phân vai AI** |
-| **Autopilot** | Giao một mục tiêu để đội tự làm lâu hơn, ngay lúc này hoặc theo lịch. Bạn là người áp dụng kết quả |
-| **Vibe và Teach** | Trả lời gọn cho người đã quen, hoặc giải thích từng bước cho người học |
+| **Autopilot** | Giao một mục tiêu để đội tự làm từ 15 phút–8 giờ, thời gian tùy chỉnh (tối đa 168 giờ) hoặc không giới hạn giờ kèm trần số vòng, ngay lúc này hoặc theo lịch. Bạn là người áp dụng kết quả |
+| **Vibe, Teach và FDE** | Trả lời gọn cho người đã quen (`Vibe`), giải thích từng bước cho người học (`Teach`), hoặc ưu tiên kiểm thử Eval & bàn giao vận hành (`FDE`) |
 | **Đăng web** | Cloudflare, Vercel, Netlify hoặc GitHub Pages bằng tài khoản của bạn. App quét khóa bí mật trước |
 | **Xem thử** | Chạy dự án và mở trang ngay cạnh khung chat. Lệnh nào báo lỗi thì bấm một nút để nhờ AI sửa |
 | **Debug và Git** | Tạo cấu hình `F5`, sửa lỗi được báo và viết nội dung commit |
@@ -88,6 +89,27 @@ Không cần tài khoản T4VN để dùng AI.
 | **Quy tắc website** (tùy chọn) | Nhắc AI về luật dữ liệu (Việt Nam, EU, Mỹ), trang chính sách và SEO. Đây không phải tư vấn pháp lý |
 
 Hướng dẫn đầy đủ có hình: [docs/huong-dan-su-dung.md](docs/huong-dan-su-dung.md)
+
+## So sánh nhanh
+
+Vibecode Studio không tự tạo mô hình AI mới mà kết nối và điều phối các gói AI/API bạn đã có, tập trung vào **kiểm soát an toàn**, **quy trình đa vai** và **trọn luồng từ đặc tả tới triển khai**.
+
+| Tiêu chí | Vibecode Studio | Google Antigravity | Claude (Pro / Claude Code) | GitHub Copilot |
+|---|---|---|---|---|
+| **Hình thức** | Bản đóng gói từ Code-OSS / VSCodium & extension cho VS Code / Cursor / Windsurf | IDE độc lập, Desktop App, extension (VS Code, JetBrains…), CLI (`agy`) & SDK | Ứng dụng Claude Desktop (MCP, Cowork) & Claude Code (CLI / extension) | Extension trong IDE (VS Code, JetBrains…) & Copilot CLI |
+| **Cách AI làm việc** | Đa vai (Chat, Spec Solo/Meeting, Team Planner → Coder → Reviewer, Autopilot, Bàn phân vai AI) | Agentic IDE với Agent, Orchestrator & Subagents thực thi nhiều bước | Trợ lý hội thoại & coding agent đọc/sửa code, chạy lệnh trực tiếp | Gợi ý code inline (autocomplete), Chat & Agent mode sửa nhiều tệp |
+| **Nguồn mô hình AI** | Tự do (API key riêng, Ollama cục bộ, hoặc CLI chính thức: Claude Code, Codex, Antigravity, GitHub Copilot CLI, ACP) | Hệ sinh thái Gemini cùng các mô hình bên thứ ba (tùy gói tài khoản) | Các mô hình Claude của Anthropic (Sonnet, Opus, Haiku) | Đa mô hình (GPT, Claude, Gemini…) trong gói của GitHub |
+| **An toàn mã nguồn** | Team, Autopilot và Spec Meeting chạy trên bản sao tạm; Chat dùng Diff & Hoàn tác, chặn `.env`/khóa bí mật | Sửa trong môi trường phát triển, dựa vào kiểm soát quyền và Git/diff để rà soát | Tùy cấp quyền thư mục MCP hoặc quyền thực thi trong dự án của Claude Code | Sửa trực tiếp vào tệp đang mở với Accept/Reject từng thay đổi và Git |
+| **Quyền riêng tư & Dữ liệu** | Zero-server, tắt telemetry, gọi thẳng nhà cung cấp hoặc chạy 100% cục bộ bằng Ollama | Phụ thuộc hạ tầng đám mây và chính sách dữ liệu của Google | Phụ thuộc hạ tầng đám mây và chính sách dữ liệu của Anthropic | Phụ thuộc hạ tầng đám mây và chính sách dữ liệu của GitHub |
+| **Tính năng đặc thù** | Nhúng & sửa lỗi n8n, FDE Workbench (`MCP`, `AI Eval`, `Run Trace`, `HANDOVER.md`), đăng web & lịch chạy Cloudflare / Vercel / Netlify / GitHub Pages, quét bảo mật, UI Check, chế độ `Teach`, nhắc quy tắc website (VN/EU/US — không phải tư vấn pháp lý) | Tối ưu cho hệ sinh thái Google, đa phương thức và trình duyệt/công cụ tích hợp sâu | Đọc hiểu ngữ cảnh dài tốt, hệ sinh thái MCP và Claude Code mạnh trong terminal | Tích hợp sâu với GitHub (PR, Issues, Actions) và gợi ý code tốc độ cao |
+| **Chi phí** | App miễn phí (MIT), tự trả phí API/gói AI sẵn có hoặc miễn phí khi dùng Ollama | Có gói miễn phí (giới hạn lượt) và các gói trả phí (AI Pro / Ultra / Workspace) | Thuê bao hàng tháng theo gói Claude hoặc trả theo mức dùng API | Gói miễn phí giới hạn hoặc thuê bao hàng tháng của GitHub |
+
+### Điểm khác biệt và đánh đổi
+
+- **Kiểm soát chéo đa vai:** Thay vì một AI vừa tự viết vừa tự kiểm tra, Vibecode Studio tách rõ Planner, Coder và Reviewer (có thể phối nhiều hãng AI khác nhau) để bắt lỗi trước khi bạn duyệt.
+- **Không khóa nhà cung cấp:** Tận dụng chính gói Claude (Claude Code), ChatGPT (Codex), Google Antigravity, API key hoặc Ollama bạn đang có mà không phải mua thêm thuê bao riêng.
+- **Trọn luồng từ đặc tả tới vận hành:** Gom Spec, viết code, n8n, AI Eval cục bộ, quét khóa bí mật và đăng đa nền tảng vào cùng một cửa sổ.
+- **Đánh đổi về sự tiện lợi:** Phù hợp nhất khi làm tính năng nhiều tệp, dựng dự án mới, học lập trình (`Teach`) hoặc triển khai cho khách (`FDE`); nếu bạn chỉ cần gợi ý nhanh từng dòng code khi gõ tay, GitHub Copilot vẫn gọn hơn.
 
 ## Đóng góp
 

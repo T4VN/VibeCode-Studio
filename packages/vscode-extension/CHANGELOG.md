@@ -2,6 +2,27 @@
 
 All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code extension are documented in this file.
 
+## [1.5.0] - 2026-12-28
+
+### Added
+- **FDE Workbench (`vibecode.openFdeWorkbench`):** Dedicated workbench panel for Forward Deployed Engineers (FDEs) and delivery teams combining Native Tool-Use Harness toggles, whitelisted MCP server management (including a 1-click `+ n8n Local MCP` preset), Local AI Eval suites, Local Run Traces, 3 FDE Starter Packs, and Handover Runbook generation.
+- **Native Tool-Use Loop & Controlled MCP Client (`vibecode.agents.nativeTools`, `vibecode.mcp.servers`):** API-key and Ollama backends (`api-backend.ts`, `tool-relay.ts`) now execute a multi-turn tool-calling harness (`read_file`, `edit_file`, `write_file`, `delete_file`, `list_files`, `grep_search`, `run_check_command`, and opt-in `fetch_docs`) inside isolated workspace copies, plus JSON-RPC 2.0 Streamable HTTP MCP tools mapped safely under `^[a-zA-Z0-9_-]{1,64}$`.
+- **Local AI Eval Runner (`vibecode.runEvals`, `.vibecode/evals/*.eval.json`):** Run Golden Dataset evaluations locally (`contains`, `not-contains`, `regex`, `json-valid`, `max-latency-ms`, and `llm-rubric` LLM-as-a-Judge), track pass rate, P95 latency, cost, and regressions against prior runs, export suites to Promptfoo-compatible YAML (`promptfooconfig.yaml`), and select Eval suites directly inside **Post-Apply Checks**.
+- **Local Run Traces (`workspaceState`):** Automatically records secret-scrubbed spans, durations, token counts, estimated cost, and status across Chat, Team, Autopilot, Spec Meeting, CLI, API-key, and Eval runs inside VS Code `workspaceState` (`vibecode.runTraces.v1`, capped 25-run ring buffer, keeping Git clean with zero telemetry) for offline inspection in **FDE Workbench**.
+- **Handover Runbook Generator (`vibecode.generateHandover`):** Generates `docs/HANDOVER.md` from your project structure, `package.json` scripts, `.env.example` variable names, Cloudflare / deploy configs, `.n8n.json` workflows, and `.vibecode/evals/` suites without calling AI or reading secret values.
+- **3 FDE Starter Packs & Unified 3-Mode Persona (`Teach` / `Vibe` / `FDE`):** Added **Internal Docs RAG Chatbot**, **Hybrid Automation (Web + n8n + Cron)**, and **Internal Ops Portal** templates (each bundled with a Golden Dataset `.eval.json`), plus unified application-scoped `vibecode.persona` (`"teach" | "dev" | "fde"`) synced across Welcome, chat footer, sidebar header, status bar, and `/` commands.
+- **GitHub Copilot CLI Support (Experimental, ACP):** Connect your existing **GitHub Copilot** subscription under **Use Your Existing Subscriptions** via `copilot --acp --stdio` inside isolated temporary workspace copies (with `vibecode.agents.copilotPath` override and `--allow-all*` permission-bypass flags blocked).
+- **Embedded n8n Editor, Visual Graph & AI Fix:** Open local **n8n** directly inside a Vibecode editor tab, inspect `.n8n.json` node/edge topology diagrams, update existing workflows via `PUT`, pull remote workflows back to Git, and click **AI Fix** on failed execution logs.
+- **Extended, Custom & Unlimited Autopilot Durations:** Autopilot and Scheduled runs now offer presets from **15 minutes** up to **8 hours**, **Custom duration...** (`1m`–`168h`, e.g. `45`, `90m`, `1.5h`, `6h`), and **No time limit** with an optional maximum round cap (`1`–`500`).
+
+### Changed
+- **Post-Apply AI Eval Cards:** Post-apply cards now display suite count, passed/total cases, P95 latency, regressions, and estimated cost for AI Eval checks, and highlight failed Eval runs as error cards with direct **Open FDE Workbench** and **Run checks** actions.
+- **Slash `/` Command Menu:** Added `/fde-workbench` (**Open FDE Workbench**), `/run-evals` (**Run AI Evals**), and `/handover` (**Generate Handover Runbook**) to the `/` command menu.
+
+### Security
+- **MCP & Web-Fetch Guards:** MCP servers accept only `https://` or loopback `http://127.0.0.1` / `localhost` URLs (blocking RFC1918 private IPs, cloud metadata endpoints, IPv4-mapped/translated IPv6 literals, and cross-origin redirects), store Bearer tokens exclusively in VS Code `SecretStorage`, scrub secrets from tool outputs before returning them to models, enforce `"ask"` confirmation per call (never auto-approving in unattended Autopilot), and lock read-only Team/Meeting roles to `allowCommand: false` and read-only MCP servers. `fetch_docs` enforces a 512 KB streaming byte cap and re-prompts on cross-hostname redirects.
+- **Path, Eval & Secret Hygiene Across Harness, Traces & Handover:** Symlink and path-escape checks guard every harness file tool (`isSecretFile()` blocked on read and write, ambiguous multi-match `edit_file` targets rejected), `.vibecode/evals/**` and `promptfooconfig.{yaml,yml,json}` are protected by `alwaysAsks()`, `vibecode.persona` uses `"scope": "application"`, Eval hygiene scans flag leaked keys in datasets, Run Traces scrub prompt/span text before saving in `workspaceState`, and Handover generation reads only variable names from `.env.example`.
+
 ## [1.4.0] - 2026-12-27
 
 ### Added

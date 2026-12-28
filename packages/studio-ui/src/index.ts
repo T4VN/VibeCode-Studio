@@ -8,6 +8,7 @@ export {
   CURATED_VSCODE_EXTENSIONS,
   buildIdeSystemPrompt,
   SPEC_RULES,
+  fdeRule,
   teachRule,
   detectProjectTasks,
   generateVscodeDebugAndTasks,

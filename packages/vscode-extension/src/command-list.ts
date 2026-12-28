@@ -30,7 +30,7 @@ export function listCommands(workflows: readonly WorkflowSummary[] = []): Comman
         { id: "attach", name: tr("Gửi kèm ảnh hoặc tệp"), hint: tr("Hoặc dán bằng Ctrl+V, kéo thả vào ô chat"), message: { type: "pickAttachments" } },
         { id: "new-chat", name: tr("Chat mới"), hint: tr("Mở tab mới, chat cũ vẫn còn"), message: { type: "clearChat" } },
         { id: "model", name: tr("Đổi AI và model"), hint: tr("Chọn AI trả lời trong chat"), message: { type: "pickModel" } },
-        { id: "teach", name: tr("Đổi cách trả lời"), hint: tr("Trả lời gọn, hoặc giải thích từng bước"), command: "vibecode.toggleTeachMode" },
+        { id: "teach", name: tr("Đổi cách trả lời"), hint: tr("Chuyển giữa Vibe, Teach và FDE"), command: "vibecode.toggleTeachMode" },
       ],
     },
     ...(workflows.length > 0
@@ -92,6 +92,9 @@ export function listCommands(workflows: readonly WorkflowSummary[] = []): Comman
     {
       title: tr("Dự án và cài đặt"),
       items: [
+        { id: "fde-workbench", name: tr("Mở FDE Workbench"), hint: tr("Quản lý MCP, chạy AI Eval và xem Run Trace"), command: "vibecode.openFdeWorkbench" },
+        { id: "run-evals", name: tr("Chạy kiểm thử AI (Eval)"), hint: tr("Chạy bộ Golden Dataset .eval.json trong dự án"), command: "vibecode.runEvals" },
+        { id: "handover", name: tr("Xuất tài liệu bàn giao"), hint: tr("Tạo docs/HANDOVER.md từ cấu trúc dự án"), command: "vibecode.generateHandover" },
         { id: "team-board", name: tr("Bàn phân vai AI"), hint: tr("Phân vai cho Team, Autopilot và Meeting"), command: "vibecode.openTeamBoard" },
         { id: "post-apply-checks", name: tr("Kiểm tra sau khi áp dụng"), hint: tr("Chọn lệnh tự kiểm tra dự án sau khi áp dụng tệp"), command: "vibecode.configurePostApplyChecks" },
         { id: "memory", name: tr("Mở ghi chú dự án"), hint: tr("Xem và sửa những điều AI đang nhớ"), command: "vibecode.openMemory" },

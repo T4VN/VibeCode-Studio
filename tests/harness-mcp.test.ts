@@ -3,10 +3,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { buildStarterFiles, listStarters } from "@vibecode/deployers";
+import { runLocalStrixSastScan } from "@vibecode/studio-ui";
 import { createApiBackend } from "../packages/vscode-extension/src/agents/api-backend.ts";
 import {
   assertSafePublicHttpsUrl,
   buildHarnessToolDefinitions,
+  buildMcpToolFunctionMap,
   executeHarnessTool,
   listAllProjectFilesNonSecret,
   scrubHarnessOutput,
@@ -15,10 +18,12 @@ import {
 import {
   callMcpTool,
   createN8nLocalMcpPreset,
+  deleteMcpToken,
   isMcpToolReadOnly,
   listMcpTools,
   parseMcpServerUrl,
   readMcpToken,
+  sanitizeMcpServers,
   saveMcpToken,
   type McpSecretStore,
   type McpServerConfig,
@@ -117,15 +122,21 @@ test("Harness workspace tools: list, grep, read line ranges, edit CRLF/LF, write
     assert.equal(deleted.isError, undefined);
     assert.equal(fs.existsSync(path.join(dir, "src", "extra.txt")), false);
 
-    // Symlink escape check (skip if OS disallows symlinks for non-admin).
+    // Symlink escape check (skip if OS disallows symlinks for non-admin, but never swallow assertion errors).
     const outsideFile = path.join(os.tmpdir(), `outside-${Date.now()}.txt`);
     fs.writeFileSync(outsideFile, "secret");
+    let symlinkCreated = false;
     try {
       fs.symlinkSync(outsideFile, path.join(dir, "link.txt"));
-      const symRead = await executeHarnessTool(ctx, "read_file", { path: "link.txt" });
-      assert.equal(symRead.isError, true);
+      symlinkCreated = true;
     } catch {
       // Symlink creation may require Developer Mode on Windows.
+    }
+    try {
+      if (symlinkCreated) {
+        const symRead = await executeHarnessTool(ctx, "read_file", { path: "link.txt" });
+        assert.equal(symRead.isError, true);
+      }
     } finally {
       fs.rmSync(outsideFile, { force: true });
     }
@@ -192,15 +203,32 @@ test("Harness fetch_docs: enforces public HTTPS SSRF protections and scrubs HTML
     "https://10.0.0.5/secret",
     "https://192.168.1.1/",
     "https://[::1]/",
+    "https://[::ffff:127.0.0.1]/",
+    "https://[::ffff:169.254.169.254]/",
+    "https://[::ffff:10.0.0.1]/",
+    "https://[::ffff:0:127.0.0.1]/",
+    "https://[::127.0.0.1]/",
+    "https://[64:ff9b::127.0.0.1]/",
+    "https://[64:ff9b:1::1]/",
+    "https://[2002:7f00:1::]/",
+    "https://[2001:0000:4136:e378:8000:63bf:3fff:fdd2]/",
+    "https://[2001:db8::1]/",
+    "https://[fe80::1%25eth0]/",
     "https://printer.local/",
   ];
   for (const url of blockedUrls) {
     await assert.rejects(() => assertSafePublicHttpsUrl(url, async () => [{ address: "93.184.216.34" }]));
   }
-  // DNS resolving to private IP is blocked.
+  // DNS resolving to private IP or hex-normalized IPv4-mapped IPv6 is blocked.
   await assert.rejects(() =>
     assertSafePublicHttpsUrl("https://rebind.example.com", async () => [{ address: "10.20.30.40" }]),
   );
+  await assert.rejects(() =>
+    assertSafePublicHttpsUrl("https://rebind6.example.com", async () => [{ address: "::ffff:7f00:1" }]),
+  );
+  // Public IPv6 literal is allowed.
+  const allowedPublicV6 = await assertSafePublicHttpsUrl("https://[2606:4700:4700::1111]/dns-query");
+  assert.equal(allowedPublicV6.hostname, "[2606:4700:4700::1111]");
 
   const dir = makeTempProject();
   try {
@@ -253,9 +281,12 @@ test("MCP client: URL rules, origin-bound tokens, read-only classification, SSE/
   assert.throws(() => parseMcpServerUrl("https://user:pass@mcp.example.com/mcp"));
 
   const secrets = makeMemorySecrets();
-  await saveMcpToken(secrets, "srv1", "https://mcp.example.com/a", "tok-123");
-  assert.equal(await readMcpToken(secrets, "srv1", "https://mcp.example.com/b"), "tok-123");
-  assert.equal(await readMcpToken(secrets, "srv1", "https://other.example.com/a"), undefined);
+  await saveMcpToken(secrets, "srv1", "https://mcp.example.com/mcp/docs", "tok-123");
+  assert.equal(await readMcpToken(secrets, "srv1", "https://mcp.example.com/mcp/docs"), "tok-123");
+  assert.equal(await readMcpToken(secrets, "srv1", "  https://mcp.example.com/mcp/docs  "), "tok-123");
+  // Different endpoint path on the same origin must NOT inherit the token (Arch Major #3).
+  assert.equal(await readMcpToken(secrets, "srv1", "https://mcp.example.com/mcp/admin"), undefined);
+  assert.equal(await readMcpToken(secrets, "srv1", "https://other.example.com/mcp/docs"), undefined);
 
   const n8nPreset = createN8nLocalMcpPreset("http://localhost:5678");
   assert.equal(n8nPreset.url, "http://localhost:5678/mcp-server/http");
@@ -526,6 +557,519 @@ test("Native Tool-Use Loop in api-backend: executes OpenAI/Claude/Gemini tools &
     );
     assert.equal(fallbackRes.status, "ok");
     assert.equal(fallbackRes.text, "Fallback answer");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Phase B: write_file updates projectFiles, read-only gates run_check_command, and MCP tool names obey ^[a-zA-Z0-9_-]{1,64}$", async () => {
+  const dir = makeTempProject();
+  try {
+    const projectFiles = await listAllProjectFilesNonSecret(dir);
+    const ctx: HarnessToolExecutionContext = {
+      cwd: dir,
+      access: "edit",
+      signal: new AbortController().signal,
+      seenFiles: new Set(),
+      projectFiles,
+      deniedTools: [],
+      touchedFiles: new Set(),
+    };
+
+    // 1. Newly written file is immediately readable, listed, and searchable in the same session.
+    const writeRes = await executeHarnessTool(ctx, "write_file", {
+      path: "src/newly-created.ts",
+      content: "export const MAGIC_TOKEN_VALUE = 42;\n",
+    });
+    assert.equal(writeRes.isError, undefined);
+    const readRes = await executeHarnessTool(ctx, "read_file", { path: "src/newly-created.ts" });
+    assert.equal(readRes.isError, undefined);
+    assert.match(readRes.content, /MAGIC_TOKEN_VALUE = 42/);
+    const listRes = await executeHarnessTool(ctx, "list_files", { prefix: "src/" });
+    assert.match(listRes.content, /src\/newly-created\.ts/);
+    const grepRes = await executeHarnessTool(ctx, "grep_search", { query: "MAGIC_TOKEN_VALUE" });
+    assert.match(grepRes.content, /src\/newly-created\.ts:1:/);
+
+    // Deleting removes it from projectFiles so subsequent read_file fails cleanly.
+    await executeHarnessTool(ctx, "delete_file", { path: "src/newly-created.ts" });
+    assert.equal(ctx.projectFiles.has("src/newly-created.ts"), false);
+    const readDeleted = await executeHarnessTool(ctx, "read_file", { path: "src/newly-created.ts" });
+    assert.equal(readDeleted.isError, true);
+
+    // 2. Read-only mode never exposes or executes run_check_command even when allowCommand / requestApproval is set.
+    const readDefs = buildHarnessToolDefinitions({ access: "read", allowCommand: true });
+    assert.equal(readDefs.some((d) => d.name === "run_check_command"), false);
+    const readDenied = await executeHarnessTool(
+      { ...ctx, access: "read", requestApproval: async () => true },
+      "run_check_command",
+      { command: "node -v" },
+    );
+    assert.equal(readDenied.isError, true);
+    assert.match(readDenied.content, /not allowed in read-only mode/);
+
+    let advertisedToolsInReadMode: string[] = [];
+    const roBackend = createApiBackend({
+      provider: "openai",
+      getKey: async () => "sk-test",
+      nativeTools: true,
+      requestApproval: async () => true,
+      fetchImpl: async (_input, init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { tools?: Array<{ function?: { name?: string } }> };
+        advertisedToolsInReadMode = (body.tools ?? []).map((t) => t.function?.name ?? "");
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { role: "assistant", content: "Read-only ok." }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 10, completion_tokens: 4 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+    await roBackend.run(
+      {
+        cwd: dir,
+        access: "read",
+        instructions: "Review only.",
+        prompt: "Check project",
+        timeoutMs: 10_000,
+        signal: new AbortController().signal,
+      },
+      () => {},
+    );
+    assert.equal(advertisedToolsInReadMode.includes("run_check_command"), false);
+
+    // 3. Collision-safe ^[a-zA-Z0-9_-]{1,64}$ sanitization for real-world MCP server/tool names.
+    const srv: McpServerConfig = {
+      id: "n8n.prod:server",
+      name: "n8n Prod",
+      url: "https://mcp.example.com/http",
+      enabled: true,
+      access: "read",
+    };
+    const mcpEntries = [
+      {
+        server: srv,
+        tool: {
+          serverId: srv.id,
+          serverName: srv.name,
+          name: "get.workflows/list",
+          description: "Dot/slash list",
+          inputSchema: { type: "object", properties: {} },
+          readOnlyHint: true,
+        },
+      },
+      {
+        server: srv,
+        tool: {
+          serverId: srv.id,
+          serverName: srv.name,
+          name: "get_workflows_list",
+          description: "Underscore list (collides naively)",
+          inputSchema: { type: "object", properties: {} },
+          readOnlyHint: true,
+        },
+      },
+      {
+        server: srv,
+        tool: {
+          serverId: srv.id,
+          serverName: srv.name,
+          name: `get_${"very_long_enterprise_workflow_inspection_segment_".repeat(2)}status`,
+          description: "Over 64 chars",
+          inputSchema: { type: "object", properties: {} },
+          readOnlyHint: true,
+        },
+      },
+    ];
+    const fnMap = buildMcpToolFunctionMap(mcpEntries);
+    assert.equal(fnMap.size, 3);
+    for (const fnName of fnMap.keys()) {
+      assert.match(fnName, /^[a-zA-Z0-9_-]{1,64}$/);
+    }
+    const defsWithMcp = buildHarnessToolDefinitions({ access: "read", mcpTools: mcpEntries });
+    const mcpDefNames = defsWithMcp.filter((d) => d.name.startsWith("mcp__")).map((d) => d.name);
+    assert.deepEqual(mcpDefNames, [...fnMap.keys()]);
+
+    let calledRawMcpToolName = "";
+    const execRes = await executeHarnessTool(
+      {
+        ...ctx,
+        access: "read",
+        mcpTools: mcpEntries,
+        fetchImpl: async (_input, init) => {
+          const rpc = JSON.parse(String(init?.body ?? "{}")) as { method?: string; params?: { name?: string } };
+          if (rpc.method === "initialize") {
+            return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          calledRawMcpToolName = rpc.params?.name ?? "";
+          return new Response(
+            JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "ok-long" }] } }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        },
+      },
+      mcpDefNames[2],
+      {},
+    );
+    assert.equal(execRes.isError, false);
+    assert.equal(calledRawMcpToolName, mcpEntries[2].tool.name);
+
+    // 4. deleteMcpToken & sanitizeMcpServers
+    const secrets = makeMemorySecrets();
+    await saveMcpToken(secrets, "srv-1", "https://mcp.example.com/v1", "secret-tok");
+    assert.equal(await readMcpToken(secrets, "srv-1", "https://mcp.example.com/v1"), "secret-tok");
+    await deleteMcpToken(secrets, "srv-1");
+    assert.equal(await readMcpToken(secrets, "srv-1", "https://mcp.example.com/v1"), undefined);
+
+    const cleaned = sanitizeMcpServers([
+      null,
+      { id: "bad-http", name: "Insecure", url: "http://remote.example.com/mcp", enabled: true, access: "read" },
+      { id: "s1", name: "Valid One", url: "http://127.0.0.1:5678/mcp", enabled: true, access: "read" },
+      { id: "s1", name: "Duplicate ID", url: "https://other.example.com/mcp", enabled: true, access: "ask" },
+    ]);
+    assert.equal(cleaned.length, 1);
+    assert.equal(cleaned[0].id, "s1");
+    assert.equal(cleaned[0].access, "read");
+
+    // 5. All FDE Starter Packs pass runLocalStrixSastScan with 0 findings (no .innerHTML CWE-79).
+    const fdeStarters = listStarters().filter((s) => s.category === "fde");
+    assert.equal(fdeStarters.length, 3);
+    for (const s of fdeStarters) {
+      for (const lang of ["vi", "en"] as const) {
+        const files = buildStarterFiles(s.id, "Ops Demo", lang);
+        const sast = runLocalStrixSastScan(files);
+        assert.deepEqual(sast.findings, [], `Unexpected Strix finding in ${s.id} (${lang})`);
+      }
+    }
+
+    // 6. edit_file rejects ambiguous duplicate targets without writing, and succeeds with unique context.
+    await executeHarnessTool(ctx, "write_file", {
+      path: "src/dup.ts",
+      content: "function a() {\n  return 1;\n}\nfunction b() {\n  return 1;\n}\n",
+    });
+    const dupEdit = await executeHarnessTool(ctx, "edit_file", {
+      path: "src/dup.ts",
+      target: "  return 1;",
+      replacement: "  return 2;",
+    });
+    assert.equal(dupEdit.isError, true);
+    assert.match(dupEdit.content, /appears multiple times/);
+    assert.equal(
+      fs.readFileSync(path.join(dir, "src", "dup.ts"), "utf8"),
+      "function a() {\n  return 1;\n}\nfunction b() {\n  return 1;\n}\n",
+    );
+    const uniqueEdit = await executeHarnessTool(ctx, "edit_file", {
+      path: "src/dup.ts",
+      target: "function b() {\n  return 1;\n}",
+      replacement: "function b() {\n  return 2;\n}",
+    });
+    assert.equal(uniqueEdit.isError, undefined);
+    assert.match(fs.readFileSync(path.join(dir, "src", "dup.ts"), "utf8"), /function b\(\) \{\n {2}return 2;\n\}/);
+
+    // 7. fetch_docs enforces 512 KB streaming byte cap and re-prompts on cross-hostname 302 redirects.
+    let pulledChunks = 0;
+    const hugeStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulledChunks++;
+        if (pulledChunks > 20) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(new Uint8Array(128 * 1024).fill(65)); // 128 KB per chunk
+      },
+    });
+    const cappedRes = await executeHarnessTool(
+      {
+        ...ctx,
+        access: "read",
+        allowWebFetch: true,
+        requestApproval: async () => true,
+        lookupImpl: async () => [{ address: "93.184.216.34" }],
+        fetchImpl: async () => new Response(hugeStream, { status: 200, headers: { "content-type": "text/plain" } }),
+      },
+      "fetch_docs",
+      { url: "https://docs.example.com/huge" },
+    );
+    assert.equal(cappedRes.isError, true);
+    assert.match(cappedRes.content, /512 KB/);
+    assert.ok(pulledChunks <= 6, `Stream should abort right after 512 KB, pulled ${pulledChunks} chunks`);
+
+    // Same-origin redirect prompts only once; cross-origin redirect prompts a 2nd time and blocks if declined.
+    const sameOriginApprovals: string[] = [];
+    const sameOriginRes = await executeHarnessTool(
+      {
+        ...ctx,
+        access: "read",
+        allowWebFetch: true,
+        requestApproval: async (req) => {
+          sameOriginApprovals.push(req.detail);
+          return true;
+        },
+        lookupImpl: async () => [{ address: "93.184.216.34" }],
+        fetchImpl: async (input) =>
+          String(input).endsWith("/v1")
+            ? new Response(null, { status: 302, headers: { location: "https://docs.example.com/v2" } })
+            : new Response("Same-origin docs ok", { status: 200, headers: { "content-type": "text/plain" } }),
+      },
+      "fetch_docs",
+      { url: "https://docs.example.com/v1" },
+    );
+    assert.equal(sameOriginRes.isError, undefined);
+    assert.equal(sameOriginApprovals.length, 1);
+
+    const crossOriginApprovals: string[] = [];
+    const deniedToolsCross: string[] = [];
+    const crossOriginDenied = await executeHarnessTool(
+      {
+        ...ctx,
+        access: "read",
+        allowWebFetch: true,
+        deniedTools: deniedToolsCross,
+        requestApproval: async (req) => {
+          crossOriginApprovals.push(req.detail);
+          return crossOriginApprovals.length === 1; // Approve initial host, decline cross-host redirect
+        },
+        lookupImpl: async () => [{ address: "93.184.216.34" }],
+        fetchImpl: async (input) =>
+          String(input).includes("docs.example.com")
+            ? new Response(null, { status: 302, headers: { location: "https://other-cdn.example.org/payload" } })
+            : new Response("Should not fetch", { status: 200 }),
+      },
+      "fetch_docs",
+      { url: "https://docs.example.com/start" },
+    );
+    assert.equal(crossOriginDenied.isError, true);
+    assert.match(crossOriginDenied.content, /declined cross-domain redirect/);
+    assert.equal(crossOriginApprovals.length, 2);
+    assert.equal(crossOriginApprovals[1], "https://other-cdn.example.org/payload");
+    assert.deepEqual(deniedToolsCross, ["fetch_docs"]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("PR #27 hardening: Gemini thoughtSignature round-trip, full-read write_file guard, CRLF dedup, abort-aware approval, unattended MCP readOnlyHint & atomic rollback", async () => {
+  const dir = makeTempProject();
+  try {
+    // 1. Gemini 3 thoughtSignature is preserved when present and omitted when absent.
+    const geminiBodies: Array<Record<string, unknown>> = [];
+    let geminiCall = 0;
+    const geminiBackend = createApiBackend({
+      provider: "gemini",
+      getKey: async () => "AIzaTest",
+      nativeTools: true,
+      fetchImpl: async (_input, init) => {
+        geminiCall++;
+        geminiBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        if (geminiCall === 1) {
+          return new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [
+                      {
+                        functionCall: { name: "list_files", args: {} },
+                        thoughtSignature: "sig-gemini-3-xyz",
+                      },
+                    ],
+                  },
+                  finishReason: "STOP",
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: "Done." }] }, finishReason: "STOP" }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+    const gemOut = await geminiBackend.run(
+      {
+        cwd: dir,
+        access: "read",
+        instructions: "Inspect.",
+        prompt: "List files",
+        timeoutMs: 10_000,
+        signal: new AbortController().signal,
+      },
+      () => {},
+    );
+    assert.equal(gemOut.status, "ok");
+    const secondContents = (geminiBodies[1]?.contents ?? []) as Array<{ role: string; parts: Array<Record<string, unknown>> }>;
+    const modelTurn = secondContents.find((c) => c.role === "model");
+    assert.equal(modelTurn?.parts[0]?.thoughtSignature, "sig-gemini-3-xyz");
+
+    // 2. write_file requires complete-file read (partial read is rejected), and normalizes CRLF without \r\r\n.
+    fs.writeFileSync(path.join(dir, "existing.ts"), "line1\r\nline2\r\nline3\r\nline4\r\n");
+    const projectFiles = await listAllProjectFilesNonSecret(dir);
+    const ctx: HarnessToolExecutionContext = {
+      cwd: dir,
+      access: "edit",
+      signal: new AbortController().signal,
+      seenFiles: new Set(),
+      fullyReadFiles: new Set(),
+      projectFiles,
+      deniedTools: [],
+      touchedFiles: new Set(),
+    };
+    await executeHarnessTool(ctx, "read_file", { path: "existing.ts", startLine: 1, endLine: 2 });
+    const overwriteAfterPartial = await executeHarnessTool(ctx, "write_file", {
+      path: "existing.ts",
+      content: "replaced\r\n",
+    });
+    assert.equal(overwriteAfterPartial.isError, true);
+    assert.match(overwriteAfterPartial.content, /Read the entire file existing\.ts/);
+
+    await executeHarnessTool(ctx, "read_file", { path: "existing.ts" });
+    const overwriteAfterFull = await executeHarnessTool(ctx, "write_file", {
+      path: "existing.ts",
+      content: "alpha\r\nbeta\r\n",
+    });
+    assert.equal(overwriteAfterFull.isError, undefined);
+    assert.equal(fs.readFileSync(path.join(dir, "existing.ts"), "utf8"), "alpha\r\nbeta\r\n");
+
+    // 3. Abort-aware approval wait resolves immediately when signal aborts while modal hangs.
+    const abortCtrl = new AbortController();
+    const hangingApproval = executeHarnessTool(
+      {
+        ...ctx,
+        signal: abortCtrl.signal,
+        requestApproval: () => new Promise<boolean>(() => {}), // never resolves
+      },
+      "run_check_command",
+      { command: "node -v" },
+    );
+    setTimeout(() => abortCtrl.abort(), 30);
+    const abortedApprovalRes = await hangingApproval;
+    assert.equal(abortedApprovalRes.isError, true);
+
+    // 4. Unattended MCP dispatch (requestApproval: undefined) requires explicit readOnlyHint: true.
+    const readServer: McpServerConfig = {
+      id: "s1",
+      name: "Docs",
+      url: "https://mcp.example.com/http",
+      enabled: true,
+      access: "read",
+    };
+    const unattendedDenied = await executeHarnessTool(
+      {
+        ...ctx,
+        access: "read",
+        requestApproval: undefined,
+        mcpTools: [
+          {
+            server: readServer,
+            tool: {
+              serverId: "s1",
+              serverName: "Docs",
+              name: "get_unannotated_data",
+              description: "No readOnlyHint",
+              inputSchema: { type: "object", properties: {} },
+            },
+          },
+        ],
+      },
+      "mcp__s1__get_unannotated_data",
+      {},
+    );
+    assert.equal(unattendedDenied.isError, true);
+
+    // 5. Atomic rollback in api-backend: partial edits & new files are rolled back if a later turn hits MAX_TOKENS.
+    let turnNum = 0;
+    const cutoffBackend = createApiBackend({
+      provider: "openai",
+      getKey: async () => "sk-test",
+      nativeTools: true,
+      fetchImpl: async () => {
+        turnNum++;
+        if (turnNum === 1) {
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    role: "assistant",
+                    content: "",
+                    tool_calls: [
+                      {
+                        id: "c1",
+                        type: "function",
+                        function: { name: "read_file", arguments: JSON.stringify({ path: "existing.ts" }) },
+                      },
+                    ],
+                  },
+                  finish_reason: "tool_calls",
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (turnNum === 2) {
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    role: "assistant",
+                    content: "",
+                    tool_calls: [
+                      {
+                        id: "c2",
+                        type: "function",
+                        function: {
+                          name: "edit_file",
+                          arguments: JSON.stringify({ path: "existing.ts", target: "alpha", replacement: "CORRUPTED" }),
+                        },
+                      },
+                      {
+                        id: "c3",
+                        type: "function",
+                        function: {
+                          name: "write_file",
+                          arguments: JSON.stringify({ path: "leftover.ts", content: "partial" }),
+                        },
+                      },
+                    ],
+                  },
+                  finish_reason: "tool_calls",
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { role: "assistant", content: "cut off..." }, finish_reason: "length" }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+    const failedRun = await cutoffBackend.run(
+      {
+        cwd: dir,
+        access: "edit",
+        instructions: "Edit.",
+        prompt: "Update files",
+        timeoutMs: 10_000,
+        signal: new AbortController().signal,
+      },
+      () => {},
+    );
+    assert.equal(failedRun.status, "failed");
+    assert.equal(fs.readFileSync(path.join(dir, "existing.ts"), "utf8"), "alpha\r\nbeta\r\n");
+    assert.equal(fs.existsSync(path.join(dir, "leftover.ts")), false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

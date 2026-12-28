@@ -68,16 +68,56 @@ export async function saveMcpToken(
   serverUrl: string,
   token: string,
 ): Promise<void> {
-  const origin = parseMcpServerUrl(serverUrl).origin;
+  const parsedUrl = parseMcpServerUrl(serverUrl);
   const trimmed = token.trim();
   if (!trimmed) {
     await secrets.delete(mcpTokenKey(serverId));
     return;
   }
-  await secrets.store(mcpTokenKey(serverId), JSON.stringify({ origin, token: trimmed }));
+  await secrets.store(
+    mcpTokenKey(serverId),
+    JSON.stringify({ origin: parsedUrl.origin, url: parsedUrl.toString(), token: trimmed }),
+  );
 }
 
-/** Origin-bound token lookup: returns undefined if the server URL origin changed. */
+export async function deleteMcpToken(
+  secrets: McpSecretStore,
+  serverId: string,
+): Promise<void> {
+  if (!serverId.trim()) return;
+  await secrets.delete(mcpTokenKey(serverId.trim()));
+}
+
+export function sanitizeMcpServers(raw: unknown): McpServerConfig[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const valid: McpServerConfig[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === "string" ? rec.id.trim() : "";
+    const name = typeof rec.name === "string" ? rec.name.trim() : "";
+    const rawUrl = typeof rec.url === "string" ? rec.url.trim() : "";
+    if (!id || !name || !rawUrl || seen.has(id)) continue;
+    let parsedUrl: URL;
+    try {
+      parsedUrl = parseMcpServerUrl(rawUrl);
+    } catch {
+      continue;
+    }
+    seen.add(id);
+    valid.push({
+      id,
+      name,
+      url: parsedUrl.toString(),
+      enabled: Boolean(rec.enabled),
+      access: rec.access === "read" ? "read" : "ask",
+    });
+  }
+  return valid;
+}
+
+/** Endpoint-bound token lookup: returns undefined if the server origin or canonical endpoint URL changed. */
 export async function readMcpToken(
   secrets: McpSecretStore,
   serverId: string,
@@ -85,15 +125,20 @@ export async function readMcpToken(
 ): Promise<string | undefined> {
   const raw = await secrets.get(mcpTokenKey(serverId));
   if (!raw) return undefined;
-  let origin: string;
+  let expectedUrl: URL;
   try {
-    origin = parseMcpServerUrl(serverUrl).origin;
+    expectedUrl = parseMcpServerUrl(serverUrl);
   } catch {
     return undefined;
   }
   try {
-    const parsed = JSON.parse(raw) as { origin?: unknown; token?: unknown };
-    if (parsed.origin !== origin || typeof parsed.token !== "string" || !parsed.token) {
+    const parsed = JSON.parse(raw) as { origin?: unknown; url?: unknown; token?: unknown };
+    if (
+      parsed.origin !== expectedUrl.origin ||
+      parsed.url !== expectedUrl.toString() ||
+      typeof parsed.token !== "string" ||
+      !parsed.token
+    ) {
       return undefined;
     }
     return parsed.token;
@@ -105,6 +150,7 @@ export async function readMcpToken(
 /** Preserves safety: only returns true when server.access === "read" and the tool is unambiguously read-only. */
 export function isMcpToolReadOnly(tool: McpToolInfo, server: McpServerConfig): boolean {
   if (server.access !== "read") return false;
+  if (tool.readOnlyHint === false) return false;
   if (MUTATING_VERB_RE.test(tool.name)) return false;
   if (tool.readOnlyHint === true) return true;
   return READ_PREFIX_RE.test(tool.name);
@@ -124,8 +170,15 @@ export function createN8nLocalMcpPreset(n8nUrl = "http://127.0.0.1:5678"): McpSe
 
 function scrubMcpOutput(text: string): string {
   const masked = hideSecrets(text)
-    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi, "Bearer [Token hidden]")
-    .replace(/\b([A-Z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD))\s*=\s*([^\s"'`]{4,})/g, "$1=[Secret hidden]");
+    .replace(/\bBearer\s+(?!\[[^\]]*hidden\])(?:"[^"\r\n]{6,}"|'[^'\r\n]{6,}'|[A-Za-z0-9._~+/=-]{8,})/gi, "Bearer [Token hidden]")
+    .replace(
+      /\b([A-Za-z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD|AUTH_KEY|PRIVATE_KEY|ACCESS_KEY))\s*([=:])\s*(?!\[[^\]]*hidden\])(?:"[^"\r\n]+"|'[^'\r\n]+'|`[^`\r\n]+`|[^\s"'`]{4,})/gi,
+      "$1$2[Secret hidden]",
+    )
+    .replace(
+      /(^|\s)(--?(?:api[-_]?key|token|secret|password|passwd|bearer))(\s*=\s*|\s+)(?!\[[^\]]*hidden\])(?:"[^"\r\n]+"|'[^'\r\n]+'|`[^`\r\n]+`|[^\s"'`-][^\s"'`]{3,})/gi,
+      "$1$2$3[Secret hidden]",
+    );
   if (Buffer.byteLength(masked, "utf8") <= MAX_MCP_OUTPUT_BYTES) return masked;
   return `${masked.slice(0, 12_000)}\n...(truncated)`;
 }

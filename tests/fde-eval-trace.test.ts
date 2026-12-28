@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { buildStarterFiles, listStarters, scanFilesForLeakedSecrets } from "@vibecode/deployers";
 import { RunTraceCollector, RunTraceStore } from "../packages/vscode-extension/src/agents/run-trace.ts";
+import { alwaysAsks } from "../packages/vscode-extension/src/agents/workspace-copy.ts";
 import {
   EvalHistoryStore,
   computeP95,
@@ -14,6 +15,7 @@ import {
   evaluateAssertion,
   exportToPromptfooYaml,
   parseEvalSuiteContent,
+  parseLlmJudgeResponse,
   runEvalSuite,
   scanEvalSuiteHygiene,
   type EvalMemento,
@@ -31,21 +33,22 @@ function makeMemento(): EvalMemento {
   };
 }
 
-test("Eval parser: parses JSON, Promptfoo YAML subset, and roundtrips exportToPromptfooYaml", () => {
+test("Eval parser: parses JSON, Promptfoo YAML block & flow mappings, and roundtrips exportToPromptfooYaml", async () => {
   const yaml = `
 description: "Customer FAQ Eval"
 prompts:
   - "Answer {{question}}"
 tests:
-  - description: "Refund policy"
+  - id: "refund-case"
+    description: "Refund policy"
     vars:
       question: "Refund?"
     assert:
       - type: icontains
         value: "7 days"
-      - type: max-length
-        threshold: 200
-  - description: "Shorthand expected"
+      - { type: "max-length", threshold: 200 }
+  - id: "hours-case"
+    description: "Shorthand expected"
     vars:
       question: "Hours?"
     expected: "9 AM"
@@ -54,21 +57,49 @@ tests:
   assert.equal(suite.name, "Customer FAQ Eval");
   assert.deepEqual(suite.prompts, ["Answer {{question}}"]);
   assert.equal(suite.tests.length, 2);
-  assert.equal(suite.tests[0].assert[0].type, "icontains");
-  assert.equal(suite.tests[1].assert[0].type, "contains");
-  assert.equal(suite.tests[1].assert[0].value, "9 AM");
+  assert.deepEqual(suite.tests[0].assert, [
+    { type: "icontains", value: "7 days" },
+    { type: "max-length", threshold: 200 },
+  ]);
+  assert.deepEqual(suite.tests[1].assert, [{ type: "contains", value: "9 AM" }]);
 
   const exported = exportToPromptfooYaml(suite);
   const reparsed = parseEvalSuiteContent(exported, "promptfooconfig.yaml");
   assert.equal(reparsed.tests.length, 2);
   assert.equal(reparsed.tests[0].vars.question, "Refund?");
+  assert.deepEqual(reparsed.tests[0].assert, suite.tests[0].assert);
+  assert.deepEqual(reparsed.tests[1].assert, suite.tests[1].assert);
+
+  // An incorrect answer must score 0% both before and after YAML export/reload (CR [22]).
+  const wrongBefore = await runEvalSuite(suite, {
+    runTarget: async () => ({ output: "Wrong answer", latencyMs: 10, costUsd: 0.001 }),
+  });
+  const wrongAfter = await runEvalSuite(reparsed, {
+    runTarget: async () => ({ output: "Wrong answer", latencyMs: 10, costUsd: 0.001 }),
+  });
+  assert.equal(wrongBefore.passRate, 0);
+  assert.equal(wrongAfter.passRate, 0);
+
+  // Reject unsupported assertion types and empty test suites loudly (CR [23] & [16]).
+  assert.throws(
+    () =>
+      parseEvalSuiteContent(
+        JSON.stringify({ prompts: ["{{input}}"], tests: [{ id: "bad", vars: { input: "hi" }, assert: [{ type: "made-up-check" }] }] }),
+        "bad.eval.json",
+      ),
+    /made-up-check/,
+  );
+  assert.throws(
+    () => parseEvalSuiteContent(JSON.stringify({ prompts: ["{{input}}"], tests: [] }), "empty.eval.json"),
+    /tests/,
+  );
 
   const sampleVi = parseEvalSuiteContent(createSampleEvalSuiteJson("vi"), ".vibecode/evals/sample.eval.json");
   assert.equal(sampleVi.tests.length, 1);
   assert.equal(sampleVi.tests[0].assert[0].type, "is-json");
 });
 
-test("Eval deterministic scorers, JSON schema, ReDoS guard & LLM-as-a-Judge", async () => {
+test("Eval deterministic scorers, strict JSON schema, bounded Worker ReDoS guard, unavailable cost & LLM-as-a-Judge", async () => {
   const baseCtx = { output: '{"answer":"7 days","count":2}', latencyMs: 120, costUsd: 0.002 };
 
   assert.equal((await evaluateAssertion({ type: "contains", value: "7 days" }, baseCtx)).pass, true);
@@ -77,7 +108,17 @@ test("Eval deterministic scorers, JSON schema, ReDoS guard & LLM-as-a-Judge", as
   assert.equal((await evaluateAssertion({ type: "not-icontains", value: "FORBIDDEN" }, baseCtx)).pass, true);
   assert.equal((await evaluateAssertion({ type: "equals", value: '{"answer":"7 days","count":2}' }, baseCtx)).pass, true);
   assert.equal((await evaluateAssertion({ type: "regex", value: "\\d+ days" }, baseCtx)).pass, true);
-  assert.equal((await evaluateAssertion({ type: "regex", value: "(a+)+" }, baseCtx)).pass, false);
+
+  // Bounded worker regex terminates catastrophic backtracking ^(a|aa)+$ within ~250ms (CR [25]).
+  const redosStart = Date.now();
+  const redosRes = await evaluateAssertion(
+    { type: "regex", value: "^(a|aa)+$" },
+    { ...baseCtx, output: `${"a".repeat(45)}!` },
+  );
+  assert.equal(redosRes.pass, false);
+  assert.equal(redosRes.reason, "Regex timed out");
+  assert.ok(Date.now() - redosStart < 2_000, "Worker regex timeout must return promptly");
+
   assert.equal((await evaluateAssertion({ type: "is-json" }, baseCtx)).pass, true);
   assert.equal(
     (
@@ -87,7 +128,8 @@ test("Eval deterministic scorers, JSON schema, ReDoS guard & LLM-as-a-Judge", as
           value: {
             type: "object",
             required: ["answer", "count"],
-            properties: { answer: { type: "string" }, count: { type: "integer", minimum: 1 } },
+            additionalProperties: false,
+            properties: { answer: { type: "string", minLength: 2 }, count: { type: "integer", minimum: 1 } },
           },
         },
         baseCtx,
@@ -95,10 +137,45 @@ test("Eval deterministic scorers, JSON schema, ReDoS guard & LLM-as-a-Judge", as
     ).pass,
     true,
   );
+  // Strict additionalProperties: false & unsupported keyword rejection (CR [24]).
+  const extraPropRes = await evaluateAssertion(
+    {
+      type: "json-schema",
+      value: {
+        type: "object",
+        properties: { answer: { type: "string" } },
+        additionalProperties: false,
+      },
+    },
+    { ...baseCtx, output: '{"unexpected":true}' },
+  );
+  assert.equal(extraPropRes.pass, false);
+  assert.match(extraPropRes.reason, /additionalProperties/);
+
+  const unsupportedKwRes = await evaluateAssertion(
+    {
+      type: "is-json",
+      value: {
+        type: "object",
+        properties: { answer: { type: "string", pattern: "^7" } },
+      },
+    },
+    baseCtx,
+  );
+  assert.equal(unsupportedKwRes.pass, false);
+  assert.equal(unsupportedKwRes.reason, "Unsupported JSON schema keyword: pattern");
+
   assert.equal((await evaluateAssertion({ type: "min-length", threshold: 5 }, baseCtx)).pass, true);
   assert.equal((await evaluateAssertion({ type: "max-length", threshold: 100 }, baseCtx)).pass, true);
   assert.equal((await evaluateAssertion({ type: "latency", threshold: 200 }, baseCtx)).pass, true);
   assert.equal((await evaluateAssertion({ type: "cost", threshold: 0.01 }, baseCtx)).pass, true);
+  // Unknown / unavailable provider cost must NOT pass cost assertions as $0 (CR [27]).
+  const unknownCost = await evaluateAssertion(
+    { type: "cost", threshold: 0.01 },
+    { output: "ok", latencyMs: 10, costUsd: null },
+  );
+  assert.equal(unknownCost.pass, false);
+  assert.equal(unknownCost.reason, "Cost unavailable for this provider");
 
   const noJudge = await evaluateAssertion({ type: "llm-rubric", value: "Polite tone" }, baseCtx);
   assert.equal(noJudge.pass, false);
@@ -150,6 +227,33 @@ test("Eval runner: regression tracking, P95 latency, discovery & secret/PII hygi
     assert.deepEqual(run2.regressions, ["refund-window"]);
     assert.equal(run2.p95LatencyMs, 250);
     assert.equal(computeP95([10, 20, 30, 40, 100]), 100);
+    // Multi-prompt evaluation runs ALL configured prompts with stable #pN IDs (CR [26]).
+    const multiPromptSuite = parseEvalSuiteContent(
+      JSON.stringify({
+        name: "Multi Prompt",
+        prompts: ["FIRST: {{input}}", "SECOND: {{input}}"],
+        tests: [{ id: "greet", vars: { input: "world" }, assert: [{ type: "contains", value: "OK" }] }],
+      }),
+      "multi.eval.json",
+    );
+    const seenPrompts: string[] = [];
+    const multiRun1 = await runEvalSuite(multiPromptSuite, {
+      runTarget: async (p) => {
+        seenPrompts.push(p);
+        return { output: "OK", latencyMs: 5, costUsd: null };
+      },
+    });
+    assert.deepEqual(seenPrompts, ["FIRST: world", "SECOND: world"]);
+    assert.deepEqual(
+      multiRun1.results.map((r) => r.id),
+      ["greet#p1", "greet#p2"],
+    );
+    const multiRun2 = await runEvalSuite(multiPromptSuite, {
+      previousReport: multiRun1,
+      runTarget: async (p) => ({ output: p.startsWith("SECOND") ? "FAIL" : "OK", latencyMs: 5 }),
+    });
+    assert.equal(multiRun2.passed, 1);
+    assert.deepEqual(multiRun2.regressions, ["greet#p2"]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -256,8 +360,14 @@ test("FDE Starter Packs (VI/EN), Handover Runbook, FDE Workbench HTML & Welcome 
     fs.writeFileSync(path.join(dir, "src", "index.ts"), "console.log(process.env.CUSTOM_API_ENDPOINT);\n");
 
     const runbook = generateHandoverRunbook(dir, "en");
-    assert.equal(runbook.relPath, "docs/handover-runbook.md");
+    assert.equal(runbook.relPath, "docs/HANDOVER.md");
     assert.deepEqual(runbook.warnings, []);
+
+    assert.equal(alwaysAsks(".vibecode/evals/rag.eval.json"), true);
+    assert.equal(alwaysAsks(".vibecode/EVALS/sub/a.yaml"), true);
+    assert.equal(alwaysAsks("promptfooconfig.yaml"), true);
+    assert.equal(alwaysAsks("nested/promptfooconfig.json"), true);
+    assert.equal(alwaysAsks("src/promptfooconfig.ts"), false);
     assert.match(runbook.content, /N8N_WEBHOOK_URL/);
     assert.match(runbook.content, /OPENAI_API_KEY/);
     assert.match(runbook.content, /CUSTOM_API_ENDPOINT/);
@@ -319,5 +429,339 @@ test("FDE Starter Packs (VI/EN), Handover Runbook, FDE Workbench HTML & Welcome 
   } finally {
     hook.deregister();
     delete (globalThis as Record<string, unknown>)[mockKey];
+  }
+});
+
+test("Phase B: runEvalSuiteFromWorkspace judgeFn + traceStore + path safety, PostApply evalSummary persistence, and <=1 primary button per card", async () => {
+  // 1. parseLlmJudgeResponse handles fenced JSON and score clamping.
+  const parsedJudge = parseLlmJudgeResponse('```json\n{"pass": true, "score": 1.4, "reason": "Clear and accurate"}\n```');
+  assert.deepEqual(parsedJudge, { pass: true, score: 1, reason: "Clear and accurate" });
+
+  // 2. RunTraceStore.onDidChange notifies live subscribers and list() ignores corrupt items.
+  const memento = makeMemento();
+  await memento.update("vibecode.runTraces.v1", [{ corrupt: true }]);
+  const traceStore = new RunTraceStore(memento);
+  assert.deepEqual(traceStore.list(), []);
+  let changeCount = 0;
+  const sub = traceStore.onDidChange(() => {
+    changeCount++;
+  });
+
+  const mockKey = "__vibecodePhaseBFdeVscode";
+  (globalThis as Record<string, unknown>)[mockKey] = {
+    Uri: {
+      file: (p: string) => ({ fsPath: p, path: p.replaceAll("\\", "/") }),
+      joinPath: (b: { path: string }, ...p: string[]) => ({ path: `${b.path}/${p.join("/")}` }),
+    },
+    ViewColumn: { One: 1 },
+    ConfigurationTarget: { Global: 1, Workspace: 2 },
+    env: { appName: "Vibecode Studio", language: "en" },
+    workspace: { isTrusted: true, getConfiguration: () => ({ get: () => "" }) },
+    window: { showWarningMessage: async () => undefined, tabGroups: { all: [] } },
+    commands: { executeCommand: async () => undefined },
+  };
+  const hook = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === "vscode") {
+        return {
+          url: `data:text/javascript,const m = globalThis.${mockKey}; export default m; export const Uri = m.Uri; export const ViewColumn = m.ViewColumn; export const ConfigurationTarget = m.ConfigurationTarget; export const env = m.env; export const workspace = m.workspace; export const window = m.window; export const commands = m.commands;`,
+          shortCircuit: true,
+        };
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-phaseb-eval-"));
+  try {
+    const { buildFdeWorkbenchHtml, runEvalSuiteFromWorkspace } = await import(
+      `../packages/vscode-extension/src/fde/fde-workbench.ts?phaseb=${Date.now()}`
+    );
+    const {
+      POST_APPLY_STORAGE_KEY,
+      parsePostApplyReport,
+      readPostApplyConfig,
+      runPostApplyCheck,
+      savePostApplyConfig,
+      serializePostApplyReport,
+      shouldSkipRedundantTeamChecks,
+    } = await import(`../packages/vscode-extension/src/post-apply-check.ts?phaseb=${Date.now()}`);
+
+    // 3. runEvalSuiteFromWorkspace forwards judgeFn (llm-rubric), records "eval" RunTraceRecord, and blocks unsafe paths.
+    fs.mkdirSync(path.join(dir, ".vibecode", "evals"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, ".vibecode", "evals", "rubric.eval.json"),
+      JSON.stringify({
+        name: "Rubric Suite",
+        prompts: ["Explain {{topic}}"],
+        tests: [
+          {
+            id: "case-rubric",
+            vars: { topic: "PKCE" },
+            assert: [{ type: "llm-rubric", value: "Mentions code_verifier and S256" }],
+          },
+        ],
+      }),
+    );
+    fs.writeFileSync(path.join(dir, ".env"), "SECRET=1\n");
+
+    const history = new EvalHistoryStore(memento);
+    await assert.rejects(() =>
+      runEvalSuiteFromWorkspace(dir, "../outside.eval.json", history, async () => ({ output: "x" })),
+    );
+    await assert.rejects(() =>
+      runEvalSuiteFromWorkspace(dir, ".env", history, async () => ({ output: "x" })),
+    );
+
+    const rep = await runEvalSuiteFromWorkspace(
+      dir,
+      ".vibecode/evals/rubric.eval.json",
+      history,
+      async () => ({ output: "PKCE uses code_verifier hashed with S256.", latencyMs: 42, costUsd: 0.0025 }),
+      undefined,
+      {
+        judgeFn: async (rubric, output) => ({
+          pass: output.includes("S256") && rubric.includes("S256"),
+          score: 0.95,
+          reason: "Covers both",
+        }),
+        traceStore,
+        inputTokens: () => 120,
+        outputTokens: () => 45,
+      },
+    );
+    assert.equal(rep.passed, 1);
+    assert.equal(rep.totalCostUsd, 0.0025);
+    assert.equal(changeCount, 1);
+    const traces = traceStore.list();
+    assert.equal(traces.length, 1);
+    assert.equal(traces[0].mode, "eval");
+    assert.equal(traces[0].totalInputTokens, 120);
+    assert.equal(traces[0].totalCostUsd, 0.0025);
+    assert.equal(traces[0].spans[0].target, "case-rubric");
+
+    sub.dispose();
+    await traceStore.clear();
+    assert.equal(changeCount, 1);
+
+    // 4. PostApplyCheck: shouldSkipRedundantTeamChecks keeps evalSuites; serialize/parse preserves evalSummary; throwing eval fails gracefully.
+    const skipRes = shouldSkipRedundantTeamChecks(
+      {
+        commands: ["npm test"],
+        site: null,
+        approvedScripts: "{}",
+        evalSuites: [".vibecode/evals/rubric.eval.json"],
+      },
+      { passedCommands: ["npm test"], uiChecked: false, approvedScripts: "{}", site: null },
+      true,
+      { currentScripts: "{}", currentSite: null },
+    );
+    assert.deepEqual(skipRes.commands, []);
+    assert.equal(skipRes.skipAll, false);
+
+    const failedEvalReport = await runPostApplyCheck({
+      root: dir,
+      config: {
+        commands: [],
+        site: null,
+        approvedScripts: "{}",
+        evalSuites: [".vibecode/evals/rubric.eval.json"],
+      },
+      signal: new AbortController().signal,
+      runEvalSuite: async () => {
+        throw new Error("Simulated network timeout");
+      },
+    });
+    assert.equal(failedEvalReport.state, "done");
+    assert.equal(failedEvalReport.checks[0].result, "failed");
+    assert.match(failedEvalReport.evalError ?? "", /Simulated network timeout/);
+
+    // Empty eval result (0/0) is never marked passed (CR [16]), and aborted eval maps to "stopped" (CR [35]).
+    const zeroTotalReport = await runPostApplyCheck({
+      root: dir,
+      config: { commands: [], site: null, approvedScripts: "{}", evalSuites: [".vibecode/evals/rubric.eval.json"] },
+      signal: new AbortController().signal,
+      runEvalSuite: async () => ({ passed: 0, total: 0, regressions: 0, p95LatencyMs: 0, costUsd: 0 }),
+    });
+    assert.equal(zeroTotalReport.checks[0].result, "failed");
+
+    const cancelCtrl = new AbortController();
+    const stoppedEvalReport = await runPostApplyCheck({
+      root: dir,
+      config: { commands: [], site: null, approvedScripts: "{}", evalSuites: [".vibecode/evals/rubric.eval.json"] },
+      signal: cancelCtrl.signal,
+      runEvalSuite: async () => {
+        cancelCtrl.abort();
+        const err = new Error("Aborted");
+        err.name = "AbortError";
+        throw err;
+      },
+    });
+    assert.equal(stoppedEvalReport.state, "done");
+    assert.equal(stoppedEvalReport.checks[0].result, "stopped");
+
+    // Arch Minor #4: mirrored vibecode.postApplyEvalSuites.v1 survives older versions rewriting vibecode.postApplyChecks.v1.
+    const cfgMemento = makeMemento();
+    await savePostApplyConfig(cfgMemento, {
+      commands: ["npm test"],
+      site: null,
+      approvedScripts: "{}",
+      evalSuites: [".vibecode/evals/rubric.eval.json"],
+    });
+    await cfgMemento.update(POST_APPLY_STORAGE_KEY, {
+      commands: ["npm test"],
+      site: null,
+      approvedScripts: "{}",
+    });
+    const restoredCfg = readPostApplyConfig(cfgMemento);
+    assert.deepEqual(restoredCfg?.evalSuites, [".vibecode/evals/rubric.eval.json"]);
+
+    // CR [32] & Arch #4: hygiene gate blocks unattended dirty evals and prompts before sending in interactive runs.
+    fs.writeFileSync(
+      path.join(dir, ".vibecode", "evals", "dirty.eval.json"),
+      JSON.stringify({
+        name: "Dirty Suite",
+        prompts: ["Echo {{input}}"],
+        tests: [{ id: "t1", vars: { input: "contact khachhang@congty.vn" }, assert: [{ type: "contains", value: "ok" }] }],
+      }),
+    );
+    let dirtyTargetCalls = 0;
+    await assert.rejects(() =>
+      runEvalSuiteFromWorkspace(
+        dir,
+        ".vibecode/evals/dirty.eval.json",
+        history,
+        async () => {
+          dirtyTargetCalls++;
+          return { output: "ok" };
+        },
+        undefined,
+        { unattended: true },
+      ),
+    );
+    assert.equal(dirtyTargetCalls, 0, "Unattended run must block dirty eval suite before any provider call");
+
+    await assert.rejects(() =>
+      runEvalSuiteFromWorkspace(
+        dir,
+        ".vibecode/evals/dirty.eval.json",
+        history,
+        async () => {
+          dirtyTargetCalls++;
+          return { output: "ok" };
+        },
+        undefined,
+        { confirmHygieneWarnings: async () => false },
+      ),
+    );
+    assert.equal(dirtyTargetCalls, 0, "Declined interactive hygiene warning must block before any provider call");
+
+    const approvedDirty = await runEvalSuiteFromWorkspace(
+      dir,
+      ".vibecode/evals/dirty.eval.json",
+      history,
+      async () => {
+        dirtyTargetCalls++;
+        return { output: "ok" };
+      },
+      undefined,
+      { confirmHygieneWarnings: async () => true },
+    );
+    assert.equal(dirtyTargetCalls, 1);
+    assert.ok(approvedDirty.warnings.length >= 1);
+
+    // CR [30] & [32]: FDE Workbench safely drops malformed MCP entries with a warning and renders eval warnings + MEETING badge.
+    const malformedWbHtml = buildFdeWorkbenchHtml(
+      {
+        nativeTools: true,
+        allowWebFetch: false,
+        mcpServers: [{ id: "manual" } as unknown as { id: string; name: string; url: string; enabled: boolean; access: "ask" }],
+        mcpHasToken: {},
+        evalSuites: [".vibecode/evals/dirty.eval.json"],
+        evalReports: { ".vibecode/evals/dirty.eval.json": approvedDirty },
+        traces: [
+          {
+            id: "tr-m1",
+            mode: "meeting",
+            title: "Spec Meeting",
+            startedAt: 1,
+            durationMs: 50,
+            status: "ok",
+            totalInputTokens: 10,
+            totalOutputTokens: 5,
+            totalCostUsd: 0,
+            spans: [],
+          },
+        ],
+        hasWorkspace: true,
+      },
+      "en",
+    );
+    assert.match(malformedWbHtml, /Skipped 1 invalid MCP entry/);
+    assert.match(malformedWbHtml, /MEETING/);
+    assert.match(malformedWbHtml, /dirty\.eval\.json/);
+
+    // CR [18], [19], [20]: FDE starters ground RAG context and check n8n upstream webhook status.
+    const ragFiles = buildStarterFiles("fde-rag-chatbot", "RAG", "en");
+    const ragEvalFile = ragFiles.find((f) => f.path.endsWith(".eval.json"));
+    assert.ok(ragEvalFile);
+    const ragSuite = parseEvalSuiteContent(ragEvalFile.content, ragEvalFile.path);
+    assert.match(ragSuite.prompts[0], /\{\{context\}\}/);
+    assert.match(ragSuite.tests[0].vars.context, /7 days/);
+
+    const hybridFiles = buildStarterFiles("fde-automation-hybrid", "Hybrid", "en");
+    const hybridJs = hybridFiles.find((f) => f.path === "app.js");
+    const hybridWorker = hybridFiles.find((f) => f.path === "worker/intake.ts");
+    assert.ok(hybridJs && hybridWorker);
+    assert.match(hybridJs.content, /\/api\/intake/);
+    assert.match(hybridWorker.content, /!upstream\.ok/);
+    assert.match(hybridWorker.content, /status:\s*502/);
+
+    const hugeReport = {
+      state: "done" as const,
+      checks: Array.from({ length: 15 }, (_, i) => ({ command: `cmd-${i}-${"x".repeat(120)}`, result: "passed" as const })),
+      failure: {
+        id: "f1",
+        command: "npm test",
+        exitCode: 1,
+        preview: "failed",
+        output: "E".repeat(10_000),
+      },
+      evalSummary: { suites: 1, passed: 3, total: 4, regressions: 1, p95LatencyMs: 210, costUsd: 0.012 },
+    };
+    const serialized = serializePostApplyReport(hugeReport);
+    assert.ok(serialized);
+    assert.deepEqual(serialized.evalSummary, hugeReport.evalSummary);
+    const roundtripped = parsePostApplyReport(JSON.parse(JSON.stringify(serialized)));
+    assert.deepEqual(roundtripped?.evalSummary, hugeReport.evalSummary);
+
+    // 5. FDE Workbench HTML obeys <= 1 .wb-btn-primary per .wb-card (both 0 suites and N suites).
+    for (const evalSuites of [[], ["a.eval.json", "b.eval.json", "c.eval.json"]]) {
+      const html = buildFdeWorkbenchHtml(
+        {
+          nativeTools: true,
+          allowWebFetch: false,
+          mcpServers: [],
+          mcpHasToken: {},
+          evalSuites,
+          evalReports: {},
+          traces: [],
+          hasWorkspace: true,
+        },
+        "en",
+      );
+      assert.match(html, /:focus-visible/);
+      assert.match(html, /overflow-wrap:\s*anywhere/);
+      const cards = html.split('<section class="wb-card">').slice(1);
+      assert.equal(cards.length, 4);
+      for (const card of cards) {
+        const primaryMatches = card.match(/wb-btn-primary/g) ?? [];
+        assert.ok(primaryMatches.length <= 1, `Expected <= 1 primary button per card, got ${primaryMatches.length}`);
+      }
+    }
+  } finally {
+    hook.deregister();
+    delete (globalThis as Record<string, unknown>)[mockKey];
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

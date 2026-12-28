@@ -1325,3 +1325,84 @@ test("Chat 1.4.0: Spec Meeting lifecycle, 240 KB waiting-card pinning, queue pau
   // Clean up remaining 3 background calls before test teardown.
   for (const c of app.calls.slice(6, 9)) c.end("xong");
 });
+
+test("Chat: concurrent tabs merge non-overlapping edits to the same file and block same-line conflicts", async (t) => {
+  const initial = [
+    "export const title = 'shop';",
+    "export function header() { return 'h1'; }",
+    ...Array.from({ length: 12 }, (_, i) => `export const item${i} = ${i};`),
+    "export function footer() { return 'f1'; }",
+    "",
+  ].join("\n");
+  const app = await start(t, { "src/app.ts": initial });
+
+  // Tab 1 starts from `initial` and edits the top (+3 lines).
+  app.post({ type: "sendPrompt", prompt: "tab 1 edit top" });
+  const call1 = await app.call(1);
+
+  // Tab 2 also starts from `initial` in parallel and edits the bottom.
+  app.post({ type: "clearChat" });
+  await until("tab 2 opened", () => app.tabs().length === 2);
+  app.post({ type: "sendPrompt", prompt: "tab 2 edit bottom" });
+  const call2 = await app.call(2);
+
+  const tab1Content = initial.replace(
+    "export function header() { return 'h1'; }",
+    "export const banner = true;\nexport const badge = 'new';\nexport function header() { return 'h2'; }",
+  );
+  const tab2Content = initial.replace(
+    "export function footer() { return 'f1'; }",
+    "export function footer() { return 'f2'; }",
+  );
+
+  call1.end(vibeFile("src/app.ts", tab1Content));
+  call2.end(vibeFile("src/app.ts", tab2Content));
+  await app.idle();
+
+  // Switch to Tab 1 and apply.
+  const tab1Id = app.chatIds().find((c) => c.title.includes("tab 1"))!.id;
+  const tab2Id = app.chatIds().find((c) => c.title.includes("tab 2"))!.id;
+  app.post({ type: "openChat", value: tab1Id });
+  await until("tab 1 active", () => app.chatText().includes("tab 1 edit top"));
+  app.post({ type: "applyAll", msgIndex: 1 });
+  await until("tab 1 applied", () => app.read("src/app.ts")?.includes("return 'h2'"));
+
+  // Switch to Tab 2 and apply: 3-way merge preserves both Tab 1 and Tab 2 changes!
+  app.post({ type: "openChat", value: tab2Id });
+  await until("tab 2 active", () => app.chatText().includes("tab 2 edit bottom"));
+  app.post({ type: "applyAll", msgIndex: 1 });
+  await until("tab 2 merged", () => app.read("src/app.ts")?.includes("return 'f2'"));
+  const mergedDisk = app.read("src/app.ts") ?? "";
+  assert.match(mergedDisk, /banner = true/);
+  assert.match(mergedDisk, /return 'h2'/);
+  assert.match(mergedDisk, /return 'f2'/);
+
+  // Now test a conflicting same-line edit on Tab 3 started before Tab 2's edit -> must NOT overwrite!
+  app.post({ type: "clearChat" });
+  await until("tab 3 opened", () => app.tabs().length === 3);
+  app.post({ type: "sendPrompt", prompt: "tab 3 conflicting footer" });
+  const call3 = await app.call(3);
+
+  app.post({ type: "clearChat" });
+  await until("tab 4 opened", () => app.tabs().length === 4);
+  app.post({ type: "sendPrompt", prompt: "tab 4 conflicting footer" });
+  const call4 = await app.call(4);
+
+  call3.end(vibeFile("src/app.ts", mergedDisk.replace("return 'f2'", "return 'f3-a'")));
+  call4.end(vibeFile("src/app.ts", mergedDisk.replace("return 'f2'", "return 'f3-b'")));
+  await app.idle();
+
+  const tab3Id = app.chatIds().find((c) => c.title.includes("tab 3"))!.id;
+  const tab4Id = app.chatIds().find((c) => c.title.includes("tab 4"))!.id;
+  app.post({ type: "openChat", value: tab3Id });
+  await until("tab 3 active", () => app.chatText().includes("tab 3 conflicting"));
+  app.post({ type: "applyAll", msgIndex: 1 });
+  await until("tab 3 applied", () => app.read("src/app.ts")?.includes("return 'f3-a'"));
+
+  warnings.length = 0;
+  app.post({ type: "openChat", value: tab4Id });
+  await until("tab 4 active", () => app.chatText().includes("tab 4 conflicting"));
+  app.post({ type: "applyAll", msgIndex: 1 });
+  await until("conflict warning shown", () => warnings.some((w) => /Chưa áp dụng/.test(w)));
+  assert.match(app.read("src/app.ts") ?? "", /return 'f3-a'/, "Tab 3 edit is preserved");
+});

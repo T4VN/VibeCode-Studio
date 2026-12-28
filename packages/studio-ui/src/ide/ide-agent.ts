@@ -7,7 +7,7 @@ export interface ProjectTask {
   readonly source: string;
 }
 
-export type IdePersona = "dev" | "teach";
+export type IdePersona = "dev" | "teach" | "fde";
 
 export interface IdeDiagnosticItem {
   readonly file: string;
@@ -504,6 +504,11 @@ export const teachRule = (writesFiles: boolean): string =>
       `Then say what changed, how it works and how to try it. ${TEACH_WORDS}`
     : `Teach mode: ${TEACH_WORDS}`;
 
+/** For Forward Deployed Engineers building production client systems with evals and handover. */
+export const fdeRule = (): string =>
+  "FDE mode (Forward Deployed Engineering): deliver production-grade, operational code with strict input validation and zero hardcoded secrets, " +
+  "keep outputs deterministic and verifiable against local Golden Dataset evals (.vibecode/evals/), and note required environment variable names (.env.example) or runbook impacts concisely.";
+
 /** For every AI that writes a spec. */
 export const SPEC_RULES = [
   "Vibecode Spec-Driven Mode: write or update `.vibecode/specs/requirements.md`, `design.md` and `tasks.md`. Do not write the code of the feature unless the user asks for it.",
@@ -518,7 +523,9 @@ export function buildIdeSystemPrompt(opts: IdeSystemPromptOptions): string {
   const personaInstruction =
     persona === "teach"
       ? teachRule(opts.mode !== "spec" && !opts.planOnly)
-      : "Persona: Dev Mode (Production Engineering). Deliver concise, production-ready diffs, root-cause fixes, and fast test/build/deploy commands.";
+      : persona === "fde"
+        ? fdeRule()
+        : "Persona: Dev Mode (Production Engineering). Deliver concise, production-ready diffs, root-cause fixes, and fast test/build/deploy commands.";
 
   const modeInstruction =
     opts.mode === "spec"

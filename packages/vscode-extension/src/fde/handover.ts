@@ -5,7 +5,7 @@ import { isSecretFile } from "../agents/workspace-copy.ts";
 import { discoverEvalSuites } from "../evals/eval-runner.ts";
 
 export interface HandoverRunbookResult {
-  readonly relPath: "docs/handover-runbook.md";
+  readonly relPath: "docs/HANDOVER.md";
   readonly content: string;
   readonly warnings: readonly string[];
 }
@@ -172,6 +172,6 @@ export function generateHandoverRunbook(root: string, lang: "vi" | "en"): Handov
   lines.push(en ? "- [ ] Configure production environment variables on target host" : "- [ ] Điền giá trị biến môi trường thật trên hạ tầng đích");
 
   const content = hideSecrets(`${lines.join("\n")}\n`);
-  const warnings = scanFilesForLeakedSecrets([{ path: "docs/handover-runbook.md", content }]);
-  return { relPath: "docs/handover-runbook.md", content, warnings };
+  const warnings = scanFilesForLeakedSecrets([{ path: "docs/HANDOVER.md", content }]);
+  return { relPath: "docs/HANDOVER.md", content, warnings };
 }

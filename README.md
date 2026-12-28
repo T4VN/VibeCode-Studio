@@ -26,7 +26,7 @@ An AI team plans, codes and reviews in a safe copy of your project. Nothing chan
 
 ## Why Vibecode Studio?
 
-- **Use the AI you already pay for.** Sign in with your Claude, ChatGPT or Google plan through the official CLIs (Claude Code, Codex, Antigravity, and as an experiment Grok Build, OpenCode, Kiro CLI and other ACP agents), use your own API key (Gemini, OpenAI, Claude), or run Ollama on your computer.
+- **Use the AI you already pay for.** Sign in with your Claude, ChatGPT, Google or GitHub Copilot plan through the official CLIs (Claude Code, Codex, Antigravity, and as an experiment Grok Build, OpenCode, Kiro CLI, GitHub Copilot CLI and other ACP agents), use your own API key (Gemini, OpenAI, Claude), or run Ollama on your computer.
 - **You stay in control.** Team and Autopilot work in a temporary copy. You read the diff, then click Apply. Changed your mind? Undo it.
 - **No server in the middle.** Requests go straight from your computer to your AI provider. API keys are kept in the operating system's secret storage, and editor telemetry is turned off.
 - **A familiar editor.** Built on Code-OSS / VSCodium, with extensions from Open VSX.
@@ -35,7 +35,7 @@ An AI team plans, codes and reviews in a safe copy of your project. Nothing chan
 
 - **Beginners & non-coders (`Teach`):** Describe websites and tools naturally, get step-by-step explanations, preview live, and publish in clicks.
 - **Professional developers (`Vibe`):** Concise responses, line-by-line diffs, coordinated AI roles, built-in Git, BYOK / Ollama, and Open VSX extensions.
-- **Forward Deployed Engineers (`FDE`):** Ship live MVPs in hours, build and debug local **n8n** workflows inside the editor, run **Cloudflare** online schedules, scan for leaked secrets, and deploy across clouds in 1 click.
+- **Forward Deployed Engineers (`FDE`):** Open **FDE Workbench** for controlled AI Harness tools & whitelisted **MCP** servers, run Promptfoo-compatible local **AI Evals** and inspect **Run Traces**, start from FDE templates, generate `docs/HANDOVER.md` runbooks, debug **n8n** workflows inside the editor, and deploy in 1 click.
 
 ## Download
 
@@ -71,15 +71,16 @@ You do not need a T4VN account to use AI.
 | | |
 |---|---|
 | **Chat** | Ask about your code or fix something small, with a diff for every change. Paste screenshots and files, name project files with `@`, and run several chats at the same time |
-| **You choose the freedom** | Plan only, ask before each change, or accept edits with undo. Secret files, runnable configs and AI instruction files still wait for your click |
-| **Post-apply checks** | Run the test, typecheck or UI Check commands you approved for this folder right after applying files |
+| **You choose the freedom** | Plan only, ask before each change, or accept edits with undo. Secret files, runnable configs, Eval datasets and AI instruction files still wait for your click |
+| **Post-apply checks** | Run the test, typecheck, local AI Eval or UI Check commands you approved for this folder right after applying files |
+| **FDE Workbench (`MCP` · `Eval` · `Trace`)** | Connect whitelisted HTTPS/localhost MCP servers (`SecretStorage` tokens), run Golden Dataset `.eval.json` suites (with LLM-as-a-Judge & Promptfoo YAML export), inspect local Run Traces (25-run ring buffer in VS Code `workspaceState`, keeping Git clean with zero telemetry), and generate `docs/HANDOVER.md` runbooks |
 | **Project notes & `/workflows`** | Offers to save repeated conventions to `.vibecode/memory.md` after you review the wording, and turns frequent requests into reusable `/custom-name` commands |
 | **Usage & cost footer** | Shows token counts, estimated API key cost or CLI-reported quota below each answer |
-| **Templates** | Start with a personal page, a React app or a sample online shop, ready to run |
+| **Templates** | Start with a personal page, a React app, a sample online shop, or 3 FDE starter packs (RAG Chatbot, Hybrid Automation, Ops Portal) |
 | **Specs (`Solo` & `Meeting`)** | Write a spec with one AI in **Solo**, or let Product, Engineering and Risk weigh in and debate once in **Meeting** so you decide trade-offs before writing the spec |
 | **Team & AI Role Board** | A Planner, a Coder and a Reviewer share the work. Assign models, specialist roles and fallbacks on the drag-and-drop **AI Role Board** |
-| **Autopilot** | Give a goal and let the team work for longer, now or on a schedule. You apply the result |
-| **Vibe and Teach** | Short answers for professionals, or step-by-step explanations for learners |
+| **Autopilot** | Give a goal and let the team work for 15m–8h, a custom duration (up to 168h), or unlimited time with an optional round limit, now or on a schedule. You apply the result |
+| **Vibe, Teach & FDE** | Concise output for pros (`Vibe`), step-by-step explanations for learners (`Teach`), or eval- & handover-focused delivery (`FDE`) |
 | **Deploy** | Cloudflare, Vercel, Netlify or GitHub Pages, with your own account. The app scans for secret keys first |
 | **Preview** | Runs your project and opens it beside the chat. When a command fails, one click asks the AI to fix it |
 | **Debug and Git** | Creates the `F5` setup, fixes reported problems and writes commit messages |
@@ -90,6 +91,27 @@ You do not need a T4VN account to use AI.
 | **Website rules** (optional) | Reminds the AI of privacy law (Vietnam, EU, US), policy pages and SEO. This is not legal advice |
 
 Full guide with screenshots: [English](https://vibecode.t4vn.com/en/guide) | [Vietnamese](docs/huong-dan-su-dung.md)
+
+## How it compares
+
+Vibecode Studio does not build a new AI model; it connects and coordinates the AI plans and APIs you already have, focusing on **safe control**, **multi-role workflows**, and **an end-to-end path from spec to deployment**.
+
+| Criteria | Vibecode Studio | Google Antigravity | Claude (Pro / Claude Code) | GitHub Copilot |
+|---|---|---|---|---|
+| **Form factor** | Standalone distribution built from Code-OSS / VSCodium & extension for VS Code / Cursor / Windsurf | Standalone IDE, Desktop App, extensions (VS Code, JetBrains…), CLI (`agy`) & SDK | Claude Desktop app (MCP, Cowork) & Claude Code (CLI / extension) | IDE extension (VS Code, JetBrains…) & Copilot CLI |
+| **How AI works** | Multi-role (Chat, Spec Solo/Meeting, Team Planner → Coder → Reviewer, Autopilot, AI Role Board) | Agentic IDE with Agent, Orchestrator & Subagents executing multi-step tasks | Conversational assistant & coding agent reading/editing files and running commands | Inline autocomplete, Chat & multi-file Agent mode |
+| **AI model sources** | Open choice (BYOK API keys, local Ollama, or official CLIs: Claude Code, Codex, Antigravity, GitHub Copilot CLI, ACP) | Gemini ecosystem plus third-party models (depending on plan) | Anthropic Claude models (Sonnet, Opus, Haiku) | Multiple models (GPT, Claude, Gemini…) within GitHub's plan |
+| **Code safety** | Team, Autopilot and Spec Meeting run in a temporary copy; Chat uses Diff & Undo, blocking `.env`/secret files | Edits in the workspace with permission controls and Git/diff review | Depends on granted MCP folder permissions or Claude Code project permissions | Edits open files directly with per-hunk Accept/Reject and Git |
+| **Privacy & data** | Zero-server, telemetry stripped, calls providers directly or runs 100% locally via Ollama | Subject to Google cloud infrastructure and data policies | Subject to Anthropic cloud infrastructure and data policies | Subject to GitHub cloud infrastructure and data policies |
+| **Standout features** | Embedded & AI-debuggable n8n, FDE Workbench (`MCP`, `AI Eval`, `Run Trace`, `HANDOVER.md`), deploy & schedules for Cloudflare / Vercel / Netlify / GitHub Pages, security scan, UI Check, `Teach` mode, website rules (VN/EU/US — not legal advice) | Deep Google ecosystem integration, multimodal support, and built-in browser/tooling | Strong long-context comprehension, MCP ecosystem, and terminal-native Claude Code | Deepest GitHub integration (PRs, Issues, Actions) and fast inline completions |
+| **Pricing** | Free & open-source app (MIT); pay only your own API/AI plan, or free with Ollama | Free tier (quota-limited) and paid plans (AI Pro / Ultra / Workspace) | Monthly Claude subscription or pay-as-you-go API | Limited free tier or monthly GitHub subscription |
+
+### Key differences and trade-offs
+
+- **Cross-role checks:** Instead of one AI writing and checking its own work, Vibecode Studio separates Planner, Coder, and Reviewer (which can use different providers) to catch issues before you apply changes.
+- **No vendor lock-in:** Reuse your existing Claude (Claude Code), ChatGPT (Codex), Google Antigravity plan, API keys, or local Ollama without buying another AI subscription.
+- **Spec-to-production in one window:** Combines specs, coding, n8n, local AI Evals, secret scanning, and multi-platform deployment in one place.
+- **Convenience trade-off:** Best suited for multi-file features, new projects, learning (`Teach`), and customer deployments (`FDE`); if you mainly want fast line-by-line autocomplete while typing, GitHub Copilot remains lighter.
 
 ## Contributing
 

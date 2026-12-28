@@ -47,6 +47,7 @@
     "gemini",
     "antigravity",
     "kiro",
+    "copilot",
     "ollama",
     "acp",
     "n8n",
@@ -400,9 +401,16 @@
           "type": "string",
           "enum": [
             "dev",
-            "teach"
+            "teach",
+            "fde"
+          ],
+          "enumDescriptions": [
+            "%config.persona.dev%",
+            "%config.persona.teach%",
+            "%config.persona.fde%"
           ],
           "default": "dev",
+          "scope": "application",
           "description": "%config.persona%"
         },
         "vibecode.engine": {
@@ -415,6 +423,7 @@
             "grok",
             "opencode",
             "kiro",
+            "copilot",
             "acp"
           ],
           "default": "api",
@@ -490,6 +499,7 @@
             "grok",
             "opencode",
             "kiro",
+            "copilot",
             "acp",
             "api-gemini",
             "api-openai",
@@ -510,6 +520,7 @@
             "grok",
             "opencode",
             "kiro",
+            "copilot",
             "acp",
             "api-gemini",
             "api-openai",
@@ -522,6 +533,21 @@
         },
         "vibecode.agents.secondaryCoder": {
           "type": "string",
+          "enum": [
+            "",
+            "claude-code",
+            "codex",
+            "antigravity",
+            "grok",
+            "opencode",
+            "kiro",
+            "copilot",
+            "acp",
+            "api-gemini",
+            "api-openai",
+            "api-claude",
+            "api-custom"
+          ],
           "default": "",
           "scope": "application",
           "description": "%config.agents.secondaryCoder%"
@@ -536,6 +562,7 @@
             "grok",
             "opencode",
             "kiro",
+            "copilot",
             "acp",
             "api-gemini",
             "api-openai",
@@ -615,6 +642,7 @@
               "grok",
               "opencode",
               "kiro",
+              "copilot",
               "acp",
               "api-gemini",
               "api-openai",
@@ -662,6 +690,12 @@
           "default": "",
           "scope": "machine",
           "description": "%config.agents.kiroPath%"
+        },
+        "vibecode.agents.copilotPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "%config.agents.copilotPath%"
         },
         "vibecode.agents.acpPath": {
           "type": "string",
@@ -765,7 +799,7 @@
         "vibecode.fde.enabled": {
           "type": "boolean",
           "default": false,
-          "scope": "window",
+          "scope": "application",
           "description": "%config.fde.enabled%"
         }
       }

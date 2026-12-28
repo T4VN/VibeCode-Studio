@@ -182,6 +182,56 @@ test("Apply: a failed save is reported, and undo keeps what it could not restore
   assert.equal(read("dir/b.js"), "b");
 });
 
+test("Apply: cross-tab 3-way merge preserves non-overlapping edits and Undo restores Tab 1 state", async (t) => {
+  const baseText = [
+    "export const header = 'v1';",
+    "export function top() { return 1; }",
+    "export function middle() { return 2; }",
+    "export function bottom() { return 3; }",
+    "",
+  ].join("\n");
+  const { root, read } = project(t, { "app.ts": baseText });
+
+  const tab1Text = [
+    "export const header = 'v1';",
+    "export function top() { return 100; }",
+    "export const extra = true;",
+    "export function middle() { return 2; }",
+    "export function bottom() { return 3; }",
+    "",
+  ].join("\n");
+  const tab2Text = [
+    "export const header = 'v1';",
+    "export function top() { return 1; }",
+    "export function middle() { return 2; }",
+    "export function bottom() { return 300; }",
+    "",
+  ].join("\n");
+
+  const baseHash = hashFile(path.join(root, "app.ts"));
+  const res1 = await applyChanges(root, [
+    { path: "app.ts", kind: "modified", content: tab1Text, baseHash, baseContent: baseText, binary: false },
+  ]);
+  assert.deepEqual(res1.applied, ["app.ts"]);
+  assert.deepEqual(res1.merged, []);
+
+  // Tab 2 started from the same baseHash/baseContent and edits a disjoint region at the bottom.
+  const res2 = await applyChanges(root, [
+    { path: "app.ts", kind: "modified", content: tab2Text, baseHash, baseContent: baseText, binary: false },
+  ]);
+  assert.deepEqual(res2.applied, ["app.ts"]);
+  assert.deepEqual(res2.merged, ["app.ts"]);
+  assert.deepEqual(res2.conflicts, []);
+  const afterMerge = read("app.ts") ?? "";
+  assert.match(afterMerge, /return 100;/);
+  assert.match(afterMerge, /extra = true/);
+  assert.match(afterMerge, /return 300;/);
+
+  // Undoing Tab 2 restores Tab 1's state cleanly.
+  assert.deepEqual(await undoChanges(root, res2.undo), []);
+  assert.equal(read("app.ts"), tab1Text);
+});
+
 test("Feedback: closing the form while signing in cancels sending", async (t) => {
   let sent = 0;
   const realFetch = globalThis.fetch;

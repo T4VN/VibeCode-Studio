@@ -6,13 +6,16 @@ import { tr } from "@vibecode/deployers";
 import { escapeHtml } from "@vibecode/studio-ui";
 import {
   createN8nLocalMcpPreset,
+  deleteMcpToken,
   listMcpTools,
   parseMcpServerUrl,
   readMcpToken,
+  sanitizeMcpServers,
   saveMcpToken,
   type McpServerConfig,
 } from "../agents/mcp-client.ts";
-import { RunTraceStore, type RunTraceRecord } from "../agents/run-trace.ts";
+import { RunTraceCollector, RunTraceStore, type RunTraceRecord } from "../agents/run-trace.ts";
+import { isSecretFile } from "../agents/workspace-copy.ts";
 import {
   EvalHistoryStore,
   createSampleEvalSuiteJson,
@@ -21,10 +24,11 @@ import {
   parseEvalSuiteContent,
   runEvalSuite,
   scanEvalSuiteHygiene,
+  type EvalJudgeFn,
   type EvalRunReport,
 } from "../evals/eval-runner.ts";
 import { currentUiLanguage, type UiLanguage } from "../i18n.ts";
-import { createProjectFiles } from "../diff-apply.ts";
+import { createProjectFiles, sanitizeRelativeWorkspacePath } from "../diff-apply.ts";
 import { pageColorsCss, svgIcon } from "../webview-ui-kit.ts";
 import { generateHandoverRunbook } from "./handover.ts";
 
@@ -32,22 +36,44 @@ export interface FdeWorkbenchState {
   readonly nativeTools: boolean;
   readonly allowWebFetch: boolean;
   readonly mcpServers: readonly McpServerConfig[];
+  readonly invalidMcpCount?: number;
   readonly mcpHasToken: Readonly<Record<string, boolean>>;
   readonly evalSuites: readonly string[];
   readonly evalReports: Readonly<Record<string, EvalRunReport>>;
+  readonly evalWarnings?: Readonly<Record<string, readonly string[]>>;
   readonly traces: readonly RunTraceRecord[];
   readonly hasWorkspace: boolean;
 }
+
+const TRACE_MODE_BADGES: Readonly<Record<string, { readonly vi: string; readonly en: string }>> = {
+  chat: { vi: "CHAT", en: "CHAT" },
+  team: { vi: "TEAM", en: "TEAM" },
+  autopilot: { vi: "AUTOPILOT", en: "AUTOPILOT" },
+  meeting: { vi: "MEETING", en: "MEETING" },
+  eval: { vi: "EVAL", en: "EVAL" },
+};
 
 export function buildFdeWorkbenchHtml(state: FdeWorkbenchState, lang: UiLanguage = "vi"): string {
   const en = lang === "en";
   const nonce = randomBytes(16).toString("hex");
   const title = en ? "FDE Workbench" : "FDE Workbench";
 
-  const mcpRows = state.mcpServers.length
-    ? state.mcpServers
+  const rawServers = Array.isArray(state.mcpServers) ? state.mcpServers : [];
+  const validMcpServers = sanitizeMcpServers(rawServers);
+  const droppedMcpCount = (state.invalidMcpCount ?? 0) + Math.max(0, rawServers.length - validMcpServers.length);
+  const invalidMcpNotice =
+    droppedMcpCount > 0
+      ? `<div class="wb-warn">${escapeHtml(
+          en
+            ? `Skipped ${droppedMcpCount} invalid MCP ${droppedMcpCount === 1 ? "entry" : "entries"} in settings (check name and HTTPS/localhost URL).`
+            : `Đã bỏ qua ${droppedMcpCount} cấu hình MCP không hợp lệ trong cài đặt (kiểm tra tên và địa chỉ HTTPS/localhost).`,
+        )}</div>`
+      : "";
+
+  const mcpRows = validMcpServers.length
+    ? validMcpServers
         .map((s) => {
-          const hasTok = Boolean(state.mcpHasToken[s.id]);
+          const hasTok = Boolean(state.mcpHasToken?.[s.id]);
           const accessLabel = s.access === "read" ? (en ? "Read-only auto" : "Chỉ đọc tự động") : (en ? "Ask every call" : "Hỏi mỗi lần");
           return `<div class="wb-row">
             <div class="wb-row-main">
@@ -71,20 +97,28 @@ export function buildFdeWorkbenchHtml(state: FdeWorkbenchState, lang: UiLanguage
 
   const evalRows = state.evalSuites.length
     ? state.evalSuites
-        .map((rel) => {
+        .map((rel, idx) => {
           const rep = state.evalReports[rel];
           const stats = rep
             ? `${rep.passRate}% (${rep.passed}/${rep.total}) · P95 ${rep.p95LatencyMs}ms · ${rep.regressions.length} ${en ? "regressions" : "hồi quy"}`
             : en
               ? "Not run yet"
               : "Chưa chạy";
+          const combinedWarnings = [
+            ...new Set([...(state.evalWarnings?.[rel] ?? []), ...(rep?.warnings ?? [])]),
+          ];
+          const warnHtml = combinedWarnings.length
+            ? `<div class="wb-warn">${escapeHtml(combinedWarnings.join(" · "))}</div>`
+            : "";
+          const runBtnClass = idx === 0 ? "wb-btn wb-btn-primary" : "wb-btn";
           return `<div class="wb-row">
             <div class="wb-row-main">
               <strong>${escapeHtml(rel)}</strong>
               <div class="wb-muted">${escapeHtml(stats)}</div>
+              ${warnHtml}
             </div>
             <div class="wb-actions">
-              <button type="button" class="wb-btn wb-btn-primary" data-action="runEval" data-path="${escapeHtml(rel)}">${en ? "Run Eval" : "Chạy Eval"}</button>
+              <button type="button" class="${runBtnClass}" data-action="runEval" data-path="${escapeHtml(rel)}">${en ? "Run Eval" : "Chạy Eval"}</button>
               <button type="button" class="wb-btn" data-action="exportPromptfoo" data-path="${escapeHtml(rel)}">${en ? "Export YAML" : "Xuất YAML"}</button>
             </div>
           </div>`;
@@ -96,10 +130,13 @@ export function buildFdeWorkbenchHtml(state: FdeWorkbenchState, lang: UiLanguage
     ? state.traces
         .slice(0, 12)
         .map((t) => {
-          const meta = `${t.mode.toUpperCase()} · ${t.status} · ${t.durationMs}ms · ${t.totalInputTokens + t.totalOutputTokens} tok · ${t.spans.length} spans`;
+          const rawMode = String(t.mode || "chat").toLowerCase();
+          const badge = TRACE_MODE_BADGES[rawMode]?.[en ? "en" : "vi"] ?? rawMode.toUpperCase();
+          const meta = `${t.status} · ${t.durationMs}ms · ${t.totalInputTokens + t.totalOutputTokens} tok · ${t.spans.length} spans`;
           return `<div class="wb-row">
             <div class="wb-row-main">
               <strong>${escapeHtml(t.title || t.id)}</strong>
+              <span class="wb-pill">${escapeHtml(badge)}</span>
               <div class="wb-muted">${escapeHtml(meta)}</div>
             </div>
           </div>`;
@@ -133,11 +170,13 @@ export function buildFdeWorkbenchHtml(state: FdeWorkbenchState, lang: UiLanguage
   .wb-card h2 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; }
   .wb-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px; border: 1px solid var(--vb-border); border-radius: 8px; }
   .wb-row-main { min-width: 0; flex: 1; }
-  .wb-muted { color: var(--vb-muted); font-size: 12px; word-break: break-word; }
+  .wb-muted { color: var(--vb-muted); font-size: 12px; overflow-wrap: anywhere; }
+  .wb-warn { color: var(--vb-warn); font-size: 12px; overflow-wrap: anywhere; margin-top: 2px; }
   .wb-pill { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--vb-border); background: var(--vb-accent-soft); color: var(--vb-bright); margin-left: 4px; }
   .wb-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-  .wb-btn { border: 1px solid var(--vb-border); background: transparent; color: var(--vb-bright); padding: 6px 10px; border-radius: 7px; cursor: pointer; font: inherit; font-size: 12px; }
+  .wb-btn { border: 1px solid var(--vb-border); background: transparent; color: var(--vb-bright); padding: 6px 10px; border-radius: 7px; cursor: pointer; font: inherit; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
   .wb-btn:hover { border-color: var(--vb-accent); }
+  .wb-btn:focus-visible, .wb-toggles input:focus-visible { outline: 2px solid var(--vb-accent); outline-offset: 2px; }
   .wb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent); color: var(--vb-on-accent); font-weight: 600; }
   .wb-toggles { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; }
   .wb-toggles label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
@@ -163,10 +202,11 @@ export function buildFdeWorkbenchHtml(state: FdeWorkbenchState, lang: UiLanguage
           <label><input type="checkbox" id="toggle-native" ${state.nativeTools ? "checked" : ""} /> ${en ? "Native Tool-Use Loop" : "Vòng lặp Native Tool-Use"}</label>
           <label><input type="checkbox" id="toggle-webfetch" ${state.allowWebFetch ? "checked" : ""} /> ${en ? "Read-only public HTTPS fetch (asks first)" : "Đọc docs HTTPS công khai (luôn hỏi duyệt)"}</label>
         </div>
+        ${invalidMcpNotice}
         ${mcpRows}
         <div class="wb-actions">
-          <button type="button" class="wb-btn wb-btn-primary" data-action="addN8nMcp">+ n8n Local MCP</button>
-          <button type="button" class="wb-btn" data-action="addMcp">${en ? "+ Add MCP Server" : "+ Thêm máy chủ MCP"}</button>
+          <button type="button" class="wb-btn wb-btn-primary" data-action="addN8nMcp">${svgIcon("plus", 12)}<span>n8n Local MCP</span></button>
+          <button type="button" class="wb-btn" data-action="addMcp">${svgIcon("plus", 12)}<span>${en ? "Add MCP Server" : "Thêm máy chủ MCP"}</span></button>
         </div>
       </section>
 
@@ -174,7 +214,7 @@ export function buildFdeWorkbenchHtml(state: FdeWorkbenchState, lang: UiLanguage
         <h2>${svgIcon("check", 15)} ${en ? "Local AI Evals (Promptfoo-compatible)" : "Kiểm thử AI cục bộ (tương thích Promptfoo)"}</h2>
         ${evalRows}
         <div class="wb-actions">
-          <button type="button" class="wb-btn" data-action="createSampleEval">${en ? "+ Create Sample Eval" : "+ Tạo bộ Eval mẫu"}</button>
+          <button type="button" class="${state.evalSuites.length === 0 ? "wb-btn wb-btn-primary" : "wb-btn"}" data-action="createSampleEval">${svgIcon("plus", 12)}<span>${en ? "Create Sample Eval" : "Tạo bộ Eval mẫu"}</span></button>
         </div>
       </section>
 
@@ -252,7 +292,11 @@ export class FdeWorkbenchPanel implements vscode.Disposable {
     panel.onDidDispose(() => {
       if (this.#panel === panel) this.#panel = null;
     });
-    panel.webview.onDidReceiveMessage((msg: Record<string, unknown>) => void this.#handleMessage(msg));
+    panel.webview.onDidReceiveMessage((msg: Record<string, unknown>) => {
+      void this.#handleMessage(msg).catch((err: unknown) => {
+        void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
+      });
+    });
     panel.webview.html = buildFdeWorkbenchHtml(await this.#collectState(), lang);
   }
 
@@ -263,19 +307,36 @@ export class FdeWorkbenchPanel implements vscode.Disposable {
 
   async #collectState(): Promise<FdeWorkbenchState> {
     const cfg = vscode.workspace.getConfiguration("vibecode");
-    const mcpServers = (cfg.get<McpServerConfig[]>("mcp.servers") ?? []).filter((s) => s && typeof s.id === "string");
+    const rawMcp = cfg.get<unknown>("mcp.servers");
+    const mcpServers = sanitizeMcpServers(rawMcp);
+    const invalidMcpCount = Array.isArray(rawMcp) ? Math.max(0, rawMcp.length - mcpServers.length) : 0;
     const mcpHasToken: Record<string, boolean> = {};
     for (const srv of mcpServers) {
       mcpHasToken[srv.id] = Boolean(await readMcpToken(this.#context.secrets, srv.id, srv.url));
     }
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const evalSuites = root ? discoverEvalSuites(root) : [];
+    const evalWarnings: Record<string, readonly string[]> = {};
+    if (root) {
+      for (const rel of evalSuites) {
+        try {
+          const { cleanRel, fullPath } = assertSafeEvalSuitePath(root, rel);
+          const warnings = scanEvalSuiteHygiene(cleanRel, fs.readFileSync(fullPath, "utf8"));
+          if (warnings.length > 0) evalWarnings[rel] = warnings;
+        } catch {
+          // Ignore unreadable entries during background state collection.
+        }
+      }
+    }
     return {
       nativeTools: cfg.get<boolean>("agents.nativeTools", true),
       allowWebFetch: cfg.get<boolean>("agents.allowWebFetch", false),
       mcpServers,
+      invalidMcpCount,
       mcpHasToken,
-      evalSuites: root ? discoverEvalSuites(root) : [],
+      evalSuites,
       evalReports: this.#evalHistory.getAll(),
+      evalWarnings,
       traces: this.#traceStore.list(),
       hasWorkspace: Boolean(root),
     };
@@ -288,7 +349,7 @@ export class FdeWorkbenchPanel implements vscode.Disposable {
 
   async #handleMessage(msg: Record<string, unknown>): Promise<void> {
     const cfg = vscode.workspace.getConfiguration("vibecode");
-    const servers = [...(cfg.get<McpServerConfig[]>("mcp.servers") ?? [])];
+    const servers = [...sanitizeMcpServers(cfg.get<unknown>("mcp.servers"))];
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     const lang = currentUiLanguage();
 
@@ -303,20 +364,52 @@ export class FdeWorkbenchPanel implements vscode.Disposable {
         }
         return;
       case "addN8nMcp": {
-        const preset = createN8nLocalMcpPreset(cfg.get<string>("n8n.baseUrl") || "http://127.0.0.1:5678");
-        const next = [...servers.filter((s) => s.id !== preset.id), { ...preset, enabled: true }];
-        await this.#saveMcpServers(next);
+        try {
+          const preset = createN8nLocalMcpPreset(cfg.get<string>("n8n.baseUrl") || "http://127.0.0.1:5678");
+          const existing = servers.find((s) => s.id === preset.id);
+          if (!existing || existing.url !== preset.url) {
+            await deleteMcpToken(this.#context.secrets, preset.id);
+          }
+          const updated: McpServerConfig = existing
+            ? { ...existing, url: preset.url, enabled: true }
+            : { ...preset, enabled: true };
+          const next = existing
+            ? servers.map((s) => (s.id === preset.id ? updated : s))
+            : [...servers, updated];
+          await this.#saveMcpServers(next);
+        } catch (err) {
+          void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
+        }
         return;
       }
       case "addMcp": {
-        const name = await vscode.window.showInputBox({ title: tr("Tên máy chủ MCP"), prompt: "VD: Internal Docs MCP" });
+        const name = await vscode.window.showInputBox({ title: tr("Tên máy chủ MCP"), prompt: tr("VD: Internal Docs MCP") });
         if (!name?.trim()) return;
         const rawUrl = await vscode.window.showInputBox({ title: tr("Địa chỉ MCP (HTTPS hoặc localhost)"), value: "https://" });
         if (!rawUrl?.trim()) return;
         try {
           const parsed = parseMcpServerUrl(rawUrl);
-          const id = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 24) || `mcp-${Date.now()}`;
-          await this.#saveMcpServers([...servers, { id, name: name.trim(), url: parsed.toString(), enabled: true, access: "ask" }]);
+          const latestServers = sanitizeMcpServers(
+            vscode.workspace.getConfiguration("vibecode").get<unknown>("mcp.servers"),
+          );
+          const baseId =
+            name
+              .trim()
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, "-")
+              .replace(/^-+|-+$/g, "")
+              .slice(0, 24) || "mcp";
+          const used = new Set(latestServers.map((s) => s.id));
+          let id = baseId;
+          let suffix = 2;
+          while (used.has(id)) {
+            id = `${baseId}-${suffix++}`;
+          }
+          await deleteMcpToken(this.#context.secrets, id);
+          await this.#saveMcpServers([
+            ...latestServers,
+            { id, name: name.trim(), url: parsed.toString(), enabled: true, access: "ask" },
+          ]);
         } catch (err) {
           void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
         }
@@ -335,7 +428,15 @@ export class FdeWorkbenchPanel implements vscode.Disposable {
         if (!srv) return;
         const token = await vscode.window.showInputBox({ title: tr`Nhập Bearer token cho ${srv.name}`, password: true });
         if (token === undefined) return;
-        await saveMcpToken(this.#context.secrets, srv.id, srv.url, token);
+        const latestServers = sanitizeMcpServers(
+          vscode.workspace.getConfiguration("vibecode").get<unknown>("mcp.servers"),
+        );
+        const current = latestServers.find((s) => s.id === srv.id);
+        if (!current || current.url !== srv.url) {
+          await this.refresh();
+          return;
+        }
+        await saveMcpToken(this.#context.secrets, current.id, current.url, token);
         await this.refresh();
         return;
       }
@@ -352,7 +453,10 @@ export class FdeWorkbenchPanel implements vscode.Disposable {
         return;
       }
       case "removeMcp":
-        await this.#saveMcpServers(servers.filter((s) => s.id !== msg.id));
+        if (typeof msg.id === "string" && msg.id) {
+          await deleteMcpToken(this.#context.secrets, msg.id);
+          await this.#saveMcpServers(servers.filter((s) => s.id !== msg.id));
+        }
         return;
       case "clearTraces":
         await this.#traceStore.clear();
@@ -360,28 +464,51 @@ export class FdeWorkbenchPanel implements vscode.Disposable {
         return;
       case "createSampleEval": {
         if (!root) return void vscode.window.showInformationMessage(tr("Hãy mở một thư mục trước."));
-        const rel = ".vibecode/evals/sample.eval.json";
-        const written = await createProjectFiles([{ path: rel, content: createSampleEvalSuiteJson(lang) }]);
-        if (!written) return;
-        await vscode.window.showTextDocument(vscode.Uri.file(path.join(root, rel)));
-        await this.refresh();
+        if (vscode.workspace.isTrusted === false) {
+          return void vscode.window.showWarningMessage(tr("Hãy xác nhận tin cậy thư mục này trước khi cho AI chạy."));
+        }
+        try {
+          const rel = ".vibecode/evals/sample.eval.json";
+          const written = await createProjectFiles([{ path: rel, content: createSampleEvalSuiteJson(lang) }]);
+          if (!written || (written.written.length === 0 && written.kept.length === 0)) return;
+          const targetFile = path.join(root, rel);
+          if (fs.existsSync(targetFile)) {
+            await vscode.window.showTextDocument(vscode.Uri.file(targetFile));
+          }
+          await this.refresh();
+        } catch (err) {
+          void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
+        }
         return;
       }
       case "runEval": {
-        if (!root || typeof msg.path !== "string") return;
+        if (!root) return void vscode.window.showInformationMessage(tr("Hãy mở một thư mục trước."));
+        if (typeof msg.path !== "string") return;
         await vscode.commands.executeCommand("vibecode.runEvals", msg.path);
         await this.refresh();
         return;
       }
       case "exportPromptfoo": {
-        if (!root || typeof msg.path !== "string") return;
-        const raw = fs.readFileSync(path.join(root, msg.path), "utf8");
-        const suite = parseEvalSuiteContent(raw, msg.path);
-        const outRel = "promptfooconfig.yaml";
-        const written = await createProjectFiles([{ path: outRel, content: exportToPromptfooYaml(suite) }]);
-        if (!written) return;
-        await vscode.window.showTextDocument(vscode.Uri.file(path.join(root, outRel)));
-        await this.refresh();
+        if (!root) return void vscode.window.showInformationMessage(tr("Hãy mở một thư mục trước."));
+        if (vscode.workspace.isTrusted === false) {
+          return void vscode.window.showWarningMessage(tr("Hãy xác nhận tin cậy thư mục này trước khi cho AI chạy."));
+        }
+        if (typeof msg.path !== "string") return;
+        try {
+          const { cleanRel, fullPath } = assertSafeEvalSuitePath(root, msg.path);
+          const raw = fs.readFileSync(fullPath, "utf8");
+          const suite = parseEvalSuiteContent(raw, cleanRel);
+          const outRel = "promptfooconfig.yaml";
+          const written = await createProjectFiles([{ path: outRel, content: exportToPromptfooYaml(suite) }]);
+          if (!written || (written.written.length === 0 && written.kept.length === 0)) return;
+          const outPath = path.join(root, outRel);
+          if (fs.existsSync(outPath)) {
+            await vscode.window.showTextDocument(vscode.Uri.file(outPath));
+          }
+          await this.refresh();
+        } catch (err) {
+          void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
+        }
         return;
       }
       case "generateHandover":
@@ -400,24 +527,92 @@ export class FdeWorkbenchPanel implements vscode.Disposable {
   }
 }
 
+function assertSafeEvalSuitePath(root: string, relPath: string): { cleanRel: string; fullPath: string } {
+  const cleanRel = sanitizeRelativeWorkspacePath(relPath.replaceAll("\\", "/"));
+  if (!cleanRel || isSecretFile(cleanRel)) {
+    throw new Error(tr`Đã chặn đường dẫn không an toàn: "${relPath}"`);
+  }
+  const realRoot = fs.realpathSync(root);
+  let current = realRoot;
+  for (const seg of cleanRel.split("/")) {
+    current = path.join(current, seg);
+    const stat = fs.lstatSync(current, { throwIfNoEntry: false });
+    if (stat?.isSymbolicLink()) {
+      throw new Error(tr`Không cho phép truy cập qua liên kết: ${cleanRel}`);
+    }
+  }
+  return { cleanRel, fullPath: current };
+}
+
 export async function runEvalSuiteFromWorkspace(
   root: string,
   relPath: string,
   history: EvalHistoryStore,
   runTarget: Parameters<typeof runEvalSuite>[1]["runTarget"],
   signal?: AbortSignal,
+  extra?: {
+    readonly judgeFn?: EvalJudgeFn;
+    readonly traceStore?: RunTraceStore;
+    readonly inputTokens?: () => number;
+    readonly outputTokens?: () => number;
+    readonly unattended?: boolean;
+    readonly confirmHygieneWarnings?: (warnings: readonly string[], relPath: string) => Promise<boolean>;
+  },
 ) {
-  const fullPath = path.join(root, relPath);
+  if (vscode.workspace.isTrusted === false) {
+    throw new Error(tr("Hãy xác nhận tin cậy thư mục này trước khi cho AI chạy."));
+  }
+  const { cleanRel, fullPath } = assertSafeEvalSuitePath(root, relPath);
   const raw = fs.readFileSync(fullPath, "utf8");
-  const warnings = scanEvalSuiteHygiene(relPath, raw);
-  const suite = parseEvalSuiteContent(raw, relPath);
+  const warnings = scanEvalSuiteHygiene(cleanRel, raw);
+  const suite = parseEvalSuiteContent(raw, cleanRel);
+  if (warnings.length > 0) {
+    if (extra?.unattended) {
+      throw new Error(tr`Đã chặn chạy tự động Eval "${cleanRel}" vì có cảnh báo dữ liệu nhạy cảm.`);
+    }
+    let approved = false;
+    if (extra?.confirmHygieneWarnings) {
+      approved = await extra.confirmHygieneWarnings(warnings, cleanRel);
+    } else {
+      const runAnywayBtn = tr("Vẫn chạy");
+      const answer = await vscode.window.showWarningMessage(
+        tr`Bộ Eval "${cleanRel}" có cảnh báo dữ liệu nhạy cảm. Vẫn gửi tới AI?`,
+        { modal: true, detail: warnings.join("\n") },
+        runAnywayBtn,
+      );
+      approved = answer === runAnywayBtn;
+    }
+    if (!approved) {
+      throw new Error(tr("Đã hủy chạy Eval do cảnh báo dữ liệu nhạy cảm."));
+    }
+  }
+  const collector = extra?.traceStore ? new RunTraceCollector("eval", `${suite.name} (${cleanRel})`) : null;
   const report = await runEvalSuite(suite, {
     runTarget,
-    previousReport: history.getLatest(relPath),
+    judgeFn: extra?.judgeFn,
+    previousReport: history.getLatest(cleanRel),
     warnings,
     signal,
   });
   await history.save(report);
+  if (collector && extra?.traceStore) {
+    for (const r of report.results) {
+      collector.addSpan({
+        tool: "eval_case",
+        target: r.id,
+        durationMs: r.latencyMs,
+        status: r.pass ? "ok" : "error",
+      });
+    }
+    collector.addUsage(extra.inputTokens?.() ?? 0, extra.outputTokens?.() ?? 0, report.totalCostUsd);
+    try {
+      await extra.traceStore.save(
+        collector.finish(signal?.aborted ? "cancelled" : report.failed === 0 ? "ok" : "failed"),
+      );
+    } catch {
+      // Preserve completed EvalRunReport even if trace storage fails.
+    }
+  }
   return report;
 }
 

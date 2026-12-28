@@ -21,6 +21,7 @@ export interface AiToolCall {
   readonly id: string;
   readonly name: string;
   readonly arguments: Record<string, unknown>;
+  readonly thoughtSignature?: string;
 }
 
 export type AiToolMessage =
@@ -159,7 +160,10 @@ export async function callAiWithTools(req: ToolAiRequest): Promise<ToolAiRespons
         const parts: unknown[] = [];
         if (msg.text) parts.push({ text: msg.text });
         for (const tc of msg.toolCalls ?? []) {
-          parts.push({ functionCall: { name: tc.name, args: tc.arguments } });
+          parts.push({
+            functionCall: { name: tc.name, args: tc.arguments },
+            ...(tc.thoughtSignature ? { thoughtSignature: tc.thoughtSignature } : {}),
+          });
         }
         contents.push({ role: "model", parts });
       } else {
@@ -204,7 +208,17 @@ export async function callAiWithTools(req: ToolAiRequest): Promise<ToolAiRespons
     );
     const data = await readJsonOrThrow(res, "Gemini");
     const candidates = data.candidates as
-      | Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean; functionCall?: { name?: string; args?: unknown } }> }; finishReason?: string }>
+      | Array<{
+          content?: {
+            parts?: Array<{
+              text?: string;
+              thought?: boolean;
+              thoughtSignature?: string;
+              functionCall?: { name?: string; args?: unknown };
+            }>;
+          };
+          finishReason?: string;
+        }>
       | undefined;
     const promptFeedback = data.promptFeedback as { blockReason?: string } | undefined;
     const usageMeta = data.usageMetadata as Record<string, unknown> | undefined;
@@ -219,6 +233,9 @@ export async function callAiWithTools(req: ToolAiRequest): Promise<ToolAiRespons
           id: `gemini-call-${callIndex}`,
           name: part.functionCall.name,
           arguments: parseJsonArgs(part.functionCall.args),
+          ...(typeof part.thoughtSignature === "string" && part.thoughtSignature
+            ? { thoughtSignature: part.thoughtSignature }
+            : {}),
         });
       }
     }

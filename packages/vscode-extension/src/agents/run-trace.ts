@@ -33,6 +33,10 @@ export interface TraceMemento {
   update(key: string, value: unknown): Thenable<void> | Promise<void>;
 }
 
+export function sanitizeSpanTarget(target: string): string {
+  return scrubHarnessOutput(target).slice(0, 180);
+}
+
 export class RunTraceCollector {
   readonly #id: string;
   readonly #mode: RunTraceMode;
@@ -55,7 +59,7 @@ export class RunTraceCollector {
     this.#spans.push({
       ...(span.role ? { role: span.role.slice(0, 40) } : {}),
       tool: span.tool.slice(0, 60),
-      ...(span.target ? { target: scrubHarnessOutput(span.target).slice(0, 180) } : {}),
+      ...(span.target ? { target: sanitizeSpanTarget(span.target) } : {}),
       durationMs: Math.max(0, Math.round(span.durationMs)),
       status: span.status,
       ...(span.error ? { error: scrubHarnessOutput(span.error).slice(0, 240) } : {}),
@@ -86,23 +90,54 @@ export class RunTraceCollector {
 
 export class RunTraceStore {
   readonly #state: TraceMemento | undefined;
+  readonly #listeners = new Set<() => void>();
+
   constructor(state: TraceMemento | undefined) {
     this.#state = state;
   }
 
+  onDidChange(listener: () => void): { dispose(): void } {
+    this.#listeners.add(listener);
+    return {
+      dispose: () => {
+        this.#listeners.delete(listener);
+      },
+    };
+  }
+
+  #notify(): void {
+    for (const listener of this.#listeners) {
+      try {
+        listener();
+      } catch {
+        // Ignore listener errors so trace storage never fails.
+      }
+    }
+  }
+
   list(): RunTraceRecord[] {
     const raw = this.#state?.get<unknown>(RUN_TRACES_STORAGE_KEY);
-    return Array.isArray(raw) ? (raw as RunTraceRecord[]) : [];
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(
+      (r): r is RunTraceRecord =>
+        Boolean(r) &&
+        typeof r === "object" &&
+        typeof (r as RunTraceRecord).id === "string" &&
+        typeof (r as RunTraceRecord).mode === "string" &&
+        Array.isArray((r as RunTraceRecord).spans),
+    );
   }
 
   async save(record: RunTraceRecord): Promise<void> {
     if (!this.#state) return;
     const next = [record, ...this.list().filter((r) => r.id !== record.id)].slice(0, MAX_STORED_RUN_TRACES);
     await this.#state.update(RUN_TRACES_STORAGE_KEY, next);
+    this.#notify();
   }
 
   async clear(): Promise<void> {
     if (!this.#state) return;
     await this.#state.update(RUN_TRACES_STORAGE_KEY, undefined);
+    this.#notify();
   }
 }

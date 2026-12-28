@@ -25,6 +25,8 @@ import {
 import {
   advanceSchedule,
   nextRunAfter,
+  parseAutopilotDurationInput,
+  parseAutopilotMaxRoundsInput,
   parseTime,
   scheduleState,
   type Schedule,
@@ -543,4 +545,118 @@ test("Autopilot & Team: setupCommands install once across 2 rounds unless manife
     cachedInputTokens: 60,
   });
   assert.ok(outcome.costUsd !== undefined && Math.abs(outcome.costUsd - 0.09) < 1e-9, `costUsd=${outcome.costUsd}`);
+});
+
+test("Autopilot: custom duration & maxRounds parsers, unlimited time/rounds (>12 rounds), and 32-bit timeout clamping", async () => {
+  // Duration input parser: minutes, hours, Vietnamese & English units, combined 1h30, and bounds [1, 10080]
+  assert.equal(parseAutopilotDurationInput("45"), 45);
+  assert.equal(parseAutopilotDurationInput(" 90m "), 90);
+  assert.equal(parseAutopilotDurationInput("90p"), 90);
+  assert.equal(parseAutopilotDurationInput("90 min"), 90);
+  assert.equal(parseAutopilotDurationInput("90 phút"), 90);
+  assert.equal(parseAutopilotDurationInput("6h"), 360);
+  assert.equal(parseAutopilotDurationInput("6g"), 360);
+  assert.equal(parseAutopilotDurationInput("1.5h"), 90);
+  assert.equal(parseAutopilotDurationInput("6 giờ"), 360);
+  assert.equal(parseAutopilotDurationInput("6 hours"), 360);
+  assert.equal(parseAutopilotDurationInput("1h30"), 90);
+  assert.equal(parseAutopilotDurationInput("1h30m"), 90);
+  assert.equal(parseAutopilotDurationInput("168h"), 10_080);
+  for (const invalid of ["", "   ", "0", "-15", "0m", "169h", "10081", "1h60", "abc", "2d"]) {
+    assert.equal(parseAutopilotDurationInput(invalid), null, `Expected null for duration "${invalid}"`);
+  }
+
+  // Max rounds parser: blank -> 0 (unlimited), "1".."500" -> integer, else null
+  assert.equal(parseAutopilotMaxRoundsInput(""), 0);
+  assert.equal(parseAutopilotMaxRoundsInput("   "), 0);
+  assert.equal(parseAutopilotMaxRoundsInput("1"), 1);
+  assert.equal(parseAutopilotMaxRoundsInput("15"), 15);
+  assert.equal(parseAutopilotMaxRoundsInput("500"), 500);
+  for (const invalid of ["0", "-3", "1.5", "501", "abc"]) {
+    assert.equal(parseAutopilotMaxRoundsInput(invalid), null, `Expected null for maxRounds "${invalid}"`);
+  }
+
+  // Unlimited time (budgetMs: 0) + unlimited rounds (maxRounds: 0) runs past 12 rounds and stops on "finished"
+  const progressLines: string[] = [];
+  let rCount = 0;
+  const unlimitedFinished = await runAutopilot({
+    goal: "big refactor",
+    budgetMs: 0,
+    maxRounds: 0,
+    signal: new AbortController().signal,
+    onProgress: (line) => progressLines.push(line),
+    runRound: async () => {
+      rCount++;
+      return rCount <= 14 ? round(`step-${rCount}`, `v${rCount}`) : nothingLeft();
+    },
+  });
+  assert.equal(unlimitedFinished.stop, "finished");
+  assert.equal(unlimitedFinished.rounds.length, 14);
+  assert.match(progressLines[13], /vòng 14 \(không giới hạn\)/);
+
+  // Unlimited time + unlimited rounds still stops on "no-progress"
+  let stuckTurn = 0;
+  const unlimitedNoProgress = await runAutopilot({
+    goal: "stuck",
+    budgetMs: 0,
+    maxRounds: 0,
+    signal: new AbortController().signal,
+    onProgress: () => {},
+    runRound: async () => {
+      stuckTurn++;
+      return round(`s-${stuckTurn}`, "same-content");
+    },
+  });
+  assert.equal(unlimitedNoProgress.stop, "no-progress");
+  assert.equal(unlimitedNoProgress.rounds.length, 1);
+
+  // Unlimited time + unlimited rounds still stops cleanly on user Stop
+  const userStop = new AbortController();
+  let abortTurn = 0;
+  const unlimitedStopped = await runAutopilot({
+    goal: "cancel me",
+    budgetMs: 0,
+    maxRounds: 0,
+    signal: userStop.signal,
+    onProgress: () => {},
+    runRound: async (_note, sig) => {
+      abortTurn++;
+      if (abortTurn === 2) {
+        userStop.abort();
+        assert.equal(sig.aborted, true);
+        return round("r2", "partial", { status: "cancelled" });
+      }
+      return round("r1", "ok-1");
+    },
+  });
+  assert.equal(unlimitedStopped.stop, "user");
+  assert.deepEqual(unlimitedStopped.rounds, ["r1"]);
+
+  // Unlimited time + custom maxRounds (15) stops at 15 rounds with finite progress message
+  const finiteProgress: string[] = [];
+  let customCount = 0;
+  const customCap = await runAutopilot({
+    goal: "15 rounds",
+    budgetMs: 0,
+    maxRounds: 15,
+    signal: new AbortController().signal,
+    onProgress: (line) => finiteProgress.push(line),
+    runRound: async () => {
+      customCount++;
+      return round(`c-${customCount}`, `val-${customCount}`);
+    },
+  });
+  assert.equal(customCap.stop, "rounds");
+  assert.equal(customCap.rounds.length, 15);
+  assert.match(finiteProgress[14], /vòng 15, tối đa 15/);
+
+  // Multi-day custom budgetMs (> 2_147_483_647 ms) clamps safely without ERR_OUT_OF_RANGE
+  const multiDay = await runAutopilot({
+    goal: "7 days",
+    budgetMs: 5_000_000_000,
+    signal: new AbortController().signal,
+    onProgress: () => {},
+    runRound: async () => nothingLeft(),
+  });
+  assert.equal(multiDay.stop, "finished");
 });

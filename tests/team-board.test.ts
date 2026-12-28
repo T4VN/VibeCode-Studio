@@ -617,4 +617,11 @@ test("Sidebar and Team Board stay in sync: identical ai-team summary line and al
   assert.match(viBoardHtml, /\.split\(\/\\s\+\/\)/);
   assert.match(viBoardHtml, /aria-labelledby="lbl-vb-role-planner"/);
   assert.match(viBoardHtml, /pendingFallback/);
+  assert.match(viBoardHtml, /overscroll-behavior:\s*contain/);
+  assert.match(viBoardHtml, /const closeOpenPopovers = \(\) =>/);
+  assert.match(viBoardHtml, /window\.addEventListener\(\s*"scroll"/);
+  assert.match(viBoardHtml, /window\.addEventListener\(\s*"wheel"/);
+  assert.match(viBoardHtml, /window\.addEventListener\("blur", closeOpenPopovers\)/);
+  assert.match(viBoardHtml, /window\.addEventListener\("resize", closeOpenPopovers\)/);
+  assert.doesNotMatch(viBoardHtml, /\.scrollIntoView\(\{\s*block:\s*"nearest"\s*\}\)/);
 });

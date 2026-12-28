@@ -336,9 +336,10 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
             }
           }
 
+          const allowCommand = req.access === "edit" && Boolean(opts.requestApproval);
           const toolDefs = buildHarnessToolDefinitions({
             access: req.access,
-            allowCommand: Boolean(opts.requestApproval),
+            allowCommand,
             allowWebFetch: Boolean(opts.allowWebFetch),
             mcpTools,
           });
@@ -352,11 +353,47 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
             fetchImpl,
             mcpTools,
             seenFiles: new Set<string>(),
+            fullyReadFiles: new Set<string>(),
             projectFiles: projectFilesSet,
             deniedTools,
             touchedFiles: new Set<string>(),
             onEvent,
             onTraceSpan: opts.onTraceSpan,
+          };
+
+          const snapshots = new Map<string, Buffer | null>();
+          const snapshotBeforeMutation = (rawRel: unknown): void => {
+            if (typeof rawRel !== "string") return;
+            const rel = rawRel.trim().replaceAll("\\", "/").replace(/^\.\//, "");
+            if (!rel || path.isAbsolute(rel) || rel.split("/").some((s) => !s || s === "." || s === "..")) return;
+            if (snapshots.has(rel)) return;
+            const full = path.join(req.cwd, rel);
+            try {
+              const stat = fs.lstatSync(full, { throwIfNoEntry: false });
+              if (stat && stat.isFile() && !stat.isSymbolicLink()) {
+                snapshots.set(rel, fs.readFileSync(full));
+              } else {
+                snapshots.set(rel, null);
+              }
+            } catch {
+              snapshots.set(rel, null);
+            }
+          };
+          const rollbackTouchedFiles = (): void => {
+            for (const [rel, original] of snapshots) {
+              if (!ctx.touchedFiles.has(rel)) continue;
+              const full = path.join(req.cwd, rel);
+              try {
+                if (original === null) {
+                  fs.rmSync(full, { force: true });
+                } else {
+                  fs.mkdirSync(path.dirname(full), { recursive: true });
+                  fs.writeFileSync(full, original);
+                }
+              } catch {
+                // Best-effort rollback inside temporary workspace copy.
+              }
+            }
           };
 
           const toolSystemPrompt = [
@@ -369,78 +406,90 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
 
           const messages: AiToolMessage[] = [{ role: "user", text: req.prompt, images: req.images }];
           let fallbackToLegacy = false;
+          let nativeSucceeded = false;
 
-          for (let turn = 1; turn <= MAX_TOOL_TURNS; turn++) {
-            signal.throwIfAborted();
-            let res;
-            try {
-              res = await callAiWithTools({
-                provider: opts.provider,
-                apiKey,
-                model: req.model,
-                customBaseUrl: url,
-                systemPrompt: toolSystemPrompt,
-                messages,
-                tools: toolDefs,
-                effort: req.effort,
-                fetchImpl,
-                signal,
-              });
-            } catch (err) {
-              if (turn === 1 && isToolCallingUnsupportedError(err)) {
-                fallbackToLegacy = true;
-                break;
-              }
-              throw err;
-            }
-
-            if (res.usage) totalUsage = addAgentUsage(totalUsage, res.usage);
-            if (res.finishReason === "length") {
-              throw new ApiAgentError(
-                tr`${label} hết chỗ trước khi trả lời xong nên app không ghi gì. Hãy thử yêu cầu nhỏ hơn.`,
-              );
-            }
-            if (res.finishReason === "refused") {
-              throw new ApiAgentError(tr`${label} từ chối yêu cầu này.`);
-            }
-
-            if (res.toolCalls.length > 0) {
-              messages.push({ role: "assistant", text: res.text, toolCalls: res.toolCalls });
-              for (const tc of res.toolCalls) {
-                signal.throwIfAborted();
-                const out = await executeHarnessTool(ctx, tc.name, tc.arguments);
-                messages.push({
-                  role: "tool",
-                  toolCallId: tc.id,
-                  name: tc.name,
-                  content: out.content,
-                  isError: out.isError,
+          try {
+            for (let turn = 1; turn <= MAX_TOOL_TURNS; turn++) {
+              signal.throwIfAborted();
+              let res;
+              try {
+                res = await callAiWithTools({
+                  provider: opts.provider,
+                  apiKey,
+                  model: req.model,
+                  customBaseUrl: url,
+                  systemPrompt: toolSystemPrompt,
+                  messages,
+                  tools: toolDefs,
+                  effort: req.effort,
+                  fetchImpl,
+                  signal,
                 });
+              } catch (err) {
+                if (turn === 1 && isToolCallingUnsupportedError(err)) {
+                  fallbackToLegacy = true;
+                  break;
+                }
+                throw err;
               }
-              continue;
-            }
 
-            if (res.text) onEvent({ type: "text", delta: res.text });
-            if (req.outputSchema) {
-              const structured = parseStructured(undefined, res.text);
-              if (structured !== undefined) {
-                return withUsage({ ...base, status: "ok", text: res.text, structured });
+              if (res.usage) totalUsage = addAgentUsage(totalUsage, res.usage);
+              if (res.finishReason === "length") {
+                throw new ApiAgentError(
+                  tr`${label} hết chỗ trước khi trả lời xong nên app không ghi gì. Hãy thử yêu cầu nhỏ hơn.`,
+                );
               }
-              if (turn < MAX_TOOL_TURNS) {
-                messages.push({ role: "assistant", text: res.text });
-                messages.push({
-                  role: "user",
-                  text: "Your last answer was not valid JSON. Answer with only the JSON object.",
-                });
+              if (res.finishReason === "refused") {
+                throw new ApiAgentError(tr`${label} từ chối yêu cầu này.`);
+              }
+
+              if (res.toolCalls.length > 0) {
+                messages.push({ role: "assistant", text: res.text, toolCalls: res.toolCalls });
+                for (const tc of res.toolCalls) {
+                  signal.throwIfAborted();
+                  if (tc.name === "edit_file" || tc.name === "write_file" || tc.name === "delete_file") {
+                    snapshotBeforeMutation(tc.arguments.path);
+                  }
+                  const out = await executeHarnessTool(ctx, tc.name, tc.arguments);
+                  messages.push({
+                    role: "tool",
+                    toolCallId: tc.id,
+                    name: tc.name,
+                    content: out.content,
+                    isError: out.isError,
+                  });
+                }
                 continue;
               }
-              throw new ApiAgentError(tr`${label} không trả lời đúng định dạng cần thiết.`);
-            }
-            return withUsage({ ...base, status: "ok", text: res.text });
-          }
 
-          if (!fallbackToLegacy) {
-            throw new ApiAgentError(tr`${label} chưa hoàn thành sau ${MAX_TOOL_TURNS} lượt gọi công cụ.`);
+              if (res.text) onEvent({ type: "text", delta: res.text });
+              if (req.outputSchema) {
+                const structured = parseStructured(undefined, res.text);
+                if (structured !== undefined) {
+                  nativeSucceeded = true;
+                  return withUsage({ ...base, status: "ok", text: res.text, structured });
+                }
+                if (turn < MAX_TOOL_TURNS) {
+                  messages.push({ role: "assistant", text: res.text });
+                  messages.push({
+                    role: "user",
+                    text: "Your last answer was not valid JSON. Answer with only the JSON object.",
+                  });
+                  continue;
+                }
+                throw new ApiAgentError(tr`${label} không trả lời đúng định dạng cần thiết.`);
+              }
+              nativeSucceeded = true;
+              return withUsage({ ...base, status: "ok", text: res.text });
+            }
+
+            if (!fallbackToLegacy) {
+              throw new ApiAgentError(tr`${label} chưa hoàn thành sau ${MAX_TOOL_TURNS} lượt gọi công cụ.`);
+            }
+          } finally {
+            if (!nativeSucceeded) {
+              rollbackTouchedFiles();
+            }
           }
         }
 

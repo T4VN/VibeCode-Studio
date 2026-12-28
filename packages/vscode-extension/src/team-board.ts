@@ -387,7 +387,7 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
       for (const [value, label] of group) {
         const isOn = value === selected;
         parts.push(
-          `<button type="button" class="tb-combo-opt" role="option" aria-selected="${isOn}" data-combo-value="${escapeHtml(value)}"><span class="tb-combo-check" aria-hidden="true">${isOn ? "✓" : ""}</span><span class="tb-combo-opt-text">${escapeHtml(label)}</span></button>`,
+          `<button type="button" class="tb-combo-opt" role="option" aria-selected="${isOn}" data-combo-value="${escapeHtml(value)}"><span class="tb-combo-check" aria-hidden="true">${isOn ? svgIcon("check", 12) : ""}</span><span class="tb-combo-opt-text">${escapeHtml(label)}</span></button>`,
         );
       }
     });
@@ -419,7 +419,7 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
         .join("<hr>")}</select>
       <button type="button" class="tb-combo-btn" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="${popId}" data-combo-trigger="${opts.id}"${btnA11y} title="${escapeHtml(selectedLabel)}">
         <span class="tb-combo-label">${escapeHtml(selectedLabel)}</span>
-        <span class="tb-combo-caret" aria-hidden="true">▾</span>
+        <span class="tb-combo-caret" aria-hidden="true">${svgIcon("chevronDown", 12)}</span>
       </button>
       <div id="${popId}" class="tb-combo-pop" popover>
         <div class="tb-combo-search-wrap">
@@ -480,7 +480,7 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
           : "Chỉ đọc";
     return `<div class="tb-role-card${role.enabled ? "" : " is-off"}" tabindex="0" data-role-card="${escapeHtml(role.id)}" data-role-stage="${role.stage}" data-role-index="${idxInStage}" aria-label="${escapeHtml(role.name)} (${escapeHtml(stageLabel(role.stage))}, ${escapeHtml(accessText)})">
       <div class="tb-role-head">
-        <span class="tb-grip" data-drag-role="${escapeHtml(role.id)}" title="${en ? "Drag to another stage or reorder (or use Alt + Arrow keys)" : "Kéo sang chặng khác hoặc đổi thứ tự (hoặc dùng Alt + phím mũi tên)"}" aria-hidden="true">⠿</span>
+        <span class="tb-grip" data-drag-role="${escapeHtml(role.id)}" title="${en ? "Drag to another stage or reorder (or use Alt + Arrow keys)" : "Kéo sang chặng khác hoặc đổi thứ tự (hoặc dùng Alt + phím mũi tên)"}" aria-hidden="true">${svgIcon("grip", 13)}</span>
         <div class="tb-role-meta">
           <div class="tb-role-name">${escapeHtml(role.name)}${role.enabled ? "" : en ? " (disabled)" : " (đang tắt)"}</div>
           <div class="tb-role-sub"><span class="tb-badge">${escapeHtml(accessText)}</span> · ${escapeHtml(agentText)}</div>
@@ -488,13 +488,13 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
       </div>
       ${role.instructions ? `<div class="tb-role-note">${escapeHtml(role.instructions.slice(0, 120))}${role.instructions.length > 120 ? "…" : ""}</div>` : ""}
       <div class="tb-role-actions">
-        <button type="button" class="tb-btn-xs" data-role-move="prev-stage" data-role-id="${escapeHtml(role.id)}" title="${en ? "Move to earlier stage" : "Chuyển sang chặng trước"}" aria-label="${escapeHtml(en ? `Move ${role.name} to earlier stage` : `Chuyển ${role.name} sang chặng trước`)}" ${stageIdx <= 0 ? "disabled" : ""}>←</button>
-        <button type="button" class="tb-btn-xs" data-role-move="next-stage" data-role-id="${escapeHtml(role.id)}" title="${en ? "Move to later stage" : "Chuyển sang chặng sau"}" aria-label="${escapeHtml(en ? `Move ${role.name} to later stage` : `Chuyển ${role.name} sang chặng sau`)}" ${stageIdx >= STAGE_ORDER.length - 1 ? "disabled" : ""}>→</button>
-        <button type="button" class="tb-btn-xs" data-role-move="up" data-role-id="${escapeHtml(role.id)}" title="${en ? "Move up" : "Chuyển lên"}" aria-label="${escapeHtml(en ? `Move ${role.name} up` : `Chuyển ${role.name} lên`)}" ${idxInStage === 0 ? "disabled" : ""}>↑</button>
-        <button type="button" class="tb-btn-xs" data-role-move="down" data-role-id="${escapeHtml(role.id)}" title="${en ? "Move down" : "Chuyển xuống"}" aria-label="${escapeHtml(en ? `Move ${role.name} down` : `Chuyển ${role.name} xuống`)}" ${idxInStage >= totalInStage - 1 ? "disabled" : ""}>↓</button>
+        <button type="button" class="tb-btn-xs" data-role-move="prev-stage" data-role-id="${escapeHtml(role.id)}" title="${en ? "Move to earlier stage" : "Chuyển sang chặng trước"}" aria-label="${escapeHtml(en ? `Move ${role.name} to earlier stage` : `Chuyển ${role.name} sang chặng trước`)}" ${stageIdx <= 0 ? "disabled" : ""}>${svgIcon("arrowLeft", 12)}</button>
+        <button type="button" class="tb-btn-xs" data-role-move="next-stage" data-role-id="${escapeHtml(role.id)}" title="${en ? "Move to later stage" : "Chuyển sang chặng sau"}" aria-label="${escapeHtml(en ? `Move ${role.name} to later stage` : `Chuyển ${role.name} sang chặng sau`)}" ${stageIdx >= STAGE_ORDER.length - 1 ? "disabled" : ""}>${svgIcon("arrowRight", 12)}</button>
+        <button type="button" class="tb-btn-xs" data-role-move="up" data-role-id="${escapeHtml(role.id)}" title="${en ? "Move up" : "Chuyển lên"}" aria-label="${escapeHtml(en ? `Move ${role.name} up` : `Chuyển ${role.name} lên`)}" ${idxInStage === 0 ? "disabled" : ""}>${svgIcon("arrowUp", 12)}</button>
+        <button type="button" class="tb-btn-xs" data-role-move="down" data-role-id="${escapeHtml(role.id)}" title="${en ? "Move down" : "Chuyển xuống"}" aria-label="${escapeHtml(en ? `Move ${role.name} down` : `Chuyển ${role.name} xuống`)}" ${idxInStage >= totalInStage - 1 ? "disabled" : ""}>${svgIcon("arrowDown", 12)}</button>
         <button type="button" class="tb-btn-xs" data-action="toggleCustomRole" data-role-id="${escapeHtml(role.id)}">${role.enabled ? (en ? "Disable" : "Tắt") : en ? "Enable" : "Bật"}</button>
         <button type="button" class="tb-btn-xs" data-edit-role="${escapeHtml(role.id)}">${en ? "Edit" : "Sửa"}</button>
-        <button type="button" class="tb-btn-xs tb-btn-remove" data-action="removeCustomRole" data-role-id="${escapeHtml(role.id)}" aria-label="${escapeHtml(en ? `Remove role ${role.name}` : `Xóa vai trò ${role.name}`)}" title="${en ? "Remove role" : "Xóa vai trò"}">✕</button>
+        <button type="button" class="tb-btn-xs tb-btn-remove" data-action="removeCustomRole" data-role-id="${escapeHtml(role.id)}" aria-label="${escapeHtml(en ? `Remove role ${role.name}` : `Xóa vai trò ${role.name}`)}" title="${en ? "Remove role" : "Xóa vai trò"}">${svgIcon("close", 12)}</button>
       </div>
     </div>`;
   };
@@ -515,14 +515,14 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
     ? connectedIds
         .map((id) => {
           const defModel = isCliAgentId(id) ? (state.agentSettings.models[id] ?? "") : modelOfApi(id, state);
-          return `<button type="button" class="tb-chip" data-drag-agent="${escapeHtml(id)}" data-drag-model="${escapeHtml(defModel)}" title="${en ? "Drag onto a seat or fallback row below" : "Kéo thả vào ghế hoặc hàng dự phòng bên dưới"}"><span aria-hidden="true">⠿</span><span>${escapeHtml(agentName(id))}</span></button>`;
+          return `<button type="button" class="tb-chip" data-drag-agent="${escapeHtml(id)}" data-drag-model="${escapeHtml(defModel)}" title="${en ? "Drag onto a seat or fallback row below" : "Kéo thả vào ghế hoặc hàng dự phòng bên dưới"}"><span class="tb-grip" aria-hidden="true">${svgIcon("grip", 12)}</span><span>${escapeHtml(agentName(id))}</span></button>`;
         })
         .join("")
     : `<span class="tb-muted">${en ? "No AI connected yet. Sign in or enter an API key in Settings." : "Chưa có AI nào kết nối. Hãy đăng nhập hoặc nhập API key trong Cài đặt."}</span>`;
 
   const presetChips = PRESET_CUSTOM_ROLES.map((p) => {
     const added = customRoles.some((r) => r.id === p.id);
-    return `<button type="button" class="tb-chip ${added ? "is-added" : ""}" data-action="addPresetRole" data-preset="${escapeHtml(p.id)}" data-drag-preset="${escapeHtml(p.id)}" title="${escapeHtml(p.instructions)}"><span>${added ? "✓" : "+"}</span><span>${escapeHtml(p.name)}</span></button>`;
+    return `<button type="button" class="tb-chip ${added ? "is-added" : ""}" data-action="addPresetRole" data-preset="${escapeHtml(p.id)}" data-drag-preset="${escapeHtml(p.id)}" title="${escapeHtml(p.instructions)}"><span aria-hidden="true" style="display:inline-flex;">${added ? svgIcon("check", 12) : svgIcon("plus", 12)}</span><span>${escapeHtml(p.name)}</span></button>`;
   }).join("");
 
   const templateChoices = (Object.keys(TEAM_TEMPLATES) as TeamTemplateId[]).map(
@@ -532,11 +532,11 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
   const fallbackChips = fallback
     .map(
       (id, idx) => `<div class="tb-fallback-chip" data-fallback-item="${escapeHtml(id)}" data-fallback-index="${idx}">
-      <span class="tb-grip" data-drag-fallback="${escapeHtml(id)}" aria-hidden="true">⠿</span>
+      <span class="tb-grip" data-drag-fallback="${escapeHtml(id)}" aria-hidden="true">${svgIcon("grip", 12)}</span>
       <span><b>${idx + 1}.</b> ${escapeHtml(agentName(id))}${isBoardAgentConnected(id, state) ? "" : escapeHtml(missingNote(id, state, en))}</span>
-      <button type="button" class="tb-btn-xs" data-fallback-move="-1" data-agent="${escapeHtml(id)}" aria-label="${en ? `Move ${agentName(id)} earlier` : `Đưa ${agentName(id)} lên trước`}" ${idx === 0 ? "disabled" : ""}>←</button>
-      <button type="button" class="tb-btn-xs" data-fallback-move="1" data-agent="${escapeHtml(id)}" aria-label="${en ? `Move ${agentName(id)} later` : `Đưa ${agentName(id)} ra sau`}" ${idx >= fallback.length - 1 ? "disabled" : ""}>→</button>
-      <button type="button" class="tb-btn-xs" data-fallback-remove="${escapeHtml(id)}" aria-label="${en ? `Remove ${agentName(id)} from fallback` : `Bỏ ${agentName(id)} khỏi dự phòng`}">✕</button>
+      <button type="button" class="tb-btn-xs" data-fallback-move="-1" data-agent="${escapeHtml(id)}" aria-label="${en ? `Move ${agentName(id)} earlier` : `Đưa ${agentName(id)} lên trước`}" ${idx === 0 ? "disabled" : ""}>${svgIcon("arrowLeft", 12)}</button>
+      <button type="button" class="tb-btn-xs" data-fallback-move="1" data-agent="${escapeHtml(id)}" aria-label="${en ? `Move ${agentName(id)} later` : `Đưa ${agentName(id)} ra sau`}" ${idx >= fallback.length - 1 ? "disabled" : ""}>${svgIcon("arrowRight", 12)}</button>
+      <button type="button" class="tb-btn-xs" data-fallback-remove="${escapeHtml(id)}" aria-label="${en ? `Remove ${agentName(id)} from fallback` : `Bỏ ${agentName(id)} khỏi dự phòng`}">${svgIcon("close", 12)}</button>
     </div>`,
     )
     .join("");
@@ -551,7 +551,7 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
           <div class="tb-sub">${en ? "Drag an AI into a seat below, or click a seat to choose." : "Kéo AI vào ghế bên dưới, hoặc bấm thẳng vào ghế để chọn."}</div>
         </div>
         <div class="tb-head-actions">
-          <span id="vb-board-status" class="tb-status" role="status" aria-live="polite" hidden>✓ ${en ? "Saved" : "Đã lưu"}</span>
+          <span id="vb-board-status" class="tb-status" role="status" aria-live="polite" hidden>${svgIcon("check", 12)}<span>${en ? "Saved" : "Đã lưu"}</span></span>
           <button type="button" class="tb-btn" id="vb-board-reset">${en ? "Reset defaults" : "Đặt lại mặc định"}</button>
           <button type="button" class="vb-btn-primary" id="vb-board-done">${en ? "Done" : "Xong"}</button>
         </div>
@@ -784,6 +784,9 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     border-radius: 999px;
     background: var(--vb-ok-soft);
     color: var(--vb-ok);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
   }
   .tb-status[hidden], .tb-error[hidden] { display: none; }
   .tb-error {
@@ -927,7 +930,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
   }
   .tb-combo-btn:hover { border-color: var(--vb-accent-border); }
   .tb-combo-label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tb-combo-caret { flex: none; color: var(--vb-muted); font-size: 11px; line-height: 1; }
+  .tb-combo-caret { flex: none; color: var(--vb-muted); display: inline-flex; align-items: center; }
   .tb-combo-pop {
     margin: 0;
     padding: 0;
@@ -939,6 +942,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     width: min(360px, calc(100vw - 24px));
     max-height: min(360px, 65vh);
     overflow: hidden;
+    overscroll-behavior: contain;
   }
   .tb-combo-pop:popover-open { display: flex; flex-direction: column; position: fixed; }
   .tb-combo-search-wrap {
@@ -960,6 +964,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
   .tb-combo-list {
     flex: 1;
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 5px;
     display: flex;
     flex-direction: column;
@@ -989,7 +994,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     color: var(--vb-accent-text);
     font-weight: 600;
   }
-  .tb-combo-check { width: 14px; flex: none; text-align: center; color: var(--vb-accent-text); font-weight: 700; }
+  .tb-combo-check { width: 14px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--vb-accent-text); font-weight: 700; }
   .tb-combo-opt-text { min-width: 0; flex: 1; overflow-wrap: anywhere; }
   .tb-combo-empty { padding: 12px; text-align: center; font-size: 12px; color: var(--vb-muted); }
   .tb-toggle {
@@ -1044,6 +1049,8 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     color: var(--vb-muted);
     user-select: none;
     padding: 0 2px;
+    display: inline-flex;
+    align-items: center;
   }
   .tb-role-meta { min-width: 0; flex: 1; }
   .tb-role-name { font-size: 12.5px; font-weight: 600; color: var(--vb-bright); word-break: break-word; }
@@ -1062,6 +1069,10 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     font: inherit;
     font-size: 11.5px;
     cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
   }
   .tb-btn-remove { margin-left: auto; }
   .tb-btn-remove:hover:not(:disabled) {
@@ -1127,6 +1138,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     (() => {
       const vscode = window.__vbVscodeApi || (window.__vbVscodeApi = typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : null);
       const post = (patch) => vscode && vscode.postMessage(patch);
+      const CHECK_SVG = ${scriptJson(svgIcon("check", 12))};
       let rolesById = new Map(${scriptJson(customRoles.map((r) => [r.id, r]))});
       const stages = ["before-plan", "after-code", "review"];
       let currentFallback = ${scriptJson([...fallback])};
@@ -1135,6 +1147,39 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
       let pendingUpdate = null;
       let activeComboPop = null;
       let statusTimer = 0;
+      const scrollComboOptIntoView = (listEl, optEl) => {
+        if (!listEl || !optEl || optEl.hidden) return;
+        const top = optEl.offsetParent === listEl ? optEl.offsetTop : optEl.offsetTop - listEl.offsetTop;
+        const bottom = top + optEl.offsetHeight;
+        if (top < listEl.scrollTop) listEl.scrollTop = top;
+        else if (bottom > listEl.scrollTop + listEl.clientHeight) listEl.scrollTop = bottom - listEl.clientHeight;
+      };
+      const isInsideOpenPopover = (t) =>
+        t instanceof Element && Boolean(t.closest(":popover-open, [popover][open]"));
+      const closeOpenPopovers = () => {
+        const openList = [
+          ...document.querySelectorAll(":popover-open"),
+          ...document.querySelectorAll("[popover][open]"),
+        ];
+        if (!openList.length && !activeComboPop) return;
+        openList.forEach((p) => {
+          try {
+            p.hidePopover();
+          } catch {
+            p.removeAttribute("open");
+          }
+        });
+        if (activeComboPop) {
+          const prev = activeComboPop;
+          activeComboPop = null;
+          try {
+            prev.hidePopover();
+          } catch {
+            prev.removeAttribute("open");
+          }
+          applyPendingUpdate();
+        }
+      };
       const sendFallback = (nextList) => {
         currentFallback = [...nextList];
         pendingFallback = [...nextList];
@@ -1388,7 +1433,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
             list.querySelectorAll(".tb-combo-opt.is-active").forEach((o) => o.classList.remove("is-active"));
             if (opt) {
               opt.classList.add("is-active");
-              opt.scrollIntoView({ block: "nearest" });
+              scrollComboOptIntoView(list, opt);
             }
           };
 
@@ -1435,7 +1480,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
               const on = o === opt;
               o.setAttribute("aria-selected", on ? "true" : "false");
               const chk = o.querySelector(".tb-combo-check");
-              if (chk) chk.textContent = on ? "✓" : "";
+              if (chk) chk.innerHTML = on ? CHECK_SVG : "";
             });
           };
           sel._syncCombo = syncFromSelect;
@@ -1472,9 +1517,9 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
             activeComboPop = pop;
             btn.setAttribute("aria-expanded", "true");
             placeComboPop(btn, pop);
-            search.focus();
+            search.focus({ preventScroll: true });
             const current = list.querySelector('.tb-combo-opt[aria-selected="true"]');
-            if (current && !current.hidden) current.scrollIntoView({ block: "nearest" });
+            if (current && !current.hidden) scrollComboOptIntoView(list, current);
           });
 
           const seatLabel = wrap.closest(".tb-seat, div")?.querySelector('label[for="' + selectId + '"]');
@@ -1620,6 +1665,30 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
       };
 
       bindBoardDom();
+
+      window.addEventListener(
+        "scroll",
+        (e) => {
+          if (!isInsideOpenPopover(e.target)) closeOpenPopovers();
+        },
+        { capture: true, passive: true },
+      );
+      window.addEventListener(
+        "wheel",
+        (e) => {
+          if (!isInsideOpenPopover(e.target)) closeOpenPopovers();
+        },
+        { capture: true, passive: true },
+      );
+      window.addEventListener(
+        "touchmove",
+        (e) => {
+          if (!isInsideOpenPopover(e.target)) closeOpenPopovers();
+        },
+        { capture: true, passive: true },
+      );
+      window.addEventListener("resize", closeOpenPopovers);
+      window.addEventListener("blur", closeOpenPopovers);
 
       document.addEventListener("keydown", (e) => {
         if (e.key === "Escape" && !dialog?.open && !activeComboPop) {
