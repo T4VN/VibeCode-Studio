@@ -1,8 +1,8 @@
 {
-  "url": "https://github.com/T4VN/VibeCode-Studio/releases/download/desktop-v1.3.0/Vibecode-Studio-darwin-arm64-1.3.0.zip",
-  "name": "1.3.0",
-  "version": "16ab42d0b1c57a20f987a10d3d3bd8635cf8be7c",
-  "productVersion": "1.3.0",
-  "timestamp": "1798370653696",
-  "sha256hash": "db1909f1ee55ec1fccc79c50e4fc5954ee5efde237f58d3f94636a4263f732c4"
+  "url": "https://github.com/T4VN/VibeCode-Studio/releases/download/desktop-v1.4.0/Vibecode-Studio-darwin-arm64-1.4.0.zip",
+  "name": "1.4.0",
+  "version": "b364b6b7e08a887ea377fb1fd70d36714653b554",
+  "productVersion": "1.4.0",
+  "timestamp": "1798432446319",
+  "sha256hash": "a23102318fa6c5dc39cb70529a40baa7ace810d7feb59fbf3ed5cfa46a73abee"
 }

@@ -1,8 +1,8 @@
 {
-  "url": "https://github.com/T4VN/VibeCode-Studio/releases/download/desktop-v1.3.0/Vibecode-Studio-Setup-x64-1.3.0.exe",
-  "name": "1.3.0",
-  "version": "16ab42d0b1c57a20f987a10d3d3bd8635cf8be7c",
-  "productVersion": "1.3.0",
-  "timestamp": "1798370653696",
-  "sha256hash": "40dfbea95987f80f991be7799a011a2911ce03c9b4616ba22a10cd094dae666d"
+  "url": "https://github.com/T4VN/VibeCode-Studio/releases/download/desktop-v1.4.0/Vibecode-Studio-Setup-x64-1.4.0.exe",
+  "name": "1.4.0",
+  "version": "b364b6b7e08a887ea377fb1fd70d36714653b554",
+  "productVersion": "1.4.0",
+  "timestamp": "1798432446319",
+  "sha256hash": "43eb285cbb4ea9924435c47c5ad3993203f864b1fc0fc519f11001a2cc7a4319"
 }
