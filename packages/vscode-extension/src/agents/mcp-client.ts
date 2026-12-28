@@ -170,13 +170,24 @@ export function createN8nLocalMcpPreset(n8nUrl = "http://127.0.0.1:5678"): McpSe
 
 function scrubMcpOutput(text: string): string {
   const masked = hideSecrets(text)
-    .replace(/\bBearer\s+(?!\[[^\]]*hidden\])(?:"[^"\r\n]{6,}"|'[^'\r\n]{6,}'|[A-Za-z0-9._~+/=-]{8,})/gi, "Bearer [Token hidden]")
     .replace(
-      /\b([A-Za-z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD|AUTH_KEY|PRIVATE_KEY|ACCESS_KEY))\s*([=:])\s*(?!\[[^\]]*hidden\])(?:"[^"\r\n]+"|'[^'\r\n]+'|`[^`\r\n]+`|[^\s"'`]{4,})/gi,
+      /\bBearer\s+(?!\[[^\]]*hidden\])(?:"(?:\\.|[^"\\\r\n]){6,}"|'(?:\\.|[^'\\\r\n]){6,}'|[A-Za-z0-9._~+/=-]{8,})/gi,
+      "Bearer [Token hidden]",
+    )
+    .replace(
+      /("(?=[A-Za-z0-9_.-]*?(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))[A-Za-z0-9_.-]*"\s*:\s*)"(?!\[[^\]]*hidden\]")(?:\\.|[^"\\\r\n])+"/gi,
+      '$1"[Secret hidden]"',
+    )
+    .replace(
+      /('(?=[A-Za-z0-9_.-]*?(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))[A-Za-z0-9_.-]*'\s*:\s*)'(?!\[[^\]]*hidden\]')(?:\\.|[^'\\\r\n])+'/gi,
+      "$1'[Secret hidden]'",
+    )
+    .replace(
+      /\b([A-Za-z0-9_.-]*(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))\s*([=:])\s*(?!\[[^\]]*hidden\]|(?:true|false|null)\b|\d+(?:[,;\}\]\s]|$))(?:"(?:\\.|[^"\\\r\n])+"|'(?:\\.|[^'\\\r\n])+'|`(?:\\.|[^`\\\r\n])+`|[^\s"'`,;\}\]]{4,})/gi,
       "$1$2[Secret hidden]",
     )
     .replace(
-      /(^|\s)(--?(?:api[-_]?key|token|secret|password|passwd|bearer))(\s*=\s*|\s+)(?!\[[^\]]*hidden\])(?:"[^"\r\n]+"|'[^'\r\n]+'|`[^`\r\n]+`|[^\s"'`-][^\s"'`]{3,})/gi,
+      /(^|\s)(--?(?:api[-_]?key|token|secret|password|passwd|bearer))(\s*=\s*|\s+)(?!\[[^\]]*hidden\])(?:"(?:\\.|[^"\\\r\n])+"|'(?:\\.|[^'\\\r\n])+'|`(?:\\.|[^`\\\r\n])+`|[^\s"'`-][^\s"'`]{3,})/gi,
       "$1$2$3[Secret hidden]",
     );
   if (Buffer.byteLength(masked, "utf8") <= MAX_MCP_OUTPUT_BYTES) return masked;
@@ -190,13 +201,8 @@ async function fetchWithNoCrossOriginRedirect(
 ): Promise<Response> {
   const res = await fetchImpl(url.toString(), { ...init, redirect: "manual" });
   if (res.status >= 300 && res.status < 400) {
-    const location = res.headers.get("location");
-    if (!location) throw new Error(tr("MCP server chuyển hướng không hợp lệ."));
-    const nextUrl = new URL(location, url);
-    if (nextUrl.origin !== url.origin) {
-      throw new Error(tr`Đã chặn chuyển hướng MCP sang nguồn khác (${nextUrl.origin}).`);
-    }
-    return fetchImpl(nextUrl.toString(), { ...init, redirect: "manual" });
+    await res.body?.cancel().catch(() => {});
+    throw new Error(tr("MCP server chuyển hướng không hợp lệ."));
   }
   return res;
 }

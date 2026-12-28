@@ -39,6 +39,10 @@ export interface HarnessToolExecutionContext {
   readonly fetchImpl?: typeof fetch;
   readonly lookupImpl?: (hostname: string) => Promise<readonly { address: string }[]>;
   readonly mcpTools?: readonly { readonly tool: McpToolInfo; readonly server: McpServerConfig; readonly token?: string }[];
+  readonly revalidateMcpServer?: (
+    serverId: string,
+  ) => Promise<{ readonly server: McpServerConfig; readonly token?: string } | null>;
+  readonly onBeforeMutate?: () => void | Promise<void>;
   readonly seenFiles: Set<string>;
   readonly fullyReadFiles?: Set<string>;
   readonly projectFiles: Set<string>;
@@ -270,18 +274,58 @@ export function buildMcpToolFunctionMap<T extends { readonly tool: McpToolInfo }
 
 export function scrubHarnessOutput(text: string): string {
   return hideSecrets(text)
-    .replace(/\bBearer\s+(?!\[[^\]]*hidden\])(?:"[^"\r\n]{6,}"|'[^'\r\n]{6,}'|[A-Za-z0-9._~+/=-]{8,})/gi, "Bearer [Token hidden]")
     .replace(
-      /\b([A-Za-z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD|AUTH_KEY|PRIVATE_KEY|ACCESS_KEY))\s*([=:])\s*(?!\[[^\]]*hidden\])(?:"[^"\r\n]+"|'[^'\r\n]+'|`[^`\r\n]+`|[^\s"'`]{4,})/gi,
+      /\bBearer\s+(?!\[[^\]]*hidden\])(?:"(?:\\.|[^"\\\r\n]){6,}"|'(?:\\.|[^'\\\r\n]){6,}'|[A-Za-z0-9._~+/=-]{8,})/gi,
+      "Bearer [Token hidden]",
+    )
+    .replace(
+      /("(?=[A-Za-z0-9_.-]*?(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))[A-Za-z0-9_.-]*"\s*:\s*)"(?!\[[^\]]*hidden\]")(?:\\.|[^"\\\r\n])+"/gi,
+      '$1"[Secret hidden]"',
+    )
+    .replace(
+      /('(?=[A-Za-z0-9_.-]*?(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))[A-Za-z0-9_.-]*'\s*:\s*)'(?!\[[^\]]*hidden\]')(?:\\.|[^'\\\r\n])+'/gi,
+      "$1'[Secret hidden]'",
+    )
+    .replace(
+      /\b([A-Za-z0-9_.-]*(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))\s*([=:])\s*(?!\[[^\]]*hidden\]|(?:true|false|null)\b|\d+(?:[,;\}\]\s]|$))(?:"(?:\\.|[^"\\\r\n])+"|'(?:\\.|[^'\\\r\n])+'|`(?:\\.|[^`\\\r\n])+`|[^\s"'`,;\}\]]{4,})/gi,
       "$1$2[Secret hidden]",
     )
     .replace(
-      /(^|\s)(--?(?:api[-_]?key|token|secret|password|passwd|bearer))(\s*=\s*|\s+)(?!\[[^\]]*hidden\])(?:"[^"\r\n]+"|'[^'\r\n]+'|`[^`\r\n]+`|[^\s"'`-][^\s"'`]{3,})/gi,
+      /(^|\s)(--?(?:api[-_]?key|token|secret|password|passwd|bearer))(\s*=\s*|\s+)(?!\[[^\]]*hidden\])(?:"(?:\\.|[^"\\\r\n])+"|'(?:\\.|[^'\\\r\n])+'|`(?:\\.|[^`\\\r\n])+`|[^\s"'`-][^\s"'`]{3,})/gi,
       "$1$2$3[Secret hidden]",
     );
 }
 
 const cleanPath = (raw: string): string => raw.trim().replaceAll("\\", "/").replace(/^\.\//, "");
+
+function isSameExistingDiskFile(cwd: string, relA: string, relB: string): boolean {
+  try {
+    const fullA = path.join(cwd, relA);
+    const fullB = path.join(cwd, relB);
+    const statA = fs.lstatSync(fullA, { throwIfNoEntry: false });
+    const statB = fs.lstatSync(fullB, { throwIfNoEntry: false });
+    if (!statA || !statB || statA.isSymbolicLink() || statB.isSymbolicLink()) return false;
+    if (statA.dev === statB.dev && statA.ino === statB.ino && statA.ino !== 0) return true;
+    return fs.realpathSync.native(fullA) === fs.realpathSync.native(fullB);
+  } catch {
+    return false;
+  }
+}
+
+function resolveKnownProjectPath(
+  cwd: string,
+  projectFiles: ReadonlySet<string>,
+  rel: string,
+): string {
+  if (projectFiles.has(rel)) return rel;
+  const lower = rel.toLowerCase();
+  for (const known of projectFiles) {
+    if (known.toLowerCase() === lower && isSameExistingDiskFile(cwd, rel, known)) {
+      return known;
+    }
+  }
+  return rel;
+}
 
 function assertSafeProjectPath(cwd: string, rawRel: string): string {
   const rel = cleanPath(rawRel);
@@ -551,7 +595,7 @@ export function buildHarnessToolDefinitions(opts: {
   access: "read" | "edit";
   allowCommand?: boolean;
   allowWebFetch?: boolean;
-  mcpTools?: readonly { readonly tool: McpToolInfo }[];
+  mcpTools?: readonly { readonly tool: McpToolInfo; readonly server?: McpServerConfig }[];
 }): AiToolDefinition[] {
   const defs: AiToolDefinition[] = [
     {
@@ -662,6 +706,16 @@ export function buildHarnessToolDefinitions(opts: {
 
   const mcpMap = buildMcpToolFunctionMap(opts.mcpTools ?? []);
   for (const [fnName, entry] of mcpMap) {
+    if (opts.access === "read") {
+      const effectiveServer: McpServerConfig = entry.server ?? {
+        id: entry.tool.serverId,
+        name: entry.tool.serverName,
+        url: "https://localhost",
+        enabled: true,
+        access: "read",
+      };
+      if (!isMcpToolReadOnly(entry.tool, effectiveServer)) continue;
+    }
     defs.push({
       name: fnName,
       description: `[MCP: ${entry.tool.serverName}] ${entry.tool.description}`.trim(),
@@ -742,7 +796,7 @@ export async function executeHarnessTool(
 
     if (name === "read_file") {
       const rawPath = typeof args.path === "string" ? args.path : "";
-      const rel = assertSafeProjectPath(ctx.cwd, rawPath);
+      const rel = resolveKnownProjectPath(ctx.cwd, ctx.projectFiles, assertSafeProjectPath(ctx.cwd, rawPath));
       if (!ctx.projectFiles.has(rel)) {
         return finish({ content: `File not found or not readable: ${rel}`, isError: true }, "error", rel);
       }
@@ -773,10 +827,11 @@ export async function executeHarnessTool(
         return finish({ content: `Tool ${name} is not allowed in read-only mode.`, isError: true }, "denied");
       }
       const rawPath = typeof args.path === "string" ? args.path : "";
-      const rel = assertSafeProjectPath(ctx.cwd, rawPath);
+      const rel = resolveKnownProjectPath(ctx.cwd, ctx.projectFiles, assertSafeProjectPath(ctx.cwd, rawPath));
       const fullPath = path.join(fs.realpathSync(ctx.cwd), rel);
 
       if (name === "delete_file") {
+        await ctx.onBeforeMutate?.();
         fs.rmSync(fullPath, { force: true });
         ctx.projectFiles.delete(rel);
         ctx.seenFiles.delete(rel);
@@ -807,7 +862,7 @@ export async function executeHarnessTool(
         if (idx === -1) {
           return finish({ content: `Target block not found in ${rel}.`, isError: true }, "error", rel);
         }
-        if (normBefore.indexOf(normTarget, idx + normTarget.length) !== -1) {
+        if (normBefore.indexOf(normTarget, idx + 1) !== -1) {
           return finish(
             {
               content: `Target block appears multiple times in ${rel}. Include more surrounding context lines to make it unique.`,
@@ -818,6 +873,7 @@ export async function executeHarnessTool(
           );
         }
         const updated = normBefore.slice(0, idx) + normReplacement + normBefore.slice(idx + normTarget.length);
+        await ctx.onBeforeMutate?.();
         fs.writeFileSync(fullPath, useCrlf ? updated.replaceAll("\n", "\r\n") : updated);
         ctx.seenFiles.add(rel);
         ctx.touchedFiles.add(rel);
@@ -849,6 +905,7 @@ export async function executeHarnessTool(
             ? lf
             : `${lf}\n`;
       if (before?.includes("\r\n")) next = next.replaceAll("\n", "\r\n");
+      await ctx.onBeforeMutate?.();
       fs.mkdirSync(path.dirname(fullPath), { recursive: true });
       fs.writeFileSync(fullPath, next);
       ctx.projectFiles.add(rel);
@@ -878,6 +935,7 @@ export async function executeHarnessTool(
         ctx.deniedTools.push(name);
         return finish({ content: "User declined running the command.", isError: true }, "denied", command);
       }
+      await ctx.onBeforeMutate?.();
       ctx.onEvent?.({ type: "tool", name: "Command", target: command });
       let out = "";
       const res = await runProcess({
@@ -979,15 +1037,34 @@ export async function executeHarnessTool(
       if (!entry) {
         return finish({ content: `Unknown MCP tool: ${name}`, isError: true }, "error");
       }
+      let activeServer = entry.server;
+      let activeToken = entry.token;
+      if (ctx.revalidateMcpServer) {
+        const live = await ctx.revalidateMcpServer(entry.tool.serverId);
+        if (!live || !live.server.enabled || live.server.url !== entry.server.url) {
+          ctx.deniedTools.push(name);
+          return finish({ content: "MCP server was disabled or modified.", isError: true }, "denied", name);
+        }
+        activeServer = live.server;
+        activeToken = live.token;
+      }
+      if (ctx.access === "read" && !isMcpToolReadOnly(entry.tool, activeServer)) {
+        ctx.deniedTools.push(name);
+        return finish(
+          { content: `MCP tool ${entry.tool.name} is not allowed in read-only mode.`, isError: true },
+          "denied",
+          name,
+        );
+      }
       const autoAllowed = ctx.requestApproval
-        ? isMcpToolReadOnly(entry.tool, entry.server)
-        : entry.server.access === "read" &&
+        ? isMcpToolReadOnly(entry.tool, activeServer)
+        : activeServer.access === "read" &&
           entry.tool.readOnlyHint === true &&
-          isMcpToolReadOnly(entry.tool, entry.server);
+          isMcpToolReadOnly(entry.tool, activeServer);
       if (!autoAllowed) {
         const approved = await awaitApproval(ctx, {
           kind: "mcp-tool",
-          title: tr`Cho phép gọi công cụ MCP "${entry.tool.name}" (${entry.server.name})?`,
+          title: tr`Cho phép gọi công cụ MCP "${entry.tool.name}" (${activeServer.name})?`,
           detail: JSON.stringify(args).slice(0, 300),
         });
         if (!approved) {
@@ -995,8 +1072,8 @@ export async function executeHarnessTool(
           return finish({ content: "User declined MCP tool call.", isError: true }, "denied", name);
         }
       }
-      ctx.onEvent?.({ type: "tool", name: `MCP:${entry.tool.name}`, target: entry.server.name });
-      const res = await callMcpTool(entry.server, entry.token, entry.tool.name, args, {
+      ctx.onEvent?.({ type: "tool", name: `MCP:${entry.tool.name}`, target: activeServer.name });
+      const res = await callMcpTool(activeServer, activeToken, entry.tool.name, args, {
         fetchImpl: ctx.fetchImpl,
         signal: ctx.signal,
       });

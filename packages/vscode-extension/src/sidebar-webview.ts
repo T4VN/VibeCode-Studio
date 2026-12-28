@@ -248,6 +248,8 @@ export interface SidebarChatMessage {
   readonly fileBases?: Readonly<Record<string, ProposedFileBase>>;
   /** Paths in `files` or `changes` that the user already applied. */
   applied?: readonly string[];
+  /** Paths that 3-way merged with concurrent edits during an earlier or current Apply. */
+  mergedPaths?: readonly string[];
   /** Result of a Team run. These are applied with conflict checks and can be undone. */
   readonly changes?: readonly FileChange[];
   /** The proposed files were too big to keep after a restart. */
@@ -3158,6 +3160,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       };
       const isInsideOpenPopover = (t) =>
         t instanceof Element && Boolean(t.closest(":popover-open, [popover][open]"));
+      let restoringScroll = true;
       const closeOpenPopovers = () => {
         const openList = [
           ...document.querySelectorAll(":popover-open"),
@@ -3176,6 +3179,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       window.addEventListener(
         "scroll",
         (e) => {
+          if (restoringScroll) return;
           if (!isInsideOpenPopover(e.target)) closeOpenPopovers();
         },
         { capture: true, passive: true },
@@ -3944,6 +3948,9 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         save({ place, scroll: chat.scrollTop });
         chat.addEventListener("scroll", () => save({ scroll: chat.scrollTop }));
       }
+      const finishScrollRestore = () => setTimeout(() => { restoringScroll = false; }, 50);
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(finishScrollRestore);
+      else finishScrollRestore();
 
       const form = document.getElementById("vb-chat-form");
       const input = document.getElementById("vb-prompt");

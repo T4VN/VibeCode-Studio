@@ -42,6 +42,8 @@ export interface ApiBackendOptions {
   readonly allowWebFetch?: boolean;
   /** Enabled MCP servers and their origin-bound tokens. */
   readonly mcpServers?: readonly { readonly config: McpServerConfig; readonly token?: string }[];
+  /** Optional live check before each MCP tool call so disabling a server mid-run takes effect immediately. */
+  readonly revalidateMcpServer?: HarnessToolExecutionContext["revalidateMcpServer"];
   /** Called before running a command, fetching a URL, or calling a non-readonly MCP tool. */
   readonly requestApproval?: HarnessApprovalFn;
   /** Optional trace hook for each tool call span. */
@@ -263,6 +265,139 @@ async function assertOllamaContext(
   }
 }
 
+/** Directories inside a workspace copy skipped during atomic checkpoint capture/restore. */
+const CHECKPOINT_SKIP_DIRS = new Set([".git", ".hg", ".svn", "node_modules"]);
+
+interface CopyCheckpoint {
+  readonly dirs: ReadonlySet<string>;
+  readonly files: ReadonlyMap<string, Buffer>;
+}
+
+function walkCopyEntries(
+  root: string,
+  onDir: (rel: string) => void,
+  onFileOrOther: (rel: string, stat: fs.Stats) => void,
+): void {
+  const visit = (relDir: string): void => {
+    const absDir = relDir ? path.join(root, relDir) : root;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(absDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (CHECKPOINT_SKIP_DIRS.has(entry.name)) continue;
+      const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
+      const full = path.join(root, rel);
+      const stat = fs.lstatSync(full, { throwIfNoEntry: false });
+      if (!stat) continue;
+      if (stat.isDirectory() && !stat.isSymbolicLink()) {
+        onDir(rel);
+        visit(rel);
+      } else {
+        onFileOrOther(rel, stat);
+      }
+    }
+  };
+  visit("");
+}
+
+function captureCopyCheckpoint(cwd: string): CopyCheckpoint {
+  const root = fs.realpathSync(cwd);
+  const dirs = new Set<string>();
+  const files = new Map<string, Buffer>();
+  walkCopyEntries(
+    root,
+    (rel) => dirs.add(rel),
+    (rel, stat) => {
+      if (stat.isFile() && !stat.isSymbolicLink()) {
+        try {
+          files.set(rel, fs.readFileSync(path.join(root, rel)));
+        } catch {
+          // Unreadable transient entry.
+        }
+      }
+    },
+  );
+  return { dirs, files };
+}
+
+function restoreCopyCheckpoint(cwd: string, cp: CopyCheckpoint): void {
+  let root: string;
+  try {
+    root = fs.realpathSync(cwd);
+  } catch {
+    return;
+  }
+  const curDirs: string[] = [];
+  const curFiles: string[] = [];
+  walkCopyEntries(
+    root,
+    (rel) => curDirs.push(rel),
+    (rel) => curFiles.push(rel),
+  );
+
+  for (const rel of curFiles) {
+    if (!cp.files.has(rel)) {
+      try {
+        fs.rmSync(path.join(root, rel), { recursive: true, force: true });
+      } catch {
+        // Best-effort inside isolated workspace copy.
+      }
+    }
+  }
+
+  const extraDirs = curDirs.filter((d) => !cp.dirs.has(d)).sort((a, b) => b.length - a.length);
+  for (const rel of extraDirs) {
+    try {
+      fs.rmSync(path.join(root, rel), { recursive: true, force: true });
+    } catch {
+      // Best-effort inside isolated workspace copy.
+    }
+  }
+
+  const wantedDirs = [...cp.dirs].sort((a, b) => a.length - b.length);
+  for (const rel of wantedDirs) {
+    const full = path.join(root, rel);
+    try {
+      const st = fs.lstatSync(full, { throwIfNoEntry: false });
+      if (st && !st.isDirectory()) {
+        fs.rmSync(full, { recursive: true, force: true });
+      }
+      if (!st || !st.isDirectory()) {
+        fs.mkdirSync(full, { recursive: true });
+      }
+    } catch {
+      // Best-effort inside isolated workspace copy.
+    }
+  }
+
+  for (const [rel, expectedBuf] of cp.files) {
+    const full = path.join(root, rel);
+    try {
+      const st = fs.lstatSync(full, { throwIfNoEntry: false });
+      if (st && (!st.isFile() || st.isSymbolicLink())) {
+        fs.rmSync(full, { recursive: true, force: true });
+      }
+      let same = false;
+      if (st && st.isFile() && !st.isSymbolicLink() && st.size === expectedBuf.byteLength) {
+        try {
+          same = fs.readFileSync(full).equals(expectedBuf);
+        } catch {
+          same = false;
+        }
+      }
+      if (!same) {
+        fs.mkdirSync(path.dirname(full), { recursive: true });
+        fs.writeFileSync(full, expectedBuf);
+      }
+    } catch {
+      // Best-effort inside isolated workspace copy.
+    }
+  }
+}
+
 /** What went wrong with a request to an AI provider. */
 export function describeFailure(err: unknown, label: string, provider: AiProviderId, url: string): ApiAgentError {
   if (err instanceof ApiAgentError) return err;
@@ -326,6 +461,7 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
           const mcpTools: Array<{ tool: McpToolInfo; server: McpServerConfig; token?: string }> = [];
           for (const srv of opts.mcpServers ?? []) {
             if (!srv.config.enabled) continue;
+            if (req.access === "read" && srv.config.access !== "read") continue;
             try {
               const listed = await listMcpTools(srv.config, srv.token, { fetchImpl, signal });
               for (const tool of listed) {
@@ -344,6 +480,12 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
             mcpTools,
           });
           const projectFilesSet = await listAllProjectFilesNonSecret(req.cwd);
+          let checkpoint: CopyCheckpoint | null = null;
+          const ensureCheckpoint = (): void => {
+            if (!checkpoint) {
+              checkpoint = captureCopyCheckpoint(req.cwd);
+            }
+          };
           const ctx: HarnessToolExecutionContext = {
             cwd: req.cwd,
             access: req.access,
@@ -352,6 +494,8 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
             requestApproval: opts.requestApproval,
             fetchImpl,
             mcpTools,
+            revalidateMcpServer: opts.revalidateMcpServer,
+            onBeforeMutate: ensureCheckpoint,
             seenFiles: new Set<string>(),
             fullyReadFiles: new Set<string>(),
             projectFiles: projectFilesSet,
@@ -359,41 +503,6 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
             touchedFiles: new Set<string>(),
             onEvent,
             onTraceSpan: opts.onTraceSpan,
-          };
-
-          const snapshots = new Map<string, Buffer | null>();
-          const snapshotBeforeMutation = (rawRel: unknown): void => {
-            if (typeof rawRel !== "string") return;
-            const rel = rawRel.trim().replaceAll("\\", "/").replace(/^\.\//, "");
-            if (!rel || path.isAbsolute(rel) || rel.split("/").some((s) => !s || s === "." || s === "..")) return;
-            if (snapshots.has(rel)) return;
-            const full = path.join(req.cwd, rel);
-            try {
-              const stat = fs.lstatSync(full, { throwIfNoEntry: false });
-              if (stat && stat.isFile() && !stat.isSymbolicLink()) {
-                snapshots.set(rel, fs.readFileSync(full));
-              } else {
-                snapshots.set(rel, null);
-              }
-            } catch {
-              snapshots.set(rel, null);
-            }
-          };
-          const rollbackTouchedFiles = (): void => {
-            for (const [rel, original] of snapshots) {
-              if (!ctx.touchedFiles.has(rel)) continue;
-              const full = path.join(req.cwd, rel);
-              try {
-                if (original === null) {
-                  fs.rmSync(full, { force: true });
-                } else {
-                  fs.mkdirSync(path.dirname(full), { recursive: true });
-                  fs.writeFileSync(full, original);
-                }
-              } catch {
-                // Best-effort rollback inside temporary workspace copy.
-              }
-            }
           };
 
           const toolSystemPrompt = [
@@ -442,14 +551,16 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
               if (res.finishReason === "refused") {
                 throw new ApiAgentError(tr`${label} từ chối yêu cầu này.`);
               }
+              if (res.finishReason !== "stop") {
+                throw new ApiAgentError(
+                  tr`Câu trả lời của ${label} bị ngắt giữa chừng nên app không ghi gì. Hãy thử lại.`,
+                );
+              }
 
               if (res.toolCalls.length > 0) {
                 messages.push({ role: "assistant", text: res.text, toolCalls: res.toolCalls });
                 for (const tc of res.toolCalls) {
                   signal.throwIfAborted();
-                  if (tc.name === "edit_file" || tc.name === "write_file" || tc.name === "delete_file") {
-                    snapshotBeforeMutation(tc.arguments.path);
-                  }
                   const out = await executeHarnessTool(ctx, tc.name, tc.arguments);
                   messages.push({
                     role: "tool",
@@ -487,8 +598,8 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
               throw new ApiAgentError(tr`${label} chưa hoàn thành sau ${MAX_TOOL_TURNS} lượt gọi công cụ.`);
             }
           } finally {
-            if (!nativeSucceeded) {
-              rollbackTouchedFiles();
+            if (!nativeSucceeded && checkpoint !== null) {
+              restoreCopyCheckpoint(req.cwd, checkpoint);
             }
           }
         }

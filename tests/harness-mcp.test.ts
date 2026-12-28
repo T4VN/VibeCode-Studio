@@ -6,6 +6,7 @@ import test from "node:test";
 import { buildStarterFiles, listStarters } from "@vibecode/deployers";
 import { runLocalStrixSastScan } from "@vibecode/studio-ui";
 import { createApiBackend } from "../packages/vscode-extension/src/agents/api-backend.ts";
+import { RunTraceCollector, sanitizeSpanTarget } from "../packages/vscode-extension/src/agents/run-trace.ts";
 import {
   assertSafePublicHttpsUrl,
   buildHarnessToolDefinitions,
@@ -1070,6 +1071,208 @@ test("PR #27 hardening: Gemini thoughtSignature round-trip, full-read write_file
     assert.equal(failedRun.status, "failed");
     assert.equal(fs.readFileSync(path.join(dir, "existing.ts"), "utf8"), "alpha\r\nbeta\r\n");
     assert.equal(fs.existsSync(path.join(dir, "leftover.ts")), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("PR #27 Round-2 hardening: full-prompt trace scrub, full copy checkpoint rollback, finishReason guard, JSON secret scrub, case-insensitive path & strict MCP rules", async () => {
+  const dir = makeTempProject();
+  try {
+    // [1] Scrub full prompt BEFORE slicing trace title / span target so quotes & tokens crossing char 100/140 are redacted.
+    const prefix = "A".repeat(92);
+    const longPromptWithBoundarySecret = `${prefix} API_TOKEN="super_secret_value_crossing_100_and_140_boundary_xyz" trailing`;
+    const trace = new RunTraceCollector("chat", longPromptWithBoundarySecret).finish("ok");
+    assert.ok(trace.title.length <= 140);
+    assert.doesNotMatch(trace.title, /super_secret_value/);
+    assert.match(trace.title, /\[Secret hidden\]/);
+    const scrubbedTarget = sanitizeSpanTarget(`${"B".repeat(170)} --token "escaped\\"boundary_secret_value_999"`);
+    assert.ok(scrubbedTarget.length <= 180);
+    assert.doesNotMatch(scrubbedTarget, /boundary_secret_value/);
+
+    // [6] JSON-quoted secret field names and escaped quotes in scrubHarnessOutput & MCP output, without touching token counts.
+    const jsonSample = JSON.stringify({
+      API_TOKEN: 'sec"ret\\12345',
+      nested: { client_secret: 'val"with"quotes' },
+      prompt_tokens: 1250,
+    });
+    const scrubbedJson = scrubHarnessOutput(jsonSample);
+    assert.doesNotMatch(scrubbedJson, /sec\\"ret/);
+    assert.doesNotMatch(scrubbedJson, /val\\"with\\"quotes/);
+    assert.equal((JSON.parse(scrubbedJson) as { prompt_tokens: number }).prompt_tokens, 1250);
+    assert.equal((JSON.parse(scrubbedJson) as { API_TOKEN: string }).API_TOKEN, "[Secret hidden]");
+    assert.doesNotMatch(
+      scrubHarnessOutput(`{'auth_token':'single\\'quoted'} --api-key "cli\\"key123" Bearer "tok\\"bearer123"`),
+      /single|cli|bearer123/,
+    );
+
+    // [7] Overlapping edit_file target occurrences ("aba" in "ababa") are rejected.
+    fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "src", "overlap.txt"), "ababa\n");
+    fs.writeFileSync(path.join(dir, "src", "MixedCase.ts"), "export const v = 1;\n");
+    const projectFiles = await listAllProjectFilesNonSecret(dir);
+    const ctx: HarnessToolExecutionContext = {
+      cwd: dir,
+      access: "edit",
+      signal: new AbortController().signal,
+      seenFiles: new Set(),
+      fullyReadFiles: new Set(),
+      projectFiles,
+      deniedTools: [],
+      touchedFiles: new Set(),
+    };
+    await executeHarnessTool(ctx, "read_file", { path: "src/overlap.txt" });
+    const overlapEdit = await executeHarnessTool(ctx, "edit_file", {
+      path: "src/overlap.txt",
+      target: "aba",
+      replacement: "X",
+    });
+    assert.equal(overlapEdit.isError, true);
+    assert.match(overlapEdit.content, /appears multiple times/);
+
+    // [8] Case-variant path on case-insensitive FS resolves to existing projectFiles entry and enforces read-before-overwrite.
+    const sameFileCaseInsensitive = fs.existsSync(path.join(dir, "src", "mixedcase.ts"));
+    if (sameFileCaseInsensitive) {
+      const unreadCaseBypass = await executeHarnessTool(ctx, "write_file", {
+        path: "src/mixedcase.ts",
+        content: "export const v = 999;\n",
+      });
+      assert.equal(unreadCaseBypass.isError, true);
+      assert.match(unreadCaseBypass.content, /Read src\/MixedCase\.ts before overwriting it/);
+    }
+
+    // [9] + Arch 1 & Arch 3: Read-only roles exclude/deny "ask" servers and mutating tools without prompting, and revalidate live MCP state.
+    const askSrv: McpServerConfig = { id: "ask1", name: "n8n", url: "https://mcp.example.com/ask", enabled: true, access: "ask" };
+    const readSrv: McpServerConfig = { id: "rd1", name: "Docs", url: "https://mcp.example.com/read", enabled: true, access: "read" };
+    const mixedMcpTools = [
+      {
+        server: askSrv,
+        tool: { serverId: "ask1", serverName: "n8n", name: "get_workflows", description: "", inputSchema: {}, readOnlyHint: true },
+      },
+      {
+        server: readSrv,
+        tool: { serverId: "rd1", serverName: "Docs", name: "delete_doc", description: "", inputSchema: {} },
+      },
+      {
+        server: readSrv,
+        tool: { serverId: "rd1", serverName: "Docs", name: "get_doc", description: "", inputSchema: {}, readOnlyHint: true },
+      },
+    ];
+    const roDefs = buildHarnessToolDefinitions({ access: "read", mcpTools: mixedMcpTools });
+    const roMcpNames = roDefs.filter((d) => d.name.startsWith("mcp__")).map((d) => d.name);
+    assert.deepEqual(roMcpNames, ["mcp__rd1__get_doc"]);
+
+    let approvalCalledInReadMode = false;
+    const roAskDenied = await executeHarnessTool(
+      {
+        ...ctx,
+        access: "read",
+        mcpTools: mixedMcpTools,
+        requestApproval: async () => {
+          approvalCalledInReadMode = true;
+          return true;
+        },
+      },
+      "mcp__ask1__get_workflows",
+      {},
+    );
+    assert.equal(roAskDenied.isError, true);
+    assert.equal(approvalCalledInReadMode, false);
+
+    // Live revalidation denies call immediately when server was disabled mid-run.
+    const disabledMidRun = await executeHarnessTool(
+      {
+        ...ctx,
+        access: "read",
+        mcpTools: mixedMcpTools,
+        revalidateMcpServer: async () => null,
+      },
+      "mcp__rd1__get_doc",
+      {},
+    );
+    assert.equal(disabledMidRun.isError, true);
+    assert.match(disabledMidRun.content, /disabled or modified/);
+
+    // [28] + Arch 4: MCP client rejects even same-origin 3xx redirects without following or leaking Authorization.
+    const seenMcpRequests: Array<{ url: string; auth: string | null }> = [];
+    await assert.rejects(
+      () =>
+        listMcpTools(readSrv, "secret-mcp-token", {
+          fetchImpl: async (input, init) => {
+            const headers = new Headers(init?.headers);
+            seenMcpRequests.push({ url: String(input), auth: headers.get("authorization") });
+            return new Response(null, {
+              status: 302,
+              headers: { location: "https://mcp.example.com/other-endpoint" },
+            });
+          },
+        }),
+      /chuyển hướng/,
+    );
+    assert.equal(seenMcpRequests.length, 1);
+
+    // [2], [3], [4], [5]: Full copy checkpoint rolls back file<->dir swaps, new deep dirs, and run_check_command side effects on non-"stop" finishReason.
+    fs.writeFileSync(path.join(dir, "src", "swap"), "original-file-at-swap\n");
+    let step = 0;
+    const rollbackBackend = createApiBackend({
+      provider: "gemini",
+      getKey: async () => "AIzaTest",
+      nativeTools: true,
+      requestApproval: async () => true,
+      fetchImpl: async () => {
+        step++;
+        if (step === 1) {
+          return new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [
+                      { functionCall: { name: "delete_file", args: { path: "src/swap" } } },
+                      { functionCall: { name: "write_file", args: { path: "src/swap/nested.ts", content: "dir now" } } },
+                      { functionCall: { name: "write_file", args: { path: "brand/new/tree/f.ts", content: "temp" } } },
+                      {
+                        functionCall: {
+                          name: "run_check_command",
+                          args: {
+                            command: `node -e "require('node:fs').writeFileSync('cmd-side-effect.txt','created')"`,
+                          },
+                        },
+                      },
+                    ],
+                  },
+                  finishReason: "STOP",
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        // [5] Non-"stop" finishReason ("OTHER" -> "unknown") on final turn must fail and trigger full checkpoint rollback.
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: "Abruptly halted." }] }, finishReason: "OTHER" }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+    const halted = await rollbackBackend.run(
+      {
+        cwd: dir,
+        access: "edit",
+        instructions: "Edit.",
+        prompt: "Mutate then fail",
+        timeoutMs: 15_000,
+        signal: new AbortController().signal,
+      },
+      () => {},
+    );
+    assert.equal(halted.status, "failed");
+    assert.equal(fs.lstatSync(path.join(dir, "src", "swap")).isFile(), true);
+    assert.equal(fs.readFileSync(path.join(dir, "src", "swap"), "utf8"), "original-file-at-swap\n");
+    assert.equal(fs.existsSync(path.join(dir, "brand")), false);
+    assert.equal(fs.existsSync(path.join(dir, "cmd-side-effect.txt")), false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

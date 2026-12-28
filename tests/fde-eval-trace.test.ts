@@ -712,10 +712,99 @@ test("Phase B: runEvalSuiteFromWorkspace judgeFn + traceStore + path safety, Pos
     const hybridFiles = buildStarterFiles("fde-automation-hybrid", "Hybrid", "en");
     const hybridJs = hybridFiles.find((f) => f.path === "app.js");
     const hybridWorker = hybridFiles.find((f) => f.path === "worker/intake.ts");
-    assert.ok(hybridJs && hybridWorker);
+    const hybridEntry = hybridFiles.find((f) => f.path === "src/index.ts");
+    const hybridCfCfg = hybridFiles.find((f) => f.path === "cloudflare.config.ts");
+    const hybridPkg = hybridFiles.find((f) => f.path === "package.json");
+    assert.ok(hybridJs && hybridWorker && hybridEntry && hybridCfCfg && hybridPkg);
     assert.match(hybridJs.content, /\/api\/intake/);
     assert.match(hybridWorker.content, /!upstream\.ok/);
     assert.match(hybridWorker.content, /status:\s*502/);
+    assert.match(hybridEntry.content, /\/api\/intake/);
+
+    // CR [24]: materialize fde-automation-hybrid, verify findSite detects runnable dev command, and execute src/index.ts /api/intake + ASSETS fallback.
+    const { findSite } = await import("../packages/vscode-extension/src/agents/site-server.ts");
+    const { pathToFileURL } = await import("node:url");
+    const hybridDir = path.join(dir, "hybrid-starter");
+    for (const f of hybridFiles) {
+      const dest = path.join(hybridDir, f.path);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, f.content, "utf8");
+    }
+    assert.deepEqual(findSite(hybridDir), { kind: "dev", command: "npm run dev" });
+    const entryMod = (await import(pathToFileURL(path.join(hybridDir, "src/index.ts")).href)) as {
+      default: { fetch(req: Request, env: Record<string, unknown>): Promise<Response> };
+    };
+    const postIntakeRes = await entryMod.default.fetch(
+      new Request("http://local.test/api/intake", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ customer: "Alice", note: "Need quote" }),
+      }),
+      {},
+    );
+    assert.equal(postIntakeRes.status, 200);
+    assert.equal(((await postIntakeRes.json()) as { ok: boolean }).ok, true);
+    const getIntakeRes = await entryMod.default.fetch(new Request("http://local.test/api/intake"), {});
+    assert.equal(getIntakeRes.status, 405);
+    const assetRes = await entryMod.default.fetch(new Request("http://local.test/"), {
+      ASSETS: { fetch: async () => new Response("<html>starter</html>", { status: 200 }) },
+    });
+    assert.equal(assetRes.status, 200);
+    assert.equal(await assetRes.text(), "<html>starter</html>");
+
+    // CR [17]: json-schema const: [] and enum: [[]] must reject "{}" while accepting "[]".
+    const arraySchemaSuite = parseEvalSuiteContent(
+      JSON.stringify({
+        name: "Array vs Object Schema",
+        prompts: ["{{input}}"],
+        tests: [
+          { id: "const-empty-arr", vars: { input: "1" }, assert: [{ type: "json-schema", value: { const: [] } }] },
+          { id: "enum-empty-arr", vars: { input: "2" }, assert: [{ type: "json-schema", value: { enum: [[]] } }] },
+        ],
+      }),
+      "arr-schema.eval.json",
+    );
+    const badObjReport = await runEvalSuite(arraySchemaSuite, { runTarget: async () => ({ output: "{}" }) });
+    assert.equal(badObjReport.passed, 0);
+    const goodArrReport = await runEvalSuite(arraySchemaSuite, { runTarget: async () => ({ output: "[]" }) });
+    assert.equal(goodArrReport.passed, 2);
+
+    // CR [18]: exportToPromptfooYaml round-trips empty vars: {} and assert: [].
+    const emptyAssertYaml = exportToPromptfooYaml({
+      name: "Empty Assert Suite",
+      filePath: "empty-assert.eval.json",
+      prompts: ["Say hi"],
+      tests: [{ id: "no-assert", vars: {}, assert: [] }],
+    });
+    assert.match(emptyAssertYaml, /assert:\s*\[\]/);
+    const reparsedEmptyAssert = parseEvalSuiteContent(emptyAssertYaml, "promptfooconfig.yaml");
+    assert.deepEqual(reparsedEmptyAssert.tests[0].vars, {});
+    assert.deepEqual(reparsedEmptyAssert.tests[0].assert, []);
+
+    // Arch 5: retired evalSuites are never revived when commands/site drift or when evalSuites is explicitly cleared.
+    await cfgMemento.update(POST_APPLY_STORAGE_KEY, {
+      commands: ["npm run lint"],
+      site: null,
+      approvedScripts: "{}",
+    });
+    assert.equal(readPostApplyConfig(cfgMemento)?.evalSuites, undefined);
+    await savePostApplyConfig(cfgMemento, {
+      commands: ["npm test"],
+      site: null,
+      approvedScripts: "{}",
+      evalSuites: [".vibecode/evals/rubric.eval.json"],
+    });
+    await savePostApplyConfig(cfgMemento, {
+      commands: ["npm test"],
+      site: null,
+      approvedScripts: "{}",
+    });
+    await cfgMemento.update(POST_APPLY_STORAGE_KEY, {
+      commands: ["npm test"],
+      site: null,
+      approvedScripts: "{}",
+    });
+    assert.equal(readPostApplyConfig(cfgMemento)?.evalSuites, undefined);
 
     const hugeReport = {
       state: "done" as const,

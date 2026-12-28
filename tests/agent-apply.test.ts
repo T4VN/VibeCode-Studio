@@ -4,7 +4,7 @@ import { registerHooks } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
-import { hashFile, type FileChange } from "../packages/vscode-extension/src/agents/workspace-copy.ts";
+import { WorkspaceCopy, hashFile, type FileChange } from "../packages/vscode-extension/src/agents/workspace-copy.ts";
 
 /** Just enough of VS Code to apply edits to real files. */
 interface Doc {
@@ -274,4 +274,96 @@ test("Sign-in: the account server must use https, except on this computer", () =
     accountOrigin = good;
     assert.equal(auth.getAccountOrigin(), expected);
   }
+});
+
+test("WorkspaceCopy.fork & merge: propagates deletion of >512 KiB / binary files and preserves UTF-8 BOM on merged files", async (t) => {
+  const { root, at } = project(t, { "plain.ts": "start\n" });
+  const copiesBase = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-copies-test-"));
+  t.after(() => fs.rmSync(copiesBase, { recursive: true, force: true }));
+
+  // Create a >512 KiB file and a UTF-8 BOM text file in the real project before creating the copy.
+  const largeText = `${"X".repeat(600 * 1024)}\n`;
+  fs.writeFileSync(at("oversized.txt"), largeText);
+  const bomBase = "\uFEFFconst top = 1;\nconst mid = 2;\nconst bot = 3;\n";
+  fs.writeFileSync(at("bom.ts"), bomBase, "utf8");
+
+  const parent = await WorkspaceCopy.create({ root, baseDir: copiesBase });
+  t.after(() => parent.dispose());
+
+  const child = await parent.fork();
+  t.after(() => child.dispose());
+
+  // [14] Child deletes >512 KiB file (which exceeds MAX_MERGE_BASE_FILE_BYTES so has no fork-base text snapshot).
+  fs.rmSync(path.join(child.dir, "oversized.txt"));
+
+  // [15] Parent edits top of UTF-8 BOM file, child edits bottom of UTF-8 BOM file.
+  fs.writeFileSync(path.join(parent.dir, "bom.ts"), "\uFEFFconst top = 100;\nconst mid = 2;\nconst bot = 3;\n", "utf8");
+  fs.writeFileSync(path.join(child.dir, "bom.ts"), "const top = 1;\nconst mid = 2;\nconst bot = 300;\n", "utf8");
+
+  const clashes = await parent.merge(child);
+  assert.deepEqual(clashes, []);
+  assert.equal(fs.existsSync(path.join(parent.dir, "oversized.txt")), false);
+
+  const mergedBomRaw = fs.readFileSync(path.join(parent.dir, "bom.ts"));
+  assert.equal(mergedBomRaw[0], 0xef);
+  assert.equal(mergedBomRaw[1], 0xbb);
+  assert.equal(mergedBomRaw[2], 0xbf);
+  assert.match(mergedBomRaw.toString("utf8"), /const top = 100;/);
+  assert.match(mergedBomRaw.toString("utf8"), /const bot = 300;/);
+});
+
+test("Apply: re-scans post-merge text and prompts again when a new secret enters during a modal even after pass-1 secret approval", async (t) => {
+  const baseB = ["export const top = 1;", "export const mid = 2;", "export const bot = 3;", ""].join("\n");
+  const { root, at, read } = project(t, {
+    "a.ts": "export const key = 'placeholder';\n",
+    "b.ts": baseB,
+  });
+
+  const baseHashA = hashFile(at("a.ts"));
+  const baseHashB = hashFile(at("b.ts"));
+  const pass1SecretA = `export const key = "sk-proj-${"A1b2C3d4E5f6G7h8I9j0K1l2"}";\n`;
+  const agentEditB = ["export const top = 1;", "export const mid = 2;", "export const bot = 300;", ""].join("\n");
+  const diskSecretEditB = [
+    `export const top = "ghp_${"Z9y8X7w6V5u4T3s2R1q0P9o8N7m6"}";`,
+    "export const mid = 2;",
+    "export const bot = 3;",
+    "",
+  ].join("\n");
+
+  // 1. User approves pass-1 secret on a.ts, while b.ts gains a secret on disk during the modal, then user declines the 2nd modal.
+  let warningPrompts = 0;
+  whileAsking = () => {
+    warningPrompts++;
+    if (warningPrompts === 1) {
+      fs.writeFileSync(at("b.ts"), diskSecretEditB);
+      answer = "Vẫn áp dụng";
+    } else {
+      answer = undefined; // Decline the new post-merge secret in b.ts
+    }
+  };
+  const declined = await applyChanges(root, [
+    { path: "a.ts", kind: "modified", content: pass1SecretA, baseHash: baseHashA, baseContent: "export const key = 'placeholder';\n", binary: false },
+    { path: "b.ts", kind: "modified", content: agentEditB, baseHash: baseHashB, baseContent: baseB, binary: false },
+  ]);
+  assert.equal(warningPrompts, 2);
+  assert.deepEqual(declined.applied, []);
+  assert.equal(read("a.ts"), "export const key = 'placeholder';\n");
+
+  // 2. When user explicitly approves the 2nd modal as well, both apply cleanly.
+  fs.writeFileSync(at("b.ts"), baseB);
+  warningPrompts = 0;
+  whileAsking = () => {
+    warningPrompts++;
+    if (warningPrompts === 1) {
+      fs.writeFileSync(at("b.ts"), diskSecretEditB);
+    }
+    answer = "Vẫn áp dụng";
+  };
+  const approved = await applyChanges(root, [
+    { path: "a.ts", kind: "modified", content: pass1SecretA, baseHash: baseHashA, baseContent: "export const key = 'placeholder';\n", binary: false },
+    { path: "b.ts", kind: "modified", content: agentEditB, baseHash: baseHashB, baseContent: baseB, binary: false },
+  ]);
+  assert.equal(warningPrompts, 2);
+  assert.deepEqual(approved.applied, ["a.ts", "b.ts"]);
+  assert.deepEqual(approved.merged, ["b.ts"]);
 });

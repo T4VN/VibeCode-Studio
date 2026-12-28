@@ -125,3 +125,94 @@ test("merge3: refuses same-line conflicts, 0-gap adjacent edits, inside-function
   // Empty diff smoke check
   assert.deepEqual(diffLineHunks(["a", "b"], ["a", "b"]), []);
 });
+
+test("merge3 Round-2 hardening: regex brackets, multi-declarator/destructuring/default collisions, template context, 150k lines, EOL & trailing newline", () => {
+  // [10] Regex literals with unbalanced closing brackets do not corrupt bracket depth.
+  const regexBase = "export const header = 1;\n";
+  const regexOurs = `${regexBase}\nexport const closeBraceRe = /}/g;\nexport function afterReA() {\n  return /[})\\/]/i.test("}");\n}\n`;
+  const regexTheirs = `${regexBase}\nexport const openParenRe = /[(]/g;\nexport function afterReB() {\n  return true;\n}\n`;
+  const regexMerged = merge3Text(regexBase, regexOurs, regexTheirs);
+  assert.equal(regexMerged.ok, true);
+  if (regexMerged.ok) {
+    assert.match(regexMerged.content, /closeBraceRe/);
+    assert.match(regexMerged.content, /afterReB/);
+  }
+
+  // [11] Multi-declarator, destructuring, and double `export default` collisions must conflict.
+  const declBase = "export const seed = 0;\n";
+  assert.deepEqual(
+    merge3Text(
+      declBase,
+      `${declBase}export const a = 1, shared = 2;\n`,
+      `${declBase}export const b = 3, shared = 4;\n`,
+    ),
+    { ok: false, conflicts: 1 },
+  );
+  assert.deepEqual(
+    merge3Text(
+      declBase,
+      `${declBase}export const { x, y: renamed = 1 } = getObj();\n`,
+      `${declBase}export const [first, renamed] = getArr();\n`,
+    ),
+    { ok: false, conflicts: 1 },
+  );
+  assert.deepEqual(
+    merge3Text(
+      declBase,
+      `${declBase}export default function mainOne() { return 1; }\n`,
+      `${declBase}export default class MainTwo {}\n`,
+    ),
+    { ok: false, conflicts: 1 },
+  );
+  // Disjoint multi-declarator with generic type commas merges cleanly.
+  const genericDisjoint = merge3Text(
+    declBase,
+    `${declBase}export const mapA: Map<string, number> = new Map(), auxA = 1;\n`,
+    `${declBase}export const mapB: Record<string, boolean> = {}, auxB = 2;\n`,
+  );
+  assert.equal(genericDisjoint.ok, true);
+
+  // [12] `import ...` lines inserted inside an unclosed multi-line template literal (even after `${...}`) must conflict.
+  const tplBase = "const name = 'world';\nconst doc = `hello ${name}\n`;\n";
+  const tplOurs = "const name = 'world';\nconst doc = `hello ${name}\nimport { a } from \"./a.ts\";\n`;\n";
+  const tplTheirs = "const name = 'world';\nconst doc = `hello ${name}\nimport { b } from \"./b.ts\";\n`;\n";
+  assert.deepEqual(merge3Text(tplBase, tplOurs, tplTheirs), { ok: false, conflicts: 1 });
+
+  // [13] 150,000-line merge completes without RangeError: Maximum call stack size exceeded.
+  const bigLines = Array.from({ length: 150_000 }, (_, idx) => `line_${idx}`);
+  const bigBase = `${bigLines.join("\n")}\n`;
+  const bigOursLines = [...bigLines];
+  bigOursLines[5] = "line_5_ours";
+  const bigTheirsLines = [...bigLines];
+  bigTheirsLines[149_990] = "line_149990_theirs";
+  const bigMerged = merge3Text(bigBase, `${bigOursLines.join("\n")}\n`, `${bigTheirsLines.join("\n")}\n`);
+  assert.equal(bigMerged.ok, true);
+  if (bigMerged.ok) {
+    assert.equal(bigMerged.changed, true);
+    assert.ok(bigMerged.content.includes("line_5_ours\n"));
+    assert.ok(bigMerged.content.includes("line_149990_theirs\n"));
+  }
+
+  // [29] Explicit CRLF -> LF conversion in `ours` is preserved when `base` and `theirs` use CRLF.
+  const crlfBase = "const a = 1;\r\nconst b = 2;\r\nconst c = 3;\r\n";
+  const lfOurs = "const a = 10;\nconst b = 2;\nconst c = 3;\n";
+  const crlfTheirs = "const a = 1;\r\nconst b = 2;\r\nconst c = 30;\r\n";
+  const lfPreserved = merge3Text(crlfBase, lfOurs, crlfTheirs);
+  assert.deepEqual(lfPreserved, {
+    ok: true,
+    content: "const a = 10;\nconst b = 2;\nconst c = 30;\n",
+    changed: true,
+  });
+
+  // [30] Symmetric 3-way merge of trailing newline removal and addition.
+  assert.deepEqual(merge3Text("a\nb\nc\n", "A\nb\nc\n", "a\nb\nc"), {
+    ok: true,
+    content: "A\nb\nc",
+    changed: true,
+  });
+  assert.deepEqual(merge3Text("a\nb\nc", "A\nb\nc", "a\nb\nc\n"), {
+    ok: true,
+    content: "A\nb\nc\n",
+    changed: true,
+  });
+});

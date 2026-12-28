@@ -33,8 +33,10 @@ export interface TraceMemento {
   update(key: string, value: unknown): Thenable<void> | Promise<void>;
 }
 
+const MAX_SCRUB_WINDOW = 8_192;
+
 export function sanitizeSpanTarget(target: string): string {
-  return scrubHarnessOutput(target).slice(0, 180);
+  return scrubHarnessOutput(target.slice(0, MAX_SCRUB_WINDOW)).slice(0, 180);
 }
 
 export class RunTraceCollector {
@@ -50,7 +52,7 @@ export class RunTraceCollector {
   constructor(mode: RunTraceMode, title: string, id = `trace-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`) {
     this.#id = id;
     this.#mode = mode;
-    this.#title = scrubHarnessOutput(title).slice(0, 140);
+    this.#title = scrubHarnessOutput(title.slice(0, MAX_SCRUB_WINDOW)).slice(0, 140);
     this.#startedAt = Date.now();
   }
 
@@ -62,7 +64,7 @@ export class RunTraceCollector {
       ...(span.target ? { target: sanitizeSpanTarget(span.target) } : {}),
       durationMs: Math.max(0, Math.round(span.durationMs)),
       status: span.status,
-      ...(span.error ? { error: scrubHarnessOutput(span.error).slice(0, 240) } : {}),
+      ...(span.error ? { error: scrubHarnessOutput(span.error.slice(0, MAX_SCRUB_WINDOW)).slice(0, 240) } : {}),
     });
   }
 

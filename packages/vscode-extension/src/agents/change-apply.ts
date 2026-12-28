@@ -103,7 +103,7 @@ export async function applyChanges(
 
   const nothing = { applied: [], conflicts, merged: [], unsaved: [], undo: [] };
   let accepted = resolveChanges(selected.filter((change) => !change.binary));
-  const pass1MergedContent = new Map(
+  const scannedContent = new Map(
     accepted.map((item) => [item.change.path, item.resolvedContent ?? ""]),
   );
 
@@ -135,27 +135,40 @@ export async function applyChanges(
   }
 
   const docs = new Map<string, vscode.TextDocument>();
-  for (const { change, file } of accepted) {
-    if (change.kind !== "modified" && !(change.kind === "added" && hashFile(file) !== null)) continue;
-    // A file that is gone by now is a conflict below.
-    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file)).then((d) => d, () => null);
-    if (doc) docs.set(file, doc);
-  }
-  // From here to applyEdit nothing waits, so no other edit can slip in between.
-  accepted = resolveChanges(accepted.map(({ change }) => change));
-  if (secrets.length === 0) {
-    const safeAfterMerge: ResolvedChange[] = [];
-    for (const item of accepted) {
-      const text = item.resolvedContent ?? "";
-      if (item.wasMerged && text !== pass1MergedContent.get(item.change.path)) {
-        if (scanFilesForLeakedSecrets([{ path: item.change.path, content: text }]).length > 0) {
-          conflicts.push(item.change.path);
-          continue;
-        }
-      }
-      safeAfterMerge.push(item);
+  for (;;) {
+    docs.clear();
+    for (const { change, file } of accepted) {
+      if (change.kind !== "modified" && !(change.kind === "added" && hashFile(file) !== null)) continue;
+      // A file that is gone by now is a conflict below.
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file)).then((d) => d, () => null);
+      if (doc) docs.set(file, doc);
     }
-    accepted = safeAfterMerge;
+    // From here to applyEdit nothing waits unless a new post-merge secret requires user confirmation.
+    accepted = resolveChanges(accepted.map(({ change }) => change));
+    const changedAfterScan = accepted.filter(
+      (item) => (item.resolvedContent ?? "") !== scannedContent.get(item.change.path),
+    );
+    if (changedAfterScan.length === 0) break;
+
+    for (const item of changedAfterScan) {
+      scannedContent.set(item.change.path, item.resolvedContent ?? "");
+    }
+    const postMergeSecrets = scanFilesForLeakedSecrets(
+      changedAfterScan.map(({ change, resolvedContent }) => ({
+        path: change.path,
+        content: resolvedContent ?? "",
+      })),
+    );
+    if (postMergeSecrets.length === 0) break;
+
+    const answer = await askInTurn(() =>
+      vscode.window.showWarningMessage(
+        tr("Các thay đổi này có vẻ chứa khóa bí mật."),
+        { modal: true, detail: postMergeSecrets.join("\n") },
+        tr("Vẫn áp dụng"),
+      ),
+    );
+    if (answer !== tr("Vẫn áp dụng")) return nothing;
   }
   if (accepted.length === 0) return nothing;
 

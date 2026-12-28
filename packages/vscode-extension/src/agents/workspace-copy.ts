@@ -469,6 +469,8 @@ export class WorkspaceCopy {
   readonly #baseline: ReadonlyMap<string, BaseFile>;
   readonly #keepDirs: ReadonlySet<string>;
   readonly #forkBaseDir: string | null;
+  readonly #existedAtFork: ReadonlySet<string> | null;
+  readonly #forkPreHashes: ReadonlyMap<string, string> | null;
   /** Files that came from the project. One that .gitignore names now would not be found in the copy. */
   #copied: ReadonlySet<string>;
   /** When each original last changed in any way. A program can set the usual time of a file back, but not this one. */
@@ -481,6 +483,8 @@ export class WorkspaceCopy {
     baseline: ReadonlyMap<string, BaseFile>,
     limits: CopyLimits,
     forkBaseDir: string | null = null,
+    existedAtFork: ReadonlySet<string> | null = null,
+    forkPreHashes: ReadonlyMap<string, string> | null = null,
   ) {
     this.root = root;
     this.dir = path.join(container, "project");
@@ -488,6 +492,8 @@ export class WorkspaceCopy {
     this.#baseline = baseline;
     this.#limits = limits;
     this.#forkBaseDir = forkBaseDir;
+    this.#existedAtFork = existedAtFork;
+    this.#forkPreHashes = forkPreHashes;
     this.#copied = new Set(baseline.keys());
     const keepDirs = new Set<string>();
     for (const file of baseline.keys()) {
@@ -575,21 +581,34 @@ export class WorkspaceCopy {
       });
       signal?.throwIfAborted();
       const preForkFiles = await walkProject(this.dir, this.#keepDirs);
+      const existedAtFork = new Set<string>();
+      const forkPreHashes = new Map<string, string>();
       let snapBytes = 0;
       for (const rel of preForkFiles) {
         signal?.throwIfAborted();
         const full = path.join(this.dir, rel);
         const stat = await fs.promises.lstat(full).catch(() => null);
         if (!stat || stat.isSymbolicLink() || !stat.isFile()) continue;
-        if (stat.size > MAX_MERGE_BASE_FILE_BYTES || snapBytes + stat.size > MAX_COPY_BASE_TOTAL_BYTES) continue;
+        existedAtFork.add(rel);
         const data = await fs.promises.readFile(full).catch(() => null);
-        if (!data || decodeText(data) === null) continue;
+        if (!data) continue;
+        forkPreHashes.set(rel, hashContent(data));
+        if (stat.size > MAX_MERGE_BASE_FILE_BYTES || snapBytes + stat.size > MAX_COPY_BASE_TOTAL_BYTES) continue;
+        if (decodeText(data) === null) continue;
         snapBytes += data.byteLength;
         const snap = path.join(forkBaseDir, rel);
         await fs.promises.mkdir(path.dirname(snap), { recursive: true });
         await fs.promises.writeFile(snap, data);
       }
-      return new WorkspaceCopy(this.root, container, this.#baseline, this.#limits, forkBaseDir);
+      return new WorkspaceCopy(
+        this.root,
+        container,
+        this.#baseline,
+        this.#limits,
+        forkBaseDir,
+        existedAtFork,
+        forkPreHashes,
+      );
     } catch (err) {
       await fs.promises.rm(container, { recursive: true, force: true });
       throw err;
@@ -641,6 +660,9 @@ export class WorkspaceCopy {
       }
     };
 
+    const hasUtf8Bom = (buf: Uint8Array): boolean =>
+      buf.byteLength >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf;
+
     const clashes: string[] = [];
     const stagedMerged: { readonly path: string; readonly content: string }[] = [];
     const stagedCopies: FileChange[] = [];
@@ -648,8 +670,18 @@ export class WorkspaceCopy {
     for (const t of theirs) {
       const forkBase = fork.#readForkBaseText(t.path);
       const forkNow = readForkState(t.path);
-      // If `fork` did not change this file relative to the pre-fork snapshot, skip it.
-      if (forkBase !== undefined) {
+      // If `fork` did not change this file relative to the pre-fork state, skip it.
+      if (fork.#existedAtFork !== null) {
+        const wasPresent = fork.#existedAtFork.has(t.path);
+        const preHash = fork.#forkPreHashes?.get(t.path);
+        const unchangedSinceFork =
+          (!wasPresent && !forkNow.exists) ||
+          (wasPresent &&
+            forkNow.exists &&
+            ((preHash !== undefined && forkNow.hash === preHash) ||
+              (typeof forkBase === "string" && forkNow.text === forkBase)));
+        if (unchangedSinceFork) continue;
+      } else if (forkBase !== undefined) {
         const unchangedSinceFork =
           (forkBase === null && !forkNow.exists) ||
           (typeof forkBase === "string" && forkNow.exists && forkNow.text === forkBase);
@@ -680,7 +712,11 @@ export class WorkspaceCopy {
         ) {
           const merged = merge3Text(baseText, exact.content, t.content);
           if (merged.ok) {
-            stagedMerged.push({ path: t.path, content: merged.content });
+            const destRaw = await fs.promises.readFile(path.join(this.dir, t.path)).catch(() => null);
+            const keepBom = destRaw !== null && hasUtf8Bom(destRaw);
+            const content =
+              keepBom && !merged.content.startsWith("\uFEFF") ? `\uFEFF${merged.content}` : merged.content;
+            stagedMerged.push({ path: t.path, content });
             continue;
           }
         }

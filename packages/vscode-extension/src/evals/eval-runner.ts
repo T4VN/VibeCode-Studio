@@ -498,6 +498,7 @@ const JSON_SCHEMA_VALID_KEYS = new Set([
 function deepJsonEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== typeof b || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
   if (Array.isArray(a)) {
     if (!Array.isArray(b) || a.length !== b.length) return false;
     return a.every((v, i) => deepJsonEqual(v, b[i]));
@@ -916,18 +917,26 @@ export function exportToPromptfooYaml(suite: EvalSuite): string {
     if (tc.description) {
       lines.push(`    description: ${JSON.stringify(tc.description)}`);
     }
-    lines.push("    vars:");
-    for (const [k, v] of Object.entries(tc.vars)) {
-      lines.push(`      ${k}: ${JSON.stringify(v)}`);
-    }
-    lines.push("    assert:");
-    for (const a of tc.assert) {
-      lines.push(`      - type: ${JSON.stringify(a.type)}`);
-      if (a.value !== undefined) {
-        lines.push(`        value: ${JSON.stringify(a.value)}`);
+    if (Object.keys(tc.vars).length === 0) {
+      lines.push("    vars: {}");
+    } else {
+      lines.push("    vars:");
+      for (const [k, v] of Object.entries(tc.vars)) {
+        lines.push(`      ${k}: ${JSON.stringify(v)}`);
       }
-      if (a.threshold !== undefined) {
-        lines.push(`        threshold: ${a.threshold}`);
+    }
+    if (tc.assert.length === 0) {
+      lines.push("    assert: []");
+    } else {
+      lines.push("    assert:");
+      for (const a of tc.assert) {
+        lines.push(`      - type: ${JSON.stringify(a.type)}`);
+        if (a.value !== undefined) {
+          lines.push(`        value: ${JSON.stringify(a.value)}`);
+        }
+        if (a.threshold !== undefined) {
+          lines.push(`        threshold: ${a.threshold}`);
+        }
       }
     }
   }

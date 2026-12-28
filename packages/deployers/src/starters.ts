@@ -1,3 +1,4 @@
+import { CF_DEV_DEPENDENCIES } from "./cloudflare.ts";
 import { sanitizeProjectSlug } from "./security.ts";
 import { tr } from "./texts.ts";
 import type { DeployFile } from "./types.ts";
@@ -567,7 +568,7 @@ document.getElementById("ask").addEventListener("click", () => {
   ];
 }
 
-function fdeAutomationHybrid(name: string, lang: StarterLanguage): DeployFile[] {
+function fdeAutomationHybrid(name: string, slug: string, lang: StarterLanguage): DeployFile[] {
   const t = (vi: string, en: string): string => (lang === "vi" ? vi : en);
   const body = `  <main class="wrap">
     <section class="hero">
@@ -583,6 +584,115 @@ function fdeAutomationHybrid(name: string, lang: StarterLanguage): DeployFile[] 
     </form>
   </main>`;
   return [
+    {
+      path: "package.json",
+      content: `${JSON.stringify(
+        {
+          name: slug,
+          version: "1.0.0",
+          private: true,
+          type: "module",
+          scripts: { dev: "cf dev", build: "cf build", deploy: "cf deploy" },
+          devDependencies: CF_DEV_DEPENDENCIES,
+        },
+        null,
+        2,
+      )}\n`,
+    },
+    {
+      path: "cloudflare.config.ts",
+      content: `import { bindings, defineConfig } from "cf/config";
+
+export default defineConfig({
+  worker: {
+    name: ${JSON.stringify(slug)},
+    entrypoint: "./src/index.ts",
+    compatibilityDate: "2026-12-01",
+    assets: {
+      htmlHandling: "auto-trailing-slash",
+      notFoundHandling: "single-page-application",
+      runWorkerFirst: false,
+    },
+    env: {
+      ASSETS: bindings.assets(),
+    },
+  },
+});
+`,
+    },
+    {
+      path: "vite.config.ts",
+      content: `import fs from "node:fs";
+import { cloudflare } from "@cloudflare/vite-plugin";
+import { defineConfig, type Plugin } from "vite";
+
+const ROOT_ASSETS = ["index.html", "styles.css", "app.js"] as const;
+
+const rootAssets = (): Plugin => ({
+  name: "root-assets",
+  enforce: "post",
+  applyToEnvironment: (env) => env.name === "client",
+  generateBundle: {
+    order: "post",
+    handler(_options, bundle) {
+      for (const key of Object.keys(bundle)) delete bundle[key];
+      for (const file of ROOT_ASSETS) {
+        if (fs.existsSync(file)) {
+          this.emitFile({ type: "asset", fileName: file, source: fs.readFileSync(file) });
+        }
+      }
+    },
+  },
+});
+
+export default defineConfig({
+  publicDir: false,
+  plugins: [cloudflare(), rootAssets()],
+});
+`,
+    },
+    {
+      path: "tsconfig.json",
+      content: `${JSON.stringify(
+        {
+          compilerOptions: {
+            target: "ESNext",
+            module: "ESNext",
+            moduleResolution: "Bundler",
+            allowImportingTsExtensions: true,
+            types: ["@cloudflare/workers-types", "node"],
+            strict: true,
+            skipLibCheck: true,
+            noEmit: true,
+          },
+          include: ["src", "worker", "cloudflare.config.ts", "vite.config.ts"],
+        },
+        null,
+        2,
+      )}\n`,
+    },
+    {
+      path: "src/index.ts",
+      content: `import intakeWorker, { type Env as IntakeEnv } from "../worker/intake.ts";
+
+export interface Env extends IntakeEnv {
+  ASSETS?: { fetch(request: Request): Promise<Response> };
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === "/api/intake") {
+      return intakeWorker.fetch(request, env);
+    }
+    if (env.ASSETS) {
+      return env.ASSETS.fetch(request);
+    }
+    return new Response("Not Found", { status: 404 });
+  },
+};
+`,
+    },
     { path: "index.html", content: page({ lang, body, css: "styles.css", script: "app.js", title: name, description: t("Tự động hóa Hybrid", "Hybrid Automation Starter") }) },
     { path: "styles.css", content: BASE_CSS },
     {
@@ -726,7 +836,7 @@ export function buildStarterFiles(id: StarterId, projectName: string, language: 
   const name = escapeText(projectName.trim().slice(0, 60) || "My project");
   if (id === "react-vite") return reactVite(name, sanitizeProjectSlug(projectName), language);
   if (id === "fde-rag-chatbot") return fdeRagChatbot(name, language);
-  if (id === "fde-automation-hybrid") return fdeAutomationHybrid(name, language);
+  if (id === "fde-automation-hybrid") return fdeAutomationHybrid(name, sanitizeProjectSlug(projectName), language);
   if (id === "fde-ops-portal") return fdeOpsPortal(name, language);
   return id === "landing" ? landing(name, language) : onlineShop(name, language);
 }

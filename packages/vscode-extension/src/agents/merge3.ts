@@ -33,6 +33,12 @@ function arraysEqual(a: readonly string[], b: readonly string[]): boolean {
   return true;
 }
 
+function pushAll<T>(dst: T[], src: readonly T[], start = 0, end = src.length): void {
+  for (let k = start; k < end; k++) {
+    dst.push(src[k]);
+  }
+}
+
 interface Anchor {
   readonly baseIdx: number;
   readonly targetIdx: number;
@@ -229,10 +235,13 @@ export function diffLineHunks(baseLines: readonly string[], targetLines: readonl
     const prev = coalesced[coalesced.length - 1];
     const next = raw[i];
     if (prev.baseEnd === next.baseStart) {
+      const combined: string[] = [];
+      pushAll(combined, prev.lines);
+      pushAll(combined, next.lines);
       coalesced[coalesced.length - 1] = {
         baseStart: prev.baseStart,
         baseEnd: next.baseEnd,
-        lines: [...prev.lines, ...next.lines],
+        lines: combined,
       };
     } else {
       coalesced.push(next);
@@ -245,7 +254,7 @@ const SINGLE_LINE_IMPORT_RE =
   /^\s*import\s+(?:type\s+)?([\w*{}\s,$]+)\s+from\s+["'][^"']+["']\s*;?\s*$/;
 
 function parseImportBindings(line: string): string[] | null {
-  const m = SINGLE_LINE_IMPORT_RE.exec(line);
+  const m = line.match(SINGLE_LINE_IMPORT_RE);
   if (!m) return null;
   let clause = m[1].trim();
   const names: string[] = [];
@@ -257,7 +266,7 @@ function parseImportBindings(line: string): string[] | null {
     for (const part of inside.split(",")) {
       const clean = part.trim().replace(/^type\s+/, "").trim();
       if (!clean) continue;
-      const asMatch = /^[\w$]+\s+as\s+([\w$]+)$/.exec(clean);
+      const asMatch = clean.match(/^[\w$]+\s+as\s+([\w$]+)$/);
       names.push(asMatch ? asMatch[1] : clean);
     }
     clause = `${clause.slice(0, braceStart)} ${clause.slice(braceEnd + 1)}`.replace(/,/g, " ").trim();
@@ -272,6 +281,18 @@ function parseImportBindings(line: string): string[] | null {
 }
 
 function tryMergePureImportInsertions(oursLines: readonly string[], theirsLines: readonly string[]): string[] | null {
+  const oursScan = scanBrackets(oursLines);
+  const theirsScan = scanBrackets(theirsLines);
+  if (
+    oursScan.depth !== 0 ||
+    oursScan.minDepth < 0 ||
+    oursScan.inStringOrComment ||
+    theirsScan.depth !== 0 ||
+    theirsScan.minDepth < 0 ||
+    theirsScan.inStringOrComment
+  ) {
+    return null;
+  }
   const oursNonBlank = oursLines.filter((l) => l.trim().length > 0);
   const theirsNonBlank = theirsLines.filter((l) => l.trim().length > 0);
   if (oursNonBlank.length === 0 && theirsNonBlank.length === 0) return [];
@@ -296,7 +317,10 @@ function tryMergePureImportInsertions(oursLines: readonly string[], theirsLines:
     extraTheirs.push(line);
   }
 
-  return [...oursLines, ...extraTheirs];
+  const out: string[] = [];
+  pushAll(out, oursLines);
+  pushAll(out, extraTheirs);
+  return out;
 }
 
 interface ScanResult {
@@ -305,10 +329,60 @@ interface ScanResult {
   readonly inStringOrComment: boolean;
 }
 
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  "return",
+  "throw",
+  "case",
+  "delete",
+  "void",
+  "typeof",
+  "instanceof",
+  "in",
+  "of",
+  "new",
+  "yield",
+  "await",
+  "else",
+  "do",
+]);
+
+function tryConsumeRegexLiteral(line: string, start: number): number {
+  let j = start + 1;
+  if (j >= line.length || line[j] === "/" || line[j] === "*") return -1;
+  let inCharClass = false;
+  while (j < line.length) {
+    const c = line[j];
+    if (c === "\\") {
+      if (j + 1 >= line.length) return -1;
+      j += 2;
+      continue;
+    }
+    if (c === "[") {
+      inCharClass = true;
+      j++;
+      continue;
+    }
+    if (c === "]" && inCharClass) {
+      inCharClass = false;
+      j++;
+      continue;
+    }
+    if (c === "/" && !inCharClass) {
+      j++;
+      while (j < line.length && /[A-Za-z]/.test(line[j])) j++;
+      return j;
+    }
+    j++;
+  }
+  return -1;
+}
+
 function scanBrackets(lines: readonly string[]): ScanResult {
   let depth = 0;
   let minDepth = 0;
   let state: "normal" | "single" | "double" | "template" | "blockComment" = "normal";
+  const templateBraceStack: number[] = [];
+  let canStartRegex = true;
 
   for (const line of lines) {
     let i = 0;
@@ -327,7 +401,10 @@ function scanBrackets(lines: readonly string[]): ScanResult {
       if (state === "single") {
         if (ch === "\\") i += 2;
         else {
-          if (ch === "'") state = "normal";
+          if (ch === "'") {
+            state = "normal";
+            canStartRegex = false;
+          }
           i++;
         }
         continue;
@@ -335,17 +412,35 @@ function scanBrackets(lines: readonly string[]): ScanResult {
       if (state === "double") {
         if (ch === "\\") i += 2;
         else {
-          if (ch === '"') state = "normal";
+          if (ch === '"') {
+            state = "normal";
+            canStartRegex = false;
+          }
           i++;
         }
         continue;
       }
       if (state === "template") {
-        if (ch === "\\") i += 2;
-        else {
-          if (ch === "`") state = "normal";
+        if (ch === "\\") {
+          i += 2;
+        } else if (ch === "`") {
+          state = "normal";
+          canStartRegex = false;
+          i++;
+        } else if (ch === "$" && next === "{") {
+          depth++;
+          templateBraceStack.push(depth);
+          state = "normal";
+          canStartRegex = true;
+          i += 2;
+        } else {
           i++;
         }
+        continue;
+      }
+
+      if (/\s/.test(ch)) {
+        i++;
         continue;
       }
       if (ch === "/" && next === "/") break;
@@ -353,6 +448,14 @@ function scanBrackets(lines: readonly string[]): ScanResult {
         state = "blockComment";
         i += 2;
         continue;
+      }
+      if (canStartRegex && ch === "/") {
+        const regexEnd = tryConsumeRegexLiteral(line, i);
+        if (regexEnd !== -1) {
+          canStartRegex = false;
+          i = regexEnd;
+          continue;
+        }
       }
       if (ch === "'") {
         state = "single";
@@ -369,107 +472,557 @@ function scanBrackets(lines: readonly string[]): ScanResult {
         i++;
         continue;
       }
+      if (/[A-Za-z_$]/.test(ch)) {
+        let end = i + 1;
+        while (end < line.length && /[\w$]/.test(line[end])) end++;
+        const word = line.slice(i, end);
+        canStartRegex = REGEX_PRECEDING_KEYWORDS.has(word);
+        i = end;
+        continue;
+      }
+      if (/[0-9]/.test(ch)) {
+        let end = i + 1;
+        while (end < line.length && /[\w.]/.test(line[end])) end++;
+        canStartRegex = false;
+        i = end;
+        continue;
+      }
+      if ((ch === "+" && next === "+") || (ch === "-" && next === "-")) {
+        i += 2;
+        continue;
+      }
       if (ch === "{" || ch === "(" || ch === "[") {
         depth++;
-      } else if (ch === "}" || ch === ")" || ch === "]") {
+        canStartRegex = true;
+        i++;
+        continue;
+      }
+      if (ch === "}") {
+        if (templateBraceStack.length > 0 && depth === templateBraceStack[templateBraceStack.length - 1]) {
+          templateBraceStack.pop();
+          depth--;
+          if (depth < minDepth) minDepth = depth;
+          state = "template";
+          i++;
+          continue;
+        }
         depth--;
         if (depth < minDepth) minDepth = depth;
+        canStartRegex = true;
+        i++;
+        continue;
       }
+      if (ch === ")" || ch === "]") {
+        depth--;
+        if (depth < minDepth) minDepth = depth;
+        canStartRegex = false;
+        i++;
+        continue;
+      }
+      canStartRegex = true;
       i++;
     }
   }
-  return { depth, minDepth, inStringOrComment: state !== "normal" };
+  return {
+    depth,
+    minDepth,
+    inStringOrComment: state !== "normal" || templateBraceStack.length > 0,
+  };
 }
 
-const TOP_LEVEL_DECL_START_RE =
-  /^(?:export\s+(?:default\s+)?(?:async\s+)?)?(?:function|class|interface|type|enum|const|let|async\s+function)\b|^(?:test|it|describe)\s*\(/;
+const RESERVED_BINDING_WORDS = new Set([
+  "break",
+  "case",
+  "catch",
+  "class",
+  "const",
+  "continue",
+  "debugger",
+  "default",
+  "delete",
+  "do",
+  "else",
+  "enum",
+  "export",
+  "extends",
+  "false",
+  "finally",
+  "for",
+  "function",
+  "if",
+  "import",
+  "in",
+  "instanceof",
+  "let",
+  "new",
+  "null",
+  "return",
+  "super",
+  "switch",
+  "this",
+  "throw",
+  "true",
+  "try",
+  "typeof",
+  "var",
+  "void",
+  "while",
+  "with",
+]);
 
-const TOP_LEVEL_NAME_RE =
-  /^(?:export\s+(?:default\s+)?(?:async\s+)?)?(?:function|class|interface|type|enum|const|let|async\s+function)\s+([A-Za-z_$][\w$]*)/;
+function skipNonCode(text: string, pos: number): number {
+  let i = pos;
+  while (i < text.length) {
+    if (/\s/.test(text[i])) {
+      i++;
+      continue;
+    }
+    if (text[i] === "/" && text[i + 1] === "/") {
+      i += 2;
+      while (i < text.length && text[i] !== "\n") i++;
+      continue;
+    }
+    if (text[i] === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      if (end === -1) return text.length;
+      i = end + 2;
+      continue;
+    }
+    break;
+  }
+  return i;
+}
 
-const TEST_TITLE_RE = /^(?:test|it|describe)\s*\(\s*(["'`])((?:\\.|(?!\1).)+)\1/;
+/**
+ * Steps over a quoted string, template literal (including `${...}`), comment, or regex literal
+ * starting at `pos`, returning the next index or `-1` if `pos` is ordinary code.
+ */
+function stepOverNonBracketLiteral(text: string, pos: number, canStartRegex: boolean): number {
+  const ch = text[pos];
+  const next = text[pos + 1];
+  if (ch === "/" && next === "/") {
+    const nl = text.indexOf("\n", pos + 2);
+    return nl === -1 ? text.length : nl;
+  }
+  if (ch === "/" && next === "*") {
+    const end = text.indexOf("*/", pos + 2);
+    return end === -1 ? text.length : end + 2;
+  }
+  if (ch === "'" || ch === '"') {
+    let i = pos + 1;
+    while (i < text.length) {
+      if (text[i] === "\\") i += 2;
+      else if (text[i] === ch) return i + 1;
+      else i++;
+    }
+    return text.length;
+  }
+  if (ch === "`") {
+    let i = pos + 1;
+    while (i < text.length) {
+      if (text[i] === "\\") {
+        i += 2;
+      } else if (text[i] === "`") {
+        return i + 1;
+      } else if (text[i] === "$" && text[i + 1] === "{") {
+        const close = findMatchingClose(text, i + 1, "{", "}");
+        if (close === -1) return text.length;
+        i = close + 1;
+      } else {
+        i++;
+      }
+    }
+    return text.length;
+  }
+  if (canStartRegex && ch === "/") {
+    const lineEnd = text.indexOf("\n", pos);
+    const lineSlice = lineEnd === -1 ? text.slice(pos) : text.slice(pos, lineEnd);
+    const relEnd = tryConsumeRegexLiteral(lineSlice, 0);
+    if (relEnd !== -1) return pos + relEnd;
+  }
+  return -1;
+}
 
-function extractDeclaredTopLevelNames(lines: readonly string[]): string[] | null {
+function findMatchingClose(text: string, openPos: number, openCh: string, closeCh: string): number {
   let depth = 0;
-  let state: "normal" | "single" | "double" | "template" | "blockComment" = "normal";
-  let sawFirstCode = false;
+  let i = openPos;
+  let canStartRegex = true;
+  while (i < text.length) {
+    const litEnd = stepOverNonBracketLiteral(text, i, canStartRegex);
+    if (litEnd !== -1) {
+      if (text[i] !== "/") canStartRegex = false;
+      i = litEnd;
+      continue;
+    }
+    const ch = text[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(ch)) {
+      let end = i + 1;
+      while (end < text.length && /[\w$]/.test(text[end])) end++;
+      canStartRegex = REGEX_PRECEDING_KEYWORDS.has(text.slice(i, end));
+      i = end;
+      continue;
+    }
+    if (/[0-9]/.test(ch)) {
+      let end = i + 1;
+      while (end < text.length && /[\w.]/.test(text[end])) end++;
+      canStartRegex = false;
+      i = end;
+      continue;
+    }
+    if (ch === openCh) depth++;
+    else if (ch === closeCh) {
+      depth--;
+      if (depth === 0) return i;
+    }
+    canStartRegex = ch !== ")" && ch !== "]";
+    i++;
+  }
+  return -1;
+}
+
+function splitAtTopLevelChar(text: string, sep: string, trackTypeAngles = false): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let depth = 0;
+  let angleDepth = 0;
+  let inTypeAnnotation = false;
+  let canStartRegex = true;
+  let i = 0;
+
+  while (i < text.length) {
+    const litEnd = stepOverNonBracketLiteral(text, i, canStartRegex);
+    if (litEnd !== -1) {
+      if (text[i] !== "/") canStartRegex = false;
+      i = litEnd;
+      continue;
+    }
+    const ch = text[i];
+    const next = text[i + 1];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(ch)) {
+      let end = i + 1;
+      while (end < text.length && /[\w$]/.test(text[end])) end++;
+      canStartRegex = REGEX_PRECEDING_KEYWORDS.has(text.slice(i, end));
+      i = end;
+      continue;
+    }
+    if (/[0-9]/.test(ch)) {
+      let end = i + 1;
+      while (end < text.length && /[\w.]/.test(text[end])) end++;
+      canStartRegex = false;
+      i = end;
+      continue;
+    }
+    if (ch === "=" && next === ">") {
+      canStartRegex = true;
+      i += 2;
+      continue;
+    }
+    if (depth === 0 && angleDepth === 0) {
+      if (trackTypeAngles && ch === ":") {
+        inTypeAnnotation = true;
+      } else if (trackTypeAngles && ch === "=" && next !== "=") {
+        inTypeAnnotation = false;
+        angleDepth = 0;
+      }
+      if (ch === sep && !(sep === "=" && (next === "=" || text[i - 1] === "!" || text[i - 1] === "<" || text[i - 1] === ">"))) {
+        parts.push(text.slice(start, i));
+        start = i + 1;
+        inTypeAnnotation = false;
+        canStartRegex = true;
+        i++;
+        continue;
+      }
+    }
+    if (ch === "(" || ch === "[" || ch === "{") {
+      depth++;
+      canStartRegex = true;
+    } else if (ch === ")" || ch === "]" || ch === "}") {
+      if (depth > 0) depth--;
+      canStartRegex = ch === "}";
+    } else if (trackTypeAngles && inTypeAnnotation && depth === 0 && ch === "<") {
+      angleDepth++;
+      canStartRegex = true;
+    } else if (trackTypeAngles && inTypeAnnotation && depth === 0 && angleDepth > 0 && ch === ">") {
+      angleDepth--;
+      canStartRegex = false;
+    } else {
+      canStartRegex = true;
+    }
+    i++;
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
+function stripTopLevelDefaultValue(text: string): string {
+  const eqParts = splitAtTopLevelChar(text, "=");
+  return eqParts[0].trim();
+}
+
+function extractBindingPatternNames(rawPattern: string, out: string[]): boolean {
+  const pat = rawPattern.trim();
+  if (!pat) return false;
+
+  if (pat.startsWith("[")) {
+    const close = findMatchingClose(pat, 0, "[", "]");
+    if (close !== pat.length - 1) return false;
+    const inner = pat.slice(1, -1);
+    for (const rawElem of splitAtTopLevelChar(inner, ",")) {
+      let elem = rawElem.trim();
+      if (!elem) continue; // array elision `[, x]`
+      if (elem.startsWith("...")) elem = elem.slice(3).trim();
+      elem = stripTopLevelDefaultValue(elem);
+      if (!extractBindingPatternNames(elem, out)) return false;
+    }
+    return true;
+  }
+
+  if (pat.startsWith("{")) {
+    const close = findMatchingClose(pat, 0, "{", "}");
+    if (close !== pat.length - 1) return false;
+    const inner = pat.slice(1, -1);
+    for (const rawProp of splitAtTopLevelChar(inner, ",")) {
+      let prop = rawProp.trim();
+      if (!prop) continue;
+      if (prop.startsWith("...")) {
+        const restTarget = stripTopLevelDefaultValue(prop.slice(3).trim());
+        if (!extractBindingPatternNames(restTarget, out)) return false;
+        continue;
+      }
+      const colonParts = splitAtTopLevelChar(prop, ":");
+      if (colonParts.length >= 2) {
+        const rhs = stripTopLevelDefaultValue(colonParts.slice(1).join(":").trim());
+        if (!extractBindingPatternNames(rhs, out)) return false;
+      } else {
+        const shorthand = stripTopLevelDefaultValue(prop);
+        if (!/^[A-Za-z_$][\w$]*$/.test(shorthand) || RESERVED_BINDING_WORDS.has(shorthand)) return false;
+        out.push(shorthand);
+      }
+    }
+    return true;
+  }
+
+  if (!/^[A-Za-z_$][\w$]*$/.test(pat) || RESERVED_BINDING_WORDS.has(pat)) return false;
+  out.push(pat);
+  return true;
+}
+
+function extractVarBindingsFromClause(rawClause: string): string[] | null {
+  const trimmed = rawClause.trim().replace(/;\s*$/, "").trim();
+  if (!trimmed) return null;
+  const declarators = splitAtTopLevelChar(trimmed, ",", true);
   const names: string[] = [];
 
-  for (const rawLine of lines) {
-    const trimmed = rawLine.trim();
-    if (depth === 0 && state === "normal" && trimmed && !trimmed.startsWith("//") && !trimmed.startsWith("/*") && !trimmed.startsWith("*")) {
-      if (!sawFirstCode) {
-        sawFirstCode = true;
-        if (!TOP_LEVEL_DECL_START_RE.test(trimmed)) return null;
-      }
-      const m = TOP_LEVEL_NAME_RE.exec(trimmed);
-      if (m) names.push(`decl:${m[1]}`);
-      else {
-        const tm = TEST_TITLE_RE.exec(trimmed);
-        if (tm) names.push(`test:${tm[2]}`);
-      }
+  for (const rawDecl of declarators) {
+    const startIdx = skipNonCode(rawDecl, 0);
+    const decl = rawDecl.slice(startIdx).trim();
+    if (!decl) return null;
+
+    if (decl.startsWith("[") || decl.startsWith("{")) {
+      const openCh = decl[0];
+      const closeCh = openCh === "[" ? "]" : "}";
+      const closeIdx = findMatchingClose(decl, 0, openCh, closeCh);
+      if (closeIdx === -1) return null;
+      const pattern = decl.slice(0, closeIdx + 1);
+      if (!extractBindingPatternNames(pattern, names)) return null;
+      const afterIdx = skipNonCode(decl, closeIdx + 1);
+      if (afterIdx < decl.length && !/^[:=!]/.test(decl.slice(afterIdx))) return null;
+      continue;
     }
 
-    let i = 0;
-    while (i < rawLine.length) {
-      const ch = rawLine[i];
-      const next = rawLine[i + 1];
-      if (state === "blockComment") {
-        if (ch === "*" && next === "/") {
-          state = "normal";
-          i += 2;
-        } else i++;
-      } else if (state === "single") {
-        if (ch === "\\") i += 2;
-        else {
-          if (ch === "'") state = "normal";
-          i++;
-        }
-      } else if (state === "double") {
-        if (ch === "\\") i += 2;
-        else {
-          if (ch === '"') state = "normal";
-          i++;
-        }
-      } else if (state === "template") {
-        if (ch === "\\") i += 2;
-        else {
-          if (ch === "`") state = "normal";
-          i++;
-        }
-      } else if (ch === "/" && next === "/") {
-        break;
-      } else if (ch === "/" && next === "*") {
-        state = "blockComment";
-        i += 2;
-      } else if (ch === "'") {
-        state = "single";
-        i++;
-      } else if (ch === '"') {
-        state = "double";
-        i++;
-      } else if (ch === "`") {
-        state = "template";
-        i++;
-      } else {
-        if (ch === "{" || ch === "(" || ch === "[") depth++;
-        else if (ch === "}" || ch === ")" || ch === "]") depth--;
-        i++;
-      }
-    }
+    const idMatch = decl.match(/^([A-Za-z_$][\w$]*)/);
+    if (!idMatch || RESERVED_BINDING_WORDS.has(idMatch[1])) return null;
+    const afterIdx = skipNonCode(decl, idMatch[1].length);
+    if (afterIdx < decl.length && !/^[:=!?]/.test(decl.slice(afterIdx))) return null;
+    names.push(idMatch[1]);
   }
+
+  return names.length > 0 ? names : null;
+}
+
+const NEW_TOP_LEVEL_STMT_START_RE =
+  /^(?:export|declare|abstract|async|function|class|interface|type|enum|const|let|var|test|it|describe)\b/;
+
+function splitTopLevelStatements(lines: readonly string[]): string[] {
+  const text = lines.join("\n");
+  const stmts: string[] = [];
+  let stmtStart = -1;
+  let depth = 0;
+  let canStartRegex = true;
+  let lastNonWsCh = "";
+  let isBlockDecl = false;
+  let sawBlockBody = false;
+  let i = 0;
+
+  const flush = (end: number) => {
+    if (stmtStart !== -1) {
+      const s = text.slice(stmtStart, end).trim();
+      if (s) stmts.push(s);
+    }
+    stmtStart = -1;
+    lastNonWsCh = "";
+    isBlockDecl = false;
+    sawBlockBody = false;
+    canStartRegex = true;
+  };
+
+  while (i < text.length) {
+    if (depth === 0 && stmtStart === -1) {
+      const nextCode = skipNonCode(text, i);
+      if (nextCode >= text.length) break;
+      i = nextCode;
+      stmtStart = i;
+      const rest = text.slice(i);
+      isBlockDecl =
+        /^(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function\*?|class|interface|const\s+enum|enum)\b/.test(
+          rest,
+        );
+    }
+
+    const litEnd = stepOverNonBracketLiteral(text, i, canStartRegex);
+    if (litEnd !== -1) {
+      if (text[i] !== "/") {
+        canStartRegex = false;
+        lastNonWsCh = text[litEnd - 1] ?? '"';
+      }
+      i = litEnd;
+      continue;
+    }
+
+    const ch = text[i];
+    if (ch === "\n") {
+      if (depth === 0 && stmtStart !== -1) {
+        if (isBlockDecl && sawBlockBody) {
+          flush(i);
+          i++;
+          continue;
+        }
+        if (lastNonWsCh && !",=:|&+-*/%?".includes(lastNonWsCh)) {
+          const nextCode = skipNonCode(text, i + 1);
+          if (nextCode < text.length && NEW_TOP_LEVEL_STMT_START_RE.test(text.slice(nextCode))) {
+            flush(i);
+            i = nextCode;
+            continue;
+          }
+        }
+      }
+      i++;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(ch)) {
+      let end = i + 1;
+      while (end < text.length && /[\w$]/.test(text[end])) end++;
+      const word = text.slice(i, end);
+      canStartRegex = REGEX_PRECEDING_KEYWORDS.has(word);
+      lastNonWsCh = text[end - 1];
+      i = end;
+      continue;
+    }
+    if (/[0-9]/.test(ch)) {
+      let end = i + 1;
+      while (end < text.length && /[\w.]/.test(text[end])) end++;
+      canStartRegex = false;
+      lastNonWsCh = text[end - 1];
+      i = end;
+      continue;
+    }
+
+    if (ch === ";" && depth === 0) {
+      flush(i + 1);
+      i++;
+      continue;
+    }
+
+    if (ch === "{" || ch === "(" || ch === "[") {
+      if (ch === "{" && depth === 0 && isBlockDecl) sawBlockBody = true;
+      depth++;
+      canStartRegex = true;
+      lastNonWsCh = ch;
+      i++;
+      continue;
+    }
+    if (ch === "}" || ch === ")" || ch === "]") {
+      if (depth > 0) depth--;
+      lastNonWsCh = ch;
+      if (ch === "}" && depth === 0 && isBlockDecl && sawBlockBody) {
+        flush(i + 1);
+        i++;
+        continue;
+      }
+      canStartRegex = ch === "}";
+      i++;
+      continue;
+    }
+
+    canStartRegex = true;
+    lastNonWsCh = ch;
+    i++;
+  }
+
+  flush(text.length);
+  return stmts;
+}
+
+function extractDeclaredTopLevelNames(lines: readonly string[]): string[] | null {
+  const stmts = splitTopLevelStatements(lines);
+  if (stmts.length === 0) return null;
+  const names: string[] = [];
+
+  for (const stmt of stmts) {
+    const testMatch = stmt.match(/^(?:test|it|describe)(?:\.(?:only|skip|todo))?\s*\(\s*(["'`])((?:\\.|(?!\1).)+)\1/);
+    if (testMatch) {
+      names.push(`test:${testMatch[2]}`);
+      continue;
+    }
+
+    if (/^export\s+default\b/.test(stmt)) {
+      names.push("decl:default");
+      const namedDefault = stmt.match(
+        /^export\s+default\s+(?:async\s+)?(?:abstract\s+)?(?:function\*?|class)\s+([A-Za-z_$][\w$]*)\b/,
+      );
+      if (namedDefault) names.push(`decl:${namedDefault[1]}`);
+      continue;
+    }
+
+    const namedDecl = stmt.match(
+      /^(?:export\s+)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function\*?|class|interface|type|const\s+enum|enum)\s+([A-Za-z_$][\w$]*)\b/,
+    );
+    if (namedDecl) {
+      names.push(`decl:${namedDecl[1]}`);
+      continue;
+    }
+
+    const varDecl = stmt.match(/^(?:export\s+)?(?:declare\s+)?(?:const|let|var)\s+([\s\S]+)$/);
+    if (varDecl) {
+      const bound = extractVarBindingsFromClause(varDecl[1]);
+      if (!bound) return null;
+      for (const b of bound) names.push(`decl:${b}`);
+      continue;
+    }
+
+    return null;
+  }
+
   return names.length > 0 ? names : null;
 }
 
 function tryMergeTopLevelDeclarations(
   baseLines: readonly string[],
-  offset: number,
   oursLines: readonly string[],
   theirsLines: readonly string[],
 ): string[] | null {
-  const before = scanBrackets(baseLines.slice(0, offset));
-  if (before.depth !== 0 || before.inStringOrComment) return null;
-
   const oursScan = scanBrackets(oursLines);
   const theirsScan = scanBrackets(theirsLines);
   if (
@@ -497,7 +1050,11 @@ function tryMergeTopLevelDeclarations(
     theirsLines[0].trim() !== "" &&
     baseLines.some((l) => l.trim() === "");
 
-  return needBlankSep ? [...oursLines, "", ...theirsLines] : [...oursLines, ...theirsLines];
+  const out: string[] = [];
+  pushAll(out, oursLines);
+  if (needBlankSep) out.push("");
+  pushAll(out, theirsLines);
+  return out;
 }
 
 function applyHunksToRegion(
@@ -509,11 +1066,11 @@ function applyHunksToRegion(
   const out: string[] = [];
   let cursor = regionStart;
   for (const h of hunks) {
-    out.push(...baseLines.slice(cursor, h.baseStart));
-    out.push(...h.lines);
+    pushAll(out, baseLines, cursor, h.baseStart);
+    pushAll(out, h.lines);
     cursor = h.baseEnd;
   }
-  out.push(...baseLines.slice(cursor, regionEnd));
+  pushAll(out, baseLines, cursor, regionEnd);
   return out;
 }
 
@@ -523,7 +1080,15 @@ function applyHunksToRegion(
  */
 export function merge3Text(baseRaw: string, oursRaw: string, theirsRaw: string): Merge3Result {
   const hasBom = oursRaw.startsWith("\uFEFF");
-  const eol = oursRaw.includes("\r\n") ? "\r\n" : baseRaw.includes("\r\n") ? "\r\n" : "\n";
+  const eol = oursRaw.includes("\r\n")
+    ? "\r\n"
+    : oursRaw.includes("\n")
+      ? "\n"
+      : baseRaw.includes("\r\n")
+        ? "\r\n"
+        : theirsRaw.includes("\r\n")
+          ? "\r\n"
+          : "\n";
   const normalize = (s: string) => s.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
 
   const bNorm = normalize(baseRaw);
@@ -539,7 +1104,8 @@ export function merge3Text(baseRaw: string, oursRaw: string, theirsRaw: string):
     return { ok: true, content: oursRaw, changed: false };
   }
   if (oNorm === bNorm) {
-    return { ok: true, content: formatOut(tNorm), changed: true };
+    const next = formatOut(tNorm);
+    return { ok: true, content: next, changed: next !== oursRaw };
   }
   if (bNorm === "") {
     return { ok: false, conflicts: 1 };
@@ -564,13 +1130,15 @@ export function merge3Text(baseRaw: string, oursRaw: string, theirsRaw: string):
     const t = theirsHunks[j];
 
     if (o.baseEnd < t.baseStart) {
-      mergedLines.push(...baseLines.slice(cursor, o.baseStart), ...o.lines);
+      pushAll(mergedLines, baseLines, cursor, o.baseStart);
+      pushAll(mergedLines, o.lines);
       cursor = o.baseEnd;
       i++;
       continue;
     }
     if (t.baseEnd < o.baseStart) {
-      mergedLines.push(...baseLines.slice(cursor, t.baseStart), ...t.lines);
+      pushAll(mergedLines, baseLines, cursor, t.baseStart);
+      pushAll(mergedLines, t.lines);
       cursor = t.baseEnd;
       j++;
       continue;
@@ -601,14 +1169,14 @@ export function merge3Text(baseRaw: string, oursRaw: string, theirsRaw: string):
       }
     }
 
-    mergedLines.push(...baseLines.slice(cursor, cStart));
+    pushAll(mergedLines, baseLines, cursor, cStart);
     cursor = cEnd;
 
     const oursRegion = applyHunksToRegion(baseLines, cStart, cEnd, clusterOurs);
     const theirsRegion = applyHunksToRegion(baseLines, cStart, cEnd, clusterTheirs);
 
     if (arraysEqual(oursRegion, theirsRegion)) {
-      mergedLines.push(...oursRegion);
+      pushAll(mergedLines, oursRegion);
       continue;
     }
 
@@ -618,15 +1186,18 @@ export function merge3Text(baseRaw: string, oursRaw: string, theirsRaw: string):
       clusterTheirs.every((h) => h.baseStart === h.baseEnd);
 
     if (isPureSameOffsetInsertion) {
-      const mergedImports = tryMergePureImportInsertions(oursRegion, theirsRegion);
-      if (mergedImports) {
-        mergedLines.push(...mergedImports);
-        continue;
-      }
-      const mergedDecls = tryMergeTopLevelDeclarations(baseLines, cStart, oursRegion, theirsRegion);
-      if (mergedDecls) {
-        mergedLines.push(...mergedDecls);
-        continue;
+      const before = scanBrackets(baseLines.slice(0, cStart));
+      if (before.depth === 0 && !before.inStringOrComment) {
+        const mergedImports = tryMergePureImportInsertions(oursRegion, theirsRegion);
+        if (mergedImports) {
+          pushAll(mergedLines, mergedImports);
+          continue;
+        }
+        const mergedDecls = tryMergeTopLevelDeclarations(baseLines, oursRegion, theirsRegion);
+        if (mergedDecls) {
+          pushAll(mergedLines, mergedDecls);
+          continue;
+        }
       }
     }
 
@@ -635,27 +1206,28 @@ export function merge3Text(baseRaw: string, oursRaw: string, theirsRaw: string):
 
   while (i < oursHunks.length) {
     const o = oursHunks[i++];
-    mergedLines.push(...baseLines.slice(cursor, o.baseStart), ...o.lines);
+    pushAll(mergedLines, baseLines, cursor, o.baseStart);
+    pushAll(mergedLines, o.lines);
     cursor = o.baseEnd;
   }
   while (j < theirsHunks.length) {
     const t = theirsHunks[j++];
-    mergedLines.push(...baseLines.slice(cursor, t.baseStart), ...t.lines);
+    pushAll(mergedLines, baseLines, cursor, t.baseStart);
+    pushAll(mergedLines, t.lines);
     cursor = t.baseEnd;
   }
-  mergedLines.push(...baseLines.slice(cursor));
+  pushAll(mergedLines, baseLines, cursor);
 
   if (conflicts > 0) {
     return { ok: false, conflicts };
   }
 
-  const theirsTouchedEnd = theirsHunks.at(-1)?.baseEnd === baseLines.length;
+  const baseNl = baseSplit.hasTrailingNewline;
+  const oursNl = oursSplit.hasTrailingNewline;
+  const theirsNl = theirsSplit.hasTrailingNewline;
   const keepTrailingNl =
     mergedLines.length > 0 &&
-    (oursSplit.hasTrailingNewline ||
-      (baseSplit.hasTrailingNewline
-        ? theirsSplit.hasTrailingNewline
-        : theirsTouchedEnd && theirsSplit.hasTrailingNewline));
+    (oursNl === theirsNl ? oursNl : oursNl !== baseNl ? oursNl : theirsNl);
 
   const normOut = mergedLines.length === 0 ? "" : mergedLines.join("\n") + (keepTrailingNl ? "\n" : "");
   const finalOut = formatOut(normOut);

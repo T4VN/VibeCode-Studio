@@ -628,7 +628,7 @@ export class AgentController {
           const fdeEnabled = vscode.workspace.getConfiguration("vibecode").get<boolean>("fde.enabled", false);
           const trace =
             fdeEnabled && traceMode !== "none" && this.#traceStore
-              ? new RunTraceCollector(traceMode, req.prompt.slice(0, 100))
+              ? new RunTraceCollector(traceMode, req.prompt)
               : undefined;
           let lastStepAt = Date.now();
           let pendingTool: { name: string; target?: string } | null = null;
@@ -701,7 +701,7 @@ export class AgentController {
         }
         const trace =
           fdeEnabled && traceMode !== "none" && this.#traceStore
-            ? new RunTraceCollector(traceMode, req.prompt.slice(0, 100))
+            ? new RunTraceCollector(traceMode, req.prompt)
             : undefined;
         const raw = createApiBackend({
           provider,
@@ -710,6 +710,16 @@ export class AgentController {
           nativeTools,
           allowWebFetch,
           mcpServers,
+          revalidateMcpServer: async (serverId: string) => {
+            const currentCfg = vscode.workspace.getConfiguration("vibecode");
+            if (!currentCfg.get<boolean>("fde.enabled", false)) return null;
+            const srv = sanitizeMcpServers(currentCfg.get<unknown>("mcp.servers")).find(
+              (s) => s.id === serverId && s.enabled,
+            );
+            if (!srv) return null;
+            const token = this.#secrets ? await readMcpToken(this.#secrets, srv.id, srv.url) : undefined;
+            return { server: srv, token };
+          },
           requestApproval: unattended ? undefined : approvalFn,
           onTraceSpan: (span) => trace?.addSpan(span),
         });

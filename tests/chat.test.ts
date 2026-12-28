@@ -1406,3 +1406,186 @@ test("Chat: concurrent tabs merge non-overlapping edits to the same file and blo
   await until("conflict warning shown", () => warnings.some((w) => /Chưa áp dụng/.test(w)));
   assert.match(app.read("src/app.ts") ?? "", /return 'f3-a'/, "Tab 3 edit is preserved");
 });
+
+test("Chat Round-2 guards: multibyte fileBases budget, open gitignored file apply, mergedPaths persistence, and restoringScroll popover guard", async (t) => {
+  const { serializeChatHistoryForStorage, deserializeChatHistory } = await import(
+    "../packages/vscode-extension/src/chat-session.ts"
+  );
+  // CR [16]: 110,000 CJK chars (~330 KB UTF-8) in fileBases.baseContent must NOT evict a 1-char proposal or exceed 240 KiB.
+  const cjkBase = "漢".repeat(110_000);
+  const savedCjk = serializeChatHistoryForStorage([
+    {
+      role: "assistant",
+      text: "done",
+      files: [{ path: "a.ts", content: "x" }],
+      fileBases: { "a.ts": { baseHash: "h1", baseContent: cjkBase } },
+      mergedPaths: ["a.ts"],
+    },
+  ]);
+  assert.ok(Buffer.byteLength(JSON.stringify(savedCjk), "utf8") <= 240 * 1024);
+  assert.deepEqual(savedCjk[0].files, [{ path: "a.ts", content: "x" }]);
+  assert.equal(savedCjk[0].fileBases?.["a.ts"]?.baseContent, undefined);
+  assert.equal(savedCjk[0].fileBases?.["a.ts"]?.baseHash, "h1");
+  const restoredCjk = deserializeChatHistory(JSON.parse(JSON.stringify(savedCjk)));
+  assert.deepEqual(restoredCjk[0].mergedPaths, ["a.ts"]);
+
+  // CR [16]: when total history exceeds 240 KiB due to baselines across messages, baselines drop BEFORE proposed files.
+  const mediumBase = "b".repeat(90_000);
+  const multi = serializeChatHistoryForStorage([
+    {
+      role: "assistant",
+      text: "m1",
+      files: [{ path: "one.ts", content: "export const one = 1;" }],
+      fileBases: { "one.ts": { baseHash: "h1", baseContent: mediumBase } },
+    },
+    {
+      role: "assistant",
+      text: "m2",
+      files: [{ path: "two.ts", content: "export const two = 2;" }],
+      fileBases: { "two.ts": { baseHash: "h2", baseContent: mediumBase } },
+    },
+    {
+      role: "assistant",
+      text: "m3",
+      files: [{ path: "three.ts", content: "export const three = 3;" }],
+      fileBases: { "three.ts": { baseHash: "h3", baseContent: mediumBase } },
+    },
+  ]);
+  assert.ok(Buffer.byteLength(JSON.stringify(multi), "utf8") <= 240 * 1024);
+  assert.equal(multi.length, 3, "All 3 messages survive once old baselines are stripped first");
+  assert.ok(multi.every((m) => Array.isArray(m.files) && m.files.length === 1), "No proposed files were dropped");
+
+  // CR [16]: when a single message's files exceed the cap and get stripped, fileBases is stripped too.
+  const hugeProposal = serializeChatHistoryForStorage([
+    {
+      role: "assistant",
+      text: "huge",
+      files: [{ path: "big.ts", content: "漢".repeat(90_000) }],
+      fileBases: { "big.ts": { baseHash: "h-big" } },
+    },
+  ]);
+  assert.equal(hugeProposal[0].files, undefined);
+  assert.equal(hugeProposal[0].fileBases, undefined);
+  assert.equal(hugeProposal[0].filesNotSaved, true);
+
+  // CR [20] & CR [22]: open .gitignore'd file applies cleanly without false "added" conflict, and sidebar webview guards restoringScroll.
+  const countFile = "ran-merged-checks.txt";
+  const pkg = JSON.stringify({
+    scripts: {
+      test: `node -e "require('node:fs').appendFileSync('${countFile}','1')"`,
+    },
+  });
+  const baseA = "export function top() { return 't0'; }\n\nexport function mid() { return 'm0'; }\n\nexport function bot() { return 'b0'; }\n";
+  const app = await start(t, {
+    ".gitignore": "local-notes.txt\nran-merged-checks.txt\n",
+    "local-notes.txt": "note 1\n",
+    "package.json": pkg,
+    "a.js": baseA,
+    "b.js": "export const b = 0;\n",
+  });
+  assert.match(app.html(), /let restoringScroll = true;/);
+  assert.match(app.html(), /if \(restoringScroll\) return;/);
+
+  const mockWin = mock.window as Record<string, unknown>;
+  mockWin.activeTextEditor = {
+    document: { uri: uri(path.join(root, "local-notes.txt")), getText: () => "note 1\n" },
+    selection: {},
+  };
+  t.after(() => {
+    mockWin.activeTextEditor = undefined;
+  });
+  warnings.length = 0;
+  app.post({ type: "sendPrompt", prompt: "update local notes" });
+  (await app.call(1)).end(vibeFile("local-notes.txt", "note 1\nnote 2\n"));
+  await app.idle();
+  app.post({ type: "applyAll", msgIndex: 1 });
+  await until("ignored file updated", () => app.read("local-notes.txt") === "note 1\nnote 2\n");
+  assert.equal(warnings.some((w) => /Chưa áp dụng/.test(w)), false, "Existing gitignored file must not trigger a false added-file conflict");
+
+  // CR [21]: Team changes a.js & b.js; partial apply of a.js 3-way merges with concurrent disk edit;
+  // applying b.js next (no merge on b.js) must STILL run Post-Apply Check instead of skipping via TeamVerifiedStamp!
+  app.store.set(POST_APPLY_STORAGE_KEY, {
+    commands: ["npm run test"],
+    site: null,
+    approvedScripts: scriptsOf(pkg),
+  });
+  config.set("vibecode.agents.decisionGate", false);
+  config.set("vibecode.agents.crossAudit", false);
+  config.set("vibecode.agents.parallelCoders", false);
+  app.post({ type: "setRunMode", value: "team" });
+  app.post({ type: "sendPrompt", prompt: "team edit a.js and b.js" });
+  (await app.call(2)).end(
+    JSON.stringify({
+      summary: "Update a.js and b.js",
+      steps: [{ title: "Update both", files: ["a.js", "b.js"] }],
+      doneWhen: ["test pass"],
+      parallelGroups: [],
+    }),
+  );
+  await until("plan waiting", () => app.html().includes('data-action="planApprove"'));
+  app.post({ type: "planApprove" });
+  (await app.call(3)).end(
+    `${vibeFile("a.js", baseA.replace("return 'b0'", "return 'b1-team'"))}\n${vibeFile("b.js", "export const b = 1;\n")}`,
+  );
+  (await app.call(4)).end(JSON.stringify({ summary: "Pass", issues: [], learned: [] }));
+  await app.idle();
+
+  // Simulate concurrent edit on top of a.js before partial apply #0
+  fs.writeFileSync(path.join(root, "a.js"), baseA.replace("return 't0'", "return 't1-disk'"), "utf8");
+  const teamApplyMatch = [...app.chatText().matchAll(/data-action="applyFile" data-msg="(\d+)" data-file="0"/g)].at(-1);
+  assert.ok(teamApplyMatch);
+  const teamMsgIdx = Number(teamApplyMatch[1]);
+
+  app.post({ type: "applyFile", msgIndex: teamMsgIdx, fileIndex: 0 });
+  await until("a.js merged", () => {
+    const diskA = app.read("a.js") ?? "";
+    return diskA.includes("t1-disk") && diskA.includes("b1-team");
+  });
+  // Now apply b.js (fileIndex 1, which does NOT merge): Post-Apply Check must run because a.js merged earlier!
+  const beforeChecks = (app.read(countFile) ?? "").length;
+  app.post({ type: "applyFile", msgIndex: teamMsgIdx, fileIndex: 1 });
+  await until(
+    "b.js applied and post-apply check completed for merged workspace",
+    () => (app.read(countFile) ?? "").length > beforeChecks && app.chatText().includes('data-post-apply="passed"'),
+  );
+
+  // CR [19]: runWorkspaceEvalSuite enforces vibecode.agents.fallback strictly in both directions.
+  const evalRel = ".vibecode/evals/fallback-guard.eval.json";
+  fs.mkdirSync(path.join(root, ".vibecode", "evals"), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, evalRel),
+    JSON.stringify({
+      name: "Fallback Guard",
+      prompts: ["{{input}}"],
+      tests: [{ id: "t1", vars: { input: "ping" }, assert: [{ type: "contains", value: "pong" }] }],
+    }),
+    "utf8",
+  );
+  const evalProvider = provider as unknown as {
+    runWorkspaceEvalSuite: (r: string, s: string) => Promise<{ passed: number }>;
+  };
+  config.set("vibecode.agents.fallback", []);
+  config.set("vibecode.engine", "api");
+  config.set("vibecode.provider", "gemini");
+  await assert.rejects(
+    () => evalProvider.runWorkspaceEvalSuite(root, evalRel),
+    /Chưa có API key cho gemini/,
+    "Missing API key with empty fallback list must never silently pick a signed-in CLI",
+  );
+
+  const callsBeforeCliFail = app.calls.length;
+  config.set("vibecode.provider", "custom");
+  config.set("vibecode.engine", "codex");
+  config.set("vibecode.agents.codexPath", "none");
+  await assert.rejects(
+    () => evalProvider.runWorkspaceEvalSuite(root, evalRel),
+    "Failed selected CLI with empty fallback list must never silently fall through to streamAiGeneration",
+  );
+  assert.equal(app.calls.length, callsBeforeCliFail);
+
+  config.set("vibecode.agents.fallback", ["api-custom"]);
+  const evalPromise = evalProvider.runWorkspaceEvalSuite(root, evalRel);
+  (await app.call(callsBeforeCliFail + 1)).end("pong");
+  const evalRes = await evalPromise;
+  assert.equal(evalRes.passed, 1, "Authorized api-custom in vibecode.agents.fallback succeeds");
+});

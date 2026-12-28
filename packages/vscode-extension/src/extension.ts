@@ -348,6 +348,35 @@ function readOpenFileName(): string | null {
 /** The problems that an AI may see. The message of one can quote the line it is about. */
 const readProblems = () => collectWorkspaceDiagnostics(20).filter((d) => !isSecretFile(d.file.replaceAll("\\", "/")));
 
+function captureExplicitBaselineEntry(root: string, relPath: string): ProposedFileBase | undefined {
+  const clean = sanitizeRelativeWorkspacePath(relPath.replaceAll("\\", "/"));
+  if (!clean || isSecretFile(clean)) return undefined;
+  let cur = root;
+  for (const part of clean.split("/")) {
+    cur = path.join(cur, part);
+    const st = fs.lstatSync(cur, { throwIfNoEntry: false });
+    if (!st || st.isSymbolicLink()) return undefined;
+  }
+  const st = fs.lstatSync(cur, { throwIfNoEntry: false });
+  if (!st || !st.isFile()) return undefined;
+  const baseHash = hashFile(cur);
+  if (baseHash === null) return undefined;
+  if (st.size <= 512 * 1024) {
+    try {
+      const bytes = fs.readFileSync(cur);
+      if (!bytes.includes(0)) {
+        const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+        if (scanFilesForLeakedSecrets([{ path: clean, content: text }]).length === 0) {
+          return { baseHash, baseContent: text };
+        }
+      }
+    } catch {
+      // Fall back to hash-only baseline entry.
+    }
+  }
+  return { baseHash };
+}
+
 /** The open file for an AI that cannot open files. */
 function readActiveFile(): VirtualFile | undefined {
   const doc = vscode.window.activeTextEditor?.document;
@@ -493,17 +522,19 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     }
     const cfg = getConfig();
     const apiKey = (await this.#secrets.getKey(cfg.provider)) ?? "";
-    const { engine } = readAgentSettings();
+    const agentSettings = readAgentSettings();
+    const { engine } = agentSettings;
     const hasApi = Boolean(apiKey) || cfg.provider === "custom";
-    let cliEngine: AgentId | null = engine !== "api" ? engine : null;
-    if (!cliEngine && !hasApi) {
-      cliEngine =
-        (await this.#agents.nextFallback(new Set([apiAgentOf(cfg.provider)]))) ??
-        this.#agents.statuses.find((s) => Boolean(s.path) && s.auth === "signed-in")?.id ??
-        null;
-    }
-    if (!hasApi && !cliEngine) {
-      throw new Error(tr`Chưa có API key cho ${cfg.provider}.`);
+    const primaryAgent: AgentId = engine !== "api" ? engine : apiAgentOf(cfg.provider);
+    const initialTried = new Set<AgentId>();
+    let activeAgent: AgentId = primaryAgent;
+    if (engine === "api" && !hasApi) {
+      initialTried.add(primaryAgent);
+      const standIn = await this.#agents.nextFallback(initialTried);
+      if (!standIn) {
+        throw new Error(tr`Chưa có API key cho ${cfg.provider}.`);
+      }
+      activeAgent = standIn;
     }
 
     let totalInputTokens = 0;
@@ -514,49 +545,80 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       sig: AbortSignal,
     ): Promise<{ output: string; latencyMs: number; costUsd?: number }> => {
       const started = Date.now();
-      if (cliEngine && (engine !== "api" || !hasApi)) {
-        const res = await this.#agents.writeText(cliEngine, systemPrompt, userPrompt, sig);
-        if (!res || res.status === "cancelled") {
-          sig.throwIfAborted();
-          throw new Error(tr("Đã dừng kiểm tra."));
+      const callTried = new Set<AgentId>(initialTried);
+      let candidate: AgentId = activeAgent;
+      for (;;) {
+        if (isCliAgentId(candidate)) {
+          const res = await this.#agents.writeText(candidate, systemPrompt, userPrompt, sig);
+          if (!res || res.status === "cancelled") {
+            sig.throwIfAborted();
+            throw new Error(tr("Đã dừng kiểm tra."));
+          }
+          if (res.status === "ok") {
+            activeAgent = candidate;
+            totalInputTokens += res.usage?.inputTokens ?? 0;
+            totalOutputTokens += res.usage?.outputTokens ?? 0;
+            const cliCost = typeof res.costUsd === "number" && Number.isFinite(res.costUsd) ? res.costUsd : undefined;
+            return {
+              output: res.text,
+              latencyMs: Math.max(1, Date.now() - started),
+              ...(cliCost !== undefined ? { costUsd: cliCost } : {}),
+            };
+          }
+          callTried.add(candidate);
+          this.#agents.noteFailure(candidate, res.errorKind, res.errorMessage);
+          const replaceable = (res.errorKind ?? "other") !== "other" && !sig.aborted;
+          const next = replaceable ? await this.#agents.nextFallback(callTried) : null;
+          if (!next) {
+            throw new Error(res.errorMessage ?? tr("AI trả lời trống."));
+          }
+          candidate = next;
+          continue;
         }
-        if (res.status === "ok") {
-          totalInputTokens += res.usage?.inputTokens ?? 0;
-          totalOutputTokens += res.usage?.outputTokens ?? 0;
-          const cliCost = typeof res.costUsd === "number" && Number.isFinite(res.costUsd) ? res.costUsd : undefined;
+
+        const targetProvider = candidate.slice(4) as AiProviderId;
+        const targetKey = targetProvider === cfg.provider ? apiKey : ((await this.#secrets.getKey(targetProvider)) ?? "");
+        const targetModel =
+          targetProvider === cfg.provider
+            ? cfg.model
+            : (agentSettings.models[candidate] || DEFAULT_AI_MODELS[targetProvider]);
+        try {
+          let usage: AiUsage | undefined;
+          const output = await streamAiGeneration({
+            provider: targetProvider,
+            apiKey: targetKey || "ollama",
+            model: targetModel,
+            customEndpoint: cfg.customBaseUrl,
+            customBaseUrl: cfg.customBaseUrl,
+            systemPrompt,
+            userPrompt,
+            signal: sig,
+            onUsage: (u) => {
+              usage = u;
+            },
+          });
+          activeAgent = candidate;
+          totalInputTokens += usage?.inputTokens ?? 0;
+          totalOutputTokens += usage?.outputTokens ?? 0;
+          const estimated = usage ? estimateApiCostUsd(targetProvider, targetModel, usage) : null;
+          const costUsd = estimated !== null ? estimated : undefined;
           return {
-            output: res.text,
+            output,
             latencyMs: Math.max(1, Date.now() - started),
-            ...(cliCost !== undefined ? { costUsd: cliCost } : {}),
+            ...(costUsd !== undefined ? { costUsd } : {}),
           };
-        }
-        if (!hasApi) {
-          throw new Error(res.errorMessage ?? tr("AI trả lời trống."));
+        } catch (err) {
+          callTried.add(candidate);
+          const reason = describeFailure(err, labelOf(candidate), targetProvider, cfg.customBaseUrl);
+          this.#agents.noteFailure(candidate, reason.kind, reason.message);
+          const next =
+            sig.aborted || reason.kind === "other"
+              ? null
+              : await this.#agents.nextFallback(callTried);
+          if (!next) throw err;
+          candidate = next;
         }
       }
-      let usage: AiUsage | undefined;
-      const output = await streamAiGeneration({
-        provider: cfg.provider,
-        apiKey: apiKey || "ollama",
-        model: cfg.model,
-        customEndpoint: cfg.customBaseUrl,
-        customBaseUrl: cfg.customBaseUrl,
-        systemPrompt,
-        userPrompt,
-        signal: sig,
-        onUsage: (u) => {
-          usage = u;
-        },
-      });
-      totalInputTokens += usage?.inputTokens ?? 0;
-      totalOutputTokens += usage?.outputTokens ?? 0;
-      const estimated = usage ? estimateApiCostUsd(cfg.provider, cfg.model, usage) : null;
-      const costUsd = estimated !== null ? estimated : undefined;
-      return {
-        output,
-        latencyMs: Math.max(1, Date.now() - started),
-        ...(costUsd !== undefined ? { costUsd } : {}),
-      };
     };
 
     const evalSig = signal ?? new AbortController().signal;
@@ -2056,14 +2118,20 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   #pickFileBases(
     baseline: ReadonlyMap<string, ProposedFileBase> | undefined,
     files: readonly VirtualFile[],
+    root?: string,
   ): Record<string, ProposedFileBase> | undefined {
     if (!baseline || files.length === 0) return undefined;
     const out: Record<string, ProposedFileBase> = {};
     for (const f of files) {
       const clean = sanitizeRelativeWorkspacePath(f.path.replaceAll("\\", "/")) ?? f.path;
-      out[f.path] = baseline.get(clean) ?? { baseHash: null };
+      const known = baseline.get(clean);
+      if (known) {
+        out[f.path] = known;
+      } else if (!root || !fs.existsSync(path.join(root, clean))) {
+        out[f.path] = { baseHash: null };
+      }
     }
-    return out;
+    return Object.keys(out).length > 0 ? out : undefined;
   }
 
   /** Adds the answer to the chat and does with its files what the user allows. */
@@ -2094,7 +2162,8 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       return;
     }
     const files = parseVibeFilesFromResponse(text);
-    const fileBases = this.#pickFileBases(turn.baseline, files);
+    const rootForBases = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const fileBases = this.#pickFileBases(turn.baseline, files, rootForBases);
     chat.push({
       role: "assistant",
       text,
@@ -2334,6 +2403,9 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     }
     if (result.applied.length > 0) {
       const mergedCount = result.merged?.length ?? 0;
+      if (result.merged?.length) {
+        msg.mergedPaths = [...new Set([...(msg.mergedPaths ?? []), ...result.merged])];
+      }
       void vscode.window.showInformationMessage(
         mergedCount > 0
           ? tr`Đã áp dụng ${result.applied.length} tệp (tự gộp an toàn ${mergedCount} tệp có thay đổi từ tab khác).`
@@ -2366,6 +2438,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         this.#allMessageChangesApplied(chat, msg) &&
         result.conflicts.length === 0 &&
         result.unsaved.length === 0;
+      const appliedPathsNow = chat.appliedPaths(msg);
+      const hasMergedApplied =
+        Boolean(result.merged?.length) ||
+        Boolean(msg.mergedPaths?.some((p) => appliedPathsNow.has(p)));
       if (!savedConfig) {
         if (!msg.changes && !msg.verifiedByTeam && !rawSavedConfig) {
           const hasSomethingToOffer =
@@ -2376,7 +2452,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
             msg.postApply = { state: "unconfigured", checks: [] };
           }
         }
-      } else if (msg.verifiedByTeam && !(result.merged?.length)) {
+      } else if (msg.verifiedByTeam && !hasMergedApplied) {
         if (allClean && this.#appliedFilesUnchanged(root, chat, msg)) {
           const filtered = shouldSkipRedundantTeamChecks(savedConfig, msg.verifiedByTeam, true, {
             currentScripts: this.#readRootScripts(root),
@@ -2579,16 +2655,36 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     chat.progress = [];
     chat.streamText = "";
     const isSpec = message.spec ?? this.#activeTab === "spec";
+    const promptText = message.prompt ?? message.text;
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-    const baseline =
+    const rawBaseline =
       root && vscode.workspace.isTrusted !== false
         ? await captureProjectBaseline(root).catch(() => undefined)
         : undefined;
+    let baseline = rawBaseline;
+    if (root && rawBaseline) {
+      const explicitCandidates = [
+        readOpenFileName(),
+        ...attachments.flatMap((a) => (a.kind === "project" ? [a.name] : [])),
+        ...readMentions(root, promptText),
+      ].filter((p): p is string => Boolean(p));
+      let mutable: Map<string, ProposedFileBase> | null = null;
+      for (const candidate of explicitCandidates) {
+        const clean = sanitizeRelativeWorkspacePath(candidate.replaceAll("\\", "/"));
+        if (!clean || (mutable ?? rawBaseline).has(clean)) continue;
+        const entry = captureExplicitBaselineEntry(root, clean);
+        if (entry) {
+          mutable ??= new Map(rawBaseline);
+          mutable.set(clean, entry);
+        }
+      }
+      if (mutable) baseline = mutable;
+    }
     const turn: Turn = {
       chat,
       signal,
       attachments,
-      prompt: message.prompt ?? message.text,
+      prompt: promptText,
       mode: message.mode ?? this.#runMode,
       spec: isSpec,
       specMode: isSpec ? (message.specMode ?? "solo") : "solo",
@@ -2991,7 +3087,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     });
 
     const recordDirectTrace = vscode.workspace.getConfiguration("vibecode").get<boolean>("fde.enabled", false);
-    const directTrace = recordDirectTrace ? new RunTraceCollector("chat", prompt.slice(0, 100)) : null;
+    const directTrace = recordDirectTrace ? new RunTraceCollector("chat", prompt) : null;
     const directStarted = Date.now();
     let fullText: string;
     try {
