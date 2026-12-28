@@ -943,6 +943,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     text-align: left;
     cursor: pointer;
   }
+  .tb-combo-opt[hidden], .tb-combo-sep[hidden], .tb-combo-empty[hidden] { display: none; }
   .tb-combo-opt:hover, .tb-combo-opt.is-active { background: var(--vb-hover); color: var(--vb-bright); }
   .tb-combo-opt[aria-selected="true"] {
     background: var(--vb-accent-soft);
