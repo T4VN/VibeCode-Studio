@@ -1799,7 +1799,7 @@ test("VS Code Marketplace & Open VSX package compliance (package.json, optional 
   assert.equal(pkg.version, rootPkg.version);
   assert.equal(pkg.publisher, "t4vn");
   assert.equal(pkg.displayName, "%displayName%");
-  assert.equal(nlsEn.displayName, "Vibecode Studio - AI Coding, Teach, Debug & Deploy (T4VN)");
+  assert.equal(nlsEn.displayName, "Vibecode Studio — AI Coding Team, Teach, n8n & Deploy");
   assert.equal(pkg.homepage, "https://vibecode.t4vn.com");
   assert.deepEqual(pkg.repository, {
     type: "git",
@@ -1893,7 +1893,7 @@ test("VS Code Marketplace & Open VSX package compliance (package.json, optional 
   );
   assert.match(
     manifestXml,
-    /<DisplayName>Vibecode Studio - AI Coding, Teach, Debug &amp; Deploy \(T4VN\)<\/DisplayName>/,
+    /<DisplayName>Vibecode Studio — AI Coding Team, Teach, n8n &amp; Deploy<\/DisplayName>/,
   );
   assert.match(manifestXml, /<GalleryFlags>Public<\/GalleryFlags>/);
   assert.match(manifestXml, /<Tags>[^<]*multi-agent[^<]*<\/Tags>/);

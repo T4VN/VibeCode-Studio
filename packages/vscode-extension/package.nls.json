@@ -1,6 +1,6 @@
 {
-  "displayName": "Vibecode Studio - AI Coding, Teach, Debug & Deploy (T4VN)",
-  "description": "Zero-Backend BYOK AI Coding, Teaching, Debugging & Cloudflare Deployments inside VS Code.",
+  "displayName": "Vibecode Studio — AI Coding Team, Teach, n8n & Deploy",
+  "description": "Free, open-source AI coding team for beginners (Teach), pro devs (Vibe) & FDEs. Use Claude, Codex, Antigravity, Kiro, BYOK or Ollama, n8n & 1-click deploy safely.",
   "capabilities.untrustedWorkspaces": "Inspection, deployment, and automation commands only run in trusted workspaces.",
   "viewsContainers.activity": "Vibecode Studio",
   "viewsContainers.n8n": "n8n Automation",

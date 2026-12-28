@@ -26,10 +26,16 @@ An AI team plans, codes and reviews in a safe copy of your project. Nothing chan
 
 ## Why Vibecode Studio?
 
-- **Use the AI you already pay for.** Sign in with your Claude, ChatGPT or Google plan through the official CLIs (Claude Code, Codex, Antigravity, and as an experiment Grok Build, OpenCode and other ACP agents), use your own API key (Gemini, OpenAI, Claude), or run Ollama on your computer.
+- **Use the AI you already pay for.** Sign in with your Claude, ChatGPT or Google plan through the official CLIs (Claude Code, Codex, Antigravity, and as an experiment Grok Build, OpenCode, Kiro CLI and other ACP agents), use your own API key (Gemini, OpenAI, Claude), or run Ollama on your computer.
 - **You stay in control.** Team and Autopilot work in a temporary copy. You read the diff, then click Apply. Changed your mind? Undo it.
 - **No server in the middle.** Requests go straight from your computer to your AI provider. API keys are kept in the operating system's secret storage, and editor telemetry is turned off.
 - **A familiar editor.** Built on Code-OSS / VSCodium, with extensions from Open VSX.
+
+### One AI studio for every level
+
+- **Beginners & non-coders (`Teach`):** Describe websites and tools naturally, get step-by-step explanations, preview live, and publish in clicks.
+- **Professional developers (`Vibe`):** Concise responses, line-by-line diffs, coordinated AI roles, built-in Git, BYOK / Ollama, and Open VSX extensions.
+- **Forward Deployed Engineers (`FDE`):** Ship live MVPs in hours, build and debug local **n8n** workflows inside the editor, run **Cloudflare** online schedules, scan for leaked secrets, and deploy across clouds in 1 click.
 
 ## Download
 
@@ -78,7 +84,7 @@ You do not need a T4VN account to use AI.
 | **Preview** | Runs your project and opens it beside the chat. When a command fails, one click asks the AI to fix it |
 | **Debug and Git** | Creates the `F5` setup, fixes reported problems and writes commit messages |
 | **All commands** | Type `/` in the chat box to search everything the app can do |
-| **Automation** | Scheduled jobs that run online, and n8n workflows that run on your computer |
+| **Automation** | Open **n8n** directly inside the editor, preview `.n8n.json` visual graphs, update (`PUT`), pull back to Git, run **AI Fix** on failed executions, and deploy **Cloudflare** online schedules |
 | **UI Check** (optional) | Opens your site in a hidden browser and reports page errors |
 | **Security scan** | Finds common weaknesses on your computer, without calling AI |
 | **Website rules** (optional) | Reminds the AI of privacy law (Vietnam, EU, US), policy pages and SEO. This is not legal advice |

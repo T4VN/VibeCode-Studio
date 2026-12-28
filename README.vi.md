@@ -24,10 +24,16 @@
 
 ## Vì sao chọn Vibecode Studio?
 
-- **Dùng AI bạn đã trả tiền.** Dùng gói Claude, ChatGPT hoặc Google qua CLI chính thức (Claude Code, Codex, Antigravity, và đang thử nghiệm Grok Build, OpenCode cùng AI khác hỗ trợ ACP), API key của bạn (Gemini, OpenAI, Claude), hoặc Ollama trên máy.
+- **Dùng AI bạn đã trả tiền.** Dùng gói Claude, ChatGPT hoặc Google qua CLI chính thức (Claude Code, Codex, Antigravity, và đang thử nghiệm Grok Build, OpenCode, Kiro CLI cùng AI khác hỗ trợ ACP), API key của bạn (Gemini, OpenAI, Claude), hoặc Ollama trên máy.
 - **Bạn luôn quyết định.** Team và Autopilot làm trong bản sao tạm. Bạn xem khác biệt rồi mới bấm Áp dụng. Không ưng thì hoàn tác.
 - **Không qua máy chủ trung gian.** Yêu cầu đi thẳng từ máy bạn tới nhà cung cấp AI. API key lưu trong kho bí mật của hệ điều hành, và phần gửi dữ liệu sử dụng của trình soạn thảo đã được tắt.
 - **Trình soạn thảo quen thuộc.** Dựa trên Code-OSS / VSCodium, dùng extension từ Open VSX.
+
+### Một studio AI cho mọi cấp độ
+
+- **Người mới · Chưa biết code (`Teach`):** Mô tả bằng tiếng Việt, xem giải thích từng bước, xem thử trực tiếp và đưa web lên mạng chỉ với vài cú bấm.
+- **Lập trình viên chuyên nghiệp (`Vibe`):** Trả lời gọn, xem diff từng dòng, điều phối đội AI đa vai, Git tích hợp sẵn, BYOK / Ollama và mở rộng Open VSX.
+- **Trợ lý thực chiến cho `FDE`:** Dựng nhanh MVP trong vài giờ, tạo & sửa lỗi quy trình **n8n** ngay trong editor, chạy lịch **Cloudflare** trên mạng, rà lộ mật khẩu và đăng đa nền tảng tức thì.
 
 ## Tải về
 
@@ -76,7 +82,7 @@ Không cần tài khoản T4VN để dùng AI.
 | **Xem thử** | Chạy dự án và mở trang ngay cạnh khung chat. Lệnh nào báo lỗi thì bấm một nút để nhờ AI sửa |
 | **Debug và Git** | Tạo cấu hình `F5`, sửa lỗi được báo và viết nội dung commit |
 | **Tất cả lệnh** | Gõ `/` trong ô chat để tìm mọi việc app làm được |
-| **Tự động hóa** | Việc chạy định kỳ trên mạng, và quy trình n8n chạy trên máy bạn |
+| **Tự động hóa** | Mở giao diện **n8n** ngay trong editor, xem sơ đồ `.n8n.json`, cập nhật (`PUT`), kéo về Git, **Sửa lỗi AI** từ log chạy lỗi và đặt lịch **Cloudflare** trên mạng |
 | **UI Check** (tùy chọn) | Mở thử web bằng trình duyệt ẩn và báo lỗi trang |
 | **Quét bảo mật** | Tìm lỗi phổ biến ngay trên máy, không gọi AI |
 | **Quy tắc website** (tùy chọn) | Nhắc AI về luật dữ liệu (Việt Nam, EU, Mỹ), trang chính sách và SEO. Đây không phải tư vấn pháp lý |

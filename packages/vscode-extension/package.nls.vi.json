@@ -1,6 +1,6 @@
 {
-  "displayName": "Vibecode Studio - AI Coding, Teach, Debug & Deploy (T4VN)",
-  "description": "Trợ lý lập trình AI không máy chủ trung gian: BYOK, CLI sẵn có, Teach Mode, Debug F5 và đăng web Cloudflare ngay trong VS Code.",
+  "displayName": "Vibecode Studio — Đội AI lập trình, Teach, n8n & Đăng web",
+  "description": "Đội AI lập trình miễn phí, mã nguồn mở cho người mới (Teach), lập trình viên (Vibe) và FDE. Sửa trên bản sao an toàn, tích hợp n8n và đăng web đa nền tảng.",
   "capabilities.untrustedWorkspaces": "Các lệnh kiểm tra, đăng web và tự động hóa chỉ chạy trong thư mục đã tin cậy.",
   "viewsContainers.activity": "Vibecode Studio",
   "viewsContainers.n8n": "Tự động hóa n8n",
