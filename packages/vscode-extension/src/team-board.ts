@@ -400,6 +400,7 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
     readonly groups: readonly RoleChoice[][];
     readonly selected: string;
     readonly ariaLabel?: string;
+    readonly labelId?: string;
     readonly inlineWidth?: boolean;
   }): string => {
     const selectedLabel =
@@ -407,11 +408,16 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
       opts.groups[0]?.[0]?.[1] ??
       "";
     const popId = `${opts.id}-pop`;
+    const btnA11y = opts.labelId
+      ? ` aria-labelledby="${escapeHtml(opts.labelId)}"`
+      : opts.ariaLabel
+        ? ` aria-label="${escapeHtml(opts.ariaLabel)}"`
+        : "";
     return `<div class="tb-combo${opts.inlineWidth ? " is-inline" : ""}" data-combo-for="${opts.id}"${opts.slot ? ` data-combo-slot="${opts.slot}"` : ""}>
       <select id="${opts.id}" class="tb-native-select"${opts.slot ? ` data-slot-select="${opts.slot}"` : ""}${opts.ariaLabel ? ` aria-label="${escapeHtml(opts.ariaLabel)}"` : ""} title="${escapeHtml(selectedLabel)}" tabindex="-1" aria-hidden="true">${opts.groups
         .map((g) => renderOptions(opts.selected, g))
         .join("<hr>")}</select>
-      <button type="button" class="tb-combo-btn" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="${popId}" data-combo-trigger="${opts.id}" title="${escapeHtml(selectedLabel)}">
+      <button type="button" class="tb-combo-btn" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="${popId}" data-combo-trigger="${opts.id}"${btnA11y} title="${escapeHtml(selectedLabel)}">
         <span class="tb-combo-label">${escapeHtml(selectedLabel)}</span>
         <span class="tb-combo-caret" aria-hidden="true">▾</span>
       </button>
@@ -431,6 +437,7 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
     agent: AgentId | "",
     pinnedModel: string | undefined,
     sameAsLabel: string,
+    labelId: string,
   ): string => {
     const fallbackAgent = slot === "secondaryCoder" ? roles.coder || engineAgent : engineAgent;
     const current = agent || (pinnedModel ? fallbackAgent : null);
@@ -440,6 +447,7 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
       slot,
       groups: [[["", sameAsLabel]], ...groups],
       selected,
+      labelId,
     });
   };
 
@@ -589,10 +597,10 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
           <div class="tb-col-title">${en ? "2. Planning" : "2. Lập kế hoạch"}</div>
           <div class="tb-seat" data-slot-drop="planner">
             <div class="tb-seat-head">
-              <label for="vb-role-planner" class="tb-seat-label">${en ? "Planner" : "Lập kế hoạch"}</label>
+              <label id="lbl-vb-role-planner" for="vb-role-planner" class="tb-seat-label">${en ? "Planner" : "Lập kế hoạch"}</label>
               ${showMeeting ? `<span class="tb-meeting-tag">${en ? "Meeting: Product" : "Họp: Sản phẩm"}</span>` : ""}
             </div>
-            ${renderSeatSelect("vb-role-planner", "planner", roles.planner, roleModels.planner, en ? "Same as chat AI" : "Giống AI trả lời")}
+            ${renderSeatSelect("vb-role-planner", "planner", roles.planner, roleModels.planner, en ? "Same as chat AI" : "Giống AI trả lời", "lbl-vb-role-planner")}
           </div>
         </article>
 
@@ -600,10 +608,10 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
           <div class="tb-col-title">${en ? "3. Coding" : "3. Viết code"}</div>
           <div class="tb-seat" data-slot-drop="coder">
             <div class="tb-seat-head">
-              <label for="vb-role-coder" class="tb-seat-label">${en ? "Lane 1 (Primary Coder)" : "Làn 1 (Viết code chính)"}</label>
+              <label id="lbl-vb-role-coder" for="vb-role-coder" class="tb-seat-label">${en ? "Lane 1 (Primary Coder)" : "Làn 1 (Viết code chính)"}</label>
               ${showMeeting ? `<span class="tb-meeting-tag">${en ? "Meeting: Engineering" : "Họp: Kỹ thuật"}</span>` : ""}
             </div>
-            ${renderSeatSelect("vb-role-coder", "coder", roles.coder, roleModels.coder, en ? "Same as chat AI" : "Giống AI trả lời")}
+            ${renderSeatSelect("vb-role-coder", "coder", roles.coder, roleModels.coder, en ? "Same as chat AI" : "Giống AI trả lời", "lbl-vb-role-coder")}
           </div>
           <label class="tb-toggle">
             <input type="checkbox" id="vb-parallel" data-toggle-key="parallelCoders" ${parallelCoders ? "checked" : ""} />
@@ -611,9 +619,9 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
           </label>
           <div class="tb-seat${parallelCoders || crossAudit ? "" : " is-dim"}" data-slot-drop="secondaryCoder">
             <div class="tb-seat-head">
-              <label for="vb-role-secondary-coder" class="tb-seat-label">${en ? "Lane 2 (Secondary Coder)" : "Làn 2 (Người viết thứ hai)"}</label>
+              <label id="lbl-vb-role-secondary-coder" for="vb-role-secondary-coder" class="tb-seat-label">${en ? "Lane 2 (Secondary Coder)" : "Làn 2 (Người viết thứ hai)"}</label>
             </div>
-            ${renderSeatSelect("vb-role-secondary-coder", "secondaryCoder", secondaryCoder, roleModels.secondaryCoder, en ? "Same as primary coder" : "Giống người viết code chính")}
+            ${renderSeatSelect("vb-role-secondary-coder", "secondaryCoder", secondaryCoder, roleModels.secondaryCoder, en ? "Same as primary coder" : "Giống người viết code chính", "lbl-vb-role-secondary-coder")}
           </div>
           ${renderStageDropzone("after-code", en ? "Read or Edit" : "Chỉ đọc / Sửa tệp")}
         </article>
@@ -630,10 +638,10 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
           </label>
           <div class="tb-seat" data-slot-drop="reviewer">
             <div class="tb-seat-head">
-              <label for="vb-role-reviewer" class="tb-seat-label">${en ? "Reviewer" : "Rà soát"}</label>
+              <label id="lbl-vb-role-reviewer" for="vb-role-reviewer" class="tb-seat-label">${en ? "Reviewer" : "Rà soát"}</label>
               ${showMeeting ? `<span class="tb-meeting-tag">${en ? "Meeting: Risk" : "Họp: Rủi ro"}</span>` : ""}
             </div>
-            ${renderSeatSelect("vb-role-reviewer", "reviewer", roles.reviewer, roleModels.reviewer, en ? "Same as chat AI" : "Giống AI trả lời")}
+            ${renderSeatSelect("vb-role-reviewer", "reviewer", roles.reviewer, roleModels.reviewer, en ? "Same as chat AI" : "Giống AI trả lời", "lbl-vb-role-reviewer")}
           </div>
           ${renderStageDropzone("review", en ? "Read-only" : "Chỉ đọc")}
         </article>
@@ -1122,10 +1130,16 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
       let rolesById = new Map(${scriptJson(customRoles.map((r) => [r.id, r]))});
       const stages = ["before-plan", "after-code", "review"];
       let currentFallback = ${scriptJson([...fallback])};
+      let pendingFallback = null;
       let dragging = null;
       let pendingUpdate = null;
       let activeComboPop = null;
       let statusTimer = 0;
+      const sendFallback = (nextList) => {
+        currentFallback = [...nextList];
+        pendingFallback = [...nextList];
+        post({ type: "setFallback", fallback: currentFallback });
+      };
 
       const rootEl = document.getElementById("vb-board-root");
       let dialog = null;
@@ -1161,7 +1175,12 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
             rolesById = new Map(next.customRoles.map((r) => [r.id, r]));
           }
           if (Array.isArray(next.fallback)) {
-            currentFallback = [...next.fallback];
+            if (pendingFallback === null) {
+              currentFallback = [...next.fallback];
+            } else if (JSON.stringify(next.fallback) === JSON.stringify(pendingFallback)) {
+              currentFallback = [...next.fallback];
+              pendingFallback = null;
+            }
           }
           bindBoardDom();
           if (next.saved) showSavedStatus();
@@ -1281,8 +1300,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
                     const without = currentFallback.filter((id) => id !== active.agent);
                     const toIdx = Number(item.dataset.fallbackIndex || "0");
                     without.splice(toIdx, 0, active.agent);
-                    currentFallback = without;
-                    post({ type: "setFallback", fallback: currentFallback });
+                    sendFallback(without);
                   }
                 }
               }
@@ -1375,7 +1393,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
           };
 
           const filterList = (query) => {
-            const tokens = normText(query).trim().split(/\s+/).filter(Boolean);
+            const tokens = normText(query).trim().split(/\\s+/).filter(Boolean);
             const items = [...list.children];
             let matchCount = 0;
             for (const el of items) {
@@ -1559,14 +1577,12 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
           if (!id) return;
           e.target.value = "";
           if (!currentFallback.includes(id)) {
-            currentFallback = [...currentFallback, id];
-            post({ type: "setFallback", fallback: currentFallback });
+            sendFallback([...currentFallback, id]);
           }
         });
         document.querySelectorAll("[data-fallback-remove]").forEach((btn) =>
           btn.addEventListener("click", () => {
-            currentFallback = currentFallback.filter((id) => id !== btn.dataset.fallbackRemove);
-            post({ type: "setFallback", fallback: currentFallback });
+            sendFallback(currentFallback.filter((id) => id !== btn.dataset.fallbackRemove));
           }),
         );
         document.querySelectorAll("[data-fallback-move]").forEach((btn) =>
@@ -1578,8 +1594,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
             if (idx < 0 || nextIdx < 0 || nextIdx >= currentFallback.length) return;
             const copy = [...currentFallback];
             [copy[idx], copy[nextIdx]] = [copy[nextIdx], copy[idx]];
-            currentFallback = copy;
-            post({ type: "setFallback", fallback: currentFallback });
+            sendFallback(copy);
           }),
         );
 

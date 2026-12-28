@@ -337,3 +337,20 @@ test("workflows: resolveSafeWorkflowFile rejects untrusted projects, junctions, 
   fs.symlinkSync(outside, path.join(root, PROJECT_WORKFLOWS_DIR), "junction");
   assert.throws(() => resolveSafeWorkflowFile({ projectRoot: root, projectTrusted: true }, "project", "kiem-tra"));
 });
+
+test("workflows: 50 project workflows do not crowd out user workflows", (t) => {
+  const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "vb-wf-proj-"));
+  const userDir = fs.mkdtempSync(path.join(os.tmpdir(), "vb-wf-user-"));
+  t.after(() => {
+    fs.rmSync(projectRoot, { recursive: true, force: true });
+    fs.rmSync(userDir, { recursive: true, force: true });
+  });
+  const projWfDir = path.join(projectRoot, PROJECT_WORKFLOWS_DIR);
+  fs.mkdirSync(projWfDir, { recursive: true });
+  for (let i = 1; i <= 50; i++) {
+    fs.writeFileSync(path.join(projWfDir, `proj-${i}.md`), `# Project ${i}\nDo ${i}`);
+  }
+  fs.writeFileSync(path.join(userDir, "my-global.md"), "# Global\nGlobal body");
+  const loaded = listWorkflows({ projectRoot, projectTrusted: true, userDir });
+  assert.ok(loaded.some((w) => w.slug === "my-global" && w.scope === "user"));
+});

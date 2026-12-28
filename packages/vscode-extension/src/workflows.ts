@@ -221,18 +221,22 @@ export function listWorkflows(roots: WorkflowRoots): LoadedWorkflow[] {
     const vibeDir = path.join(roots.projectRoot, ".vibecode");
     const projectWorkflowsDir = path.join(roots.projectRoot, PROJECT_WORKFLOWS_DIR);
     if (isPlainDirectory(vibeDir) && isPlainDirectory(projectWorkflowsDir)) {
+      let projectCount = 0;
       for (const wf of readWorkflowDir(projectWorkflowsDir, "project", PROJECT_WORKFLOWS_DIR)) {
-        if (bySlug.size >= MAX_WORKFLOWS) break;
+        if (projectCount >= MAX_WORKFLOWS) break;
         bySlug.set(wf.slug, wf);
+        projectCount += 1;
       }
     }
   }
 
   if (roots.userDir && isPlainDirectory(roots.userDir)) {
+    let userCount = 0;
     for (const wf of readWorkflowDir(roots.userDir, "user", "")) {
       if (bySlug.has(wf.slug)) continue;
-      if (bySlug.size >= MAX_WORKFLOWS) break;
+      if (userCount >= MAX_WORKFLOWS) break;
       bySlug.set(wf.slug, wf);
+      userCount += 1;
     }
   }
 

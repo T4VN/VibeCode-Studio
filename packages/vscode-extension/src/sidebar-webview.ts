@@ -3437,12 +3437,16 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
             b.dataset.value = m.value;
             b.innerHTML = (m.on ? '<span class="vb-menu-check" aria-hidden="true">✓</span>' : '<span class="vb-menu-check" aria-hidden="true"></span>') + "<b></b>";
             b.querySelector("b").textContent = m.label;
+            b.addEventListener("click", () => {
+              post({ type: "setModel", value: m.value });
+            });
             menuResults.appendChild(b);
           }
           menuResults.hidden = matches.length === 0;
           menuEmpty.hidden = matches.length > 0;
         };
         if (menuSearch) {
+          menuSearch.closest(".vb-menu-search-wrap")?.addEventListener("click", (e) => e.stopPropagation());
           menuSearch.addEventListener("input", () => filterMenuSearch(menuSearch.value));
           menuSearch.addEventListener("keydown", (e) => {
             if (e.key === "ArrowDown" && menuResults && !menuResults.hidden) {
@@ -3559,7 +3563,10 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         el.addEventListener("click", () => {
           const action = el.dataset.action;
           if (action === "discardAgents") {
-            agentFields.forEach((field) => (field.el.value = field.before));
+            agentFields.forEach((field) => {
+              field.el.value = field.before;
+              field.el._syncCombo?.();
+            });
             forgetSettings(agentFields.map(({ el }) => el.id));
             showSaveBar();
             return;

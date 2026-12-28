@@ -4,6 +4,7 @@ import { tr, type AiEffort, type AiImage } from "@vibecode/studio-ui";
 import { runProcess } from "./cli-process.ts";
 import type { CustomRoleStage } from "./custom-roles.ts";
 import type { UiCheckReport } from "./ui-check.ts";
+import { findSite, type SiteSource } from "./site-server.ts";
 import type { AgentAccess, AgentBackend, AgentErrorKind, AgentResult, AgentUsage } from "./types.ts";
 import { addAgentUsage } from "./usage.ts";
 import { describeChange, pathsOverlap, type FileChange, type WorkspaceCopy } from "./workspace-copy.ts";
@@ -208,6 +209,8 @@ export interface TeamOutcome {
   readonly agentCalls: number;
   /** Extra steps that failed and were left out, in words for the user. */
   readonly warnings?: readonly string[];
+  readonly checkedScripts?: string;
+  readonly checkedSite?: SiteSource | null;
   readonly uiCheck?: UiCheckReport;
   readonly usage?: AgentUsage;
   readonly costUsd?: number;
@@ -835,6 +838,8 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
 
   const outcome = (status: TeamOutcome["status"]): TeamOutcome => ({
     status, plan, decision, changes, checks, issues, reviewSummary, learned, agentCalls,
+    checkedScripts: scriptsOf(copy.readCopied("package.json")),
+    checkedSite: findSite(copy.dir),
     ...(warnings.length > 0 ? { warnings } : {}),
     ...(totalUsage ? { usage: totalUsage } : {}),
     ...(totalCostUsd !== undefined ? { costUsd: totalCostUsd } : {}),
@@ -975,7 +980,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
             const setupResults = await runChecks(approvedSetup);
             if (setupResults.every((r) => r.passed)) {
               copy.installed = {
-                manifests: await copy.dependencyFingerprint(),
+                manifests: currentManifests,
                 commands: [...approvedSetup],
                 hadNodeModules: fs.existsSync(path.join(copy.dir, "node_modules")),
               };

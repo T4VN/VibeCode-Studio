@@ -180,6 +180,8 @@ const isUiCheckEnabled = (): boolean =>
  * Checks suitable for the real project folder. Never prepends `npm ci` or package installation
  * because the real workspace keeps the user's own `node_modules`.
  */
+const SAFE_SCRIPT_CMD = /^(?:npm|pnpm|yarn|bun)\s+run\s+[A-Za-z0-9:._-]+$/i;
+
 export function suggestPostApplyChecks(root: string): { command: string; source: string }[] {
   let names: string[];
   try {
@@ -192,6 +194,7 @@ export function suggestPostApplyChecks(root: string): { command: string; source:
     names.map((name) => ({ path: name, content: name === "package.json" ? packageJson : "" })),
   )
     .filter((t) => /(^|[\s:-])(test|tests|check|typecheck|lint|vet|pytest)( \.\/\.\.\.)?$/i.test(t.command))
+    .filter((t) => !/^(?:npm|pnpm|yarn|bun)\s+run\s+/i.test(t.command) || SAFE_SCRIPT_CMD.test(t.command))
     .filter((t) => !/no test specified/.test(t.source))
     .map((t) => ({ command: t.command, source: t.source }));
 }

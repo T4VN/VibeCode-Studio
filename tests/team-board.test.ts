@@ -614,4 +614,7 @@ test("Sidebar and Team Board stay in sync: identical ai-team summary line and al
   assert.match(viBoardHtml, /class="tb-combo-search" placeholder="Tìm AI hoặc model…"/);
   assert.match(viBoardHtml, /data-combo-for="vb-cr-agent"/);
   assert.match(viBoardHtml, /data-combo-for="vb-fallback-add"/);
+  assert.match(viBoardHtml, /\.split\(\/\\s\+\/\)/);
+  assert.match(viBoardHtml, /aria-labelledby="lbl-vb-role-planner"/);
+  assert.match(viBoardHtml, /pendingFallback/);
 });

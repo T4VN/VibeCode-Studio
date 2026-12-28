@@ -395,6 +395,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   #pendingBoardWrites = 0;
   #configuredProviders: readonly AiProviderId[] = [];
   readonly #postApplyRuns = new Map<string, ActivePostApplyRun>();
+  readonly #postApplyRootOps = new Map<string, Promise<void>>();
   readonly #latestPostApplyRun = new WeakMap<SidebarChatMessage, ActivePostApplyRun>();
   readonly #userWorkflowsDir: string | null;
 
@@ -482,13 +483,31 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  async #stopPostApplyForRoot(root: string, reason?: string): Promise<void> {
+  #runPostApplyOp(root: string, fn: () => Promise<void>): Promise<void> {
+    const prev = this.#postApplyRootOps.get(root) ?? Promise.resolve();
+    const next = prev.catch(() => {}).then(fn);
+    const tracked = next.finally(() => {
+      if (this.#postApplyRootOps.get(root) === tracked) {
+        this.#postApplyRootOps.delete(root);
+      }
+    });
+    this.#postApplyRootOps.set(root, tracked);
+    return next;
+  }
+
+  async #stopPostApplyNow(root: string, reason?: string): Promise<void> {
     const existing = this.#postApplyRuns.get(root);
     if (!existing) return;
     if (reason) existing.stopReason = reason;
     existing.abort.abort();
-    this.#postApplyRuns.delete(root);
     await (existing.done ?? Promise.resolve()).catch(() => {});
+    if (this.#postApplyRuns.get(root) === existing) {
+      this.#postApplyRuns.delete(root);
+    }
+  }
+
+  async #stopPostApplyForRoot(root: string, reason?: string): Promise<void> {
+    await this.#runPostApplyOp(root, () => this.#stopPostApplyNow(root, reason));
   }
 
   #stopPostApplyForChat(chat: ChatSession, targetMsg?: SidebarChatMessage): void {
@@ -1219,8 +1238,8 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       ? {
           passedCommands,
           uiChecked,
-          approvedScripts: this.#readRootScripts(root),
-          site: findSite(root),
+          approvedScripts: outcome.checkedScripts ?? this.#readRootScripts(root),
+          site: outcome.checkedSite !== undefined ? outcome.checkedSite : findSite(root),
         }
       : undefined;
   }
@@ -1539,11 +1558,16 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       wf.scope,
       wf.slug,
     );
-    const stat = fs.lstatSync(safePath, { throwIfNoEntry: false });
-    if (!stat || stat.isSymbolicLink() || !stat.isFile()) {
+    const stat = fs.lstatSync(wf.filePath, { throwIfNoEntry: false });
+    if (
+      !stat ||
+      stat.isSymbolicLink() ||
+      !stat.isFile() ||
+      path.dirname(path.resolve(wf.filePath)) !== path.dirname(path.resolve(safePath))
+    ) {
       throw new Error(tr("Đường dẫn quy trình không hợp lệ hoặc đi qua liên kết."));
     }
-    await fs.promises.rm(safePath, { force: true });
+    await fs.promises.rm(wf.filePath, { force: true });
     await this.refresh();
     void vscode.window.showInformationMessage(tr`Đã xóa quy trình "/${wf.slug}".`);
   }
@@ -1555,6 +1579,9 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     if (picked === null) return;
     const isEmpty = picked.commands.length === 0 && picked.site === null;
     await savePostApplyConfig(this.#workspaceState, isEmpty ? null : picked);
+    if (isEmpty) {
+      await this.#stopPostApplyForRoot(root, tr("Đã dừng kiểm tra."));
+    }
 
     if (msgIndex !== undefined) {
       const chat = this.#chat;
@@ -2164,59 +2191,62 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     config: PostApplyConfig,
     standingConfig?: PostApplyConfig,
   ): Promise<void> {
-    await this.#stopPostApplyForRoot(root, tr("Đã dừng vì có thay đổi mới."));
-    const abort = new AbortController();
-    const runEntry: ActivePostApplyRun = { abort, chat, message: msg };
-    this.#postApplyRuns.set(root, runEntry);
-    this.#latestPostApplyRun.set(msg, runEntry);
-    msg.postApply = {
-      state: "running",
-      activeStep: config.commands[0] ?? "UI Check",
-      checks: [],
-    };
-    await this.refresh();
+    let runEntry!: ActivePostApplyRun;
+    let abort!: AbortController;
+    await this.#runPostApplyOp(root, async () => {
+      await this.#stopPostApplyNow(root, tr("Đã dừng vì có thay đổi mới."));
+      abort = new AbortController();
+      runEntry = { abort, chat, message: msg };
+      this.#postApplyRuns.set(root, runEntry);
+      this.#latestPostApplyRun.set(msg, runEntry);
+      msg.postApply = {
+        state: "running",
+        activeStep: config.commands[0] ?? "UI Check",
+        checks: [],
+      };
+      await this.refresh();
 
-    const execute = async (): Promise<void> => {
-      try {
-        const existingOrigin = (await this.#preview?.activeOriginFor(root)) ?? null;
-        const report = await runPostApplyCheck({
-          root,
-          config,
-          signal: abort.signal,
-          appliedFiles: [...chat.appliedPaths(msg)],
-          existingOrigin,
-          onUpdate: (partial) => {
-            if (this.#postApplyRuns.get(root) !== runEntry || this.#latestPostApplyRun.get(msg) !== runEntry) return;
-            msg.postApply = partial;
-            void this.refresh();
-          },
-          onApproveConfig: async (updated) => {
-            const base = readPostApplyConfig(this.#workspaceState) ?? standingConfig ?? config;
-            await savePostApplyConfig(this.#workspaceState, {
-              ...base,
-              approvedScripts: updated.approvedScripts,
-              ...(config.site !== null || updated.site !== null ? { site: updated.site } : {}),
-            });
-          },
-        });
-        if (this.#postApplyRuns.get(root) === runEntry) {
-          this.#postApplyRuns.delete(root);
+      const execute = async (): Promise<void> => {
+        try {
+          const existingOrigin = (await this.#preview?.activeOriginFor(root)) ?? null;
+          const report = await runPostApplyCheck({
+            root,
+            config,
+            signal: abort.signal,
+            appliedFiles: [...chat.appliedPaths(msg)],
+            existingOrigin,
+            onUpdate: (partial) => {
+              if (this.#postApplyRuns.get(root) !== runEntry || this.#latestPostApplyRun.get(msg) !== runEntry) return;
+              msg.postApply = partial;
+              void this.refresh();
+            },
+            onApproveConfig: async (updated) => {
+              const latest = readPostApplyConfig(this.#workspaceState);
+              if (standingConfig !== undefined && latest === null) return;
+              const base = latest ?? standingConfig ?? config;
+              await savePostApplyConfig(this.#workspaceState, {
+                ...base,
+                approvedScripts: updated.approvedScripts,
+                ...(config.site !== null || updated.site !== null ? { site: updated.site } : {}),
+              });
+            },
+          });
+          if (this.#latestPostApplyRun.get(msg) !== runEntry || !chat.messages.includes(msg)) return;
+          if (abort.signal.aborted && runEntry.stopReason) {
+            msg.postApply = { ...report, state: "done", reason: runEntry.stopReason };
+          } else if (msg.postApply !== undefined) {
+            msg.postApply = report;
+          }
+          await this.#saveChatHistory();
+          await this.refresh();
+        } finally {
+          if (this.#postApplyRuns.get(root) === runEntry) {
+            this.#postApplyRuns.delete(root);
+          }
         }
-        if (this.#latestPostApplyRun.get(msg) !== runEntry || !chat.messages.includes(msg)) return;
-        if (abort.signal.aborted && runEntry.stopReason) {
-          msg.postApply = { ...report, state: "done", reason: runEntry.stopReason };
-        } else if (msg.postApply !== undefined) {
-          msg.postApply = report;
-        }
-        await this.#saveChatHistory();
-        await this.refresh();
-      } catch {
-        if (this.#postApplyRuns.get(root) === runEntry) {
-          this.#postApplyRuns.delete(root);
-        }
-      }
-    };
-    runEntry.done = execute();
+      };
+      runEntry.done = execute();
+    });
     await runEntry.done;
   }
 
@@ -2436,9 +2466,11 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     this.#showProgress(turn.chat, tr("Đang viết 3 tệp đặc tả theo quyết định của bạn"));
     const { engine } = readAgentSettings();
     const targetIdx = turn.chat.messages.indexOf(targetMsg);
-    const origUser = turn.chat.messages
-      .slice(0, targetIdx >= 0 ? targetIdx : turn.chat.messages.length)
-      .findLast((m) => m.role === "user" && m.sent?.length);
+    let scanIdx = targetIdx >= 0 ? targetIdx : turn.chat.messages.length;
+    while (scanIdx > 0 && turn.chat.messages[scanIdx - 1]?.role !== "user") {
+      scanIdx -= 1;
+    }
+    const origUser = scanIdx > 0 ? turn.chat.messages[scanIdx - 1] : undefined;
     const attached = origUser?.sent?.length ? describeAttachments(origUser.sent, [], root) : null;
     const out = await this.#agents.writeMeetingSpec({
       engine,

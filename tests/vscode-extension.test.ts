@@ -2135,7 +2135,7 @@ test("OnboardingPanel revives persisted tabs, disposes completed/duplicate zombi
     const onboardingMod = await import(
       `../packages/vscode-extension/src/onboarding.ts?welcome-fix=${Date.now()}`
     );
-    const { OnboardingPanel, ONBOARDING_COMPLETED_KEY } = onboardingMod;
+    const { OnboardingPanel, ONBOARDING_COMPLETED_KEY, buildOnboardingPanelHtml } = onboardingMod;
     const state = new Map<string, unknown>();
     const ctx = {
       extensionUri: { path: "/ext/vibecode" },
@@ -2263,6 +2263,9 @@ test("OnboardingPanel revives persisted tabs, disposes completed/duplicate zombi
     assert.equal(createdPanels.length, 0);
     assert.match(revived.html, /@media \(max-height: 760px\)/);
     ob2.dispose();
+    const enWelcome = buildOnboardingPanelHtml("pro", "en");
+    assert.match(enWelcome, /data-ui-lang="vi"/);
+    assert.match(enWelcome, /data-ui-lang="en"/);
   } finally {
     hook.deregister();
     delete (globalThis as Record<string, unknown>)[mockKey];
@@ -2373,11 +2376,7 @@ test("OnboardingPanel revives persisted tabs, disposes completed/duplicate zombi
   assert.match(settingsHtml, /data-ui-lang-pick="en"/);
   assert.match(settingsHtml, /data-ui-lang-pick="auto"/);
 
-  // Welcome screen & extension manifest expose quick language switching
-  const { buildOnboardingPanelHtml } = await import("../packages/vscode-extension/src/onboarding.ts");
-  const enWelcome = buildOnboardingPanelHtml("pro", "en");
-  assert.match(enWelcome, /data-ui-lang="vi"/);
-  assert.match(enWelcome, /data-ui-lang="en"/);
+  // Extension manifest exposes quick language switching
   const pkgJson = JSON.parse((await import("node:fs")).readFileSync(path.resolve("packages/vscode-extension/package.json"), "utf8"));
   assert.ok(pkgJson.contributes.commands.some((c: { command: string }) => c.command === "vibecode.switchLanguage"));
   assert.ok(pkgJson.contributes.menus["view/title"].some((m: { command: string }) => m.command === "vibecode.switchLanguage"));
