@@ -3,7 +3,7 @@
   "publisher": "t4vn",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "license": "MIT",
   "homepage": "https://vibecode.t4vn.com",
   "repository": {
@@ -266,6 +266,18 @@
         "command": "vibecode.previewN8nWorkflow",
         "title": "%cmd.previewN8nWorkflow%",
         "icon": "$(open-preview)"
+      },
+      {
+        "command": "vibecode.openFdeWorkbench",
+        "title": "%cmd.openFdeWorkbench%"
+      },
+      {
+        "command": "vibecode.runEvals",
+        "title": "%cmd.runEvals%"
+      },
+      {
+        "command": "vibecode.generateHandover",
+        "title": "%cmd.generateHandover%"
       }
     ],
     "menus": {
@@ -731,6 +743,30 @@
           "default": "https://account.t4vn.com",
           "scope": "application",
           "description": "%config.accountOrigin%"
+        },
+        "vibecode.agents.nativeTools": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "%config.agents.nativeTools%"
+        },
+        "vibecode.agents.allowWebFetch": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "%config.agents.allowWebFetch%"
+        },
+        "vibecode.mcp.servers": {
+          "type": "array",
+          "default": [],
+          "scope": "application",
+          "description": "%config.mcp.servers%"
+        },
+        "vibecode.fde.enabled": {
+          "type": "boolean",
+          "default": false,
+          "scope": "window",
+          "description": "%config.fde.enabled%"
         }
       }
     },

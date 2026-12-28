@@ -77,6 +77,9 @@ import {
 import { TerminalErrorTracker } from "./terminal-errors.ts";
 import { buildFixPrompt, describeTerminalFailure, type TerminalFailure } from "./terminal-failure.ts";
 import { mergeUndo, UndoStore } from "./agents/undo-store.ts";
+import { RunTraceStore } from "./agents/run-trace.ts";
+import { EvalHistoryStore, discoverEvalSuites } from "./evals/eval-runner.ts";
+import { FdeWorkbenchPanel, generateHandoverRunbook, runEvalSuiteFromWorkspace } from "./fde/fde-workbench.ts";
 import { estimateApiCostUsd, type MessageUsage } from "./agents/usage.ts";
 import { CLI_INFO } from "./agents/cli-locator.ts";
 import {
@@ -391,6 +394,8 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   #openCommands = false;
   #preview: LivePreview | null = null;
   #teamBoardPanel: TeamBoardPanel | null = null;
+  #fdeWorkbenchPanel: FdeWorkbenchPanel | null = null;
+  #evalHistory: EvalHistoryStore | null = null;
   #teamBoardWrites: Promise<void> = Promise.resolve();
   #pendingBoardWrites = 0;
   #configuredProviders: readonly AiProviderId[] = [];
@@ -438,6 +443,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         void this.refresh();
       },
       context.globalState,
+      { secrets: context.secrets, traceStore: new RunTraceStore(workspaceState) },
     );
     this.#undoStore = new UndoStore(context.storageUri?.fsPath ?? null);
     this.#chats = loadChats(this.#chatHistoryStore());
@@ -450,6 +456,11 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
 
   setTeamBoardPanel(panel: TeamBoardPanel): void {
     this.#teamBoardPanel = panel;
+  }
+
+  setFdeWorkbench(panel: FdeWorkbenchPanel, evalHistory: EvalHistoryStore): void {
+    this.#fdeWorkbenchPanel = panel;
+    this.#evalHistory = evalHistory;
   }
 
   get isWritingTeamBoard(): boolean {
@@ -2215,6 +2226,39 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
             signal: abort.signal,
             appliedFiles: [...chat.appliedPaths(msg)],
             existingOrigin,
+            runEvalSuite: async (suiteRel, evalSignal) => {
+              const evalHistory = this.#evalHistory ?? new EvalHistoryStore(this.#workspaceState);
+              const rep = await runEvalSuiteFromWorkspace(
+                root,
+                suiteRel,
+                evalHistory,
+                async (prompt, _vars, sig) => {
+                  const provider = vscode.workspace.getConfiguration("vibecode").get<AiProviderId>("provider", "gemini");
+                  const apiKey = await this.#secrets.getKey(provider);
+                  const model = vscode.workspace.getConfiguration("vibecode").get<string>("model");
+                  const customBaseUrl = vscode.workspace.getConfiguration("vibecode").get<string>("customBaseUrl");
+                  const started = Date.now();
+                  const output = await streamAiGeneration({
+                    provider,
+                    apiKey,
+                    model,
+                    customBaseUrl,
+                    systemPrompt: "Answer the prompt accurately and concisely.",
+                    userPrompt: prompt,
+                    signal: sig,
+                  });
+                  return { output, latencyMs: Math.max(1, Date.now() - started), costUsd: 0 };
+                },
+                evalSignal,
+              );
+              return {
+                passed: rep.passed,
+                total: rep.total,
+                regressions: rep.regressions.length,
+                p95LatencyMs: rep.p95LatencyMs,
+                costUsd: rep.totalCostUsd,
+              };
+            },
             onUpdate: (partial) => {
               if (this.#postApplyRuns.get(root) !== runEntry || this.#latestPostApplyRun.get(msg) !== runEntry) return;
               msg.postApply = partial;
@@ -2784,6 +2828,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       }
       case "openTeamBoard": {
         await this.openTeamBoard();
+        break;
+      }
+      case "openFdeWorkbench": {
+        await this.#fdeWorkbenchPanel?.open();
         break;
       }
       case "setPostApplyCheck": {
@@ -3898,6 +3946,62 @@ export function activate(context: vscode.ExtensionContext): void {
   );
   reg("vibecode.createWorkflow", () => sidebarProvider.createWorkflow().catch(showError));
   reg("vibecode.manageWorkflows", () => sidebarProvider.manageWorkflows().catch(showError));
+
+  const traceStore = new RunTraceStore(context.workspaceState);
+  const evalHistory = new EvalHistoryStore(context.workspaceState);
+  const fdeWorkbench = new FdeWorkbenchPanel(context, traceStore, evalHistory);
+  sidebarProvider.setFdeWorkbench(fdeWorkbench, evalHistory);
+  context.subscriptions.push(fdeWorkbench);
+
+  reg("vibecode.openFdeWorkbench", () => fdeWorkbench.open().catch(showError));
+  reg("vibecode.runEvals", async (rawSuitePath?: unknown) => {
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    if (!root) return void vscode.window.showInformationMessage(tr("Hãy mở một thư mục trước."));
+    const suites = discoverEvalSuites(root);
+    if (suites.length === 0) {
+      return void vscode.window.showInformationMessage(tr("Chưa có bộ kiểm thử .vibecode/evals/*.eval.json hoặc promptfooconfig.yaml."));
+    }
+    const target =
+      typeof rawSuitePath === "string" && suites.includes(rawSuitePath)
+        ? rawSuitePath
+        : suites.length === 1
+          ? suites[0]
+          : (await vscode.window.showQuickPick(suites, { title: tr("Chọn bộ kiểm thử AI Eval") }));
+    if (!target) return;
+    const provider = vscode.workspace.getConfiguration("vibecode").get<AiProviderId>("provider", "gemini");
+    const apiKey = await secrets.getKey(provider);
+    if (!apiKey && provider !== "custom") {
+      return void vscode.window.showWarningMessage(tr`Chưa có API key cho ${provider}.`);
+    }
+    const model = vscode.workspace.getConfiguration("vibecode").get<string>("model");
+    const customBaseUrl = vscode.workspace.getConfiguration("vibecode").get<string>("customBaseUrl");
+    const rep = await runEvalSuiteFromWorkspace(root, target, evalHistory, async (prompt, _vars, sig) => {
+      const started = Date.now();
+      const output = await streamAiGeneration({
+        provider,
+        apiKey,
+        model,
+        customBaseUrl,
+        systemPrompt: "Answer the prompt accurately and concisely.",
+        userPrompt: prompt,
+        signal: sig,
+      });
+      return { output, latencyMs: Math.max(1, Date.now() - started), costUsd: 0 };
+    });
+    void vscode.window.showInformationMessage(
+      tr`Eval "${rep.suiteName}": đạt ${rep.passed}/${rep.total} (${rep.passRate}%), P95 ${rep.p95LatencyMs}ms, hồi quy: ${rep.regressions.length}.`,
+    );
+    await fdeWorkbench.refresh();
+  });
+  reg("vibecode.generateHandover", async () => {
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    if (!root) return void vscode.window.showInformationMessage(tr("Hãy mở một thư mục trước."));
+    const res = generateHandoverRunbook(root, uiLanguage());
+    const written = await createProjectFiles([{ path: res.relPath, content: res.content }]);
+    if (!written) return;
+    await vscode.window.showTextDocument(vscode.Uri.file(path.join(root, res.relPath)));
+    void vscode.window.showInformationMessage(tr`Đã tạo ${res.relPath}.`);
+  });
   const feedback = new FeedbackForm(auth, String(context.extension?.packageJSON?.version ?? ""));
   context.subscriptions.push(feedback);
   reg("vibecode.giveFeedback", () => feedback.open());

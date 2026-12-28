@@ -100,5 +100,12 @@
   "cmd.previewN8nWorkflow": "Vibecode: Preview n8n Workflow",
   "config.postApplyCheck": "Check the project after applying files, using only commands you approved for this folder.",
   "config.suggestMemory": "Offer to save repeated conventions to project notes (.vibecode/memory.md). Always lets you edit the wording and waits for your confirmation.",
-  "config.showUsage": "Show token counts, estimated API cost, or CLI-reported quota below each answer."
+  "config.showUsage": "Show token counts, estimated API cost, or CLI-reported quota below each answer.",
+  "cmd.openFdeWorkbench": "Vibecode: Open FDE Workbench (MCP, Evals & Traces)",
+  "cmd.runEvals": "Vibecode: Run Local AI Eval Suite",
+  "cmd.generateHandover": "Vibecode: Generate Handover Runbook",
+  "config.agents.nativeTools": "Enable native function-calling tools (read_file, edit_file, grep_search, MCP) for BYOK/Ollama Team roles.",
+  "config.agents.allowWebFetch": "Allow opt-in read-only public HTTPS documentation fetch (always asks permission first).",
+  "config.mcp.servers": "Whitelisted MCP servers configured in FDE Workbench.",
+  "config.fde.enabled": "Enable FDE Workbench features (MCP, Evals, Run Traces, Handover) for this workspace."
 }

@@ -19,6 +19,9 @@ import {
 import { createApiBackend } from "./api-backend.ts";
 import { runAutopilot, type AutopilotOutcome } from "./autopilot.ts";
 import { createCliBackend } from "./backends.ts";
+import type { HarnessApprovalFn } from "./harness-tools.ts";
+import { readMcpToken, type McpSecretStore, type McpServerConfig } from "./mcp-client.ts";
+import { RunTraceCollector, type RunTraceStore } from "./run-trace.ts";
 import { CLI_INFO, locateCli, readCliStatus, type CliStatus } from "./cli-locator.ts";
 import { sanitizeCustomRoles, type CustomRoleConfig } from "./custom-roles.ts";
 import {
@@ -373,6 +376,9 @@ export class AgentController {
   readonly #getKey: (provider: AiProviderId) => Promise<string | undefined>;
   readonly #onStatusChange: () => void;
   readonly #globalState: vscode.Memento | undefined;
+  readonly #secrets: McpSecretStore | undefined;
+  readonly #traceStore: RunTraceStore | undefined;
+  #unattendedDepth = 0;
   readonly #statuses = new Map<CliAgentId, CliStatus>();
   readonly #dailyUsage = new Map<CliAgentId, CliDailyUsage>();
   readonly #models = new Map<AgentId, readonly AgentModel[]>();
@@ -390,11 +396,14 @@ export class AgentController {
     getKey: (provider: AiProviderId) => Promise<string | undefined>,
     onStatusChange: () => void,
     globalState?: vscode.Memento,
+    extras?: { readonly secrets?: McpSecretStore; readonly traceStore?: RunTraceStore },
   ) {
     this.#getKey = getKey;
     this.#copiesDir = storageDir ? path.join(storageDir, "agent-copies") : null;
     this.#onStatusChange = onStatusChange;
     this.#globalState = globalState;
+    this.#secrets = extras?.secrets;
+    this.#traceStore = extras?.traceStore;
     this.#loadDailyUsage();
     if (this.#copiesDir) void removeStaleCopies(this.#copiesDir).catch(() => 0);
   }
@@ -614,20 +623,51 @@ export class AgentController {
     const provider = providerOf(id);
     // The model in Settings belongs to the provider selected there.
     const selected = cfg.get<string>("provider") === provider ? cfg.get<string>("model")?.trim() : "";
-    const raw = createApiBackend({
-      provider,
-      getKey: () => this.#getKey(provider),
-      customUrl: cfg.get<string>("customBaseUrl"),
-    });
-    return {
-      backend: {
-        ...raw,
-        run: async (req, onEvent) => {
-          const result = await raw.run(req, onEvent);
-          this.noteFailure(id, result.errorKind, result.errorMessage);
-          return result;
-        },
+    const nativeTools = cfg.get<boolean>("agents.nativeTools", true);
+    const allowWebFetch = cfg.get<boolean>("agents.allowWebFetch", false);
+    const mcpConfigs = (cfg.get<McpServerConfig[]>("mcp.servers") ?? []).filter((s) => s && s.enabled);
+    const approvalFn: HarnessApprovalFn = async (req) => {
+      const allowBtn = tr("Cho phép 1 lần");
+      const denyBtn = tr("Từ chối");
+      const answer = await askInTurn(() =>
+        vscode.window.showWarningMessage(req.title, { modal: true, detail: req.detail }, allowBtn, denyBtn),
+      );
+      return answer === allowBtn;
+    };
+    const backend: AgentBackend = {
+      id,
+      label: `${provider} API`,
+      isolateReads: false,
+      run: async (req, onEvent) => {
+        const mcpServers: Array<{ config: McpServerConfig; token?: string }> = [];
+        for (const s of mcpConfigs) {
+          const token = this.#secrets ? await readMcpToken(this.#secrets, s.id, s.url) : undefined;
+          mcpServers.push({ config: s, token });
+        }
+        const trace = this.#traceStore ? new RunTraceCollector("team", req.prompt.slice(0, 100)) : undefined;
+        const raw = createApiBackend({
+          provider,
+          getKey: () => this.#getKey(provider),
+          customUrl: cfg.get<string>("customBaseUrl"),
+          nativeTools,
+          allowWebFetch,
+          mcpServers,
+          requestApproval: this.#unattendedDepth > 0 ? undefined : approvalFn,
+          onTraceSpan: (span) => trace?.addSpan(span),
+        });
+        const result = await raw.run(req, onEvent);
+        if (trace && this.#traceStore) {
+          if (result.usage) trace.addUsage(result.usage.inputTokens, result.usage.outputTokens, result.costUsd ?? 0);
+          await this.#traceStore.save(
+            trace.finish(result.status === "ok" ? "ok" : result.status === "cancelled" ? "cancelled" : "failed"),
+          );
+        }
+        this.noteFailure(id, result.errorKind, result.errorMessage);
+        return result;
       },
+    };
+    return {
+      backend,
       model: model || selected || DEFAULT_AI_MODELS[provider],
       effort,
     };
@@ -1214,6 +1254,7 @@ export class AgentController {
     req.onProgress(tr("Đang sao chép dự án"));
     const copy = await this.#createCopy(req.root, req.signal, req.unattended);
     if (!copy) return null;
+    if (req.unattended) this.#unattendedDepth++;
     try {
       const outcome = await runAutopilot({
         goal: req.prompt,
@@ -1258,6 +1299,7 @@ export class AgentController {
       }
       return { ...outcome, result };
     } finally {
+      if (req.unattended) this.#unattendedDepth--;
       await copy.dispose();
     }
   }

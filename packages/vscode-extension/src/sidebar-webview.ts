@@ -1093,7 +1093,8 @@ function renderProjectCard(state: SidebarWebviewState, en: boolean): string {
       <button type="button" class="vb-btn" data-action="checkWebsite">${en ? "Check Website" : "Kiểm tra website"}</button>
       <div class="vb-hero-sub">${en ? "Scheduled Autopilot runs execute while Vibecode has this project open. You review changes before applying." : "Lịch Autopilot chỉ chạy khi Vibecode đang mở dự án này. Bạn tự bấm áp dụng kết quả."}</div>
       ${rows}
-      <button type="button" class="vb-btn" data-action="addSchedule">${en ? "Schedule Run" : "Đặt lịch chạy"}</button>`,
+      <button type="button" class="vb-btn" data-action="addSchedule">${en ? "Schedule Run" : "Đặt lịch chạy"}</button>
+      <button type="button" class="vb-btn" data-action="openFdeWorkbench">${en ? "FDE Workbench (MCP · Eval · Trace)" : "FDE Workbench (MCP · Eval · Trace)"}</button>`,
   );
 }
 
@@ -1661,6 +1662,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         state.isEmptyProject
           ? `<div class="vb-group-title">${tr("Tạo ứng dụng mới")}</div>
       <div class="vb-quick-list">${listStarters()
+        .filter((s) => s.category !== "fde")
         .map(({ id, title, hint }) => `<button type="button" class="vb-quick-card" data-action="createFromTemplate" data-value="${id}">${svgIcon(id === "react-vite" ? "code" : id === "landing" ? "globe" : "layers", 13)}<span>${title}<small>${hint}</small></span></button>`)
         .join("")}</div>`
           : `<div class="vb-quick-list">

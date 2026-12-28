@@ -3,7 +3,7 @@ import * as vscode from "vscode";
 import { currentUiLanguage, saveUiLanguage, type UiLanguage } from "./i18n.ts";
 import { guideUrl, pageColorsCss, svgIcon } from "./webview-ui-kit.ts";
 
-export type OnboardingTrack = "beginner" | "pro";
+export type OnboardingTrack = "beginner" | "pro" | "fde";
 
 export const ONBOARDING_COMPLETED_KEY = "vibecode.onboardingV2Completed";
 export const ONBOARDING_TRACK_KEY = "vibecode.onboardingTrack";
@@ -104,7 +104,7 @@ export function buildOnboardingPanelHtml(
   }
   .onboard-container {
     width: 100%;
-    max-width: 760px;
+    max-width: 1020px;
     margin: 0 auto;
   }
   .lang-bar {
@@ -560,6 +560,50 @@ export function buildOnboardingPanelHtml(
           }</button>
           </div>
         </article>
+
+        <article class="track-card${active("fde")}" data-track="fde">
+          ${modeTab("fde", svgIcon("layers", 17), "FDE")}
+          <div class="card-body">
+          <div class="card-top">
+            <h2 class="card-title">${en ? "Assistant for FDEs" : "Trợ lý thực chiến cho FDE"}</h2>
+            <span class="track-pill">Team · MCP · Eval</span>
+          </div>
+          <p class="card-desc">${
+            en
+              ? "For Forward Deployed Engineers (FDEs), Solutions Architects &amp; delivery teams shipping live customer systems."
+              : "Dành cho Forward Deployed Engineer (FDE), Solution Architect &amp; đội triển khai cần biến bài toán khách hàng thành bản chạy thật."
+          }</p>
+          <ul class="feature-list">
+            <li class="feature-item">
+              <span class="feature-check">${checkSvg}</span>
+              <span>${
+                en
+                  ? "Controlled AI Harness (patch/grep) + whitelisted MCP servers"
+                  : "AI Harness (sửa/tìm cục bộ) + máy chủ MCP có kiểm soát quyền"
+              }</span>
+            </li>
+            <li class="feature-item">
+              <span class="feature-check">${checkSvg}</span>
+              <span>${
+                en
+                  ? "Local AI Eval Runner (Promptfoo-compatible) &amp; Run Traces"
+                  : "Kiểm thử AI cục bộ (tương thích Promptfoo) &amp; Nhật ký Run Trace"
+              }</span>
+            </li>
+            <li class="feature-item">
+              <span class="feature-check">${checkSvg}</span>
+              <span>${
+                en
+                  ? "FDE Starter Packs, Handover Runbook &amp; 1-click deploy"
+                  : "Mẫu dự án FDE, xuất tài liệu bàn giao &amp; deploy 1-Click"
+              }</span>
+            </li>
+          </ul>
+          <button type="button" class="cta" data-select="fde">${
+            en ? "Open FDE Workbench →" : "Mở FDE Workbench →"
+          }</button>
+          </div>
+        </article>
       </section>
 
       <footer class="onboard-footer">
@@ -635,8 +679,11 @@ export async function savePersona(persona: "dev" | "teach"): Promise<void> {
 }
 
 const personaOf = (track: OnboardingTrack) => (track === "beginner" ? "teach" : "dev");
-const currentTrack = (): OnboardingTrack =>
-  vscode.workspace.getConfiguration("vibecode").get<string>("persona") === "teach" ? "beginner" : "pro";
+const currentTrack = (context?: vscode.ExtensionContext): OnboardingTrack => {
+  if (vscode.workspace.getConfiguration("vibecode").get<string>("persona") === "teach") return "beginner";
+  if (context?.globalState?.get<string>(ONBOARDING_TRACK_KEY) === "fde") return "fde";
+  return "pro";
+};
 
 export async function applyOnboardingTrack(
   context: vscode.ExtensionContext,
@@ -647,6 +694,12 @@ export async function applyOnboardingTrack(
   await context.globalState?.update(ONBOARDING_TRACK_KEY, track);
   await context.globalState?.update(ONBOARDING_GUIDE_VISIBLE_KEY, track === "beginner");
   await context.globalState?.update(ONBOARDING_STEP_KEY, 0);
+  if (track === "fde") {
+    await Promise.resolve(
+      vscode.workspace.getConfiguration("vibecode").update("fde.enabled", true, vscode.ConfigurationTarget.Workspace),
+    ).catch(() => undefined);
+    await Promise.resolve(vscode.commands.executeCommand("vibecode.openFdeWorkbench")).catch(() => undefined);
+  }
   await vscode.commands.executeCommand("vibecode.sidebarView.focus");
 }
 
@@ -686,7 +739,7 @@ export class OnboardingPanel implements vscode.Disposable {
     if (this.#panel) {
       this.#panel.title = title;
       this.#panel.reveal(vscode.ViewColumn.One);
-      this.#panel.webview.html = buildOnboardingPanelHtml(currentTrack(), lang);
+      this.#panel.webview.html = buildOnboardingPanelHtml(currentTrack(this.#context), lang);
       void this.#closeRedundantWelcomeTabs();
       return;
     }
@@ -710,12 +763,12 @@ export class OnboardingPanel implements vscode.Disposable {
   /** Call it when a setting changed. Only another language draws the page again. */
   refresh(): void {
     if (!this.#panel) return;
-    void this.#panel.webview.postMessage({ type: "mode", track: currentTrack() });
+    void this.#panel.webview.postMessage({ type: "mode", track: currentTrack(this.#context) });
     const lang = currentUiLanguage();
     const title = onboardingPanelTitle(lang);
     if (this.#panel.title === title) return;
     this.#panel.title = title;
-    this.#panel.webview.html = buildOnboardingPanelHtml(currentTrack(), lang);
+    this.#panel.webview.html = buildOnboardingPanelHtml(currentTrack(this.#context), lang);
   }
 
   revive(panel: vscode.WebviewPanel, onChosen?: (track: OnboardingTrack) => void): void {
@@ -736,7 +789,7 @@ export class OnboardingPanel implements vscode.Disposable {
     if (this.#panel !== panel) {
       this.#attachPanel(panel, lang);
     } else {
-      panel.webview.html = buildOnboardingPanelHtml(currentTrack(), lang);
+      panel.webview.html = buildOnboardingPanelHtml(currentTrack(this.#context), lang);
     }
     void this.#closeRedundantWelcomeTabs();
   }
@@ -757,7 +810,7 @@ export class OnboardingPanel implements vscode.Disposable {
       }
     });
     panel.webview.onDidReceiveMessage(async (msg: Record<string, unknown>) => {
-      if (msg.type === "selectTrack" && (msg.track === "beginner" || msg.track === "pro")) {
+      if (msg.type === "selectTrack" && (msg.track === "beginner" || msg.track === "pro" || msg.track === "fde")) {
         const track: OnboardingTrack = msg.track;
         try {
           await applyOnboardingTrack(this.#context, track);
@@ -774,14 +827,15 @@ export class OnboardingPanel implements vscode.Disposable {
           this.#onChosen?.(track);
           panel.dispose();
         }
-      } else if (msg.type === "setMode" && (msg.track === "beginner" || msg.track === "pro")) {
+      } else if (msg.type === "setMode" && (msg.track === "beginner" || msg.track === "pro" || msg.track === "fde")) {
         await savePersona(personaOf(msg.track));
+        await this.#context.globalState?.update(ONBOARDING_TRACK_KEY, msg.track);
         this.refresh();
       } else if (msg.type === "setUiLanguage" && (msg.value === "vi" || msg.value === "en" || msg.value === "auto")) {
         await saveUiLanguage(msg.value);
         this.refresh();
       } else if (msg.type === "ready") {
-        void panel.webview.postMessage({ type: "mode", track: currentTrack() });
+        void panel.webview.postMessage({ type: "mode", track: currentTrack(this.#context) });
       } else if (msg.type === "dismiss") {
         await this.#context.globalState?.update(ONBOARDING_COMPLETED_KEY, true);
         if (this.#panel === panel) {

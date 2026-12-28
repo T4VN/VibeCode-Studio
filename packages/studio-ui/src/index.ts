@@ -33,3 +33,5 @@ export {
   testAiProviderConnection,
 } from "./ai/relay.ts";
 export type { AiEffort, AiFinishReason, AiImage, AiUsage, StreamAiRequest } from "./ai/relay.ts";
+export { callAiWithTools, isToolCallingUnsupportedError } from "./ai/tool-relay.ts";
+export type { AiToolCall, AiToolDefinition, AiToolMessage, ToolAiRequest, ToolAiResponse } from "./ai/tool-relay.ts";

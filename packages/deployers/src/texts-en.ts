@@ -1956,4 +1956,90 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Fix n8n workflow error: {0}",
   "Kéo về":
     "Pull",
+  "Địa chỉ MCP không hợp lệ: {0}":
+    "Invalid MCP URL: {0}",
+  "Không đặt mật khẩu hay token trực tiếp trong URL MCP.":
+    "Do not put passwords or tokens directly in the MCP URL.",
+  "MCP chỉ cho phép HTTPS, hoặc HTTP trên máy cục bộ (localhost / 127.0.0.1).":
+    "MCP only allows HTTPS, or HTTP on localhost / 127.0.0.1.",
+  "MCP server chuyển hướng không hợp lệ.":
+    "Invalid MCP server redirect.",
+  "Đã chặn chuyển hướng MCP sang nguồn khác ({0}).":
+    "Blocked MCP redirect to another origin ({0}).",
+  "MCP server báo lỗi ({0}).":
+    "MCP server returned an error ({0}).",
+  "Không đọc được phản hồi JSON-RPC từ MCP server.":
+    "Could not parse JSON-RPC response from the MCP server.",
+  "Phản hồi MCP không phải JSON hợp lệ.":
+    "MCP response is not valid JSON.",
+  "MCP trả về lỗi.":
+    "MCP returned an error.",
+  "Đường dẫn không được phép: {0}":
+    "Path not allowed: {0}",
+  "Không cho phép truy cập qua liên kết: {0}":
+    "Access through a symlink is not allowed: {0}",
+  "URL không hợp lệ: {0}":
+    "Invalid URL: {0}",
+  "Chỉ cho phép truy cập địa chỉ HTTPS công khai.":
+    "Only public HTTPS URLs are allowed.",
+  "Không đặt thông tin đăng nhập trong URL.":
+    "Do not put credentials in the URL.",
+  "Đã chặn địa chỉ nội bộ: {0}":
+    "Blocked internal address: {0}",
+  "Đã chặn địa chỉ IP nội bộ: {0}":
+    "Blocked internal IP address: {0}",
+  "Đã chặn tên miền trỏ về IP nội bộ: {0}":
+    "Blocked domain resolving to an internal IP: {0}",
+  "Cho phép AI chạy lệnh kiểm tra?":
+    "Allow AI to run a check command?",
+  "Cho phép AI đọc trang web công khai?":
+    "Allow AI to read a public web page?",
+  "Cho phép gọi công cụ MCP \"{0}\" ({1})?":
+    "Allow calling MCP tool \"{0}\" ({1})?",
+  "{0} chưa hoàn thành sau {1} lượt gọi công cụ.":
+    "{0} did not finish after {1} tool calls.",
+  "Không đọc được tệp Eval {0}: {1}":
+    "Could not parse Eval file {0}: {1}",
+  "Tệp Eval {0} phải là một object hợp lệ.":
+    "Eval file {0} must be a valid object.",
+  "{0}: có địa chỉ email thật (nên ẩn danh hóa trước khi commit)":
+    "{0}: contains a real email address (anonymize before committing)",
+  "{0}: có số điện thoại (nên ẩn danh hóa trước khi commit)":
+    "{0}: contains a phone number (anonymize before committing)",
+  "Chưa cấu hình AI chấm điểm (LLM Judge).":
+    "LLM Judge is not configured.",
+  "Chạy bộ kiểm thử AI cục bộ":
+    "Run local AI eval suite",
+  "RAG Chatbot tài liệu nội bộ":
+    "Internal Docs RAG Chatbot",
+  "Giao diện hỏi đáp, tài liệu mẫu và bộ kiểm thử Golden Dataset sẵn sàng.":
+    "Q&A interface, sample docs, and a ready-to-run Golden Dataset eval.",
+  "Tự động hóa Hybrid (0-token)":
+    "Hybrid Automation (0-token)",
+  "Form nhận đơn, Cloudflare Worker webhook và mẫu quy trình n8n.":
+    "Intake form, Cloudflare Worker webhook, and sample n8n workflow.",
+  "Cổng vận hành nội bộ (Ops Portal)":
+    "Internal Ops Portal",
+  "Bảng điều khiển nội bộ, dữ liệu mẫu và bài kiểm thử Eval cục bộ.":
+    "Internal ops dashboard, sample data, and local Eval checks.",
+  "Tên máy chủ MCP":
+    "MCP server name",
+  "Địa chỉ MCP (HTTPS hoặc localhost)":
+    "MCP URL (HTTPS or localhost)",
+  "Nhập Bearer token cho {0}":
+    "Enter Bearer token for {0}",
+  "MCP \"{0}\" hoạt động ({1} công cụ).":
+    "MCP \"{0}\" is working ({1} {1|tool|tools}).",
+  "Cho phép 1 lần":
+    "Allow once",
+  "Từ chối":
+    "Decline",
+  "Chưa có bộ kiểm thử .vibecode/evals/*.eval.json hoặc promptfooconfig.yaml.":
+    "No .vibecode/evals/*.eval.json or promptfooconfig.yaml suites found.",
+  "Chọn bộ kiểm thử AI Eval":
+    "Choose an AI Eval suite",
+  "Eval \"{0}\": đạt {1}/{2} ({3}%), P95 {4}ms, hồi quy: {5}.":
+    "Eval \"{0}\": {1}/{2} passed ({3}%), P95 {4}ms, regressions: {5}.",
+  "Đã tạo {0}.":
+    "Created {0}.",
 };

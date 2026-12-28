@@ -4,19 +4,31 @@ import {
   AiRequestError,
   DEFAULT_AI_MODELS,
   DEFAULT_CUSTOM_AI_URL,
+  callAiWithTools,
+  isToolCallingUnsupportedError,
   streamAiGeneration,
   type AiFinishReason,
   type AiProviderId,
+  type AiToolMessage,
   tr,
 } from "@vibecode/studio-ui";
 import { classifyAgentError, parseStructured } from "./backends.ts";
+import {
+  buildHarnessToolDefinitions,
+  executeHarnessTool,
+  listAllProjectFilesNonSecret,
+  type HarnessApprovalFn,
+  type HarnessToolExecutionContext,
+  type HarnessToolTraceSpan,
+} from "./harness-tools.ts";
+import { listMcpTools, type McpServerConfig, type McpToolInfo } from "./mcp-client.ts";
 import { API_AGENT_LABELS, type AgentBackend, type AgentErrorKind, type AgentResult, type AgentUsage } from "./types.ts";
 import { addAgentUsage, estimateApiCostUsd } from "./usage.ts";
 import { decodeText, isSecretFile, listProjectFiles } from "./workspace-copy.ts";
 
 /**
- * Lets a plain chat API fill a Team role. The model has no tools, so it is sent the file list and
- * the files that matter, may ask for more, and answers with whole files that are written here.
+ * Lets a plain chat API fill a Team role. Supports Native Tool-Use (edit_file/read_file/grep/MCP)
+ * when enabled, and falls back to the lightweight `<vibe-read>` / `<vibe-file>` text-tag loop.
  */
 
 export interface ApiBackendOptions {
@@ -24,10 +36,21 @@ export interface ApiBackendOptions {
   readonly getKey: () => Promise<string | undefined>;
   readonly customUrl?: string;
   readonly fetchImpl?: typeof fetch;
+  /** Enables native function-calling tools (read_file, edit_file, grep_search, MCP, etc.). */
+  readonly nativeTools?: boolean;
+  /** Allows opt-in read-only public HTTPS fetch via fetch_docs (still approval-gated). */
+  readonly allowWebFetch?: boolean;
+  /** Enabled MCP servers and their origin-bound tokens. */
+  readonly mcpServers?: readonly { readonly config: McpServerConfig; readonly token?: string }[];
+  /** Called before running a command, fetching a URL, or calling a non-readonly MCP tool. */
+  readonly requestApproval?: HarnessApprovalFn;
+  /** Optional trace hook for each tool call span. */
+  readonly onTraceSpan?: (span: HarnessToolTraceSpan) => void;
 }
 
 /** Requests to the provider within one agent call, including those that only ask for files. */
 const MAX_REQUESTS = 5;
+const MAX_TOOL_TURNS = 12;
 /** Characters sent per request. Local models usually have far less room. */
 const CLOUD_PROMPT_CHARS = 240_000;
 const CUSTOM_PROMPT_CHARS = 48_000;
@@ -278,7 +301,8 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
     async run(req, onEvent): Promise<AgentResult> {
       const timeout = AbortSignal.timeout(req.timeoutMs);
       const signal = AbortSignal.any([req.signal, timeout]);
-      const base = { deniedTools: [] as string[] };
+      const deniedTools: string[] = [];
+      const base = { deniedTools };
       let totalUsage: AgentUsage | undefined;
       const effectiveModel = req.model ?? DEFAULT_AI_MODELS[opts.provider];
       const withUsage = (result: AgentResult): AgentResult => {
@@ -297,6 +321,129 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
         if (!apiKey && opts.provider !== "custom") {
           throw new ApiAgentError(tr`Chưa có API key cho ${label}.`, "not-signed-in");
         }
+
+        if (opts.nativeTools) {
+          const mcpTools: Array<{ tool: McpToolInfo; server: McpServerConfig; token?: string }> = [];
+          for (const srv of opts.mcpServers ?? []) {
+            if (!srv.config.enabled) continue;
+            try {
+              const listed = await listMcpTools(srv.config, srv.token, { fetchImpl, signal });
+              for (const tool of listed) {
+                mcpTools.push({ tool, server: srv.config, token: srv.token });
+              }
+            } catch {
+              // Skip unreachable MCP server so the agent can still work on the project.
+            }
+          }
+
+          const toolDefs = buildHarnessToolDefinitions({
+            access: req.access,
+            allowCommand: Boolean(opts.requestApproval),
+            allowWebFetch: Boolean(opts.allowWebFetch),
+            mcpTools,
+          });
+          const projectFilesSet = await listAllProjectFilesNonSecret(req.cwd);
+          const ctx: HarnessToolExecutionContext = {
+            cwd: req.cwd,
+            access: req.access,
+            signal,
+            allowWebFetch: opts.allowWebFetch,
+            requestApproval: opts.requestApproval,
+            fetchImpl,
+            mcpTools,
+            seenFiles: new Set<string>(),
+            projectFiles: projectFilesSet,
+            deniedTools,
+            touchedFiles: new Set<string>(),
+            onEvent,
+            onTraceSpan: opts.onTraceSpan,
+          };
+
+          const toolSystemPrompt = [
+            req.instructions,
+            "Use the provided tools to inspect the project before editing. Never invent file contents.",
+            ...(req.outputSchema
+              ? [`When finished, answer with only one JSON object that matches this JSON schema:\n${JSON.stringify(req.outputSchema)}`]
+              : []),
+          ].join("\n\n");
+
+          const messages: AiToolMessage[] = [{ role: "user", text: req.prompt, images: req.images }];
+          let fallbackToLegacy = false;
+
+          for (let turn = 1; turn <= MAX_TOOL_TURNS; turn++) {
+            signal.throwIfAborted();
+            let res;
+            try {
+              res = await callAiWithTools({
+                provider: opts.provider,
+                apiKey,
+                model: req.model,
+                customBaseUrl: url,
+                systemPrompt: toolSystemPrompt,
+                messages,
+                tools: toolDefs,
+                effort: req.effort,
+                fetchImpl,
+                signal,
+              });
+            } catch (err) {
+              if (turn === 1 && isToolCallingUnsupportedError(err)) {
+                fallbackToLegacy = true;
+                break;
+              }
+              throw err;
+            }
+
+            if (res.usage) totalUsage = addAgentUsage(totalUsage, res.usage);
+            if (res.finishReason === "length") {
+              throw new ApiAgentError(
+                tr`${label} hết chỗ trước khi trả lời xong nên app không ghi gì. Hãy thử yêu cầu nhỏ hơn.`,
+              );
+            }
+            if (res.finishReason === "refused") {
+              throw new ApiAgentError(tr`${label} từ chối yêu cầu này.`);
+            }
+
+            if (res.toolCalls.length > 0) {
+              messages.push({ role: "assistant", text: res.text, toolCalls: res.toolCalls });
+              for (const tc of res.toolCalls) {
+                signal.throwIfAborted();
+                const out = await executeHarnessTool(ctx, tc.name, tc.arguments);
+                messages.push({
+                  role: "tool",
+                  toolCallId: tc.id,
+                  name: tc.name,
+                  content: out.content,
+                  isError: out.isError,
+                });
+              }
+              continue;
+            }
+
+            if (res.text) onEvent({ type: "text", delta: res.text });
+            if (req.outputSchema) {
+              const structured = parseStructured(undefined, res.text);
+              if (structured !== undefined) {
+                return withUsage({ ...base, status: "ok", text: res.text, structured });
+              }
+              if (turn < MAX_TOOL_TURNS) {
+                messages.push({ role: "assistant", text: res.text });
+                messages.push({
+                  role: "user",
+                  text: "Your last answer was not valid JSON. Answer with only the JSON object.",
+                });
+                continue;
+              }
+              throw new ApiAgentError(tr`${label} không trả lời đúng định dạng cần thiết.`);
+            }
+            return withUsage({ ...base, status: "ok", text: res.text });
+          }
+
+          if (!fallbackToLegacy) {
+            throw new ApiAgentError(tr`${label} chưa hoàn thành sau ${MAX_TOOL_TURNS} lượt gọi công cụ.`);
+          }
+        }
+
         const systemPrompt = [
           req.instructions,
           READ_RULES,

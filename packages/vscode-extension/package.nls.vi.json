@@ -100,5 +100,12 @@
   "cmd.previewN8nWorkflow": "Vibecode: Xem sơ đồ quy trình n8n",
   "config.postApplyCheck": "Kiểm tra dự án sau khi áp dụng tệp bằng các lệnh bạn đã duyệt cho thư mục này.",
   "config.suggestMemory": "Đề nghị lưu vào ghi chú dự án (.vibecode/memory.md) khi bạn nhắc lại cùng một quy ước. Luôn cho sửa chữ và chờ bạn bấm lưu.",
-  "config.showUsage": "Hiện số token, chi phí API ước tính hoặc thông tin hạn mức dưới mỗi câu trả lời."
+  "config.showUsage": "Hiện số token, chi phí API ước tính hoặc thông tin hạn mức dưới mỗi câu trả lời.",
+  "cmd.openFdeWorkbench": "Vibecode: Mở FDE Workbench (MCP, Eval & Trace)",
+  "cmd.runEvals": "Vibecode: Chạy bộ kiểm thử AI cục bộ (Eval)",
+  "cmd.generateHandover": "Vibecode: Xuất tài liệu bàn giao vận hành (Handover)",
+  "config.agents.nativeTools": "Bật bộ công cụ gọi hàm gốc (read_file, edit_file, grep_search, MCP) cho vai trò dùng BYOK/Ollama.",
+  "config.agents.allowWebFetch": "Cho phép AI đọc tài liệu HTTPS công khai dạng chỉ đọc (luôn hỏi duyệt trước).",
+  "config.mcp.servers": "Danh sách máy chủ MCP được cấp phép trong FDE Workbench.",
+  "config.fde.enabled": "Bật bộ công cụ FDE Workbench (MCP, Eval, Run Trace, Bàn giao) cho thư mục này."
 }
