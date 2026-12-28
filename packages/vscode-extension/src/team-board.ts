@@ -394,6 +394,37 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
     return parts.join("");
   };
 
+  const renderSearchableSelect = (opts: {
+    readonly id: string;
+    readonly slot?: TeamBoardSlotId;
+    readonly groups: readonly RoleChoice[][];
+    readonly selected: string;
+    readonly ariaLabel?: string;
+    readonly inlineWidth?: boolean;
+  }): string => {
+    const selectedLabel =
+      opts.groups.flat().find(([value]) => value === opts.selected)?.[1] ??
+      opts.groups[0]?.[0]?.[1] ??
+      "";
+    const popId = `${opts.id}-pop`;
+    return `<div class="tb-combo${opts.inlineWidth ? " is-inline" : ""}" data-combo-for="${opts.id}"${opts.slot ? ` data-combo-slot="${opts.slot}"` : ""}>
+      <select id="${opts.id}" class="tb-native-select"${opts.slot ? ` data-slot-select="${opts.slot}"` : ""}${opts.ariaLabel ? ` aria-label="${escapeHtml(opts.ariaLabel)}"` : ""} title="${escapeHtml(selectedLabel)}" tabindex="-1" aria-hidden="true">${opts.groups
+        .map((g) => renderOptions(opts.selected, g))
+        .join("<hr>")}</select>
+      <button type="button" class="tb-combo-btn" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="${popId}" data-combo-trigger="${opts.id}" title="${escapeHtml(selectedLabel)}">
+        <span class="tb-combo-label">${escapeHtml(selectedLabel)}</span>
+        <span class="tb-combo-caret" aria-hidden="true">▾</span>
+      </button>
+      <div id="${popId}" class="tb-combo-pop" popover>
+        <div class="tb-combo-search-wrap">
+          <input type="search" class="tb-combo-search" placeholder="${en ? "Search AI or model…" : "Tìm AI hoặc model…"}" aria-label="${en ? "Search AI or model" : "Tìm AI hoặc model"}" autocomplete="off" />
+        </div>
+        <div class="tb-combo-list" role="listbox">${renderComboItems(opts.selected, opts.groups)}</div>
+        <div class="tb-combo-empty" hidden>${en ? "No matching models" : "Không tìm thấy model phù hợp"}</div>
+      </div>
+    </div>`;
+  };
+
   const renderSeatSelect = (
     selectId: string,
     slot: TeamBoardSlotId,
@@ -404,26 +435,12 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
     const fallbackAgent = slot === "secondaryCoder" ? roles.coder || engineAgent : engineAgent;
     const current = agent || (pinnedModel ? fallbackAgent : null);
     const { selected, groups } = buildRoleModelChoices(state, current, pinnedModel ?? "", false, en);
-    const allGroups: RoleChoice[][] = [[["", sameAsLabel]], ...groups];
-    const selectedLabel =
-      allGroups.flat().find(([value]) => value === selected)?.[1] ?? sameAsLabel;
-    const popId = `${selectId}-pop`;
-    return `<div class="tb-combo" data-combo-for="${selectId}" data-combo-slot="${slot}">
-      <select id="${selectId}" class="tb-native-select" data-slot-select="${slot}" title="${escapeHtml(selectedLabel)}" tabindex="-1" aria-hidden="true">${allGroups
-        .map((g) => renderOptions(selected, g))
-        .join("<hr>")}</select>
-      <button type="button" class="tb-combo-btn" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="${popId}" data-combo-trigger="${selectId}" title="${escapeHtml(selectedLabel)}">
-        <span class="tb-combo-label">${escapeHtml(selectedLabel)}</span>
-        <span class="tb-combo-caret" aria-hidden="true">▾</span>
-      </button>
-      <div id="${popId}" class="tb-combo-pop" popover>
-        <div class="tb-combo-search-wrap">
-          <input type="search" class="tb-combo-search" placeholder="${en ? "Search AI or model…" : "Tìm AI hoặc model…"}" aria-label="${en ? "Search AI or model" : "Tìm AI hoặc model"}" autocomplete="off" />
-        </div>
-        <div class="tb-combo-list" role="listbox">${renderComboItems(selected, allGroups)}</div>
-        <div class="tb-combo-empty" hidden>${en ? "No matching models" : "Không tìm thấy model phù hợp"}</div>
-      </div>
-    </div>`;
+    return renderSearchableSelect({
+      id: selectId,
+      slot,
+      groups: [[["", sameAsLabel]], ...groups],
+      selected,
+    });
   };
 
   const connectedAgentOptions = (...alsoShow: string[]): RoleChoice[] =>
@@ -631,10 +648,18 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
           ${fallbackChips || `<span class="tb-muted">${en ? "None configured (app will ask you)." : "Chưa đặt AI dự phòng (app sẽ hỏi bạn)."}</span>`}
           ${
             availableForFallback.length
-              ? `<select id="vb-fallback-add" class="tb-select" style="width:auto;" aria-label="${en ? "Add fallback AI" : "Thêm AI dự phòng"}">
-                  <option value="">+ ${en ? "Add fallback AI…" : "Thêm AI dự phòng…"}</option>
-                  ${availableForFallback.map((id) => `<option value="${escapeHtml(id)}">${escapeHtml(agentName(id))}</option>`).join("")}
-                </select>`
+              ? renderSearchableSelect({
+                  id: "vb-fallback-add",
+                  groups: [
+                    [
+                      ["", `+ ${en ? "Add fallback AI…" : "Thêm AI dự phòng…"}`],
+                      ...availableForFallback.map((id): RoleChoice => [id, agentName(id)]),
+                    ],
+                  ],
+                  selected: "__unset__",
+                  ariaLabel: en ? "Add fallback AI" : "Thêm AI dự phòng",
+                  inlineWidth: true,
+                })
               : ""
           }
         </div>
@@ -652,7 +677,11 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
       </div>
       <div>
         <label for="vb-cr-agent" class="tb-seat-label">${en ? "AI for this role" : "AI dùng cho vai này"}</label>
-        <select id="vb-cr-agent" class="tb-select">${renderOptions("", [["", en ? "Same as chat AI" : "Giống AI trả lời"], ...connectedAgentOptions(...customRoles.map((r) => r.agent))])}</select>
+        ${renderSearchableSelect({
+          id: "vb-cr-agent",
+          groups: [[["", en ? "Same as chat AI" : "Giống AI trả lời"], ...connectedAgentOptions(...customRoles.map((r) => r.agent))]],
+          selected: "",
+        })}
       </div>
       <div>
         <label for="vb-cr-stage" class="tb-seat-label">${en ? "Stage" : "Khi nào làm việc"}</label>
@@ -869,6 +898,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
   .tb-textarea { resize: vertical; min-height: 68px; }
   .tb-native-select { display: none; }
   .tb-combo { position: relative; width: 100%; }
+  .tb-combo.is-inline { width: auto; min-width: 210px; max-width: 100%; }
   .tb-combo-btn {
     width: 100%;
     min-height: 32px;
@@ -1137,11 +1167,20 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
         }
       };
 
+      const syncComboFromSelect = (sel) => {
+        if (!sel || typeof sel._syncCombo !== "function") return;
+        sel._syncCombo();
+      };
+
       const openRoleDialog = (role) => {
         if (!dialog || !stageSelect || !accessSelect) return;
         document.getElementById("vb-cr-id").value = role?.id || "";
         document.getElementById("vb-cr-name").value = role?.name || "";
-        document.getElementById("vb-cr-agent").value = role?.agent || "";
+        const crAgentEl = document.getElementById("vb-cr-agent");
+        if (crAgentEl) {
+          crAgentEl.value = role?.agent || "";
+          syncComboFromSelect(crAgentEl);
+        }
         stageSelect.value = role?.stage || "review";
         syncAccessLock();
         accessSelect.value = role?.stage === "after-code" && role?.access === "edit" ? "edit" : "read";
@@ -1362,10 +1401,13 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
             setActiveOpt(vis.find((o) => o.getAttribute("aria-selected") === "true") || vis[0] || null);
           };
 
-          const commitOption = (opt) => {
-            const value = opt.dataset.comboValue || "";
-            const label = opt.querySelector(".tb-combo-opt-text")?.textContent?.trim() || "";
-            sel.value = value;
+          const syncFromSelect = () => {
+            const val = sel.value || "";
+            const opt = [...list.querySelectorAll(".tb-combo-opt")].find((o) => (o.dataset.comboValue || "") === val);
+            const label =
+              opt?.querySelector(".tb-combo-opt-text")?.textContent?.trim() ||
+              sel.selectedOptions?.[0]?.textContent?.trim() ||
+              "";
             sel.title = label;
             btn.title = label;
             const lbl = btn.querySelector(".tb-combo-label");
@@ -1376,9 +1418,21 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
               const chk = o.querySelector(".tb-combo-check");
               if (chk) chk.textContent = on ? "✓" : "";
             });
+          };
+          sel._syncCombo = syncFromSelect;
+
+          const commitOption = (opt) => {
+            const value = opt.dataset.comboValue || "";
+            const label = opt.querySelector(".tb-combo-opt-text")?.textContent?.trim() || "";
+            sel.value = value;
+            syncFromSelect();
             try { pop.hidePopover(); } catch {}
-            const [agent = "", model = ""] = value.split("|");
-            post({ type: "assignSlot", slot, agent, model });
+            if (slot) {
+              const [agent = "", model = ""] = value.split("|");
+              post({ type: "assignSlot", slot, agent, model });
+            } else {
+              sel.dispatchEvent(new Event("change", { bubbles: true }));
+            }
           };
 
           btn.addEventListener("click", () => {
@@ -1404,7 +1458,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
             if (current && !current.hidden) current.scrollIntoView({ block: "nearest" });
           });
 
-          const seatLabel = wrap.closest(".tb-seat")?.querySelector('label[for="' + selectId + '"]');
+          const seatLabel = wrap.closest(".tb-seat, div")?.querySelector('label[for="' + selectId + '"]');
           if (seatLabel) seatLabel.addEventListener("click", (e) => { e.preventDefault(); btn.click(); });
 
           search.addEventListener("input", () => filterList(search.value));

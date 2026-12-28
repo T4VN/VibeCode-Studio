@@ -2307,5 +2307,51 @@ test("OnboardingPanel revives persisted tabs, disposes completed/duplicate zombi
     suggestMemory: true,
   });
   assert.match(memHtml, /<textarea class="vb-memory-input" data-memory-note="0" rows="2"/);
+  const settingsHtml = buildSidebarHtml({
+    activeTab: "settings",
+    persona: "teach",
+    provider: "gemini",
+    model: "gemini-3.1-flash-lite",
+    customBaseUrl: "",
+    userLabel: null,
+    configuredProviders: [],
+    activeFilePath: null,
+    gitSummary: "",
+    diagnosticCount: 0,
+    messages: [],
+    ecosystem: [],
+    isBusy: false,
+    agentSettings: {
+      engine: "claude-code",
+      roles: { planner: "", coder: "", reviewer: "" },
+      secondaryCoder: "",
+      roleModels: { planner: "", coder: "", secondaryCoder: "", reviewer: "" },
+      models: {},
+      efforts: {},
+      parallelCoders: false,
+      crossAudit: false,
+      decisionGate: false,
+      uiCheck: false,
+      teamTemplate: "standard",
+      customRoles: [],
+      fallback: [],
+      acpCommand: "",
+      acpArgs: [],
+    },
+    agentModels: {},
+    cliStatuses: [],
+    runMode: "chat",
+    schedules: [],
+    progress: [],
+    awaitingPlan: false,
+    hasWorkspaceFolder: true,
+    undoableMessages: [],
+    siteRules: null,
+    siteRegion: "all",
+    deployProvider: "cloudflare",
+  });
+  assert.match(settingsHtml, /<select id="vb-engine" data-searchable="true">/);
+  assert.match(settingsHtml, /<select id="vb-model" data-searchable="true"/);
+  assert.match(settingsHtml, /<select id="site-rules" data-searchable="true">/);
 });
 

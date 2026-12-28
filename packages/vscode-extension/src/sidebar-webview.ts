@@ -713,11 +713,19 @@ function renderModelMenu(state: SidebarWebviewState, en: boolean): string {
     !state.cliStatuses.length ? `${line}<div class="vb-menu-title" role="status">${en ? "Looking for your AIs..." : "Đang tìm các AI của bạn..."}</div>` : connected.length ? "" : `${line}<button type="button" class="vb-menu-item vb-menu-row" role="menuitem" data-tab="settings">${check(false)}<b>${en ? "Connect an AI" : "Kết nối một AI"}</b></button>`,
   ].join("");
 
+  const hasSearch = connected.length > 0 && all.length + others.length >= 4;
+  const searchHeader = hasSearch
+    ? `<div class="vb-menu-search-wrap"><input type="search" class="vb-menu-search" placeholder="${en ? "Search model…" : "Tìm model…"}" aria-label="${en ? "Search model" : "Tìm model"}" autocomplete="off" /></div>`
+    : "";
+  const bodyHtml = hasSearch
+    ? `${searchHeader}<div class="vb-menu-default">${root}</div><div class="vb-menu-search-results" hidden></div><div class="vb-menu-empty" hidden>${en ? "No matching models" : "Không tìm thấy model phù hợp"}</div>`
+    : root;
+
   // Until the menu has loaded the names, only the id is known, such as "opus".
   const name = using.family?.name ?? using.model.replace(/^[a-z]+$/, (id) => id[0].toUpperCase() + id.slice(1));
   const level = using.level || effort ? levelNow : "";
   const title = `${en ? "AI, model and thinking level" : "AI, model và mức suy nghĩ"}: ${[agentName(using.agent), name, level].filter(Boolean).join(" · ")}`;
-  return `<button type="button" class="vb-mode-btn vb-model-badge" popovertarget="vb-menu-model" aria-haspopup="menu" aria-label="${escapeHtml(title)}" title="${escapeHtml(title)}"><span>${escapeHtml(name || agentName(using.agent))}${level ? ` <small>${escapeHtml(level)}</small>` : ""} ▾</span></button><div id="vb-menu-model" class="vb-menu" ${state.cliStatuses.length ? "" : "data-loading"} role="menu" aria-label="${en ? "AI, model and thinking level" : "AI, model và mức suy nghĩ"}" popover>${root}</div>`;
+  return `<button type="button" class="vb-mode-btn vb-model-badge" popovertarget="vb-menu-model" aria-haspopup="menu" aria-label="${escapeHtml(title)}" title="${escapeHtml(title)}"><span>${escapeHtml(name || agentName(using.agent))}${level ? ` <small>${escapeHtml(level)}</small>` : ""} ▾</span></button><div id="vb-menu-model" class="vb-menu" ${state.cliStatuses.length ? "" : "data-loading"} role="menu" aria-label="${en ? "AI, model and thinking level" : "AI, model và mức suy nghĩ"}" popover>${bodyHtml}</div>`;
 }
 
 type Choice = readonly [value: string, label: string];
@@ -917,7 +925,7 @@ function renderAgentSettings(state: SidebarWebviewState, en: boolean): { engine:
   const modelSelect = (id: string, agent: AgentId | null, model: string, forChat: boolean, sameAs?: string): string => {
     const { selected, groups } = modelChoices(state, agent, model, forChat, en);
     const all = sameAs ? [[["", sameAs] as const], ...groups] : groups;
-    return `<select id="${id}">${all.map((group) => options(selected, group)).join("<hr>")}</select>`;
+    return `<select id="${id}" data-searchable="true">${all.map((group) => options(selected, group)).join("<hr>")}</select>`;
   };
   const checking = shown.some((id) => !state.cliStatuses.some((s) => s.id === id));
   const teamSummary = summarizeSidebarTeam(state, en);
@@ -980,7 +988,7 @@ function renderApiKeyGroup(state: SidebarWebviewState, en: boolean): string {
       </div>
       <div>
         <label for="vb-model">${en ? "Model ID" : "Tên model"}</label>
-        <select id="vb-model" data-model="${escapeHtml(state.model)}"></select>
+        <select id="vb-model" data-searchable="true" data-model="${escapeHtml(state.model)}"></select>
         <input id="vb-other-model" aria-label="${en ? "Custom model ID" : "Tên model khác"}" placeholder="${en ? "Model ID, then press Enter" : "Tên model, rồi nhấn Enter"}" maxlength="80" hidden />
       </div>
       <div>
@@ -1075,7 +1083,7 @@ function renderProjectCard(state: SidebarWebviewState, en: boolean): string {
       <button type="button" class="vb-btn" data-action="pickPostApplyChecks">${en ? "Choose checks" : "Chọn lệnh kiểm tra"}</button>
       <div>
         <label for="site-rules">${en ? "Website rules: law, policies & SEO" : "Quy tắc website: luật, chính sách và SEO"}</label>
-        <select id="site-rules"><option value="">${en ? "Off" : "Tắt"}</option>${siteOptions}</select>
+        <select id="site-rules" data-searchable="true"><option value="">${en ? "Off" : "Tắt"}</option>${siteOptions}</select>
       </div>
       <div>
         <label for="site-region">${en ? "Visitors" : "Khách truy cập"}</label>
@@ -2393,6 +2401,80 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     .vb-menu-row[aria-expanded="true"] { background: var(--vb-hover); }
     .vb-menu-title { padding: 6px 8px 4px 28px; font-size: 12px; color: var(--vb-muted); }
     .vb-menu-line { margin: 4px 8px; border: 0; border-top: 1px solid var(--vb-border); }
+    .vb-menu-search-wrap { padding: 4px 4px 6px; border-bottom: 1px solid var(--vb-border); margin-bottom: 4px; }
+    .vb-menu-search, .vb-combo-search {
+      width: 100%;
+      min-height: 28px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--vb-border-strong);
+      background: var(--vb-field);
+      color: var(--vb-bright);
+      font: inherit;
+      font-size: 12.5px;
+    }
+    .vb-menu-search-results { max-height: min(260px, 48vh); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+    .vb-menu-search-results[hidden], .vb-menu-default[hidden], .vb-menu-empty[hidden] { display: none; }
+    .vb-menu-empty, .vb-combo-empty { padding: 10px 8px; text-align: center; font-size: 12px; color: var(--vb-muted); }
+    .vb-native-select { display: none; }
+    .vb-combo { position: relative; width: 100%; }
+    .vb-combo-btn {
+      width: 100%;
+      min-height: 30px;
+      padding: 5px 9px;
+      border-radius: 7px;
+      border: 1px solid var(--vb-border);
+      background: var(--vb-field);
+      color: var(--vb-bright);
+      font: inherit;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .vb-combo-btn:hover { border-color: var(--vb-accent-border); }
+    .vb-combo-label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .vb-combo-caret { flex: none; color: var(--vb-muted); font-size: 11px; line-height: 1; }
+    .vb-combo-pop {
+      margin: 0;
+      padding: 0;
+      border: 1px solid var(--vb-border-strong);
+      border-radius: 10px;
+      background: var(--vb-surface);
+      color: var(--vb-text);
+      box-shadow: 0 10px 28px var(--vb-shadow);
+      width: min(320px, calc(100vw - 16px));
+      max-height: min(340px, 60vh);
+      overflow: hidden;
+    }
+    .vb-combo-pop:popover-open { display: flex; flex-direction: column; position: fixed; }
+    .vb-combo-search-wrap { padding: 7px; border-bottom: 1px solid var(--vb-border); background: var(--vb-surface-soft); }
+    .vb-combo-list { flex: 1; overflow-y: auto; padding: 5px; display: flex; flex-direction: column; gap: 2px; }
+    .vb-combo-sep { height: 1px; margin: 4px 6px; background: var(--vb-border); }
+    .vb-combo-opt {
+      width: 100%;
+      min-height: 28px;
+      padding: 5px 8px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--vb-text);
+      font: inherit;
+      font-size: 12.5px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .vb-combo-opt[hidden], .vb-combo-sep[hidden], .vb-combo-empty[hidden] { display: none; }
+    .vb-combo-opt:hover, .vb-combo-opt.is-active { background: var(--vb-hover); color: var(--vb-bright); }
+    .vb-combo-opt[aria-selected="true"] { background: var(--vb-accent-soft); color: var(--vb-accent-text); font-weight: 600; }
+    .vb-combo-check { width: 14px; flex: none; text-align: center; color: var(--vb-accent-text); font-weight: 700; }
+    .vb-combo-opt-text { min-width: 0; flex: 1; overflow-wrap: anywhere; }
     .vb-model-badge small { font-size: inherit; color: var(--vb-muted); }
     .vb-menu-check { flex: 0 0 14px; padding-top: 2px; color: var(--vb-accent-text); }
     .vb-mode-btn:hover { background: var(--vb-hover); color: var(--vb-bright); }
@@ -2933,6 +3015,196 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         save({ settings: Object.fromEntries(kept) });
       };
 
+      const enhanceSearchableSelect = (sel) => {
+        if (!sel || sel.dataset.comboEnhanced === "1") return;
+        sel.dataset.comboEnhanced = "1";
+        const wrap = document.createElement("div");
+        wrap.className = "vb-combo";
+        sel.parentNode.insertBefore(wrap, sel);
+        wrap.appendChild(sel);
+        sel.classList.add("vb-native-select");
+        sel.tabIndex = -1;
+        sel.setAttribute("aria-hidden", "true");
+
+        const popId = (sel.id || "vb-combo-" + Math.random().toString(36).slice(2, 7)) + "-pop";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "vb-combo-btn";
+        btn.setAttribute("role", "combobox");
+        btn.setAttribute("aria-haspopup", "listbox");
+        btn.setAttribute("aria-expanded", "false");
+        btn.setAttribute("aria-controls", popId);
+        btn.innerHTML = '<span class="vb-combo-label"></span><span class="vb-combo-caret" aria-hidden="true">▾</span>';
+        wrap.appendChild(btn);
+
+        const pop = document.createElement("div");
+        pop.id = popId;
+        pop.className = "vb-combo-pop";
+        pop.setAttribute("popover", "");
+        pop.innerHTML =
+          '<div class="vb-combo-search-wrap"><input type="search" class="vb-combo-search" placeholder="' +
+          ${scriptJson(en ? "Search…" : "Tìm kiếm…")} +
+          '" aria-label="' +
+          ${scriptJson(en ? "Search options" : "Tìm kiếm lựa chọn")} +
+          '" autocomplete="off" /></div>' +
+          '<div class="vb-combo-list" role="listbox"></div>' +
+          '<div class="vb-combo-empty" hidden>' +
+          ${scriptJson(en ? "No matching options" : "Không có mục phù hợp")} +
+          "</div>";
+        wrap.appendChild(pop);
+
+        const search = pop.querySelector(".vb-combo-search");
+        const list = pop.querySelector(".vb-combo-list");
+        const empty = pop.querySelector(".vb-combo-empty");
+        const norm = (s) =>
+          String(s || "")
+            .normalize("NFD")
+            .replace(/[\\u0300-\\u036f]/g, "")
+            .toLowerCase();
+
+        const syncTrigger = () => {
+          const text = sel.selectedOptions?.[0]?.textContent?.trim() || "";
+          btn.title = text;
+          btn.querySelector(".vb-combo-label").textContent = text;
+          const val = sel.value;
+          list.querySelectorAll(".vb-combo-opt").forEach((o) => {
+            const on = (o.dataset.comboValue || "") === val;
+            o.setAttribute("aria-selected", on ? "true" : "false");
+            const chk = o.querySelector(".vb-combo-check");
+            if (chk) chk.textContent = on ? "✓" : "";
+          });
+        };
+
+        const rebuildList = () => {
+          list.textContent = "";
+          for (const node of [...sel.children]) {
+            if (node.tagName === "HR") {
+              const sep = document.createElement("div");
+              sep.className = "vb-combo-sep";
+              sep.setAttribute("role", "separator");
+              list.appendChild(sep);
+            } else if (node.tagName === "OPTION") {
+              const optBtn = document.createElement("button");
+              optBtn.type = "button";
+              optBtn.className = "vb-combo-opt";
+              optBtn.setAttribute("role", "option");
+              optBtn.dataset.comboValue = node.value;
+              const on = node.value === sel.value;
+              optBtn.setAttribute("aria-selected", on ? "true" : "false");
+              const chk = document.createElement("span");
+              chk.className = "vb-combo-check";
+              chk.setAttribute("aria-hidden", "true");
+              chk.textContent = on ? "✓" : "";
+              const txt = document.createElement("span");
+              txt.className = "vb-combo-opt-text";
+              txt.textContent = node.textContent || "";
+              optBtn.append(chk, txt);
+              list.appendChild(optBtn);
+            }
+          }
+          syncTrigger();
+        };
+
+        sel._syncCombo = rebuildList;
+        rebuildList();
+
+        const visibleOpts = () => [...list.querySelectorAll(".vb-combo-opt")].filter((o) => !o.hidden);
+        const setActive = (opt) => {
+          list.querySelectorAll(".vb-combo-opt.is-active").forEach((o) => o.classList.remove("is-active"));
+          if (opt) {
+            opt.classList.add("is-active");
+            opt.scrollIntoView({ block: "nearest" });
+          }
+        };
+
+        const filter = (query) => {
+          const tokens = norm(query).trim().split(/\\s+/).filter(Boolean);
+          const items = [...list.children];
+          let count = 0;
+          for (const el of items) {
+            if (el.classList.contains("vb-combo-opt")) {
+              const hay = norm(el.textContent);
+              const ok = tokens.every((t) => hay.includes(t));
+              el.hidden = !ok;
+              if (ok) count++;
+            }
+          }
+          let seenBefore = false;
+          for (let i = 0; i < items.length; i++) {
+            const el = items[i];
+            if (el.classList.contains("vb-combo-opt") && !el.hidden) seenBefore = true;
+            else if (el.classList.contains("vb-combo-sep")) {
+              const hasAfter = items.slice(i + 1).some((n) => n.classList.contains("vb-combo-opt") && !n.hidden);
+              el.hidden = !seenBefore || !hasAfter;
+            }
+          }
+          empty.hidden = count > 0;
+          const vis = visibleOpts();
+          setActive(vis.find((o) => o.getAttribute("aria-selected") === "true") || vis[0] || null);
+        };
+
+        const commit = (opt) => {
+          sel.value = opt.dataset.comboValue || "";
+          syncTrigger();
+          try { pop.hidePopover(); } catch {}
+          sel.dispatchEvent(new Event("change", { bubbles: true }));
+        };
+
+        btn.addEventListener("click", () => {
+          if (pop.matches(":popover-open")) {
+            try { pop.hidePopover(); } catch {}
+            return;
+          }
+          search.value = "";
+          filter("");
+          try { pop.showPopover(); } catch { pop.setAttribute("open", ""); }
+          btn.setAttribute("aria-expanded", "true");
+          const r = btn.getBoundingClientRect();
+          pop.style.width = Math.max(Math.min(320, innerWidth - 16), Math.round(r.width)) + "px";
+          const left = Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8));
+          const below = innerHeight - r.bottom - 10;
+          const above = r.top - 10;
+          const popH = Math.min(340, pop.scrollHeight || 280);
+          const top = below >= Math.min(popH, 160) || below >= above ? Math.min(r.bottom + 4, innerHeight - Math.min(popH, below) - 8) : Math.max(8, r.top - Math.min(popH, above) - 4);
+          pop.style.left = Math.round(left) + "px";
+          pop.style.top = Math.round(top) + "px";
+          search.focus();
+          const cur = list.querySelector('.vb-combo-opt[aria-selected="true"]');
+          if (cur && !cur.hidden) cur.scrollIntoView({ block: "nearest" });
+        });
+
+        const lblFor = sel.id ? document.querySelector('label[for="' + sel.id + '"]') : null;
+        if (lblFor) lblFor.addEventListener("click", (e) => { e.preventDefault(); btn.click(); });
+
+        search.addEventListener("input", () => filter(search.value));
+        search.addEventListener("keydown", (e) => {
+          const vis = visibleOpts();
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            if (!vis.length) return;
+            const cur = list.querySelector(".vb-combo-opt.is-active");
+            const idx = Math.max(0, vis.indexOf(cur));
+            setActive(vis[e.key === "ArrowDown" ? (idx + 1) % vis.length : (idx - 1 + vis.length) % vis.length]);
+          } else if (e.key === "Enter") {
+            e.preventDefault();
+            const target = list.querySelector(".vb-combo-opt.is-active:not([hidden])") || vis[0];
+            if (target) commit(target);
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            try { pop.hidePopover(); } catch {}
+            btn.focus();
+          }
+        });
+        list.addEventListener("click", (e) => {
+          const opt = e.target.closest(".vb-combo-opt");
+          if (opt) commit(opt);
+        });
+        pop.addEventListener("toggle", (e) => {
+          if (e.newState === "closed") btn.setAttribute("aria-expanded", "false");
+        });
+      };
+      document.querySelectorAll('select[data-searchable="true"]').forEach(enhanceSearchableSelect);
+
       // The models of the API key belong to the provider that is chosen above them.
       const modelLists = ${scriptJson(Object.fromEntries(API_AGENT_IDS.map((id) => [apiProviderOf(id), state.agentModels[id]])))};
       const providerDefaults = ${scriptJson(DEFAULT_AI_MODELS)};
@@ -2950,6 +3222,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         );
         modelEl.value = value;
         modelEl.dataset.model = value;
+        modelEl._syncCombo?.();
       };
       if (modelEl) {
         fillModels(saved().settings?.["vb-model"] ?? modelEl.dataset.model);
@@ -2962,6 +3235,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
             return;
           }
           modelEl.value = modelEl.dataset.model;
+          modelEl._syncCombo?.();
           otherEl.value = "";
           otherEl.focus();
         });
@@ -3073,8 +3347,83 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           if (e.newState !== "open") save({ menu: null });
           else stillOpen = setInterval(keep, 10_000); // Someone can read a list for longer than wasOpen() looks back.
         });
+        const menuSearch = menu.querySelector(".vb-menu-search");
+        const menuDefault = menu.querySelector(".vb-menu-default");
+        const menuResults = menu.querySelector(".vb-menu-search-results");
+        const menuEmpty = menu.querySelector(".vb-menu-empty");
+        const collectFlatModels = () => {
+          if (!menuDefault) return [];
+          const out = [];
+          menuDefault.querySelectorAll("[data-menu-open]").forEach((row) => {
+            const sub = row.nextElementSibling;
+            const id = row.dataset.menuOpen || "";
+            if (id.startsWith("ai-") && sub) {
+              const aiLabel = row.querySelector("b")?.textContent?.trim() || "";
+              sub.querySelectorAll("[data-menu-open]").forEach((mRow) => {
+                const mName = mRow.querySelector("b")?.textContent?.trim() || "";
+                const mSub = mRow.nextElementSibling;
+                const checked = mSub?.querySelector('[role="menuitemradio"][aria-checked="true"]') || mSub?.querySelector('[role="menuitemradio"]');
+                const val = checked?.dataset?.value || mRow.dataset.menuOpen + "|";
+                out.push({ label: aiLabel ? aiLabel + " · " + mName : mName, value: val, on: mRow.getAttribute("aria-current") === "true" });
+              });
+            } else if (!id.startsWith("ai-") && id !== "more" && sub && sub.querySelector('[data-action="setModel"]')) {
+              const mName = row.querySelector("b")?.textContent?.trim() || "";
+              const checked = sub.querySelector('[role="menuitemradio"][aria-checked="true"]') || sub.querySelector('[role="menuitemradio"]');
+              const val = checked?.dataset?.value || id + "|";
+              out.push({ label: mName, value: val, on: row.getAttribute("aria-current") === "true" });
+            }
+          });
+          return out;
+        };
+        const filterMenuSearch = (q) => {
+          if (!menuDefault || !menuResults || !menuEmpty) return;
+          const clean = String(q || "").trim().toLowerCase();
+          if (!clean) {
+            menuDefault.hidden = false;
+            menuResults.hidden = true;
+            menuEmpty.hidden = true;
+            return;
+          }
+          menuDefault.hidden = true;
+          const tokens = clean.split(/\\s+/).filter(Boolean);
+          const matches = collectFlatModels().filter((m) => {
+            const hay = m.label.toLowerCase();
+            return tokens.every((t) => hay.includes(t));
+          });
+          menuResults.textContent = "";
+          for (const m of matches) {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = "vb-menu-item vb-menu-row";
+            b.setAttribute("role", "menuitemradio");
+            b.setAttribute("aria-checked", m.on ? "true" : "false");
+            b.dataset.action = "setModel";
+            b.dataset.value = m.value;
+            b.innerHTML = (m.on ? '<span class="vb-menu-check" aria-hidden="true">✓</span>' : '<span class="vb-menu-check" aria-hidden="true"></span>') + "<b></b>";
+            b.querySelector("b").textContent = m.label;
+            menuResults.appendChild(b);
+          }
+          menuResults.hidden = matches.length === 0;
+          menuEmpty.hidden = matches.length > 0;
+        };
+        if (menuSearch) {
+          menuSearch.addEventListener("input", () => filterMenuSearch(menuSearch.value));
+          menuSearch.addEventListener("keydown", (e) => {
+            if (e.key === "ArrowDown" && menuResults && !menuResults.hidden) {
+              e.preventDefault();
+              menuResults.querySelector(".vb-menu-item")?.focus();
+            } else if (e.key === "Enter" && menuResults && !menuResults.hidden) {
+              e.preventDefault();
+              menuResults.querySelector(".vb-menu-item")?.click();
+            }
+          });
+        }
         menu.addEventListener("toggle", (e) => {
           if (e.newState !== "open") return keep();
+          if (menuSearch) {
+            menuSearch.value = "";
+            filterMenuSearch("");
+          }
           if (menu.dataset.loading !== undefined) post({ type: "loadModels" });
           const button = document.querySelector('[popovertarget="' + menu.id + '"]').getBoundingClientRect();
           // Steps that open to the side need the room there.
@@ -3082,7 +3431,8 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           // The one in the header opens downwards.
           const above = button.top > innerHeight / 2;
           menu.style.top = (above ? Math.max(8, button.top - menu.offsetHeight - 6) : button.bottom + 6) + "px";
-          focusIn(menu);
+          if (menuSearch) menuSearch.focus();
+          else focusIn(menu);
           if (wasOpen()) saved().menu.way.forEach((id) => [...menu.querySelectorAll("[data-menu-open]")].filter((row) => row.dataset.menuOpen === id).forEach((row) => openSub(row)));
           keep();
         });
