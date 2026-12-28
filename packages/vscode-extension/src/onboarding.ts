@@ -477,21 +477,21 @@ export function buildOnboardingPanelHtml(
           ${modeTab("beginner", svgIcon("graduation", 17), "Teach")}
           <div class="card-body">
           <div class="card-top">
-            <h2 class="card-title">${en ? "Beginner · New to Coding" : "Người mới · Chưa biết code"}</h2>
-            <span class="track-pill">${en ? "Guided · Step-by-Step" : "Guided · Cầm tay chỉ việc"}</span>
+            <h2 class="card-title">${en ? "Guided · Step-by-Step" : "Có hướng dẫn · Giải thích từng bước"}</h2>
+            <span class="track-pill">${en ? "Teach · Clear &amp; Guided" : "Teach · Dễ hiểu"}</span>
           </div>
           <p class="card-desc">${
             en
-              ? "For product builders, founders, creators, or anyone getting started with AI."
-              : "Dành cho người làm sản phẩm, kinh doanh, sáng tạo nội dung hoặc mới làm quen AI."
+              ? "Best if you are new to coding, non-technical, or want clear step-by-step explanations (BA, PM, founders, creators...)."
+              : "Phù hợp khi bạn mới bắt đầu, không chuyên code, hoặc muốn AI giải thích rõ từng bước (BA, PM, chủ sản phẩm, kinh doanh...)."
           }</p>
           <ul class="feature-list">
             <li class="feature-item">
               <span class="feature-check">${checkSvg}</span>
               <span>${
                 en
-                  ? "Clear step-by-step explanations in Teach Mode"
-                  : "AI giải thích dễ hiểu từng bước bằng tiếng Việt (Teach Mode)"
+                  ? "Clear step-by-step explanations with review before applying (Teach Mode)"
+                  : "AI giải thích dễ hiểu từng bước, duyệt trước khi áp dụng (Teach Mode)"
               }</span>
             </li>
             <li class="feature-item">
@@ -506,13 +506,13 @@ export function buildOnboardingPanelHtml(
               <span class="feature-check">${checkSvg}</span>
               <span>${
                 en
-                  ? "Build websites, n8n workflows &amp; 24/7 scheduled jobs without terminal commands"
-                  : "Tạo web, quy trình n8n &amp; lịch chạy tự động 24/7 không cần gõ lệnh"
+                  ? "Build websites, specs, n8n workflows &amp; 24/7 scheduled jobs without terminal commands"
+                  : "Tạo web, đặc tả, quy trình n8n &amp; lịch chạy 24/7 không cần gõ lệnh"
               }</span>
             </li>
           </ul>
           <button type="button" class="cta" data-select="beginner">${
-            en ? "Start with Step-by-Step Guide →" : "Bắt đầu với Hướng dẫn từng bước →"
+            en ? "Start in Teach Mode →" : "Bắt đầu với chế độ Teach →"
           }</button>
           </div>
         </article>
@@ -521,42 +521,42 @@ export function buildOnboardingPanelHtml(
           ${modeTab("pro", svgIcon("sparkle", 17), "Vibe")}
           <div class="card-body">
           <div class="card-top">
-            <h2 class="card-title">${en ? "Experienced · Developer" : "Đã biết code · Developer"}</h2>
-            <span class="track-pill">${en ? "Pro · Full Speed" : "Pro · Tốc độ tối đa"}</span>
+            <h2 class="card-title">${en ? "Fast · Full Control" : "Tốc độ cao · Chủ động quy trình"}</h2>
+            <span class="track-pill">${en ? "Vibe · Pro Workflow" : "Vibe · Chuyên sâu"}</span>
           </div>
           <p class="card-desc">${
             en
-              ? "For software engineers who want full control over architecture and source code."
-              : "Dành cho lập trình viên, kỹ sư phần mềm muốn kiểm soát sâu kiến trúc và mã nguồn."
+              ? "For Developers, BAs, PMs, QA, FDEs, or anyone comfortable with software workflows who wants direct, concise output."
+              : "Dành cho Developer, BA, PM, QA, FDE hoặc bất kỳ ai đã quen quy trình sản phẩm và muốn AI đi thẳng vào việc."
           }</p>
           <ul class="feature-list">
             <li class="feature-item">
               <span class="feature-check">${checkSvg}</span>
               <span>${
                 en
-                  ? "Fast inline diffs, F5 Auto-Debug, Vibecode Specs &amp; Security check"
-                  : "Diff gọn nhanh, F5 Auto-Debug, Vibecode Specs &amp; Check bảo mật"
+                  ? "Concise diffs, F5 Auto-Debug, Spec Meetings &amp; security checks"
+                  : "Diff gọn nhanh, F5 Auto-Debug, họp Đặc tả (Spec Meeting) &amp; quét bảo mật"
               }</span>
             </li>
             <li class="feature-item">
               <span class="feature-check">${checkSvg}</span>
               <span>${
                 en
-                  ? "Multi-Agent Team: Opus orchestration + parallel Agy &amp; Codex + Cross-Audit"
-                  : "Multi-Agent Team: Opus điều phối + Agy &amp; Codex song song + Cross-Audit"
+                  ? "Multi-Agent AI Role Board: orchestration, parallel coding &amp; cross-audit"
+                  : "Đội AI đa vai (AI Role Board): điều phối, code song song &amp; phản biện chéo"
               }</span>
             </li>
             <li class="feature-item">
               <span class="feature-check">${checkSvg}</span>
               <span>${
                 en
-                  ? "1-Click multi-cloud deploy (Cloudflare, Vercel, Netlify, GitHub Pages)"
-                  : "Deploy 1-Click đa nền tảng (Cloudflare, Vercel, Netlify, GitHub Pages)"
+                  ? "n8n automation, 24/7 schedules &amp; 1-click multi-cloud deploy"
+                  : "Tự động hóa n8n, lịch chạy 24/7 &amp; deploy 1-Click lên nhiều nền tảng"
               }</span>
             </li>
           </ul>
           <button type="button" class="cta" data-select="pro">${
-            en ? "Enter Developer Mode →" : "Vào thẳng chế độ Developer →"
+            en ? "Start in Vibe Mode →" : "Vào thẳng chế độ Vibe →"
           }</button>
           </div>
         </article>

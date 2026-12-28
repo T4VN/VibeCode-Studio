@@ -1699,8 +1699,8 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     assert.ok(enOnboard, "Expected English onboarding panel to open");
     assert.equal(enOnboard.title, "Welcome to Vibecode Studio");
     assert.match(enOnboard.html, /<html lang="en">/);
-    assert.match(enOnboard.html, /Beginner · New to Coding/);
-    assert.match(enOnboard.html, /Enter Developer Mode/);
+    assert.match(enOnboard.html, /Guided · Step-by-Step/);
+    assert.match(enOnboard.html, /Start in Vibe Mode/);
     enOnboard.panel.dispose();
 
     for (const s of reloadSubs) s.dispose?.();
@@ -2006,7 +2006,7 @@ test("Extension webviews enforce responsive narrow-sidebar/split-pane CSS, WCAG 
   const onboardingEnHtml = buildOnboardingPanelHtml("pro", "en");
   assert.match(onboardingEnHtml, /<html lang="en">/);
   assert.match(onboardingEnHtml, /<title>Welcome to Vibecode Studio<\/title>/);
-  assert.match(onboardingEnHtml, /Experienced · Developer/);
+  assert.match(onboardingEnHtml, /Fast · Full Control/);
   assert.doesNotMatch(onboardingEnHtml, /#0078d4|#2f81f7|#6d55e8|#5e47db|#a394ff|#8f7cff/i);
 });
 
