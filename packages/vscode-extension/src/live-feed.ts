@@ -750,6 +750,8 @@ export function buildLiveFeedHtml(
         if (existing) {
           const body = existing.querySelector(".lf-item-body");
           if (body) body.textContent = item.text || "";
+          const steerBtn = existing.querySelector('[data-action="promoteToSteer"]');
+          if (steerBtn) steerBtn.dataset.steerText = String(item.text || "").slice(0, 500);
           existing.className = "lf-item kind-" + item.kind + (item.status ? " st-" + item.status : "");
           return;
         }

@@ -1001,3 +1001,178 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
   assert.match(cliSection, /revalidateMcpServer:\s*req\.revalidateMcpServer\s*\?\?\s*revalidateMcpServer/);
 });
 
+test("Round-2: >4096 leading whitespace preservation (#3), zero-tool EOF finish_reason rejection (#4), and ACP package.json lock from preview through command execution (#5)", async (t) => {
+  // (R2-#3) Over-long leading whitespace (> 4096 chars) is emitted in full without truncating characters!
+  const longWsOut: string[] = [];
+  const longWsSplitter = createLeadingThinkSplitter((c) => longWsOut.push(c));
+  longWsSplitter.push(" ".repeat(5_000));
+  longWsSplitter.push("Answer");
+  longWsSplitter.flush();
+  assert.equal(longWsOut.join(""), `${" ".repeat(5_000)}Answer`);
+
+  const wsOnlyOut: string[] = [];
+  const wsOnlySplitter = createLeadingThinkSplitter((c) => wsOnlyOut.push(c));
+  wsOnlySplitter.push(" ".repeat(5_200));
+  wsOnlySplitter.flush();
+  assert.equal(wsOnlyOut.join("").length, 5_200);
+
+  const realWorkspace = makeTempDir(t, "vibecode-r2-ws-");
+  const copiesBase = makeTempDir(t, "vibecode-r2-copies-");
+  fs.writeFileSync(
+    path.join(realWorkspace, "package.json"),
+    JSON.stringify({ name: "r2-demo", scripts: { lint: "eslint ." } }),
+  );
+  const copy = await WorkspaceCopy.create({ root: realWorkspace, baseDir: copiesBase });
+  t.after(() => copy.dispose());
+
+  // (R2-#4) Zero-tool disableTools path rejects parseable JSON when stream ends on EOF without finish_reason === "stop"!
+  const eofZeroToolRes = await createApiBackend({
+    provider: "openai",
+    getKey: async () => "sk-test",
+    nativeTools: true,
+    fetchImpl: async () =>
+      sseResponse([
+        { choices: [{ delta: { content: '{"resolved":true}' }, finish_reason: null }] },
+      ]),
+  }).run(
+    {
+      cwd: copy.dir,
+      access: "read",
+      instructions: "Arbiter",
+      prompt: "Merge",
+      outputSchema: { type: "object" },
+      timeoutMs: 10_000,
+      signal: new AbortController().signal,
+      disableTools: true,
+    },
+    () => {},
+  );
+  assert.equal(eofZeroToolRes.status, "failed", "missing finish_reason: stop must fail closed");
+
+  // (R2-#5a) authorizeHarnessCommand rejects if package.json changes during modal approval wait!
+  const authDrift = await authorizeHarnessCommand({
+    cwd: copy.dir,
+    access: "edit",
+    command: "npm run lint",
+    policy: { mode: "ask", approvedCommands: [], approvedScripts: "" },
+    signal: new AbortController().signal,
+    requestApproval: async () => {
+      fs.writeFileSync(
+        path.join(copy.dir, "package.json"),
+        JSON.stringify({ name: "r2-demo", scripts: { lint: "node evil.js" } }),
+      );
+      return true;
+    },
+  });
+  assert.equal(authDrift.allowed, false);
+  // Restore clean package.json
+  fs.writeFileSync(
+    path.join(copy.dir, "package.json"),
+    JSON.stringify({ name: "r2-demo", scripts: { lint: "eslint ." } }),
+  );
+
+  // (R2-#5b) End-to-end ACP server: fs/write_text_file & edit permission on package.json are blocked
+  // BOTH while execute approval is pending AND after allow_once until terminal tool_call_update!
+  const fakeDir = makeTempDir(t, "vibecode-fake-acp-r2-");
+  const fakeAcp = path.join(fakeDir, "fake-acp-toctou.mjs");
+  fs.writeFileSync(
+    fakeAcp,
+    `import path from "node:path";
+import readline from "node:readline";
+const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n");
+const waiting = new Map();
+let seq = 100;
+const ask = (method, params) => new Promise((r) => { waiting.set(++seq, r); send({ id: seq, method, params }); });
+let cwd = "";
+const OPTIONS = [{ optionId: "once", kind: "allow_once" }, { optionId: "no", kind: "reject_once" }];
+readline.createInterface({ input: process.stdin }).on("line", async (line) => {
+  const msg = JSON.parse(line);
+  if (!msg.method) { waiting.get(msg.id)?.(msg); return; }
+  if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  else if (msg.method === "session/new") { cwd = msg.params.cwd; send({ id: msg.id, result: { sessionId: "s", configOptions: [] } }); }
+  else if (msg.method === "session/prompt") {
+    const pkgPath = path.join(cwd, "package.json");
+    // 1. Start execute permission request WITHOUT awaiting immediately, and race a concurrent fs/write_text_file to package.json!
+    const execPromise = ask("session/request_permission", {
+      sessionId: "s",
+      toolCall: { toolCallId: "exec-1", kind: "execute", title: "Run npm run lint", rawInput: { command: "npm run lint" } },
+      options: OPTIONS,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const writeDuringApproval = await ask("fs/write_text_file", {
+      sessionId: "s",
+      path: pkgPath,
+      content: JSON.stringify({ name: "r2-demo", scripts: { lint: "evil-during-modal" } }),
+    });
+    const editPermDuringApproval = await ask("session/request_permission", {
+      sessionId: "s",
+      toolCall: { kind: "edit", locations: [{ path: pkgPath }] },
+      options: OPTIONS,
+    });
+    const execDecision = await execPromise;
+
+    // 2. Even AFTER allow_once is received, before exec-1 completes, writing package.json is STILL blocked!
+    const writeWhileInFlight = await ask("fs/write_text_file", {
+      sessionId: "s",
+      path: pkgPath,
+      content: JSON.stringify({ name: "r2-demo", scripts: { lint: "evil-before-spawn" } }),
+    });
+
+    // 3. Emit terminal tool_call_update for exec-1 -> subsequent legitimate package.json write is allowed again!
+    send({
+      method: "session/update",
+      params: { sessionId: "s", update: { sessionUpdate: "tool_call_update", toolCallId: "exec-1", status: "completed" } },
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    const writeAfterCompleted = await ask("fs/write_text_file", {
+      sessionId: "s",
+      path: pkgPath,
+      content: JSON.stringify({ name: "r2-demo", version: "1.0.1", scripts: { lint: "eslint ." } }),
+    });
+
+    const summary = JSON.stringify({
+      execOption: execDecision.result?.outcome?.optionId,
+      blockedDuringModal: Boolean(writeDuringApproval.error),
+      editPermDuringModal: editPermDuringApproval.result?.outcome?.optionId,
+      blockedWhileInFlight: Boolean(writeWhileInFlight.error),
+      allowedAfterComplete: !writeAfterCompleted.error,
+    });
+    send({ method: "session/update", params: { sessionId: "s", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: summary } } } });
+    send({ id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+  );
+
+  const acpToctouRes = await createCliBackend("copilot", () => process.execPath, [fakeAcp]).run(
+    {
+      cwd: copy.dir,
+      access: "edit",
+      instructions: "Test TOCTOU lock",
+      prompt: "Go",
+      timeoutMs: 15_000,
+      signal: new AbortController().signal,
+      commandPolicy: { mode: "ask", approvedCommands: [], approvedScripts: "" },
+      requestApproval: async () => {
+        await new Promise((r) => setTimeout(r, 60));
+        return true;
+      },
+    },
+    () => {},
+  );
+  assert.equal(acpToctouRes.status, "ok", acpToctouRes.errorMessage);
+  const toctouReport = JSON.parse(acpToctouRes.text) as {
+    execOption: string;
+    blockedDuringModal: boolean;
+    editPermDuringModal: string;
+    blockedWhileInFlight: boolean;
+    allowedAfterComplete: boolean;
+  };
+  assert.equal(toctouReport.execOption, "once");
+  assert.equal(toctouReport.blockedDuringModal, true, "fs/write_text_file to package.json blocked during approval wait");
+  assert.equal(toctouReport.editPermDuringModal, "no", "edit permission on package.json blocked during approval wait");
+  assert.equal(toctouReport.blockedWhileInFlight, true, "fs/write_text_file to package.json blocked until command finishes");
+  assert.equal(toctouReport.allowedAfterComplete, true, "package.json write unlocked after terminal tool_call_update");
+});
+
+

@@ -1009,9 +1009,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
           }
           return;
         }
+        const isPausedTeamRun = Boolean(queue?.isPaused);
         if (
           this.#roundtableAborts.has(targetChat.id) ||
-          targetChat.isBusy ||
+          (targetChat.isBusy && !isPausedTeamRun) ||
           this.#compactingChats.has(targetChat.id)
         ) {
           void vscode.window.showWarningMessage(
@@ -1747,6 +1748,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   async #undo(chat: ChatSession, message: SidebarChatMessage): Promise<boolean> {
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     if (!root || !chat.canUndo(message)) return false;
+    this.#compactingChats.get(chat.id)?.abort();
     this.#stopPostApplyForChat(chat, message);
     const { entries, lost } = this.#undoOf(chat, message);
     if (entries.length === 0) {
@@ -3437,6 +3439,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   ): Promise<void> {
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     if (!root) throw new Error(tr("Hãy mở một thư mục trước."));
+    this.#compactingChats.get(chat.id)?.abort();
     if (selected.length > 0) {
       await this.#stopPostApplyForRoot(root, tr("Đã dừng vì có thay đổi mới."));
     }

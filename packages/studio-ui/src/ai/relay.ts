@@ -205,7 +205,10 @@ export function createLeadingThinkSplitter(
       const firstNonWs = /\S/.exec(buf)?.index ?? -1;
       if (firstNonWs === -1) {
         if (buf.length > MAX_LEADING_THINK_WS) {
-          buf = buf.slice(0, MAX_LEADING_THINK_WS);
+          const out = buf;
+          buf = "";
+          state = "passthrough";
+          onText(out);
         }
         return;
       }

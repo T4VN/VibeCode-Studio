@@ -539,3 +539,247 @@ test("resolveSemanticMergeConflicts preserves pre-fork Autopilot edits (#23), sk
     ArbiterTaintedCopyError,
   );
 });
+
+test("Round-2: Myers trace budget declines 60k repeated lines (#6), staged-write rollback failure throws ArbiterTaintedCopyError with cause (#7), Autopilot retains arbiterMergedPaths across rounds (#8), and budget reserve protects redo+review (#10)", async (t) => {
+  const { runAutopilot } = await import("../packages/vscode-extension/src/agents/autopilot.ts");
+
+  // (R2-#6) 60,000 disjoint repeated lines (~120 KB, < 128 KB) have 0 patience anchors;
+  // Myers trace budget must decline cleanly in < 500ms without exhausting RAM!
+  const repeatedA = "a\n".repeat(60_000);
+  const repeatedB = "b\n".repeat(60_000);
+  const repeatedC = "c\n".repeat(60_000);
+  const t0 = Date.now();
+  assert.equal(
+    checkMergeArbiterEligibility({
+      path: "src/repeated.ts",
+      baseContent: repeatedA,
+      oursContent: repeatedB,
+      theirsContent: repeatedC,
+      oursLabel: "A",
+      theirsLabel: "B",
+    }),
+    "too-large",
+  );
+  assert.equal(verifyNonConflictAnchorsPreserved(repeatedA, repeatedB, repeatedC, repeatedB), false);
+  assert.ok(Date.now() - t0 < 2_000, "Myers diff budget must bail fast");
+
+  // (R2-#7) Staged-write failure whose checkpoint restoration also fails throws ArbiterTaintedCopyError with .cause!
+  const { copy: stageCopy } = await makeWorkspaceCopy(t, {
+    "a.ts": "export const a = 'base';\n",
+    "b.ts": "export const b = 'base';\n",
+  });
+  const stageFork = await stageCopy.fork();
+  t.after(() => stageFork.dispose());
+  fs.writeFileSync(path.join(stageCopy.dir, "a.ts"), "export const a = 'ours';\n", "utf8");
+  fs.writeFileSync(path.join(stageFork.dir, "a.ts"), "export const a = 'theirs';\n", "utf8");
+  fs.writeFileSync(path.join(stageCopy.dir, "b.ts"), "export const b = 'ours';\n", "utf8");
+  fs.writeFileSync(path.join(stageFork.dir, "b.ts"), "export const b = 'theirs';\n", "utf8");
+
+  const injectedWriteErr = new Error("ENOSPC simulated write failure");
+  let writeInterceptCount = 0;
+  const origWriteFileSync = fs.writeFileSync;
+  fs.writeFileSync = ((target: fs.PathOrFileDescriptor, data: string | NodeJS.ArrayBufferView, opts?: fs.WriteFileOptions) => {
+    const targetStr = String(target);
+    if (targetStr.endsWith(`${path.sep}b.ts`) || targetStr.endsWith("/b.ts")) {
+      writeInterceptCount++;
+      if (writeInterceptCount === 1) {
+        // Delete copy.dir right as b.ts write fails so restoreCopyCheckpoint also fails!
+        fs.rmSync(stageCopy.dir, { recursive: true, force: true });
+        throw injectedWriteErr;
+      }
+    }
+    return origWriteFileSync(target, data, opts);
+  }) as typeof fs.writeFileSync;
+  try {
+    await assert.rejects(
+      () =>
+        resolveSemanticMergeConflicts({
+          copy: stageCopy,
+          fork: stageFork,
+          clashes: ["a.ts", "b.ts"],
+          arbiter: makeMember("api-openai", "Arbiter", async (req) => ({
+            status: "ok",
+            text: "",
+            structured: {
+              resolved: true,
+              mergedContent: req.prompt.includes("File path: a.ts")
+                ? "export const a = 'merged';\n"
+                : "export const b = 'merged';\n",
+              explanation: "merged",
+            },
+            deniedTools: [],
+          })),
+          signal: new AbortController().signal,
+        }),
+      (err: unknown) => err instanceof ArbiterTaintedCopyError && err.cause === injectedWriteErr,
+    );
+  } finally {
+    fs.writeFileSync = origWriteFileSync;
+  }
+
+  // (R2-#10) When limits.agentCalls === 5 and 3 calls are used (Planner + Coder 1 + Coder 2),
+  // 1 clash must skip arbitration so sequential redo (#4) + Reviewer (#5) both succeed without budget exhaustion!
+  const { copy: budgetCopy } = await makeWorkspaceCopy(t, {
+    "a.ts": "export const a = 0;\n",
+    "b.ts": "export const b = 0;\n",
+    "shared.ts": "export const s = 'base';\n",
+  });
+  let arbiterInvokedUnderTightBudget = false;
+  let tightCoder2Calls = 0;
+  const tightOut = await runTeam({
+    prompt: "Tight budget parallel run",
+    copy: budgetCopy,
+    parallel: true,
+    semanticMergeArbiter: true,
+    limits: { agentCalls: 5, fixRounds: 0 },
+    members: {
+      planner: makeMember("api-gemini", "Planner", async () => ({
+        status: "ok",
+        text: "",
+        structured: {
+          summary: "Parallel 2 steps",
+          steps: [
+            { title: "S1", files: ["a.ts"] },
+            { title: "S2", files: ["b.ts"] },
+          ],
+          doneWhen: ["ok"],
+          parallelGroups: [[1], [2]],
+        },
+        deniedTools: [],
+      })),
+      coder: makeMember("claude-code", "Coder 1", async (req) => {
+        fs.writeFileSync(path.join(req.cwd, "a.ts"), "export const a = 1;\n", "utf8");
+        fs.writeFileSync(path.join(req.cwd, "shared.ts"), "export const s = 'lane1';\n", "utf8");
+        return { status: "ok", text: "c1", deniedTools: [] };
+      }),
+      reviewer: makeMember("api-openai", "Reviewer", async (req) => {
+        if (req.instructions.includes("semantic 3-way merge arbiter")) {
+          arbiterInvokedUnderTightBudget = true;
+          return { status: "failed", text: "", deniedTools: [] };
+        }
+        return {
+          status: "ok",
+          text: "",
+          structured: { summary: "Reviewed cleanly on call #5!", issues: [], learned: [] },
+          deniedTools: [],
+        };
+      }),
+    },
+    secondaryCoder: makeMember("codex", "Coder 2", async (req) => {
+      tightCoder2Calls++;
+      fs.writeFileSync(path.join(req.cwd, "b.ts"), "export const b = 1;\n", "utf8");
+      fs.writeFileSync(
+        path.join(req.cwd, "shared.ts"),
+        tightCoder2Calls === 1 ? "export const s = 'lane2';\n" : "export const s = 'lane1+lane2-redo';\n",
+        "utf8",
+      );
+      return { status: "ok", text: "c2", deniedTools: [] };
+    }),
+    hooks: {
+      approvePlan: async () => ({ action: "approve", checks: [] }),
+      approveChangedScripts: async () => false,
+      replaceMember: async () => null,
+      onProgress: () => {},
+    },
+    signal: new AbortController().signal,
+  });
+  assert.equal(arbiterInvokedUnderTightBudget, false, "must skip arbiter when redo+review reserve leaves 0 calls");
+  assert.equal(tightOut.status, "done");
+  assert.equal(tightOut.error, undefined);
+  assert.equal(tightOut.reviewSummary, "Reviewed cleanly on call #5!");
+  assert.equal(tightOut.agentCalls, 5);
+
+  // (R2-#8) Multi-round Autopilot sharing a WorkspaceCopy preserves Round-1 arbiterMergedPaths across Round-2 edits!
+  const { copy: autoCopy } = await makeWorkspaceCopy(t, {
+    "a.ts": "export const a = 0;\n",
+    "b.ts": "export const b = 0;\n",
+    "shared.ts": "export const s = 'v0';\n",
+  });
+  let roundNum = 0;
+  const autoRes = await runAutopilot({
+    goal: "Two-round feature",
+    budgetMs: 60_000,
+    maxRounds: 3,
+    signal: new AbortController().signal,
+    onProgress: () => {},
+    runRound: async (_note, sig) => {
+      roundNum++;
+      return runTeam({
+        prompt: "Continue goal",
+        plannerNote: _note,
+        copy: autoCopy,
+        parallel: true,
+        semanticMergeArbiter: true,
+        members: {
+          planner: makeMember("api-gemini", "Planner", async () => ({
+            status: "ok",
+            text: "",
+            structured:
+              roundNum === 1
+                ? {
+                    summary: "Round 1 parallel merge",
+                    steps: [
+                      { title: "A", files: ["a.ts"] },
+                      { title: "B", files: ["b.ts"] },
+                    ],
+                    doneWhen: ["r1"],
+                    parallelGroups: [[1], [2]],
+                  }
+                : roundNum === 2
+                  ? {
+                      summary: "Round 2 non-parallel polish",
+                      steps: [{ title: "Polish a.ts", files: ["a.ts"] }],
+                      doneWhen: ["r2"],
+                      parallelGroups: [],
+                    }
+                  : { summary: "Finished", steps: [], doneWhen: [], parallelGroups: [] },
+            deniedTools: [],
+          })),
+          coder: makeMember("claude-code", "Coder 1", async (req) => {
+            if (roundNum === 1) {
+              fs.writeFileSync(path.join(req.cwd, "a.ts"), "export const a = 1;\n", "utf8");
+              fs.writeFileSync(path.join(req.cwd, "shared.ts"), "export const s = 'r1-ours';\n", "utf8");
+            } else {
+              fs.writeFileSync(path.join(req.cwd, "a.ts"), "export const a = 2;\n", "utf8");
+            }
+            return { status: "ok", text: "ok", deniedTools: [] };
+          }),
+          reviewer: makeMember("api-openai", "Reviewer", async (req) => {
+            if (req.instructions.includes("semantic 3-way merge arbiter")) {
+              return {
+                status: "ok",
+                text: "",
+                structured: {
+                  resolved: true,
+                  mergedContent: "export const s = 'r1-arbiter-merged';\n",
+                  explanation: "Combined Round 1 edits",
+                },
+                deniedTools: [],
+              };
+            }
+            return {
+              status: "ok",
+              text: "",
+              structured: { summary: "Clean", issues: [], learned: [] },
+              deniedTools: [],
+            };
+          }),
+        },
+        secondaryCoder: makeMember("codex", "Coder 2", async (req) => {
+          fs.writeFileSync(path.join(req.cwd, "b.ts"), "export const b = 1;\n", "utf8");
+          fs.writeFileSync(path.join(req.cwd, "shared.ts"), "export const s = 'r1-theirs';\n", "utf8");
+          return { status: "ok", text: "ok", deniedTools: [] };
+        }),
+        hooks: {
+          approvePlan: async () => ({ action: "approve", checks: [] }),
+          approveChangedScripts: async () => false,
+          replaceMember: async () => null,
+          onProgress: () => {},
+        },
+        signal: sig,
+      });
+    },
+  });
+  assert.equal(autoRes.stop, "finished");
+  assert.deepEqual(autoRes.result?.arbiterMergedPaths, ["shared.ts"]);
+});

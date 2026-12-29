@@ -692,6 +692,45 @@ export function isSingleUnchainedCommand(cmd: string): boolean {
  * Unified command authorization across API (`run_check_command`), ACP (`decidePermissionAsync`),
  * and CLI (`backends.ts`) harnesses.
  */
+export function snapshotWorkspacePackageJsonFingerprints(cwd: string): string {
+  const entries: string[] = [];
+  let rootReal: string;
+  try {
+    rootReal = fs.realpathSync(cwd);
+  } catch {
+    return "";
+  }
+  const walk = (dir: string, relDir: string, depth: number): void => {
+    if (depth > 5) return;
+    let items: fs.Dirent[];
+    try {
+      items = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const item of items) {
+      if (item.isSymbolicLink()) continue;
+      const name = item.name;
+      if (name === "node_modules" || name === ".git") continue;
+      const rel = relDir ? `${relDir}/${name}` : name;
+      const full = path.join(dir, name);
+      if (item.isDirectory()) {
+        walk(full, rel, depth + 1);
+      } else if (item.isFile() && name.toLowerCase() === "package.json") {
+        try {
+          const hash = createHash("sha256").update(fs.readFileSync(full)).digest("hex");
+          entries.push(`${rel}:${hash}`);
+        } catch {
+          entries.push(`${rel}:unreadable`);
+        }
+      }
+    }
+  };
+  walk(rootReal, "", 0);
+  entries.sort();
+  return entries.join("|");
+}
+
 export async function authorizeHarnessCommand(opts: {
   readonly cwd: string;
   readonly access: AgentAccess;
@@ -744,6 +783,8 @@ export async function authorizeHarnessCommand(opts: {
     return { allowed: false, reason: "Interactive command approval is unavailable." };
   }
 
+  const previewPkgSnapshot = snapshotWorkspacePackageJsonFingerprints(opts.cwd);
+  const previewScripts = readPackageScriptsSnapshot(opts.cwd);
   const scriptPreview = describeReferencedPackageScripts(opts.cwd, command);
   const approvalDetail = [command, driftNote, scriptPreview].filter(Boolean).join("\n");
   const approved = await awaitApproval(
@@ -763,7 +804,16 @@ export async function authorizeHarnessCommand(opts: {
       detail: approvalDetail,
     },
   );
-  return approved ? { allowed: true } : { allowed: false, reason: "User declined running the command." };
+  if (!approved) {
+    return { allowed: false, reason: "User declined running the command." };
+  }
+  if (
+    readPackageScriptsSnapshot(opts.cwd) !== previewScripts ||
+    snapshotWorkspacePackageJsonFingerprints(opts.cwd) !== previewPkgSnapshot
+  ) {
+    return { allowed: false, reason: "package.json changed while waiting for command approval." };
+  }
+  return { allowed: true };
 }
 
 function hashPlainFileSafe(rootReal: string, rel: string): string | null {
@@ -1185,6 +1235,8 @@ export async function executeHarnessTool(
           ctx.deniedTools.push(name);
           return finish({ content: "Command rejected by safety policy.", isError: true }, "denied", command);
         }
+        const previewPkgSnapshot = snapshotWorkspacePackageJsonFingerprints(ctx.cwd);
+        const previewScripts = readPackageScriptsSnapshot(ctx.cwd);
         const scriptPreview = describeReferencedPackageScripts(ctx.cwd, command);
         const approvalDetail = scriptPreview ? `${command}\n${scriptPreview}` : command;
         const approved = await awaitApproval(ctx, {
@@ -1195,6 +1247,13 @@ export async function executeHarnessTool(
         if (!approved) {
           ctx.deniedTools.push(name);
           return finish({ content: "User declined running the command.", isError: true }, "denied", command);
+        }
+        if (
+          readPackageScriptsSnapshot(ctx.cwd) !== previewScripts ||
+          snapshotWorkspacePackageJsonFingerprints(ctx.cwd) !== previewPkgSnapshot
+        ) {
+          ctx.deniedTools.push(name);
+          return finish({ content: "package.json changed while waiting for command approval.", isError: true }, "denied", command);
         }
       }
       await ctx.onBeforeMutate?.();

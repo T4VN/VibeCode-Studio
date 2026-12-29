@@ -508,6 +508,19 @@ export class WorkspaceCopy {
   readonly dir: string;
   /** Tracks which dependency manifests and setup commands were last installed inside `dir`. */
   installed: InstalledSetup | null = null;
+  readonly #arbiterMergedPaths = new Set<string>();
+
+  /** Paths merged by the AI Semantic Merge Arbiter across rounds sharing this copy. */
+  get arbiterMergedPaths(): readonly string[] {
+    return [...this.#arbiterMergedPaths];
+  }
+
+  noteArbiterMergedPaths(paths: Iterable<string>): void {
+    for (const p of paths) {
+      const clean = normalizeRelPath(p);
+      if (clean) this.#arbiterMergedPaths.add(clean);
+    }
+  }
   readonly #container: string;
   readonly #baseline: ReadonlyMap<string, BaseFile>;
   readonly #keepDirs: ReadonlySet<string>;

@@ -868,8 +868,63 @@ test("n8n Round-1 regressions: cursor pagination & truncated suppression, queued
   assert.equal(parsedTrunc.ok, true);
   if (!parsedTrunc.ok) return;
   const truncAudit = auditWorkflowCredentials(parsedTrunc.graph.nodes, cappedCreds);
+  assert.equal(truncAudit.checkedRemote, false, "unseen credentials on truncated list remain unchecked");
   assert.deepEqual(truncAudit.missingTypes, []);
   assert.deepEqual(truncAudit.mismatchedNodes, []);
+  const truncHtml = buildN8nPreviewHtml({
+    fileLabel: "workflows/trunc.n8n.json",
+    rawText: JSON.stringify({
+      name: "Trunc Flow",
+      nodes: [
+        {
+          id: "1",
+          name: "Sheets",
+          type: "n8n-nodes-base.googleSheets",
+          position: [80, 80],
+          credentials: { googleSheetsOAuth2Api: { id: "c-page-25", name: "Sheets Page 25" } },
+        },
+      ],
+      connections: {},
+    }),
+    credentialAudit: truncAudit,
+  });
+  assert.match(truncHtml, /Cần 1 tài khoản/);
+  assert.doesNotMatch(truncHtml, /Đủ 1 tài khoản trên n8n/);
+
+  // R2-#11: Repeated non-empty nextCursor sets truncated: true so uncollected credentials are not treated as missing
+  const repeatedCursorCreds = await listN8nCredentialMetadata(
+    "http://localhost:5678",
+    "k1",
+    (async () =>
+      Response.json({
+        data: [{ id: "c1", name: "Bot 1", type: "telegramApi" }],
+        nextCursor: "stuck-cursor-1",
+      })) as typeof fetch,
+  );
+  assert.equal(repeatedCursorCreds.truncated, true);
+  const repeatedAudit = auditWorkflowCredentials(parsedTrunc.graph.nodes, repeatedCursorCreds);
+  assert.equal(repeatedAudit.checkedRemote, false);
+  assert.deepEqual(repeatedAudit.missingTypes, []);
+
+  // R2-#1: Workflow named sk-test-internationalization passes n8n pre-push secret scan while real Stripe keys stay blocked
+  const benignSlugCheck = validateLocalWorkflowBeforePush(
+    "workflows/i18n.n8n.json",
+    JSON.stringify({
+      name: "sk-test-internationalization",
+      nodes: [{ id: "1", name: "Start", type: "n8n-nodes-base.manualTrigger" }],
+      connections: {},
+    }),
+  );
+  assert.equal(benignSlugCheck.ok, true);
+  const realStripeCheck = validateLocalWorkflowBeforePush(
+    "workflows/stripe.n8n.json",
+    JSON.stringify({
+      name: "Stripe",
+      nodes: [{ id: "1", name: "Set", type: "n8n-nodes-base.set", parameters: { key: ["sk", "live", "a1".repeat(12)].join("_") } }],
+      connections: {},
+    }),
+  );
+  assert.equal(realStripeCheck.ok, false);
 
   // 2. #56: Back-to-back queued moves where move 1 shifts minRawX/minRawY must preserve move 2's raw coordinates
   const twoNegFlow = JSON.stringify({

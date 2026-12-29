@@ -207,22 +207,51 @@ export function planChatCompaction<M extends CompactableMessage>(
         if (freshlySaved) savedUndoList.push(freshlySaved);
       }
     } else if (diskUndo) {
-      const existingMemPaths = new Set(mergedInMemoryUndo.map((e) => e.path));
+      const existingByPath = new Map(mergedInMemoryUndo.map((e) => [e.path, e]));
       for (const skippedPath of diskUndo.skipped) {
-        if (!existingMemPaths.has(skippedPath)) lostInitialBaseline.add(skippedPath);
+        if (!existingByPath.has(skippedPath)) lostInitialBaseline.add(skippedPath);
       }
       if (undoStore?.load) {
         const loaded = undoStore.load(diskUndo);
         for (const lostPath of loaded.lost) {
-          if (!existingMemPaths.has(lostPath)) lostInitialBaseline.add(lostPath);
+          if (!existingByPath.has(lostPath)) lostInitialBaseline.add(lostPath);
         }
-        const eligibleLoaded = loaded.entries.filter((e) => !lostInitialBaseline.has(e.path));
+        const loadedPaths = new Set(loaded.entries.map((e) => e.path));
+        const refreshedFromMetadata: UndoEntry[] = [];
+        for (const metaEntry of diskUndo.entries) {
+          if (loadedPaths.has(metaEntry.path) || lostInitialBaseline.has(metaEntry.path)) continue;
+          const earlier = existingByPath.get(metaEntry.path);
+          if (earlier) {
+            refreshedFromMetadata.push({
+              path: metaEntry.path,
+              before: earlier.before,
+              afterHash: metaEntry.afterHash,
+            });
+          }
+        }
+        const eligibleLoaded = [
+          ...loaded.entries.filter((e) => !lostInitialBaseline.has(e.path)),
+          ...refreshedFromMetadata,
+        ];
         if (eligibleLoaded.length > 0) {
           mergedInMemoryUndo = mergeUndo(mergedInMemoryUndo, eligibleLoaded);
         }
       } else {
+        const refreshedFromMetadata: UndoEntry[] = [];
         for (const entry of diskUndo.entries) {
-          if (!existingMemPaths.has(entry.path)) lostInitialBaseline.add(entry.path);
+          const earlier = existingByPath.get(entry.path);
+          if (!earlier) {
+            lostInitialBaseline.add(entry.path);
+          } else if (!lostInitialBaseline.has(entry.path)) {
+            refreshedFromMetadata.push({
+              path: entry.path,
+              before: earlier.before,
+              afterHash: entry.afterHash,
+            });
+          }
+        }
+        if (refreshedFromMetadata.length > 0) {
+          mergedInMemoryUndo = mergeUndo(mergedInMemoryUndo, refreshedFromMetadata);
         }
       }
     }
@@ -385,6 +414,20 @@ export type ExecuteCompactOutcome<M extends CompactableMessage = CompactableMess
       readonly message?: string;
     };
 
+function snapshotMessageUndoState<M extends CompactableMessage>(
+  chat: CompactableChatSession<M>,
+  msg: M,
+): string {
+  const mem = chat.undo.get(msg);
+  const memSig = mem
+    ? mem.map((e) => `${e.path}:${e.before ? e.before.byteLength : "null"}:${e.afterHash ?? "null"}`).join("|")
+    : "none";
+  const disk = chat.savedUndo.get(msg);
+  const diskSig = disk ? JSON.stringify(disk) : "none";
+  const appliedSig = [...chat.appliedPaths(msg)].sort().join("|");
+  return `${memSig}::${diskSig}::${appliedSig}`;
+}
+
 /**
  * Executes `/compact` safely on `chat`:
  * - Confirms before archiving unapplied file proposals
@@ -408,9 +451,24 @@ export async function compactChatSession<M extends CompactableMessage>(opts: {
   readonly lang?: "vi" | "en";
 }): Promise<ExecuteCompactOutcome<M>> {
   const initialMessages = [...opts.chat.messages];
-  const messagesUnchanged = (): boolean =>
+  const initialUndoSize = opts.chat.undo.size;
+  const initialSavedUndoSize = opts.chat.savedUndo.size;
+  const initialUndoSnapshots = initialMessages.map((m) => ({
+    memRef: opts.chat.undo.get(m),
+    diskRef: opts.chat.savedUndo.get(m),
+    sig: snapshotMessageUndoState(opts.chat, m),
+  }));
+  const chatStateUnchanged = (): boolean =>
     opts.chat.messages.length === initialMessages.length &&
-    opts.chat.messages.every((m, idx) => m === initialMessages[idx]);
+    opts.chat.undo.size === initialUndoSize &&
+    opts.chat.savedUndo.size === initialSavedUndoSize &&
+    opts.chat.messages.every((m, idx) => {
+      if (m !== initialMessages[idx]) return false;
+      const snap = initialUndoSnapshots[idx]!;
+      if (opts.chat.undo.get(m) !== snap.memRef) return false;
+      if (opts.chat.savedUndo.get(m) !== snap.diskRef) return false;
+      return snapshotMessageUndoState(opts.chat, m) === snap.sig;
+    });
 
   const planned = planChatCompaction(opts.chat, opts.undoStore);
   if (!planned.ok) return planned;
@@ -428,8 +486,8 @@ export async function compactChatSession<M extends CompactableMessage>(opts: {
     }
   }
 
-  // Re-check busy and message-list identity in case another action mutated the chat while awaiting confirmation.
-  if (hasActiveTurnBlock(opts.chat) || !messagesUnchanged()) {
+  // Re-check busy, message-list identity, and Undo map state in case Apply/Undo mutated the chat while awaiting confirmation.
+  if (hasActiveTurnBlock(opts.chat) || !chatStateUnchanged()) {
     return {
       ok: false,
       reason: "busy",
@@ -461,7 +519,7 @@ export async function compactChatSession<M extends CompactableMessage>(opts: {
   if (opts.signal?.aborted) {
     return { ok: false, reason: "cancelled" };
   }
-  if (hasActiveTurnBlock(opts.chat) || !messagesUnchanged()) {
+  if (hasActiveTurnBlock(opts.chat) || !chatStateUnchanged()) {
     return {
       ok: false,
       reason: "busy",

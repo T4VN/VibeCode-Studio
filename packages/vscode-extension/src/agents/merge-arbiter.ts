@@ -18,7 +18,12 @@ import {
 
 export const MAX_ARBITER_FILE_BYTES = 128 * 1024;
 export const MAX_ARBITER_FILES_PER_RUN = 3;
+/** Hard cap on retained Int32 Myers trace cells (~8 MiB) and inner diagonal steps per diff. */
+export const MAX_MYERS_TRACE_CELLS = 2_000_000;
+export const MAX_MYERS_WORK_STEPS = 4_000_000;
 const DEFAULT_ARBITER_TIMEOUT_MS = 3 * 60_000;
+
+class DiffBudgetExceededError extends Error {}
 
 export interface MergeArbiterInput {
   readonly path: string;
@@ -39,7 +44,12 @@ export type MergeArbiterFailureReason =
   | "ai-declined"
   | "failed";
 
-export class ArbiterTaintedCopyError extends Error {}
+export class ArbiterTaintedCopyError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "ArbiterTaintedCopyError";
+  }
+}
 
 export type MergeArbiterResult =
   | {
@@ -127,18 +137,29 @@ function myersMatches(
   target: readonly string[],
   t0: number,
   t1: number,
+  budget?: { traceCells: number; workSteps: number },
 ): AnchorPair[] {
   const n = b1 - b0;
   const m = t1 - t0;
   if (n <= 0 || m <= 0) return [];
   const max = n + m;
-  const offset = max;
-  const v = new Int32Array(2 * max + 1);
+  const offset = max + 1;
+  const v = new Int32Array(2 * max + 3);
   const trace: Int32Array[] = [];
+  const acc = budget ?? { traceCells: 0, workSteps: 0 };
 
   outer: for (let d = 0; d <= max; d++) {
-    trace.push(v.slice());
+    const bandLen = 2 * d + 3;
+    acc.traceCells += bandLen;
+    if (acc.traceCells > MAX_MYERS_TRACE_CELLS || acc.workSteps > MAX_MYERS_WORK_STEPS) {
+      throw new DiffBudgetExceededError("Myers diff trace budget exceeded");
+    }
+    trace.push(v.slice(offset - d - 1, offset + d + 2));
     for (let k = -d; k <= d; k += 2) {
+      acc.workSteps++;
+      if (acc.workSteps > MAX_MYERS_WORK_STEPS) {
+        throw new DiffBudgetExceededError("Myers diff work budget exceeded");
+      }
       let x = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]) ? v[offset + k + 1] : v[offset + k - 1] + 1;
       let y = x - k;
       while (x < n && y < m && base[b0 + x] === target[t0 + y]) {
@@ -155,9 +176,11 @@ function myersMatches(
   let y = m;
   for (let d = trace.length - 1; d >= 0; d--) {
     const snap = trace[d];
+    const localOffset = d + 1;
     const k = x - y;
-    const prevK = k === -d || (k !== d && snap[offset + k - 1] < snap[offset + k + 1]) ? k + 1 : k - 1;
-    const prevX = snap[offset + prevK];
+    const prevK =
+      k === -d || (k !== d && snap[localOffset + k - 1] < snap[localOffset + k + 1]) ? k + 1 : k - 1;
+    const prevX = snap[localOffset + prevK];
     const prevY = prevX - prevK;
     while (x > prevX && y > prevY) {
       x--;
@@ -180,6 +203,7 @@ function collectHunks(
   t1: number,
   out: LineHunk[],
   allowPatience = true,
+  budget?: { traceCells: number; workSteps: number },
 ): void {
   let bs = b0;
   let ts = t0;
@@ -226,16 +250,16 @@ function collectHunks(
       let curB = bs;
       let curT = ts;
       for (const anchor of anchors) {
-        collectHunks(base, curB, anchor.baseIdx, target, curT, anchor.targetIdx, out, true);
+        collectHunks(base, curB, anchor.baseIdx, target, curT, anchor.targetIdx, out, true, budget);
         curB = anchor.baseIdx + 1;
         curT = anchor.targetIdx + 1;
       }
-      collectHunks(base, curB, be, target, curT, te, out, true);
+      collectHunks(base, curB, be, target, curT, te, out, true, budget);
       return;
     }
   }
 
-  const matches = myersMatches(base, bs, be, target, ts, te);
+  const matches = myersMatches(base, bs, be, target, ts, te, budget);
   if (matches.length === 0) {
     out.push({ baseStart: bs, baseEnd: be, lines: target.slice(ts, te) });
     return;
@@ -254,9 +278,13 @@ function collectHunks(
   }
 }
 
-function diffLineHunks(base: readonly string[], target: readonly string[]): LineHunk[] {
+function diffLineHunks(
+  base: readonly string[],
+  target: readonly string[],
+  budget?: { traceCells: number; workSteps: number },
+): LineHunk[] {
   const raw: LineHunk[] = [];
-  collectHunks(base, 0, base.length, target, 0, target.length, raw, true);
+  collectHunks(base, 0, base.length, target, 0, target.length, raw, true, budget);
   const merged: LineHunk[] = [];
   for (const h of raw) {
     const prev = merged[merged.length - 1];
@@ -301,8 +329,9 @@ function partitionMergeRegions(
   oursLines: readonly string[],
   theirsLines: readonly string[],
 ): PartitionedMergeRegions {
-  const oursHunks = diffLineHunks(baseLines, oursLines);
-  const theirsHunks = diffLineHunks(baseLines, theirsLines);
+  const sharedBudget = { traceCells: 0, workSteps: 0 };
+  const oursHunks = diffLineHunks(baseLines, oursLines, sharedBudget);
+  const theirsHunks = diffLineHunks(baseLines, theirsLines, sharedBudget);
 
   const safeSpans: string[][] = [];
   let currentSafe: string[] = [];
@@ -417,7 +446,14 @@ export function verifyNonConflictAnchorsPreserved(
   const theirs = splitLines(theirsContent).lines;
   const merged = splitLines(mergedContent).lines;
 
-  const { safeSpans, conflictCount } = partitionMergeRegions(base, ours, theirs);
+  let safeSpans: readonly (readonly string[])[];
+  let conflictCount: number;
+  try {
+    ({ safeSpans, conflictCount } = partitionMergeRegions(base, ours, theirs));
+  } catch (err) {
+    if (err instanceof DiffBudgetExceededError) return false;
+    throw err;
+  }
   if (conflictCount === 0) {
     return merged.length === safeSpans[0].length && arraysEqual(merged, safeSpans[0]);
   }
@@ -488,6 +524,16 @@ export function checkMergeArbiterEligibility(input: MergeArbiterInput): MergeArb
     { path: clean, content: input.theirsContent },
   ]);
   if (leaks.length > 0) return "secret-detected";
+  try {
+    partitionMergeRegions(
+      splitLines(input.baseContent).lines,
+      splitLines(input.oursContent).lines,
+      splitLines(input.theirsContent).lines,
+    );
+  } catch (err) {
+    if (err instanceof DiffBudgetExceededError) return "too-large";
+    throw err;
+  }
   return null;
 }
 
@@ -735,12 +781,29 @@ export async function resolveSemanticMergeConflicts(opts: {
   }
 
   const preMergeCheckpoint = captureCopyCheckpoint(opts.copy.dir);
+  const restoreStagedOrThrow = (cause?: unknown): void => {
+    let restored = false;
+    try {
+      restored = restoreCopyCheckpoint(opts.copy.dir, preMergeCheckpoint);
+    } catch (restoreErr) {
+      throw new ArbiterTaintedCopyError(
+        tr("Không khôi phục sạch bản sao sau khi ngắt vai đang sửa tệp. Đã dừng lượt chạy để bảo vệ dự án."),
+        { cause: cause ?? restoreErr },
+      );
+    }
+    if (!restored) {
+      throw new ArbiterTaintedCopyError(
+        tr("Không khôi phục sạch bản sao sau khi ngắt vai đang sửa tệp. Đã dừng lượt chạy để bảo vệ dự án."),
+        ...(cause !== undefined ? [{ cause }] : []),
+      );
+    }
+  };
   try {
     for (const [rel, resolvedText] of stagedResolutions) {
       const forkTarget = assertPlainPathInside(opts.fork.dir, rel);
       const copyTarget = assertPlainPathInside(opts.copy.dir, rel);
       if (!forkTarget || !copyTarget) {
-        restoreCopyCheckpoint(opts.copy.dir, preMergeCheckpoint);
+        restoreStagedOrThrow();
         return { ok: false, mergedPaths: [], callsUsed, usage: totalUsage, costUsd: totalCostUsd };
       }
       const existingBuf = fs.existsSync(copyTarget) ? fs.readFileSync(copyTarget) : null;
@@ -760,11 +823,12 @@ export async function resolveSemanticMergeConflicts(opts: {
 
     const remainingClashes = await opts.copy.merge(opts.fork);
     if (remainingClashes.length > 0) {
-      restoreCopyCheckpoint(opts.copy.dir, preMergeCheckpoint);
+      restoreStagedOrThrow();
       return { ok: false, mergedPaths: [], callsUsed, usage: totalUsage, costUsd: totalCostUsd };
     }
   } catch (err) {
-    restoreCopyCheckpoint(opts.copy.dir, preMergeCheckpoint);
+    if (err instanceof ArbiterTaintedCopyError) throw err;
+    restoreStagedOrThrow(err);
     throw err;
   }
 

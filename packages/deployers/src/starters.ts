@@ -2087,6 +2087,9 @@ export default {
     }
 
     if (request.method === "GET" && url.pathname === "/api/rsvps") {
+      if (!verifyTeamPasscode(request, env.TEAM_PASSCODE)) {
+        return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+      }
       if (env.DB) {
         await ensureTables(env.DB);
         const out = await env.DB.prepare(
@@ -2108,17 +2111,46 @@ export default {
       const rawClientId = typeof body.id === "string" ? body.id.trim() : "";
       const id = RSVP_ID_RE.test(rawClientId) ? rawClientId : "rsvp-" + crypto.randomUUID().slice(0, 8);
       const now = new Date().toISOString();
+      const hasPasscodeConfigured = Boolean((env.TEAM_PASSCODE ?? "").trim());
+      const isModerator = hasPasscodeConfigured && verifyTeamPasscode(request, env.TEAM_PASSCODE);
       if (env.DB) {
         await ensureTables(env.DB);
-        await env.DB.prepare(
-          "INSERT INTO event_rsvps (id, attendee, org, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET attendee = excluded.attendee, org = excluded.org",
-        )
-          .bind(id, attendee, org, now)
-          .run();
+        const existing = await env.DB.prepare("SELECT attendee, org FROM event_rsvps WHERE id = ? LIMIT 1")
+          .bind(id)
+          .all();
+        const prev = existing.results?.[0];
+        if (prev) {
+          const sameRetry = String(prev.attendee ?? "") === attendee && String(prev.org ?? "") === org;
+          if (!sameRetry) {
+            if (!isModerator) {
+              return Response.json(
+                { ok: false, error: "Moderator passcode required to modify an existing RSVP" },
+                { status: hasPasscodeConfigured ? 401 : 403 },
+              );
+            }
+            await env.DB.prepare("UPDATE event_rsvps SET attendee = ?, org = ? WHERE id = ?")
+              .bind(attendee, org, id)
+              .run();
+          }
+        } else {
+          await env.DB.prepare("INSERT INTO event_rsvps (id, attendee, org, created_at) VALUES (?, ?, ?, ?)")
+            .bind(id, attendee, org, now)
+            .run();
+        }
       } else {
         const existingIdx = memoryRsvps.findIndex((r) => r.id === id);
         if (existingIdx >= 0) {
-          memoryRsvps[existingIdx] = { id, attendee, org, createdAt: memoryRsvps[existingIdx].createdAt };
+          const prev = memoryRsvps[existingIdx];
+          const sameRetry = prev.attendee === attendee && prev.org === org;
+          if (!sameRetry) {
+            if (!isModerator) {
+              return Response.json(
+                { ok: false, error: "Moderator passcode required to modify an existing RSVP" },
+                { status: hasPasscodeConfigured ? 401 : 403 },
+              );
+            }
+            memoryRsvps[existingIdx] = { id, attendee, org, createdAt: prev.createdAt };
+          }
         } else {
           memoryRsvps.unshift({ id, attendee, org, createdAt: now });
         }

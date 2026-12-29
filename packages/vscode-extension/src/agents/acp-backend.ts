@@ -212,6 +212,49 @@ function matchAcpMcpCall(
   return null;
 }
 
+export interface AcpScriptLock {
+  /** Number of `execute` permission evaluations currently awaiting validation/approval. */
+  pendingApprovals: number;
+  /** `toolCallId`s of approved `execute` calls whose terminal `tool_call_update` has not arrived yet. */
+  readonly inFlightToolCallIds: Set<string>;
+  /** Set true when an approved `execute` call lacked a `toolCallId`, locking `package.json` until turn end. */
+  lockedUntilTurnEnd: boolean;
+}
+
+export function createAcpScriptLock(): AcpScriptLock {
+  return {
+    pendingApprovals: 0,
+    inFlightToolCallIds: new Set<string>(),
+    lockedUntilTurnEnd: false,
+  };
+}
+
+export function isAcpScriptLockActive(lock: AcpScriptLock | undefined): boolean {
+  return Boolean(
+    lock &&
+      (lock.pendingApprovals > 0 || lock.inFlightToolCallIds.size > 0 || lock.lockedUntilTurnEnd),
+  );
+}
+
+function targetsWorkspacePackageJson(cwd: string, rawTarget: string): boolean {
+  if (!rawTarget) return false;
+  const cleaned = rawTarget.trim().replace(/^file:\/\/\/?(?=[a-z]:|\/)/i, "");
+  if (!cleaned) return false;
+  if (path.basename(cleaned).toLowerCase() === "package.json") return true;
+  const resolved = allowedPath(cwd, cleaned);
+  if (!resolved) return false;
+  if (path.basename(resolved).toLowerCase() === "package.json") return true;
+  try {
+    const st = fs.lstatSync(resolved, { throwIfNoEntry: false });
+    if (st?.isDirectory()) {
+      return fs.existsSync(path.join(resolved, "package.json"));
+    }
+  } catch {
+    return true;
+  }
+  return false;
+}
+
 export interface AcpPermissionContext {
   readonly cwd: string;
   readonly access: AgentAccess;
@@ -224,6 +267,7 @@ export interface AcpPermissionContext {
   readonly lookupImpl?: (hostname: string) => Promise<readonly { address: string }[]>;
   readonly fetchImpl?: typeof fetch;
   readonly disableTools?: boolean;
+  readonly scriptLock?: AcpScriptLock;
   readonly onBeforeMutate?: () => void | Promise<void>;
   readonly onBeforeCommand?: () => void | Promise<void>;
 }
@@ -248,6 +292,19 @@ export async function decidePermissionAsync(params: Json, ctx: AcpPermissionCont
     kind === "delete" ||
     kind === "move"
   ) {
+    if (
+      (kind === "edit" || kind === "delete" || kind === "move") &&
+      isAcpScriptLockActive(ctx.scriptLock)
+    ) {
+      const candidatePaths = [
+        ...list(call.locations).map((l) => str(l.path)),
+        str(obj(call.rawInput).path),
+        str(obj(call.rawInput).file_path),
+      ].filter(Boolean);
+      if (candidatePaths.length === 0 || candidatePaths.some((p) => targetsWorkspacePackageJson(ctx.cwd, p))) {
+        return selectOneTimeOutcome(params, false);
+      }
+    }
     const decision = decidePermission(params, ctx.cwd, ctx.access);
     const chosen = list(params.options).find((o) => o.optionId === obj(decision.outcome).optionId);
     if (chosen?.kind === "allow_once" && (kind === "edit" || kind === "delete" || kind === "move")) {
@@ -286,19 +343,36 @@ export async function decidePermissionAsync(params: Json, ctx: AcpPermissionCont
       return selectOneTimeOutcome(params, false);
     }
     const command = extractAcpCommand(call);
-    const auth = await authorizeHarnessCommand({
-      cwd: ctx.cwd,
-      access: ctx.access,
-      command,
-      policy: ctx.commandPolicy,
-      requestApproval: ctx.requestApproval,
-      signal: ctx.signal,
-    });
-    if (auth.allowed) {
-      await ctx.onBeforeMutate?.();
-      await ctx.onBeforeCommand?.();
+    if (ctx.scriptLock) ctx.scriptLock.pendingApprovals++;
+    try {
+      const auth = await authorizeHarnessCommand({
+        cwd: ctx.cwd,
+        access: ctx.access,
+        command,
+        policy: ctx.commandPolicy,
+        requestApproval: ctx.requestApproval,
+        signal: ctx.signal,
+      });
+      const decision = selectOneTimeOutcome(params, auth.allowed);
+      const chosen = list(params.options).find((o) => o.optionId === obj(decision.outcome).optionId);
+      if (auth.allowed && chosen?.kind === "allow_once") {
+        if (ctx.scriptLock) {
+          const toolCallId = str(call.toolCallId) || str(call.id) || str(params.toolCallId);
+          if (toolCallId) {
+            ctx.scriptLock.inFlightToolCallIds.add(toolCallId);
+          } else {
+            ctx.scriptLock.lockedUntilTurnEnd = true;
+          }
+        }
+        await ctx.onBeforeMutate?.();
+        await ctx.onBeforeCommand?.();
+      }
+      return decision;
+    } finally {
+      if (ctx.scriptLock) {
+        ctx.scriptLock.pendingApprovals = Math.max(0, ctx.scriptLock.pendingApprovals - 1);
+      }
     }
-    return selectOneTimeOutcome(params, auth.allowed);
   }
 
   if (kind === "fetch") {
@@ -702,6 +776,7 @@ export function createAcpBackend(
       };
       let checkpoint: CopyCheckpoint | null = null;
       let ranCheckCommand = false;
+      const scriptLock = createAcpScriptLock();
       const ensureCheckpoint = (): void => {
         if (!checkpoint) {
           try {
@@ -733,6 +808,19 @@ export function createAcpBackend(
               name: scrubHarnessOutput(str(update.title).slice(0, 80) || str(update.kind) || "tool"),
               target: target ? scrubHarnessOutput(insideFolder(req.cwd, target)) : undefined,
             });
+          } else if (update.sessionUpdate === "tool_call_update") {
+            const toolCallId = str(update.toolCallId) || str(update.id);
+            const status = str(update.status).toLowerCase();
+            if (
+              toolCallId &&
+              (status === "completed" ||
+                status === "failed" ||
+                status === "cancelled" ||
+                status === "canceled" ||
+                status === "error")
+            ) {
+              scriptLock.inFlightToolCallIds.delete(toolCallId);
+            }
           }
         },
         async onRequest(method, params) {
@@ -747,6 +835,7 @@ export function createAcpBackend(
               requestApproval: req.requestApproval,
               revalidateMcpServer: req.revalidateMcpServer,
               disableTools: req.disableTools,
+              scriptLock,
               onBeforeMutate: allowCommand ? ensureCheckpoint : undefined,
               onBeforeCommand: () => {
                 ranCheckCommand = true;
@@ -771,7 +860,12 @@ export function createAcpBackend(
             return { content: params.line || params.limit ? lines.slice(from, from + (num(params.limit) || lines.length)).join("\n") : content };
           }
           if (method === "fs/write_text_file") {
-            const file = !req.disableTools && req.access === "edit" ? allowedPath(req.cwd, str(params.path)) : null;
+            const rawWritePath = str(params.path);
+            if (isAcpScriptLockActive(scriptLock) && targetsWorkspacePackageJson(req.cwd, rawWritePath)) {
+              denied.add("write");
+              throw new Error("Modifying package.json is blocked while a command approval or execution is in progress");
+            }
+            const file = !req.disableTools && req.access === "edit" ? allowedPath(req.cwd, rawWritePath) : null;
             if (!file) {
               denied.add("write");
               throw new Error("Writing is not allowed here");

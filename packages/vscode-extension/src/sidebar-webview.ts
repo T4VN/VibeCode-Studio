@@ -1857,10 +1857,19 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         msg.role === "assistant"
           ? renderRichChatMarkdown(msg.text)
           : `<div class="vb-plain-body">${escapeHtml(msg.text)}</div>`;
-      const compactedHtml =
-        typeof msg.compactedCount === "number" && msg.compactedCount > 0
-          ? `<div class="vb-compact-badge">${svgIcon("history", 12)}<span>${escapeHtml(tr`Đã tóm tắt ${msg.compactedCount} tin nhắn trước đó`)}</span></div>`
-          : "";
+      const isCompactedSummary = typeof msg.compactedCount === "number" && msg.compactedCount > 0;
+      const showCompactedUndo =
+        isCompactedSummary &&
+        state.undoableMessages.includes(msgIdx) &&
+        !editCardHtml &&
+        !msg.filesNotSaved;
+      const compactedHtml = isCompactedSummary
+        ? `<div class="vb-compact-row"><div class="vb-compact-badge">${svgIcon("history", 12)}<span>${escapeHtml(tr`Đã tóm tắt ${msg.compactedCount} tin nhắn trước đó`)}</span></div>${
+            showCompactedUndo
+              ? `<button type="button" class="vb-btn-sm" data-action="undoChanges" data-msg="${msgIdx}">${en ? "Undo" : "Hoàn tác"}</button>`
+              : ""
+          }</div>`
+        : "";
       const meetingHtml = msg.meeting ? renderMeetingCard(msg.meeting, msgIdx, state.isBusy, en) : "";
       const postApplyHtml = renderPostApplyCard(msg.postApply, msgIdx, en);
       const memoryHtml = renderMemorySuggestionCard(msg.memorySuggestion, msgIdx, state.suggestMemory, en);
@@ -3221,6 +3230,13 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     @keyframes vb-pulse {
       0%, 100% { opacity: 1; transform: scale(1); }
       50% { opacity: 0.4; transform: scale(0.85); }
+    }
+    .vb-compact-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
     }
     .vb-compact-badge {
       display: inline-flex;

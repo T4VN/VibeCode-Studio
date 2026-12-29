@@ -637,7 +637,12 @@ export function computeFailureSignature(input: FailureSignatureInput): string | 
 
 class RunCancelled extends Error {}
 class ReadOnlyViolation extends Error {}
-class TaintedCopyError extends Error {}
+class TaintedCopyError extends Error {
+  constructor(message?: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "TaintedCopyError";
+  }
+}
 
 interface ParallelLaneSplit {
   readonly lane0Paths: ReadonlySet<string>;
@@ -685,7 +690,9 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
   let reviewSummary = "";
   let learned: string[] = [];
   const warnings: string[] = [];
-  const arbiterMergedPaths: string[] = [];
+  const arbiterMergedPaths: string[] = Array.isArray(copy.arbiterMergedPaths)
+    ? [...copy.arbiterMergedPaths]
+    : [];
   let circuitBreakerTripped = false;
   let replacing: Promise<unknown> = Promise.resolve();
   let declined = false;
@@ -896,6 +903,15 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
               tr("Không khôi phục sạch bản sao sau khi ngắt vai đang sửa tệp. Đã dừng lượt chạy để bảo vệ dự án."),
             );
           }
+        } else {
+          if (result.taintedCopy) {
+            throw new TaintedCopyError(result.errorMessage ?? tr`${backend.label} bị lỗi.`);
+          }
+          if (before !== null && fingerprint(await copy.changes()) !== before) {
+            throw new ReadOnlyViolation(
+              tr`${backend.label} đã sửa tệp trong khi chỉ được phép đọc. Đã dừng lượt chạy.`,
+            );
+          }
         }
         const intNote = req.steering?.consumeInterruptNote(seatKey);
         if (intNote) steerNotes.push(`- ${intNote}`);
@@ -1102,11 +1118,13 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
         return { lane0Paths, lane1Paths: lane1ForkPaths };
       }
 
-      const remainingForArbiter = limits.agentCalls - CALLS_KEPT_FOR_REVIEW - agentCalls;
+      const uniqueClashCount = new Set(clashes.map(normalizeRelPath).filter(Boolean)).size;
+      const availableArbiterBudget = limits.agentCalls - CALLS_KEPT_FOR_REVIEW - 1 - agentCalls;
       if (
         req.semanticMergeArbiter &&
-        clashes.length <= MAX_ARBITER_FILES_PER_RUN &&
-        remainingForArbiter >= 1
+        uniqueClashCount > 0 &&
+        uniqueClashCount <= MAX_ARBITER_FILES_PER_RUN &&
+        availableArbiterBudget >= uniqueClashCount
       ) {
         hooks.onProgress(tr`Đang nhờ Trọng tài AI gộp xung đột trên ${clashes.slice(0, 3).join(", ")}`);
         const arbiterOut = await resolveSemanticMergeConflicts({
@@ -1117,7 +1135,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
           taskSummary: current.summary,
           signal,
           timeoutMs: limits.roleTimeoutMs,
-          maxCalls: remainingForArbiter,
+          maxCalls: uniqueClashCount,
         });
         agentCalls += arbiterOut.callsUsed;
         if (arbiterOut.usage) {
@@ -1132,6 +1150,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
           totalCostUsd = (totalCostUsd ?? 0) + arbiterOut.costUsd;
         }
         if (arbiterOut.ok) {
+          copy.noteArbiterMergedPaths?.(arbiterOut.mergedPaths);
           for (const p of arbiterOut.mergedPaths) {
             if (!arbiterMergedPaths.includes(p)) arbiterMergedPaths.push(p);
           }
@@ -1189,16 +1208,22 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
     return results;
   };
 
-  const outcome = (status: TeamOutcome["status"]): TeamOutcome => ({
-    status, plan, decision, changes, checks, issues, reviewSummary, learned, agentCalls,
-    checkedScripts: scriptsOf(copy.readCopied("package.json")),
-    checkedSite: findSite(copy.dir),
-    ...(warnings.length > 0 ? { warnings } : {}),
-    ...(totalUsage ? { usage: totalUsage } : {}),
-    ...(totalCostUsd !== undefined ? { costUsd: totalCostUsd } : {}),
-    ...(circuitBreakerTripped ? { circuitBreakerTripped: true } : {}),
-    ...(arbiterMergedPaths.length > 0 ? { arbiterMergedPaths: [...arbiterMergedPaths] } : {}),
-  });
+  const outcome = (status: TeamOutcome["status"]): TeamOutcome => {
+    const changedPathSet = new Set(changes.map((c) => normalizeRelPath(c.path)));
+    const retainedArbiterPaths = arbiterMergedPaths.filter((p) =>
+      changedPathSet.has(normalizeRelPath(p)),
+    );
+    return {
+      status, plan, decision, changes, checks, issues, reviewSummary, learned, agentCalls,
+      checkedScripts: scriptsOf(copy.readCopied("package.json")),
+      checkedSite: findSite(copy.dir),
+      ...(warnings.length > 0 ? { warnings } : {}),
+      ...(totalUsage ? { usage: totalUsage } : {}),
+      ...(totalCostUsd !== undefined ? { costUsd: totalCostUsd } : {}),
+      ...(circuitBreakerTripped ? { circuitBreakerTripped: true } : {}),
+      ...(retainedArbiterPaths.length > 0 ? { arbiterMergedPaths: [...retainedArbiterPaths] } : {}),
+    };
+  };
 
   try {
     // 0a. Optional Decision Gate inspects existing reusable modules and potential conflicts before planning.
@@ -1581,7 +1606,9 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       feedback = `${antiLoopReviewPrefix}${serious.map((i) => `- ${i.file}: ${i.message}`).join("\n")}`;
     }
   } catch (err) {
-    if (err instanceof ArbiterTaintedCopyError) throw new TaintedCopyError(err.message);
+    if (err instanceof ArbiterTaintedCopyError) {
+      throw new TaintedCopyError(err.message, { cause: err.cause ?? err });
+    }
     if (err instanceof ReadOnlyViolation || err instanceof TaintedCopyError) throw err;
     if (coding) {
       // Keep what the coder did so far. Earlier checks and reviews do not describe it.

@@ -445,7 +445,7 @@ test("Team Space & Hybrid starters Round-1 regressions: non-object JSON 400, mis
   }
   assert.equal(webhookCalls, 0, "no webhook fired when item ID does not exist");
 
-  // 3. #52 & #53: RSVP memory persistence when !DB && !N8N_WEBHOOK_URL, plus duplicate-safe client retry ID upsert on 502
+  // 3. #52, #53 & R2-#2 / R2-Additional-1: RSVP memory persistence, GET /api/rsvps passcode guard, idempotent retry & IDOR overwrite protection
   const memRsvp = await hubMod.default.fetch(
     new Request("http://local/api/rsvp", {
       method: "POST",
@@ -455,13 +455,33 @@ test("Team Space & Hybrid starters Round-1 regressions: non-object JSON 400, mis
     {},
   );
   assert.equal(memRsvp.status, 200);
+  // Unauthenticated overwrite of existing RSVP id with different attendee/org is blocked (403 when no passcode configured)
+  const memIdorBlocked = await hubMod.default.fetch(
+    new Request("http://local/api/rsvp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: "rsvp-mem0001", attendee: "Mallory", org: "Hijack" }),
+    }),
+    {},
+  );
+  assert.equal(memIdorBlocked.status, 403);
   const memRsvpList = (await (await hubMod.default.fetch(new Request("http://local/api/rsvps"), {})).json()) as {
     storage: string;
-    rsvps: Array<{ id: string; attendee: string }>;
+    rsvps: Array<{ id: string; attendee: string; org: string }>;
   };
   assert.equal(memRsvpList.storage, "memory");
   assert.equal(memRsvpList.rsvps.length, 1);
   assert.equal(memRsvpList.rsvps[0].attendee, "Minh");
+  assert.equal(memRsvpList.rsvps[0].org, "Design");
+
+  // GET /api/rsvps requires X-Team-Passcode when TEAM_PASSCODE is configured
+  const rsvpListDenied = await hubMod.default.fetch(new Request("http://local/api/rsvps"), { TEAM_PASSCODE: "mod-2027" });
+  assert.equal(rsvpListDenied.status, 401);
+  const rsvpListAllowed = await hubMod.default.fetch(
+    new Request("http://local/api/rsvps", { headers: { "X-Team-Passcode": "mod-2027" } }),
+    { TEAM_PASSCODE: "mod-2027" },
+  );
+  assert.equal(rsvpListAllowed.status, 200);
 
   let failOnce = true;
   t.mock.method(globalThis, "fetch", async () => {
@@ -478,26 +498,54 @@ test("Team Space & Hybrid starters Round-1 regressions: non-object JSON 400, mis
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: "rsvp-retry123", attendee: "Lan", org: "Ops" }),
     }),
-    { DB: d1Hub, N8N_WEBHOOK_URL: "http://127.0.0.1:5678/webhook/rsvp" },
+    { DB: d1Hub, TEAM_PASSCODE: "mod-2027", N8N_WEBHOOK_URL: "http://127.0.0.1:5678/webhook/rsvp" },
   );
   assert.equal(attempt1.status, 502);
 
+  // Idempotent identical retry succeeds publicly without duplicating D1 rows
   const attempt2 = await hubMod.default.fetch(
     new Request("http://local/api/rsvp", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: "rsvp-retry123", attendee: "Lan", org: "Ops Team" }),
+      body: JSON.stringify({ id: "rsvp-retry123", attendee: "Lan", org: "Ops" }),
     }),
-    { DB: d1Hub, N8N_WEBHOOK_URL: "http://127.0.0.1:5678/webhook/rsvp" },
+    { DB: d1Hub, TEAM_PASSCODE: "mod-2027", N8N_WEBHOOK_URL: "http://127.0.0.1:5678/webhook/rsvp" },
   );
   assert.equal(attempt2.status, 200);
 
-  const d1RsvpList = (await (await hubMod.default.fetch(new Request("http://local/api/rsvps"), { DB: d1Hub })).json()) as {
+  // Unauthenticated mutation of existing D1 RSVP id is rejected with 401; moderator passcode succeeds
+  const d1IdorDenied = await hubMod.default.fetch(
+    new Request("http://local/api/rsvp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: "rsvp-retry123", attendee: "Attacker", org: "Evil" }),
+    }),
+    { DB: d1Hub, TEAM_PASSCODE: "mod-2027" },
+  );
+  assert.equal(d1IdorDenied.status, 401);
+
+  const d1ModEdit = await hubMod.default.fetch(
+    new Request("http://local/api/rsvp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Team-Passcode": "mod-2027" },
+      body: JSON.stringify({ id: "rsvp-retry123", attendee: "Lan", org: "Ops Team" }),
+    }),
+    { DB: d1Hub, TEAM_PASSCODE: "mod-2027" },
+  );
+  assert.equal(d1ModEdit.status, 200);
+
+  const d1RsvpList = (await (
+    await hubMod.default.fetch(
+      new Request("http://local/api/rsvps", { headers: { "X-Team-Passcode": "mod-2027" } }),
+      { DB: d1Hub, TEAM_PASSCODE: "mod-2027" },
+    )
+  ).json()) as {
     storage: string;
-    rsvps: Array<{ id: string; org: string }>;
+    rsvps: Array<{ id: string; attendee: string; org: string }>;
   };
   assert.equal(d1RsvpList.storage, "d1");
-  assert.equal(d1RsvpList.rsvps.length, 1, "retry with same client id updates row without duplicating");
+  assert.equal(d1RsvpList.rsvps.length, 1, "retry and moderator update keep single row without duplicating");
+  assert.equal(d1RsvpList.rsvps[0].attendee, "Lan");
   assert.equal(d1RsvpList.rsvps[0].org, "Ops Team");
 
   // 4. #49, #50, #46/#51 & Strix SAST dogfood scan across all 3 Team Space starters

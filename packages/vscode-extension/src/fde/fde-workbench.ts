@@ -185,7 +185,7 @@ export function buildFdeWorkbenchHtml(state: FdeWorkbenchState, lang: UiLanguage
   .wb-card { background: var(--vb-surface); border: 1px solid var(--vb-border); border-radius: 12px; padding: 16px; display: grid; gap: 12px; align-content: start; }
   .wb-card h2 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; }
   .wb-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px; border: 1px solid var(--vb-border); border-radius: 8px; }
-  .wb-row-main { min-width: 0; flex: 1; }
+  .wb-row-main { min-width: 0; flex: 1 1 220px; }
   .wb-muted { color: var(--vb-muted); font-size: 12px; overflow-wrap: anywhere; }
   .wb-warn { color: var(--vb-warn); font-size: 12px; overflow-wrap: anywhere; margin-top: 2px; }
   .wb-pill { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--vb-border); background: var(--vb-accent-soft); color: var(--vb-bright); margin-left: 4px; }

@@ -885,6 +885,7 @@ test("Phase B: runEvalSuiteFromWorkspace judgeFn + traceStore + path safety, Pos
       );
       assert.match(html, /:focus-visible/);
       assert.match(html, /overflow-wrap:\s*anywhere/);
+      assert.match(html, /\.wb-row-main\s*\{\s*min-width:\s*0;\s*flex:\s*1\s+1\s+220px;\s*\}/);
       const cards = html.split('<section class="wb-card">').slice(1);
       assert.equal(cards.length, 4);
       for (const card of cards) {

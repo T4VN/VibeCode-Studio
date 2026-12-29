@@ -274,7 +274,12 @@ export async function listN8nCredentialMetadata(
         typeof (data as Record<string, unknown>).nextCursor === "string"
           ? ((data as Record<string, unknown>).nextCursor as string).trim()
           : "";
-      if (!nextCursor || seenCursors.has(nextCursor)) {
+      if (!nextCursor) {
+        cursor = "";
+        break;
+      }
+      if (seenCursors.has(nextCursor)) {
+        truncated = true;
         cursor = "";
         break;
       }
@@ -308,18 +313,23 @@ export function auditWorkflowCredentials(
   const readySet = new Set<string>();
   const missingSet = new Set<string>();
   const mismatchedNodes: Array<{ nodeName: string; credType: string; expectedName?: string }> = [];
+  let hadUnverifiedTruncatedRef = false;
 
   for (const node of nodes) {
     for (const ref of node.credentialRefs) {
       const sameType = remote.items.filter((item) => item.type === ref.credType);
       if (sameType.length === 0) {
-        if (!remote.truncated) {
+        if (remote.truncated) {
+          hadUnverifiedTruncatedRef = true;
+        } else {
           missingSet.add(ref.credType);
         }
         continue;
       }
       if (ref.credId && !sameType.some((item) => item.id === ref.credId)) {
-        if (!remote.truncated) {
+        if (remote.truncated) {
+          hadUnverifiedTruncatedRef = true;
+        } else {
           mismatchedNodes.push({
             nodeName: node.name,
             credType: ref.credType,
@@ -332,6 +342,14 @@ export function auditWorkflowCredentials(
     }
   }
   for (const missing of missingSet) readySet.delete(missing);
+  if (hadUnverifiedTruncatedRef) {
+    return {
+      checkedRemote: false,
+      readyTypes: [...readySet],
+      missingTypes: [],
+      mismatchedNodes: [],
+    };
+  }
   return {
     checkedRemote: true,
     readyTypes: [...readySet],

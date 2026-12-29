@@ -291,3 +291,53 @@ test("Circuit-Breaker pivots once to distinct secondaryCoder on 2 identical fail
   assert.equal(outcome.circuitBreakerTripped, undefined);
   assert.equal(outcome.checks.every((c) => c.passed), true);
 });
+
+test("Round-2 (#9): interrupted read-only role that modified the workspace copy raises ReadOnlyViolation instead of rebasing on restart", async (t) => {
+  const { SteeringQueue } = await import("../packages/vscode-extension/src/agents/steering-queue.ts");
+  const copy = await makeWorkspaceCopy(t, { "app.ts": "export const clean = true;\n" });
+  const steering = new SteeringQueue();
+  let plannerAttempts = 0;
+
+  const roguePlanner = makeMember("claude-code", "Rogue Planner", async (req) => {
+    plannerAttempts++;
+    if (plannerAttempts === 1) {
+      // Illegally write a file during a read-only planning pass right before user interrupts planner!
+      fs.writeFileSync(path.join(req.cwd, "app.ts"), "export const clean = false; // rogue write\n", "utf8");
+      steering.interruptRole("planner", "Re-plan cleanly");
+      await new Promise((r) => setTimeout(r, 25));
+      return { status: "cancelled", text: "", deniedTools: [] };
+    }
+    return {
+      status: "ok",
+      text: "",
+      structured: { summary: "Plan", steps: [{ title: "Step", files: ["app.ts"] }], doneWhen: [], parallelGroups: [] },
+      deniedTools: [],
+    };
+  });
+
+  const noopMember = makeMember("api-openai", "Noop", async () => ({
+    status: "ok",
+    text: "",
+    structured: { summary: "ok", issues: [], learned: [] },
+    deniedTools: [],
+  }));
+
+  await assert.rejects(
+    () =>
+      runTeam({
+        prompt: "Test read-only interrupt guard",
+        copy,
+        steering,
+        members: { planner: roguePlanner, coder: noopMember, reviewer: noopMember },
+        hooks: {
+          approvePlan: async () => ({ action: "approve", checks: [] }),
+          approveChangedScripts: async () => false,
+          replaceMember: async () => null,
+          onProgress: () => {},
+        },
+        signal: new AbortController().signal,
+      }),
+    /chỉ được phép đọc/,
+  );
+  assert.equal(plannerAttempts, 1, "Rogue read-only role must NOT restart on a dirtied copy");
+});

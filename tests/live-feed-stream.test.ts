@@ -476,4 +476,132 @@ test("Live Feed Round-1 regressions: cross-chunk secret holdback, roundtable coa
   assert.equal(metaMsg.paused, true);
   assert.match(metaMsg.callsText ?? "", /5/);
   panel.dispose();
+
+  // 6. R2-#16: upsertItemDom refreshes promoteToSteer data-steer-text as coalesced roundtable chunks stream in
+  const rtHtml = buildLiveFeedHtml(
+    {
+      activeChatId: "c1",
+      chats: [{ id: "c1", title: "Main", running: true, paused: false }],
+      stage: "planner",
+      running: true,
+      paused: false,
+      roundInfo: "",
+      calls: 1,
+      items: [],
+    },
+    "en",
+  );
+  const rtScript = /<script[^>]*>([\s\S]*?)<\/script>/.exec(rtHtml)?.[1] ?? "";
+  let msgHandler: ((ev: { data: unknown }) => void) | null = null;
+  class StubEl {
+    tagName: string;
+    id = "";
+    className = "";
+    textContent = "";
+    hidden = false;
+    type = "";
+    dataset: Record<string, string> = {};
+    children: StubEl[] = [];
+    classList = { toggle() {}, add() {}, remove() {} };
+    constructor(tag: string) {
+      this.tagName = tag;
+    }
+    setAttribute(k: string, v: string) {
+      if (k === "data-item-id") this.dataset.itemId = v;
+    }
+    appendChild(child: StubEl) {
+      this.children.push(child);
+      return child;
+    }
+    append(...nodes: StubEl[]) {
+      this.children.push(...nodes);
+    }
+    replaceChildren(...nodes: StubEl[]) {
+      this.children = [...nodes];
+    }
+    remove() {}
+    addEventListener() {}
+    querySelector(sel: string): StubEl | null {
+      for (const c of this.children) {
+        if (sel === ".lf-item-body" && c.className.includes("lf-item-body")) return c;
+        if (sel === '[data-action="promoteToSteer"]' && c.dataset.action === "promoteToSteer") return c;
+        const nested = c.querySelector(sel);
+        if (nested) return nested;
+      }
+      return null;
+    }
+  }
+  const sharedList = new StubEl("div");
+  const byId = new Map<string, StubEl>([
+    ["lf-stream", new StubEl("div")],
+    ["lf-lane-1-list", new StubEl("div")],
+    ["lf-lane-2-list", new StubEl("div")],
+    ["lf-shared-list", sharedList],
+    ["lf-lanes", new StubEl("div")],
+    ["lf-input", new StubEl("textarea")],
+    ["lf-send-btn", new StubEl("button")],
+  ]);
+  const docStub = {
+    getElementById: (id: string) => byId.get(id) ?? null,
+    createElement: (tag: string) => new StubEl(tag),
+    addEventListener() {},
+    querySelectorAll: () => [],
+    querySelector: (sel: string) => {
+      const m = /^\.lf-item\[data-item-id="([^"]+)"\]$/.exec(sel);
+      if (!m) return null;
+      return sharedList.children.find((el) => el.dataset.itemId === m[1]) ?? null;
+    },
+  };
+  vm.runInNewContext(rtScript, {
+    acquireVsCodeApi: () => ({ postMessage() {} }),
+    CSS: { escape: (s: string) => s },
+    document: docStub,
+    window: {
+      addEventListener: (ev: string, fn: (e: { data: unknown }) => void) => {
+        if (ev === "message") msgHandler = fn;
+      },
+    },
+  });
+  assert.ok(msgHandler);
+  msgHandler!({
+    data: {
+      type: "feedPatch",
+      items: [
+        {
+          id: "rt-1",
+          at: 1,
+          stage: "planner",
+          lane: "shared",
+          roleLabel: "Tech",
+          backendLabel: "Claude",
+          kind: "roundtable",
+          text: "Use D1",
+          status: "running",
+        },
+      ],
+    },
+  });
+  assert.equal(sharedList.children[0]?.querySelector('[data-action="promoteToSteer"]')?.dataset.steerText, "Use D1");
+  msgHandler!({
+    data: {
+      type: "feedPatch",
+      items: [
+        {
+          id: "rt-1",
+          at: 1,
+          stage: "planner",
+          lane: "shared",
+          roleLabel: "Tech",
+          backendLabel: "Claude",
+          kind: "roundtable",
+          text: "Use D1 with parameterized queries.",
+          status: "ok",
+        },
+      ],
+    },
+  });
+  assert.equal(
+    sharedList.children[0]?.querySelector('[data-action="promoteToSteer"]')?.dataset.steerText,
+    "Use D1 with parameterized queries.",
+  );
 });

@@ -344,3 +344,453 @@ test("/compact chronological disk+RAM Undo merge (#27), forgotten savedUndo auth
   assert.equal(raceChat.messages.at(-1)?.id, "intervening-user");
   assert.equal(raceChat.messages.length, 9);
 });
+
+test("Round-2 (#13, #14, #15, #17): missing intermediate before-blob afterHash refresh, Undo-map stale-plan rejection, compacted summary Undo button, and paused-Team roundtable consultation", async (t: TestContext) => {
+  const storageDir = fs.mkdtempSync(path.join(os.tmpdir(), "vb-compact-r2-"));
+  t.after(() => fs.rmSync(storageDir, { recursive: true, force: true }));
+  const undoStore = new UndoStore(storageDir);
+
+  // 1. (R2-#13) Two disk-only turns modify src/a.ts (v0 -> v1, then v1 -> v2).
+  // Delete ONLY the redundant intermediate v1 before-blob on disk:
+  // mergedInMemoryUndo must keep the earliest readable baseline v0 AND update afterHash to hash(v2)!
+  const v0 = Buffer.from("export const a = 'v0-initial';\n", "utf8");
+  const v1 = Buffer.from("export const a = 'v1-intermediate';\n", "utf8");
+  const v2 = Buffer.from("export const a = 'v2-final';\n", "utf8");
+  const savedTurn2 = undoStore.save([{ path: "src/a.ts", before: v0, afterHash: hashContent(v1) }])!;
+  const savedTurn4 = undoStore.save([{ path: "src/a.ts", before: v1, afterHash: hashContent(v2) }])!;
+  const v1BlobHash = savedTurn4.entries[0]!.beforeHash!;
+  fs.rmSync(path.join(storageDir, "undo-files", v1BlobHash), { force: true });
+
+  const r13Msgs: TestMsg[] = [
+    { id: "1", role: "user", text: "Turn 1" },
+    { id: "2", role: "assistant", text: "Turn 2", applied: ["src/a.ts"], savedUndo: savedTurn2 },
+    { id: "3", role: "user", text: "Turn 3" },
+    { id: "4", role: "assistant", text: "Turn 4", applied: ["src/a.ts"], savedUndo: savedTurn4 },
+    { id: "5", role: "user", text: "Tail 1" },
+    { id: "6", role: "assistant", text: "Tail 2" },
+    { id: "7", role: "user", text: "Tail 3" },
+    { id: "8", role: "assistant", text: "Tail 4" },
+  ];
+  const r13Chat = createFakeChat(r13Msgs);
+  const r13Out = await compactChatSession({
+    chat: r13Chat,
+    undoStore,
+    createSummaryMessage: ({ text, compactedCount, applied, savedUndo }) => ({
+      id: "sum-r13",
+      role: "system",
+      text,
+      compactedCount,
+      ...(applied ? { applied } : {}),
+      ...(savedUndo ? { savedUndo } : {}),
+    }),
+  });
+  assert.equal(r13Out.ok, true);
+  if (!r13Out.ok) return;
+  const r13Mem = r13Chat.undo.get(r13Out.summaryMessage) ?? [];
+  const r13Disk = r13Chat.savedUndo.get(r13Out.summaryMessage);
+  assert.equal(r13Mem.length, 1);
+  assert.equal(Buffer.from(r13Mem[0]!.before!).toString("utf8"), v0.toString("utf8"));
+  assert.equal(r13Mem[0]!.afterHash, hashContent(v2), "R2-#13: in-memory afterHash must refresh to v2 from disk metadata");
+  assert.equal(r13Disk?.entries[0]?.afterHash, hashContent(v2));
+
+  // 2. (R2-#14) Mutating chat.undo or chat.savedUndo (Apply or Undo) during summarizeFn without replacing message objects rejects stale plan!
+  const makeUndoRaceChat = () => {
+    const m: TestMsg[] = Array.from({ length: 8 }, (_, idx) => ({
+      id: `u-${idx}`,
+      role: idx % 2 === 0 ? "user" : "assistant",
+      text: `Turn ${idx}`,
+      ...(idx === 1 ? { applied: ["src/first.ts"] } : {}),
+    }));
+    const c = createFakeChat(m);
+    const e1: UndoEntry[] = [{ path: "src/first.ts", before: v0, afterHash: hashContent(v1) }];
+    c.undo.set(m[1]!, e1);
+    c.savedUndo.set(m[1]!, undoStore.save(e1)!);
+    return { chat: c, msgs: m };
+  };
+
+  // 2a. Concurrent Apply adds a second file's Undo record mid-summarization -> rejected as busy, new Undo record preserved
+  const applyRace = makeUndoRaceChat();
+  const applyRaceOut = await compactChatSession({
+    chat: applyRace.chat,
+    undoStore,
+    createSummaryMessage: ({ text, compactedCount }) => ({ id: "s-apply", role: "system", text, compactedCount }),
+    summarizeFn: async () => {
+      const updatedEntries: UndoEntry[] = [
+        ...(applyRace.chat.undo.get(applyRace.msgs[1]!) ?? []),
+        { path: "src/second.ts", before: null, afterHash: hashContent(v2) },
+      ];
+      applyRace.chat.undo.set(applyRace.msgs[1]!, updatedEntries);
+      applyRace.chat.savedUndo.set(applyRace.msgs[1]!, undoStore.save(updatedEntries)!);
+      return "Summary after concurrent Apply";
+    },
+  });
+  assert.equal(applyRaceOut.ok, false);
+  if (!applyRaceOut.ok) assert.equal(applyRaceOut.reason, "busy");
+  assert.equal(
+    applyRace.chat.undo.get(applyRace.msgs[1]!)?.some((e) => e.path === "src/second.ts"),
+    true,
+    "R2-#14: concurrent Apply Undo records must never be overwritten by stale compaction",
+  );
+
+  // 2b. Concurrent Undo removes Undo records mid-summarization -> rejected as busy, undone records NOT revived
+  const undoRace = makeUndoRaceChat();
+  const undoRaceOut = await compactChatSession({
+    chat: undoRace.chat,
+    undoStore,
+    createSummaryMessage: ({ text, compactedCount }) => ({ id: "s-undo", role: "system", text, compactedCount }),
+    summarizeFn: async () => {
+      undoRace.chat.undo.delete(undoRace.msgs[1]!);
+      undoRace.chat.savedUndo.delete(undoRace.msgs[1]!);
+      delete undoRace.msgs[1]!.applied;
+      return "Summary after concurrent Undo";
+    },
+  });
+  assert.equal(undoRaceOut.ok, false);
+  if (!undoRaceOut.ok) assert.equal(undoRaceOut.reason, "busy");
+  assert.equal(undoRace.chat.undo.size, 0, "R2-#14: concurrent Undo must never be revived by stale compaction");
+  assert.equal(undoRace.chat.savedUndo.size, 0);
+
+  // 3. (R2-#17 & R2-#15) Sidebar compacted-summary Undo button + paused-Team Roundtable consultation
+  const { registerHooks } = await import("node:module");
+  const http = await import("node:http");
+  const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), "vb-r2-pause-ws-"));
+  t.after(() => fs.rmSync(wsDir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(wsDir, "package.json"), JSON.stringify({ name: "pause-demo" }));
+  fs.writeFileSync(path.join(wsDir, "index.js"), "console.log('hi');\n");
+
+  let mockEndpoint = "http://127.0.0.1:9/v1/chat/completions";
+  const warningsShown: string[] = [];
+  const createdPanels: Array<{
+    viewType: string;
+    webview: { html: string; postMessage: (m: unknown) => Promise<boolean>; onDidReceiveMessage: (cb: (m: unknown) => void) => { dispose(): void } };
+    sendFromWebview: (m: unknown) => void;
+  }> = [];
+  const registeredCommands = new Map<string, (...args: unknown[]) => unknown>();
+  const webviewViewProviders = new Map<string, { resolveWebviewView: (v: unknown) => void }>();
+
+  const mockKey = "__vbCompactR2Vscode";
+  (globalThis as Record<string, unknown>)[mockKey] = {
+    ViewColumn: { One: 1, Two: 2, Beside: -2 },
+    ConfigurationTarget: { Global: 1, Workspace: 2 },
+    ProgressLocation: { Notification: 15 },
+    StatusBarAlignment: { Left: 1, Right: 2 },
+    CodeActionKind: { QuickFix: { value: "quickfix" } },
+    EventEmitter: class {
+      #ls: Array<(e: unknown) => void> = [];
+      event = (fn: (e: unknown) => void) => {
+        this.#ls.push(fn);
+        return { dispose() {} };
+      };
+      fire(e?: unknown) {
+        for (const fn of this.#ls) fn(e);
+      }
+      dispose() {}
+    },
+    Uri: {
+      file: (fsPath: string) => ({ scheme: "file", fsPath, path: fsPath.replaceAll("\\", "/"), toString: () => `file:///${fsPath.replaceAll("\\", "/")}` }),
+      parse: (s: string) => ({ scheme: s.split(":")[0] ?? "https", path: s, fsPath: s, toString: () => s }),
+      joinPath: (base: { path?: string; fsPath?: string }, ...parts: string[]) => {
+        const p = [base.fsPath ?? base.path ?? "", ...parts].join("/");
+        return { scheme: "file", fsPath: p, path: p, toString: () => p };
+      },
+    },
+    env: { appName: "Vibecode Studio", language: "en", openExternal: async () => true },
+    workspace: {
+      isTrusted: true,
+      workspaceFolders: [{ name: "pause-demo", uri: { scheme: "file", fsPath: wsDir, path: wsDir.replaceAll("\\", "/") } }],
+      textDocuments: [],
+      getConfiguration: (section?: string) => ({
+        get: (key: string, fallback?: unknown) => {
+          const full = section ? `${section}.${key}` : key;
+          if (full === "vibecode.uiLanguage") return "en";
+          if (full === "vibecode.provider") return "custom";
+          if (full === "vibecode.model") return "local-model";
+          if (full === "vibecode.customBaseUrl") return mockEndpoint;
+          if (full === "vibecode.engine") return "api";
+          if (full === "vibecode.agents.decisionGate") return true;
+          if (full === "vibecode.agents.parallelCoders") return false;
+          if (full === "vibecode.agents.crossAudit") return false;
+          if (full === "vibecode.agents.uiCheck") return false;
+          if (full === "vibecode.agents.nativeTools") return false;
+          return fallback;
+        },
+        update: async () => undefined,
+      }),
+      asRelativePath: (u: { fsPath?: string } | string) => {
+        const fp = typeof u === "string" ? u : (u.fsPath ?? "");
+        return path.relative(wsDir, fp).replaceAll("\\", "/");
+      },
+      getWorkspaceFolder: () => ({ uri: { fsPath: wsDir } }),
+      onDidChangeConfiguration: () => ({ dispose() {} }),
+      onDidSaveTextDocument: () => ({ dispose() {} }),
+      onDidChangeWorkspaceFolders: () => ({ dispose() {} }),
+      registerTextDocumentContentProvider: () => ({ dispose() {} }),
+    },
+    window: {
+      activeTextEditor: undefined,
+      tabGroups: { all: [] },
+      terminals: [],
+      createStatusBarItem: () => ({ show() {}, hide() {}, dispose() {}, text: "" }),
+      registerWebviewViewProvider: (id: string, provider: { resolveWebviewView: (v: unknown) => void }) => {
+        webviewViewProviders.set(id, provider);
+        return { dispose() {} };
+      },
+      registerUriHandler: () => ({ dispose() {} }),
+      onDidChangeActiveTextEditor: () => ({ dispose() {} }),
+      onDidCloseTerminal: () => ({ dispose() {} }),
+      showWarningMessage: async (msg: string) => {
+        warningsShown.push(msg);
+        return undefined;
+      },
+      showInformationMessage: async () => undefined,
+      showErrorMessage: async () => undefined,
+      showQuickPick: async () => undefined,
+      withProgress: async (_opts: unknown, task: (p: unknown, tok: { onCancellationRequested: () => void }) => unknown) =>
+        await task({ report() {} }, { onCancellationRequested() {} }),
+      createWebviewPanel: (viewType: string) => {
+        const listeners: Array<(m: unknown) => void> = [];
+        const panel = {
+          viewType,
+          webview: {
+            html: "",
+            postMessage: async () => true,
+            onDidReceiveMessage: (cb: (m: unknown) => void) => {
+              listeners.push(cb);
+              return { dispose() {} };
+            },
+          },
+          reveal() {},
+          onDidDispose: () => ({ dispose() {} }),
+          dispose() {},
+          sendFromWebview: (m: unknown) => {
+            for (const cb of listeners) cb(m);
+          },
+        };
+        createdPanels.push(panel);
+        return panel;
+      },
+    },
+    commands: {
+      registerCommand: (id: string, fn: (...args: unknown[]) => unknown) => {
+        registeredCommands.set(id, fn);
+        return { dispose() {} };
+      },
+      executeCommand: async (id: string, ...args: unknown[]) => await registeredCommands.get(id)?.(...args),
+    },
+    languages: {
+      getDiagnostics: () => [],
+      registerCodeActionsProvider: () => ({ dispose() {} }),
+    },
+    authentication: {
+      registerAuthenticationProvider: () => ({ dispose() {} }),
+      getSession: async () => undefined,
+    },
+    extensions: { all: [], getExtension: () => undefined, onDidChange: () => ({ dispose() {} }) },
+    tasks: { onDidEndTaskProcess: () => ({ dispose() {} }) },
+    debug: { startDebugging: async () => true },
+  };
+
+  const hook = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === "vscode") {
+        return {
+          url: `data:text/javascript,const m = globalThis.${mockKey}; export default m; export const { ViewColumn, ConfigurationTarget, ProgressLocation, StatusBarAlignment, CodeActionKind, EventEmitter, Uri, env, workspace, window, commands, languages, authentication, extensions, tasks, debug } = m;`,
+          shortCircuit: true,
+        };
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+
+  try {
+    const { buildSidebarHtml } = await import(
+      `../packages/vscode-extension/src/sidebar-webview.ts?r2=${Date.now()}`
+    );
+    const { readAgentSettings } = await import(
+      `../packages/vscode-extension/src/agents/agent-controller.ts?r2=${Date.now()}`
+    );
+
+    // (R2-#17) Compacted summary message WITHOUT file cards or filesNotSaved renders Undo button when undoableMessages contains its index!
+    const baseSidebarState = {
+      activeTab: "vibe" as const,
+      persona: "dev" as const,
+      runMode: "chat" as const,
+      provider: "gemini" as const,
+      model: "gemini-2.5-flash",
+      customBaseUrl: "",
+      configuredProviders: ["gemini" as const],
+      agentSettings: readAgentSettings(),
+      cliStatuses: [],
+      agentModels: {},
+      userLabel: null,
+      activeFilePath: null,
+      gitSummary: "main",
+      diagnosticCount: 0,
+      ecosystem: [],
+      strixOptIn: false,
+      chats: [],
+      messages: [
+        {
+          role: "system" as const,
+          text: "### Compacted Chat Summary (6 earlier messages)",
+          compactedCount: 6,
+          applied: ["src/a.ts"],
+        },
+      ],
+      isBusy: false,
+      schedules: [],
+      progress: [],
+      awaitingPlan: false,
+      spec: null,
+      hasWorkspaceFolder: true,
+      siteRules: null,
+      siteRegion: "vn" as const,
+      deployProvider: "cloudflare" as const,
+      undoableMessages: [0],
+      uiLanguage: "en" as const,
+      uiLanguageSetting: "en" as const,
+    };
+    const htmlWithUndoEn = buildSidebarHtml(baseSidebarState);
+    assert.match(
+      htmlWithUndoEn,
+      /class="vb-compact-row"[\s\S]*?data-action="undoChanges"\s+data-msg="0">\s*Undo\s*<\/button>/,
+      "R2-#17: Compacted summary with undoable index must render Undo control in EN",
+    );
+    const htmlWithUndoVi = buildSidebarHtml({ ...baseSidebarState, uiLanguage: "vi", uiLanguageSetting: "vi" });
+    assert.match(
+      htmlWithUndoVi,
+      /class="vb-compact-row"[\s\S]*?data-action="undoChanges"\s+data-msg="0">\s*Hoàn tác\s*<\/button>/,
+      "R2-#17: Compacted summary with undoable index must render Hoàn tác control in VI",
+    );
+    const htmlWithoutUndo = buildSidebarHtml({ ...baseSidebarState, undoableMessages: [] });
+    assert.doesNotMatch(htmlWithoutUndo, /data-action="undoChanges"/);
+
+    // (R2-#15) Start a local mock OpenAI/Ollama SSE server and verify Roundtable consultation works while a Team run is paused!
+    let roundtableRequests = 0;
+    let releaseFirstStep!: () => void;
+    const firstStepGate = new Promise<void>((resolve) => {
+      releaseFirstStep = resolve;
+    });
+    let notifyFirstStepStarted!: () => void;
+    const firstStepStarted = new Promise<void>((resolve) => {
+      notifyFirstStepStarted = resolve;
+    });
+    let stepCalls = 0;
+
+    const srv = http.createServer(async (req, res) => {
+      let rawBody = "";
+      for await (const chunk of req) rawBody += chunk;
+      const isRoundtable = /index order_id/i.test(rawBody);
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      if (isRoundtable) {
+        roundtableRequests += 1;
+        const payload = JSON.stringify({
+          choices: [{ delta: { content: "Add a composite index on (tenant_id, order_id)." }, finish_reason: "stop" }],
+        });
+        res.end(`data: ${payload}\n\ndata: [DONE]\n\n`);
+        return;
+      }
+      stepCalls += 1;
+      if (stepCalls === 1) {
+        notifyFirstStepStarted();
+        await firstStepGate;
+        const gateJson = JSON.stringify({ reusable: [], conflict: null });
+        const chunk = JSON.stringify({
+          choices: [{ delta: { content: gateJson }, finish_reason: "stop" }],
+        });
+        res.end(`data: ${chunk}\n\ndata: [DONE]\n\n`);
+        return;
+      }
+      const planJson = JSON.stringify({
+        summary: "Update index.js",
+        steps: [{ title: "Update log", files: ["index.js"], details: "Keep simple" }],
+        checks: [],
+      });
+      const chunk = JSON.stringify({
+        choices: [{ delta: { content: planJson }, finish_reason: "stop" }],
+      });
+      res.end(`data: ${chunk}\n\ndata: [DONE]\n\n`);
+    });
+    await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", resolve));
+    t.after(() => srv.close());
+    const port = (srv.address() as { port: number }).port;
+    mockEndpoint = `http://127.0.0.1:${port}/v1/chat/completions`;
+
+    const extMod = await import(`../packages/vscode-extension/src/extension.ts?r2=${Date.now()}`);
+    const subscriptions: Array<{ dispose?: () => void }> = [];
+    const makeMem = () => {
+      const m = new Map<string, unknown>();
+      return {
+        get: (k: string, fb?: unknown) => (m.has(k) ? m.get(k) : fb),
+        update: async (k: string, v: unknown) => {
+          m.set(k, v);
+        },
+      };
+    };
+    await extMod.activate({
+      subscriptions,
+      extensionUri: { path: "/ext", fsPath: "/ext" },
+      globalStorageUri: { fsPath: path.join(storageDir, "global") },
+      storageUri: { fsPath: path.join(storageDir, "ws-store") },
+      globalState: makeMem(),
+      workspaceState: makeMem(),
+      secrets: { get: async () => undefined, store: async () => undefined, delete: async () => undefined },
+      extension: { packageJSON: { version: "1.6.0" } },
+    } as never);
+    t.after(() => {
+      for (const d of subscriptions) d.dispose?.();
+    });
+
+    const sidebarListeners: Array<(m: unknown) => void> = [];
+    webviewViewProviders.get("vibecode.sidebarView")!.resolveWebviewView({
+      webview: {
+        options: {},
+        html: "",
+        postMessage: async () => true,
+        onDidReceiveMessage: (cb: (m: unknown) => void) => {
+          sidebarListeners.push(cb);
+          return { dispose() {} };
+        },
+      },
+    });
+    const sendSidebar = (m: unknown) => {
+      for (const cb of sidebarListeners) cb(m);
+    };
+
+    // Switch to Team mode, open Live Feed, and start a Team prompt
+    sendSidebar({ type: "setRunMode", value: "team" });
+    await new Promise((r) => setTimeout(r, 30));
+    await registeredCommands.get("vibecode.openLiveFeed")?.();
+    const liveFeedPanel = createdPanels.find((p) => p.viewType === "vibecode.liveFeed")!;
+    assert.ok(liveFeedPanel);
+
+    sendSidebar({ type: "sendPrompt", prompt: "Optimize order lookup" });
+    await firstStepStarted;
+
+    // Request "Pause after this step" while Decision Gate is running, then let it finish so Team parks at the step boundary (queue.isPaused === true while targetChat.isBusy === true!)
+    liveFeedPanel.sendFromWebview({ type: "togglePause" });
+    releaseFirstStep();
+    await new Promise((r) => setTimeout(r, 220));
+
+    // Now Team is paused at the post-Planner boundary (targetChat.isBusy === true, queue.isPaused === true)!
+    // Sending a Roundtable question (@tech) MUST succeed instead of being blocked by targetChat.isBusy!
+    warningsShown.length = 0;
+    liveFeedPanel.sendFromWebview({
+      type: "steerOrDiscuss",
+      target: "tech",
+      text: "Should we index order_id?",
+    });
+    for (let i = 0; i < 30 && roundtableRequests === 0; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.equal(roundtableRequests, 1, "R2-#15: Roundtable consultation must execute while Team run is paused");
+    assert.equal(warningsShown.length, 0, "Paused Team run must not show busy warning on Roundtable consultation");
+
+    // Cleanly stop the paused Team run
+    liveFeedPanel.sendFromWebview({ type: "stopRun" });
+    await new Promise((r) => setTimeout(r, 80));
+  } finally {
+    hook.deregister();
+    delete (globalThis as Record<string, unknown>)[mockKey];
+  }
+});

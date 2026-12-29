@@ -627,6 +627,11 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
               );
             }
             if (ended === "refused") throw new ApiAgentError(tr`${label} từ chối yêu cầu này.`);
+            if (ended !== "stop") {
+              throw new ApiAgentError(
+                tr`Câu trả lời của ${label} bị ngắt giữa chừng nên app không ghi gì. Hãy thử lại.`,
+              );
+            }
             if (opts.provider === "custom") {
               const chars = directSystemPrompt.length + userPrompt.length + text.length;
               await assertOllamaContext(url, req.model, chars, fetchImpl);
