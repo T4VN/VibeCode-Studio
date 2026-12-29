@@ -37,6 +37,7 @@ import {
   type CliAgentId,
 } from "./agents/types.ts";
 import { formatMessageUsage, MODEL_PRICES_REVIEWED, type MessageUsage } from "./agents/usage.ts";
+import type { ProposedFileBase } from "./agents/workspace-copy.ts";
 import { listStarters } from "@vibecode/deployers";
 import type { ClarifyQuestion } from "./clarify.ts";
 import type { MachineTool } from "./machine-check.ts";
@@ -137,10 +138,12 @@ function getPersonaChoices(en: boolean): readonly (MenuChoice & { readonly value
     ? [
         { value: "dev", label: "Vibe", hint: "Concise, production-ready answers." },
         { value: "teach", label: "Teach", hint: "Step-by-step explanations for learners." },
+        { value: "fde", label: "FDE", hint: "MCP tools, Golden Dataset evals, traces & handover." },
       ]
     : [
         { value: "dev", label: "Vibe", hint: "Trả lời gọn, đi thẳng vào việc." },
         { value: "teach", label: "Teach", hint: "Giải thích từng bước, hợp với người mới học." },
+        { value: "fde", label: "FDE", hint: "Công cụ MCP, kiểm thử Eval, nhật ký chạy và bàn giao." },
       ];
 }
 
@@ -218,7 +221,7 @@ function renderMenu(
     )
     .join("");
   const chosen = choices.find((c) => c.value === current);
-  return `<button type="button" class="vb-mode-btn" popovertarget="${id}" aria-haspopup="menu" aria-label="${name}: ${chosen?.label ?? ""}" title="${name}: ${chosen?.label ?? ""}">${icon}<span>${chosen?.short ?? chosen?.label ?? ""} ▾</span></button><div id="${id}" class="vb-menu" role="menu" aria-label="${name}" popover>${items}${extraHtml}</div>`;
+  return `<button type="button" class="vb-mode-btn" popovertarget="${id}" aria-haspopup="menu" aria-label="${name}: ${chosen?.label ?? ""}" title="${name}: ${chosen?.label ?? ""}">${icon}<span>${chosen?.short ?? chosen?.label ?? ""}</span>${svgIcon("chevronDown", 11)}</button><div id="${id}" class="vb-menu" role="menu" aria-label="${name}" popover>${items}${extraHtml}</div>`;
 }
 
 /** What goes along with a message, all behind the + button. */
@@ -241,8 +244,12 @@ export interface SidebarChatMessage {
   readonly role: "user" | "assistant" | "system";
   readonly text: string;
   readonly files?: readonly VirtualFile[];
+  /** Baseline hashes/text captured at turn start for safe 3-way merging across tabs. */
+  readonly fileBases?: Readonly<Record<string, ProposedFileBase>>;
   /** Paths in `files` or `changes` that the user already applied. */
   applied?: readonly string[];
+  /** Paths that 3-way merged with concurrent edits during an earlier or current Apply. */
+  mergedPaths?: readonly string[];
   /** Result of a Team run. These are applied with conflict checks and can be undone. */
   readonly changes?: readonly FileChange[];
   /** The proposed files were too big to keep after a restart. */
@@ -402,7 +409,7 @@ export function renderNotices(failure: TerminalFailure | null | undefined, missi
   return `<div class="vb-notice vb-notice-error" role="status">
       <div class="vb-notice-text"><b>${escapeHtml(describeTerminalFailure(failure))}</b>${failure.preview ? `<small>${escapeHtml(failure.preview)}</small>` : ""}</div>
       <button type="button" class="vb-btn-sm vb-btn-primary" data-action="fixTerminalError" data-value="${failure.id}">${tr("Nhờ AI sửa")}</button>
-      <button type="button" class="vb-pill-x" data-action="dismissTerminalError" aria-label="${tr("Ẩn thông báo lỗi này")}">✕</button>
+      <button type="button" class="vb-pill-x" data-action="dismissTerminalError" aria-label="${tr("Ẩn thông báo lỗi này")}">${svgIcon("close", 12)}</button>
     </div>`;
 }
 
@@ -479,7 +486,7 @@ function renderOnboardingGuide(state: SidebarWebviewState, en: boolean): string 
       (item, idx) =>
         `<button type="button" class="vb-onboard-pill ${activeStep === idx ? "active" : ""} ${item.done ? "done" : ""}" data-action="setOnboardingStep" data-step="${idx}">
           <span>${escapeHtml(item.label)}</span>
-          ${item.done ? '<span class="vb-onboard-check">✓</span>' : ""}
+          ${item.done ? `<span class="vb-onboard-check">${svgIcon("check", 11)}</span>` : ""}
         </button>`,
     )
     .join("");
@@ -491,7 +498,7 @@ function renderOnboardingGuide(state: SidebarWebviewState, en: boolean): string 
         <span>Step 1: Connect your AI assistant</span>
         ${
           ob.aiReady
-            ? '<span class="vb-pill vb-pill-ok">✓ AI ready!</span>'
+            ? `<span class="vb-pill vb-pill-ok">${svgIcon("check", 11)}<span>AI ready!</span></span>`
             : '<span class="vb-pill vb-pill-warn">Not connected</span>'
         }
       </div>
@@ -499,15 +506,15 @@ function renderOnboardingGuide(state: SidebarWebviewState, en: boolean): string 
       <div class="vb-onboard-actions">
         ${
           state.activeTab !== "settings"
-            ? '<button type="button" class="vb-btn-sm vb-btn-primary" data-action="onboardingGoSettings">Open AI Settings →</button><button type="button" class="vb-btn-sm" data-action="setOnboardingStep" data-step="1">Next: Step 2 →</button>'
-            : '<button type="button" class="vb-btn-sm vb-btn-primary" data-action="configureKey">Enter API Key</button><button type="button" class="vb-btn-sm" data-action="setOnboardingStep" data-step="1">Next: Step 2 →</button>'
+            ? `<button type="button" class="vb-btn-sm vb-btn-primary" data-action="onboardingGoSettings"><span>Open AI Settings</span>${svgIcon("arrowRight", 11)}</button><button type="button" class="vb-btn-sm" data-action="setOnboardingStep" data-step="1"><span>Next: Step 2</span>${svgIcon("arrowRight", 11)}</button>`
+            : `<button type="button" class="vb-btn-sm vb-btn-primary" data-action="configureKey">Enter API Key</button><button type="button" class="vb-btn-sm" data-action="setOnboardingStep" data-step="1"><span>Next: Step 2</span>${svgIcon("arrowRight", 11)}</button>`
         }
       </div>`
       : `<div class="vb-onboard-step-title">
         <span>Bước 1: Kết nối trợ lý AI</span>
         ${
           ob.aiReady
-            ? '<span class="vb-pill vb-pill-ok">✓ Đã kết nối AI sẵn sàng!</span>'
+            ? `<span class="vb-pill vb-pill-ok">${svgIcon("check", 11)}<span>Đã kết nối AI sẵn sàng!</span></span>`
             : '<span class="vb-pill vb-pill-warn">Chưa kết nối AI</span>'
         }
       </div>
@@ -515,8 +522,8 @@ function renderOnboardingGuide(state: SidebarWebviewState, en: boolean): string 
       <div class="vb-onboard-actions">
         ${
           state.activeTab !== "settings"
-            ? '<button type="button" class="vb-btn-sm vb-btn-primary" data-action="onboardingGoSettings">Mở phần Kết nối AI →</button><button type="button" class="vb-btn-sm" data-action="setOnboardingStep" data-step="1">Sang Bước 2 →</button>'
-            : '<button type="button" class="vb-btn-sm vb-btn-primary" data-action="configureKey">Nhập API Key nhanh</button><button type="button" class="vb-btn-sm" data-action="setOnboardingStep" data-step="1">Sang Bước 2 →</button>'
+            ? `<button type="button" class="vb-btn-sm vb-btn-primary" data-action="onboardingGoSettings"><span>Mở phần Kết nối AI</span>${svgIcon("arrowRight", 11)}</button><button type="button" class="vb-btn-sm" data-action="setOnboardingStep" data-step="1"><span>Sang Bước 2</span>${svgIcon("arrowRight", 11)}</button>`
+            : `<button type="button" class="vb-btn-sm vb-btn-primary" data-action="configureKey">Nhập API Key nhanh</button><button type="button" class="vb-btn-sm" data-action="setOnboardingStep" data-step="1"><span>Sang Bước 2</span>${svgIcon("arrowRight", 11)}</button>`
         }
       </div>`;
   } else if (activeStep === 1) {
@@ -525,7 +532,7 @@ function renderOnboardingGuide(state: SidebarWebviewState, en: boolean): string 
         <span>Step 2: Choose a project folder</span>
         ${
           ob.folderReady
-            ? '<span class="vb-pill vb-pill-ok">✓ Folder open!</span>'
+            ? `<span class="vb-pill vb-pill-ok">${svgIcon("check", 11)}<span>Folder open!</span></span>`
             : '<span class="vb-pill vb-pill-warn">No folder selected</span>'
         }
       </div>
@@ -533,13 +540,13 @@ function renderOnboardingGuide(state: SidebarWebviewState, en: boolean): string 
       <div class="vb-onboard-actions">
         <button type="button" class="vb-btn-sm vb-btn-primary" data-action="openFolder">Open / Create Folder</button>
         <button type="button" class="vb-btn-sm" data-action="createFromTemplate">Start from a template</button>
-        <button type="button" class="vb-btn-sm" data-action="setOnboardingStep" data-step="2">Next: Step 3 →</button>
+        <button type="button" class="vb-btn-sm" data-action="setOnboardingStep" data-step="2"><span>Next: Step 3</span>${svgIcon("arrowRight", 11)}</button>
       </div>`
       : `<div class="vb-onboard-step-title">
         <span>Bước 2: Chọn thư mục lưu dự án</span>
         ${
           ob.folderReady
-            ? '<span class="vb-pill vb-pill-ok">✓ Đã mở thư mục dự án!</span>'
+            ? `<span class="vb-pill vb-pill-ok">${svgIcon("check", 11)}<span>Đã mở thư mục dự án!</span></span>`
             : '<span class="vb-pill vb-pill-warn">Chưa chọn thư mục</span>'
         }
       </div>
@@ -547,27 +554,27 @@ function renderOnboardingGuide(state: SidebarWebviewState, en: boolean): string 
       <div class="vb-onboard-actions">
         <button type="button" class="vb-btn-sm vb-btn-primary" data-action="openFolder">Chọn / Tạo Thư mục</button>
         <button type="button" class="vb-btn-sm" data-action="createFromTemplate">Bắt đầu từ mẫu</button>
-        <button type="button" class="vb-btn-sm" data-action="setOnboardingStep" data-step="2">Sang Bước 3 →</button>
+        <button type="button" class="vb-btn-sm" data-action="setOnboardingStep" data-step="2"><span>Sang Bước 3</span>${svgIcon("arrowRight", 11)}</button>
       </div>`;
   } else if (activeStep === 2) {
     bodyHtml = en
       ? `<div class="vb-onboard-step-title">
         <span>Step 3: Describe what you want in plain language</span>
-        ${ob.promptTried ? '<span class="vb-pill vb-pill-ok">✓ First prompt sent!</span>' : ""}
+        ${ob.promptTried ? `<span class="vb-pill vb-pill-ok">${svgIcon("check", 11)}<span>First prompt sent!</span></span>` : ""}
       </div>
-      <div class="vb-hero-sub">Type your request in the chat box below (or try the sample prompt). When AI finishes, click ✓ Apply to write files to your folder.</div>
+      <div class="vb-hero-sub">Type your request in the chat box below (or try the sample prompt). When AI finishes, click <b>Apply</b> to write files to your folder.</div>
       <div class="vb-onboard-actions">
         <button type="button" class="vb-btn-sm vb-btn-primary" data-quick-prompt="Build a modern personal portfolio website (clean HTML, CSS, and vanilla JS with Light/Dark mode and responsive layout).">Try Building a Portfolio Site</button>
-        <button type="button" class="vb-btn-sm" data-action="setOnboardingStep" data-step="3">Next: Step 4 →</button>
+        <button type="button" class="vb-btn-sm" data-action="setOnboardingStep" data-step="3"><span>Next: Step 4</span>${svgIcon("arrowRight", 11)}</button>
       </div>`
       : `<div class="vb-onboard-step-title">
         <span>Bước 3: Ra lệnh bằng tiếng Việt tự nhiên</span>
-        ${ob.promptTried ? '<span class="vb-pill vb-pill-ok">✓ Đã thử gửi lệnh!</span>' : ""}
+        ${ob.promptTried ? `<span class="vb-pill vb-pill-ok">${svgIcon("check", 11)}<span>Đã thử gửi lệnh!</span></span>` : ""}
       </div>
-      <div class="vb-hero-sub">Chỉ cần gõ yêu cầu bằng tiếng Việt vào ô chat dưới cùng (hoặc bấm thử mẫu bên dưới). Khi AI làm xong, bấm nút ✓ Áp dụng để lưu vào thư mục.</div>
+      <div class="vb-hero-sub">Chỉ cần gõ yêu cầu bằng tiếng Việt vào ô chat dưới cùng (hoặc bấm thử mẫu bên dưới). Khi AI làm xong, bấm nút <b>Áp dụng</b> để lưu vào thư mục.</div>
       <div class="vb-onboard-actions">
         <button type="button" class="vb-btn-sm vb-btn-primary" data-quick-prompt="Tạo trang web giới thiệu cá nhân hiện đại (HTML, CSS, JS thuần, có giao diện Sáng/Tối, đẹp trên cả điện thoại và máy tính).">Thử tạo Website Profile cá nhân</button>
-        <button type="button" class="vb-btn-sm" data-action="setOnboardingStep" data-step="3">Sang Bước 4 →</button>
+        <button type="button" class="vb-btn-sm" data-action="setOnboardingStep" data-step="3"><span>Sang Bước 4</span>${svgIcon("arrowRight", 11)}</button>
       </div>`;
   } else {
     bodyHtml = en
@@ -578,7 +585,7 @@ function renderOnboardingGuide(state: SidebarWebviewState, en: boolean): string 
       <div class="vb-onboard-actions">
         <button type="button" class="vb-btn-sm vb-btn-primary" data-action="livePreview">Preview in Browser</button>
         <button type="button" class="vb-btn-sm" data-action="onboardingGoDeploy">Open Deploy Tab</button>
-        <button type="button" class="vb-btn-sm" data-action="dismissOnboarding">Finish Guide ✓</button>
+        <button type="button" class="vb-btn-sm" data-action="dismissOnboarding">${svgIcon("check", 11)}<span>Finish Guide</span></button>
       </div>`
       : `<div class="vb-onboard-step-title">
         <span>Bước 4: Xem thử kết quả &amp; Đưa lên mạng miễn phí</span>
@@ -587,7 +594,7 @@ function renderOnboardingGuide(state: SidebarWebviewState, en: boolean): string 
       <div class="vb-onboard-actions">
         <button type="button" class="vb-btn-sm vb-btn-primary" data-action="livePreview">Xem thử trên trình duyệt</button>
         <button type="button" class="vb-btn-sm" data-action="onboardingGoDeploy">Mở mục Đưa lên mạng</button>
-        <button type="button" class="vb-btn-sm" data-action="dismissOnboarding">Hoàn tất hướng dẫn ✓</button>
+        <button type="button" class="vb-btn-sm" data-action="dismissOnboarding">${svgIcon("check", 11)}<span>Hoàn tất hướng dẫn</span></button>
       </div>`;
   }
 
@@ -651,7 +658,7 @@ function renderModelMenu(state: SidebarWebviewState, en: boolean): string {
     `<button type="button" class="vb-menu-item vb-menu-row" role="menuitemradio" aria-checked="${on}" data-action="${action}" data-value="${escapeHtml(value)}">${check(on)}<b>${escapeHtml(name)}</b></button>`;
   /** A row with a menu of its own beside it. It sits inside the parent, so that the parent stays open. */
   const open = (id: string, name: string, note: string, on: boolean, body: string, title = ""): string =>
-    `<button type="button" class="vb-menu-item vb-menu-row" role="menuitem" aria-haspopup="menu" aria-expanded="false" ${on ? 'aria-current="true"' : ""} data-menu-open="${escapeHtml(id)}">${check(on)}<b>${escapeHtml(name)}</b><small>${escapeHtml(note)}</small><span class="vb-menu-next" aria-hidden="true">›</span></button><div class="vb-menu vb-submenu" role="menu" aria-label="${escapeHtml(name)}" popover>${title ? `<div class="vb-menu-title">${escapeHtml(title)}</div>` : ""}${body}</div>`;
+    `<button type="button" class="vb-menu-item vb-menu-row" role="menuitem" aria-haspopup="menu" aria-expanded="false" ${on ? 'aria-current="true"' : ""} data-menu-open="${escapeHtml(id)}">${check(on)}<b>${escapeHtml(name)}</b><small>${escapeHtml(note)}</small><span class="vb-menu-next" aria-hidden="true">${svgIcon("chevronRight", 12)}</span></button><div class="vb-menu vb-submenu" role="menu" aria-label="${escapeHtml(name)}" popover>${title ? `<div class="vb-menu-title">${escapeHtml(title)}</div>` : ""}${body}</div>`;
   const levelTitle = en ? "Thinking level" : "Mức suy nghĩ";
 
   /** Every model opens its thinking levels: its own ones, or the general ones of the app. */
@@ -725,7 +732,7 @@ function renderModelMenu(state: SidebarWebviewState, en: boolean): string {
   const name = using.family?.name ?? using.model.replace(/^[a-z]+$/, (id) => id[0].toUpperCase() + id.slice(1));
   const level = using.level || effort ? levelNow : "";
   const title = `${en ? "AI, model and thinking level" : "AI, model và mức suy nghĩ"}: ${[agentName(using.agent), name, level].filter(Boolean).join(" · ")}`;
-  return `<button type="button" class="vb-mode-btn vb-model-badge" popovertarget="vb-menu-model" aria-haspopup="menu" aria-label="${escapeHtml(title)}" title="${escapeHtml(title)}"><span>${escapeHtml(name || agentName(using.agent))}${level ? ` <small>${escapeHtml(level)}</small>` : ""} ▾</span></button><div id="vb-menu-model" class="vb-menu" ${state.cliStatuses.length ? "" : "data-loading"} role="menu" aria-label="${en ? "AI, model and thinking level" : "AI, model và mức suy nghĩ"}" popover>${bodyHtml}</div>`;
+  return `<button type="button" class="vb-mode-btn vb-model-badge" popovertarget="vb-menu-model" aria-haspopup="menu" aria-label="${escapeHtml(title)}" title="${escapeHtml(title)}"><span>${escapeHtml(name || agentName(using.agent))}${level ? ` <small>${escapeHtml(level)}</small>` : ""}</span>${svgIcon("chevronDown", 11)}</button><div id="vb-menu-model" class="vb-menu" ${state.cliStatuses.length ? "" : "data-loading"} role="menu" aria-label="${en ? "AI, model and thinking level" : "AI, model và mức suy nghĩ"}" popover>${bodyHtml}</div>`;
 }
 
 type Choice = readonly [value: string, label: string];
@@ -877,8 +884,8 @@ function renderAgentSettings(state: SidebarWebviewState, en: boolean): { engine:
     const quotaWarning =
       signedIn && usage?.lastQuotaError
         ? en
-          ? `⚠ Last quota notice: ${usage.lastQuotaError}`
-          : `⚠ Lần gần nhất báo hết lượt: ${usage.lastQuotaError}`
+          ? `Last quota notice: ${usage.lastQuotaError}`
+          : `Lần gần nhất báo hết lượt: ${usage.lastQuotaError}`
         : "";
     const planPill =
       signedIn && status?.plan
@@ -911,7 +918,7 @@ function renderAgentSettings(state: SidebarWebviewState, en: boolean): { engine:
           </div>
           <div class="vb-eco-id" style="line-height:1.4;">${escapeHtml(detail)}</div>
           ${usageLine ? `<div class="vb-eco-id" style="line-height:1.4;">${escapeHtml(usageLine)}</div>` : ""}
-          ${quotaWarning ? `<div class="vb-eco-id" style="color:var(--vb-danger);line-height:1.4;">${escapeHtml(quotaWarning)}</div>` : ""}
+          ${quotaWarning ? `<div class="vb-eco-id" style="color:var(--vb-danger);line-height:1.4;display:flex;align-items:flex-start;gap:5px;"><span style="display:inline-flex;flex-shrink:0;margin-top:2px;">${svgIcon("alert", 12)}</span><span>${escapeHtml(quotaWarning)}</span></div>` : ""}
         </div>
         ${actions ? `<div class="vb-file-actions" style="flex-wrap:wrap;">${actions}</div>` : ""}
       </div>`;
@@ -931,8 +938,8 @@ function renderAgentSettings(state: SidebarWebviewState, en: boolean): { engine:
   const teamSummary = summarizeSidebarTeam(state, en);
   const accounts = `<div class="vb-hero-sub">${
         en
-          ? "Use your Claude, ChatGPT, or Google CLI plans directly. Vibecode never reads your sign-in tokens."
-          : "Dùng gói Claude, ChatGPT hoặc Google sẵn có. Vibecode không đọc token đăng nhập của bạn."
+          ? "Use your Claude, ChatGPT, Google, or GitHub Copilot CLI plans directly. Vibecode never reads your sign-in tokens."
+          : "Dùng gói Claude, ChatGPT, Google hoặc GitHub Copilot sẵn có. Vibecode không đọc token đăng nhập của bạn."
       }</div>
       ${rows}
       <details class="vb-more" data-keep="more-ais" ${missing.length ? "" : "open"}>
@@ -948,7 +955,7 @@ function renderAgentSettings(state: SidebarWebviewState, en: boolean): { engine:
   const team = `<div class="vb-hero-sub">${escapeHtml(teamSummary)}</div>
       <button type="button" class="vb-btn" data-action="presetOpusDualAudit">${svgIcon("sparkle", 13)}<span>${en ? "Opus leads, Antigravity & Codex code" : "Opus quản lý, Antigravity và Codex viết code"}</span></button>
       <button type="button" class="vb-btn" data-action="presetClaudeAgyTeam">${svgIcon("sparkle", 13)}<span>${en ? "Claude leads, Antigravity codes" : "Claude quản lý, Antigravity viết code"}</span></button>
-      <button type="button" class="vb-btn vb-btn-primary" data-action="openTeamBoard">${svgIcon("layers", 13)}<span>${en ? "Customize AI Team →" : "Tùy chỉnh đội AI →"}</span></button>`;
+      <button type="button" class="vb-btn vb-btn-primary" data-action="openTeamBoard">${svgIcon("layers", 13)}<span>${en ? "Customize AI Team" : "Tùy chỉnh đội AI"}</span>${svgIcon("arrowRight", 12)}</button>`;
   return {
     engine: engineCard,
     groups:
@@ -1046,15 +1053,28 @@ function renderProjectCard(state: SidebarWebviewState, en: boolean): string {
   const repeatLabels = en ? REPEAT_LABELS_EN : REPEAT_LABELS_VI;
   const locale = en ? "en" : "vi";
   const rows = schedules
-    .map(
-      (s) => `<div class="vb-eco-row">
+    .map((s) => {
+      const maxR = (s as { readonly maxRounds?: number }).maxRounds;
+      const budgetLabel =
+        typeof s.budgetMinutes === "number" && s.budgetMinutes <= 0
+          ? typeof maxR === "number" && maxR > 0
+            ? en
+              ? `no time limit (max ${maxR} rounds)`
+              : `không giới hạn giờ (tối đa ${maxR} vòng)`
+            : en
+              ? "no time limit"
+              : "không giới hạn"
+          : en
+            ? `max ${s.budgetMinutes} min`
+            : `tối đa ${s.budgetMinutes} phút`;
+      return `<div class="vb-eco-row">
         <div style="min-width:0;flex:1 1 135px;">
           <div class="vb-eco-name">${escapeHtml(s.goal)}</div>
-          <div class="vb-eco-id">${repeatLabels[s.repeat]} · ${en ? "next" : "lần tới"} ${escapeHtml(new Date(s.nextRun).toLocaleString(locale))} · ${en ? `max ${s.budgetMinutes} min` : `tối đa ${s.budgetMinutes} phút`}</div>
+          <div class="vb-eco-id">${repeatLabels[s.repeat]} · ${en ? "next" : "lần tới"} ${escapeHtml(new Date(s.nextRun).toLocaleString(locale))} · ${budgetLabel}</div>
         </div>
         <button type="button" class="vb-btn-sm" data-action="removeSchedule" data-schedule="${escapeHtml(s.id)}">${en ? "Remove" : "Xóa"}</button>
-      </div>`,
-    )
+      </div>`;
+    })
     .join("");
   return settingsGroup(
     "project",
@@ -1093,7 +1113,8 @@ function renderProjectCard(state: SidebarWebviewState, en: boolean): string {
       <button type="button" class="vb-btn" data-action="checkWebsite">${en ? "Check Website" : "Kiểm tra website"}</button>
       <div class="vb-hero-sub">${en ? "Scheduled Autopilot runs execute while Vibecode has this project open. You review changes before applying." : "Lịch Autopilot chỉ chạy khi Vibecode đang mở dự án này. Bạn tự bấm áp dụng kết quả."}</div>
       ${rows}
-      <button type="button" class="vb-btn" data-action="addSchedule">${en ? "Schedule Run" : "Đặt lịch chạy"}</button>`,
+      <button type="button" class="vb-btn" data-action="addSchedule">${en ? "Schedule Run" : "Đặt lịch chạy"}</button>
+      <button type="button" class="vb-btn" data-action="openFdeWorkbench">${en ? "FDE Workbench (MCP · Eval · Trace)" : "FDE Workbench (MCP · Eval · Trace)"}</button>`,
   );
 }
 
@@ -1291,6 +1312,22 @@ function renderMeetingCard(meeting: MeetingRecord, msgIdx: number, isBusy: boole
 
 function renderPostApplyCard(report: PostApplyReport | undefined, msgIdx: number, en: boolean): string {
   if (!report) return "";
+  const es = report.evalSummary;
+  const evalCostPart =
+    es && es.costUsd > 0
+      ? es.costUsd < 0.0005
+        ? " · < $0.001"
+        : es.costUsd < 0.01
+          ? ` · ~$${es.costUsd.toFixed(3)}`
+          : ` · ~$${es.costUsd.toFixed(2)}`
+      : "";
+  const evalBlock = es
+    ? `<div class="vb-hero-sub">${escapeHtml(
+        en
+          ? `AI Eval (${es.suites} ${es.suites === 1 ? "suite" : "suites"}): ${es.passed}/${es.total} passed · P95 ${Math.round(es.p95LatencyMs)}ms · regressions: ${es.regressions}${evalCostPart}`
+          : `AI Eval (${es.suites} bộ): đạt ${es.passed}/${es.total} · P95 ${Math.round(es.p95LatencyMs)}ms · hồi quy: ${es.regressions}${evalCostPart}`,
+      )}</div>`
+    : "";
   const changedNote = report.changedByChecks?.length
     ? `<div class="vb-hero-sub">${escapeHtml(
         en
@@ -1303,6 +1340,7 @@ function renderPostApplyCard(report: PostApplyReport | undefined, msgIdx: number
     : "";
   const changeBtn = `<button type="button" class="vb-btn-sm" data-action="pickPostApplyChecks" data-msg="${msgIdx}">${en ? "Change checks" : "Đổi lệnh"}</button>`;
   const runBtn = `<button type="button" class="vb-btn-sm" data-action="runPostApplyChecks" data-msg="${msgIdx}">${en ? "Run checks" : "Chạy kiểm tra"}</button>`;
+  const fdeLabel = en ? "Open FDE Workbench" : "Mở FDE Workbench";
 
   if (report.state === "unconfigured") {
     return `<div class="vb-card vb-post-apply" data-post-apply="unconfigured">
@@ -1350,6 +1388,7 @@ function renderPostApplyCard(report: PostApplyReport | undefined, msgIdx: number
     return `<div class="vb-card vb-post-apply vb-post-apply-error" data-post-apply="failed">
         <div class="vb-post-apply-title">${escapeHtml(describeTerminalFailure(report.failure))}</div>
         ${report.failure.preview ? `<pre class="vb-post-apply-preview">${escapeHtml(report.failure.preview)}</pre>` : ""}
+        ${evalBlock}
         ${changedNote}
         ${uiBlock}
         <div class="vb-file-actions">
@@ -1377,9 +1416,38 @@ function renderPostApplyCard(report: PostApplyReport | undefined, msgIdx: number
           : report.reason || (en ? "Checks stopped." : "Đã dừng kiểm tra.");
     return `<div class="vb-card vb-post-apply" data-post-apply="${unfinished?.result ?? "stopped"}">
         <div class="vb-post-apply-title">${escapeHtml(headline)}</div>
+        ${evalBlock}
         ${changedNote}
         ${uiBlock}
         <div class="vb-file-actions">${runBtn}${changeBtn}</div>
+      </div>`;
+  }
+
+  const failedChecks = report.checks.filter((c) => c.result === "failed");
+  if ((es && (es.total === 0 || es.passed < es.total)) || failedChecks.length > 0 || report.evalError) {
+    const failedNames = failedChecks.map((c) => c.command).join(", ");
+    const failedHeadline =
+      es && (es.total === 0 || es.passed < es.total)
+        ? en
+          ? `Post-apply AI Eval failed${failedNames ? ` (${failedNames})` : ""}: ${es.passed}/${es.total} passed (${es.regressions} ${es.regressions === 1 ? "regression" : "regressions"}).`
+          : `AI Eval sau khi áp dụng chưa đạt${failedNames ? ` (${failedNames})` : ""}: đạt ${es.passed}/${es.total} (hồi quy: ${es.regressions}).`
+        : en
+          ? `Post-apply check failed: ${failedNames || "AI Eval"}`
+          : `Kiểm tra sau khi áp dụng chưa đạt: ${failedNames || "AI Eval"}`;
+    const evalErrHtml = report.evalError
+      ? `<pre class="vb-post-apply-preview">${escapeHtml(report.evalError)}</pre>`
+      : "";
+    return `<div class="vb-card vb-post-apply vb-post-apply-error" data-post-apply="failed">
+        <div class="vb-post-apply-title">${escapeHtml(failedHeadline)}</div>
+        ${evalErrHtml}
+        ${evalBlock}
+        ${changedNote}
+        ${uiBlock}
+        <div class="vb-file-actions">
+          <button type="button" class="vb-btn-sm vb-btn-primary" data-action="openFdeWorkbench">${fdeLabel}</button>
+          ${runBtn}
+          ${changeBtn}
+        </div>
       </div>`;
   }
 
@@ -1393,12 +1461,16 @@ function renderPostApplyCard(report: PostApplyReport | undefined, msgIdx: number
             : `Kiểm tra sau khi áp dụng: đạt ${passed}/${total} lệnh.`,
         )}</div>`
       : "";
-  if (!commandSummary && !uiBlock && !changedNote) return "";
+  if (!commandSummary && !evalBlock && !uiBlock && !changedNote) return "";
+  const fdeBtn = es
+    ? `<button type="button" class="vb-btn-sm" data-action="openFdeWorkbench">${fdeLabel}</button>`
+    : "";
   return `<div class="vb-card vb-post-apply" data-post-apply="passed">
       ${commandSummary}
+      ${evalBlock}
       ${changedNote}
       ${uiBlock}
-      <div class="vb-file-actions">${changeBtn}</div>
+      <div class="vb-file-actions">${fdeBtn}${changeBtn}</div>
     </div>`;
 }
 
@@ -1487,7 +1559,7 @@ function renderChatList(state: SidebarWebviewState, en: boolean): string {
       const title = titleOf(chat);
       const label = labels[chat.status];
       const canClose = chat.status !== "running" && chat.status !== "asks" && (open.length > 1 || chat.title !== "");
-      return `<div class="vb-chat-tab" ${chat.id === state.chatId ? "data-current" : ""}><button type="button" class="vb-chat-tab-open" data-action="openChat" data-value="${escapeHtml(chat.id)}" ${chat.id === state.chatId ? 'aria-current="true"' : ""} title="${title} (${label})">${iconOf(chat)}<span><b>${title}</b>${chat.title ? `<small class="vb-status-${chat.status}">${label}</small>` : ""}</span></button>${canClose ? `<button type="button" class="vb-pill-x" data-action="closeChat" data-value="${escapeHtml(chat.id)}" aria-label="${en ? `Close tab ${title}` : `Đóng tab ${title}`}" title="${en ? "Close tab, the chat stays in the list" : "Đóng tab, cuộc trò chuyện vẫn còn trong danh sách"}">✕</button>` : ""}</div>`;
+      return `<div class="vb-chat-tab" ${chat.id === state.chatId ? "data-current" : ""}><button type="button" class="vb-chat-tab-open" data-action="openChat" data-value="${escapeHtml(chat.id)}" ${chat.id === state.chatId ? 'aria-current="true"' : ""} title="${title} (${label})">${iconOf(chat)}<span><b>${title}</b>${chat.title ? `<small class="vb-status-${chat.status}">${label}</small>` : ""}</span></button>${canClose ? `<button type="button" class="vb-pill-x" data-action="closeChat" data-value="${escapeHtml(chat.id)}" aria-label="${en ? `Close tab ${title}` : `Đóng tab ${title}`}" title="${en ? "Close tab, the chat stays in the list" : "Đóng tab, cuộc trò chuyện vẫn còn trong danh sách"}">${svgIcon("close", 11)}</button>` : ""}</div>`;
     })
     .join("");
   const newChat = en ? "New conversation" : "Cuộc trò chuyện mới";
@@ -1575,7 +1647,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
                       </div>
                       <div class="vb-file-actions">
                         <button type="button" class="vb-btn-sm" data-action="diffFile" data-msg="${msgIdx}" data-file="${fileIdx}">${en ? "View diff" : "Xem khác biệt"}</button>
-                        ${f.canApply ? `<button type="button" class="vb-btn-sm vb-btn-primary" data-action="applyFile" data-msg="${msgIdx}" data-file="${fileIdx}">${en ? "✓ Apply" : "✓ Áp dụng"}</button>` : ""}
+                        ${f.canApply ? `<button type="button" class="vb-btn-sm vb-btn-primary" data-action="applyFile" data-msg="${msgIdx}" data-file="${fileIdx}">${svgIcon("check", 12)}<span>${en ? "Apply" : "Áp dụng"}</span></button>` : ""}
                       </div>
                     </div>`,
                   )
@@ -1653,17 +1725,30 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
             ? en
               ? "Teach Mode active: AI explains concepts step by step."
               : "Đang ở chế độ Teach: AI giải thích từng bước."
-            : en
-              ? "Describe your task below, or pick a quick action."
-              : "Mô tả bằng tiếng Việt vào ô bên dưới, hoặc chọn một việc."
+            : state.persona === "fde"
+              ? en
+                ? "FDE Mode active: AI prioritizes evals, security hygiene, and operational handover."
+                : "Đang ở chế độ FDE: AI ưu tiên kiểm thử Eval, bảo mật và bàn giao vận hành."
+              : en
+                ? "Describe your task below, or pick a quick action."
+                : "Mô tả bằng tiếng Việt vào ô bên dưới, hoặc chọn một việc."
       }</div>
       ${
         state.isEmptyProject
           ? `<div class="vb-group-title">${tr("Tạo ứng dụng mới")}</div>
       <div class="vb-quick-list">${listStarters()
+        .filter((s) => (state.persona === "fde" ? s.category === "fde" : s.category !== "fde"))
         .map(({ id, title, hint }) => `<button type="button" class="vb-quick-card" data-action="createFromTemplate" data-value="${id}">${svgIcon(id === "react-vite" ? "code" : id === "landing" ? "globe" : "layers", 13)}<span>${title}<small>${hint}</small></span></button>`)
         .join("")}</div>`
           : `<div class="vb-quick-list">
+        ${
+          state.persona === "fde"
+            ? `<button type="button" class="vb-quick-card" data-action="openFdeWorkbench">
+          ${svgIcon("layers", 13)}
+          <span>${en ? "Open FDE Workbench (MCP · Eval · Trace)" : "Mở FDE Workbench (MCP · Eval · Trace)"}</span>
+        </button>`
+            : ""
+        }
         <button type="button" class="vb-quick-card" data-quick-prompt="${en ? "Explain and review the currently open file." : "Giải thích và nhận xét tệp đang mở."}">
           ${svgIcon("code", 13)}
           <span>${en ? "Explain open file" : "Giải thích tệp đang mở"}</span>
@@ -2201,6 +2286,9 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       border-radius: 999px;
       font-weight: 600;
       flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
     }
     .vb-pill-ok { background: var(--vb-ok-soft); color: var(--vb-ok); }
     .vb-pill-warn { background: var(--vb-accent-soft); color: var(--vb-accent-strong); }
@@ -2236,6 +2324,9 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       color: var(--vb-muted);
       cursor: pointer;
       font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
     }
     .vb-pill-x:hover { color: var(--vb-bright); }
     .vb-pill-text { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -2344,6 +2435,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     .vb-composer-end { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 3px; min-width: 0; margin-left: auto; }
     .vb-composer-end .vb-send-btn { margin-left: 3px; }
     .vb-mode-btn { white-space: nowrap; }
+    .vb-mode-btn svg { flex-shrink: 0; }
     .vb-model-badge { min-width: 0; max-width: 100%; flex: 0 1 auto; }
     .vb-model-badge span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
     .vb-mode-btn {
@@ -2368,6 +2460,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       width: min(280px, calc(100vw - 16px));
       max-height: calc(100vh - 60px);
       overflow-y: auto;
+      overscroll-behavior: contain;
       padding: 4px;
       border: 1px solid var(--vb-border);
       border-radius: 10px;
@@ -2396,7 +2489,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     .vb-menu-row b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .vb-menu-row small { flex: 1 1 0; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .vb-menu-row[data-menu-open] small { text-align: right; }
-    .vb-menu-next { color: var(--vb-muted); }
+    .vb-menu-next { color: var(--vb-muted); display: inline-flex; align-items: center; }
     #vb-menu-model, .vb-submenu { width: max-content; min-width: 132px; max-width: min(230px, calc(100vw - 16px)); }
     .vb-menu-row[aria-expanded="true"] { background: var(--vb-hover); }
     .vb-menu-title { padding: 6px 8px 4px 28px; font-size: 12px; color: var(--vb-muted); }
@@ -2413,7 +2506,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       font: inherit;
       font-size: 12.5px;
     }
-    .vb-menu-search-results { max-height: min(260px, 48vh); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+    .vb-menu-search-results { max-height: min(260px, 48vh); overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 2px; }
     .vb-menu-search-results[hidden], .vb-menu-default[hidden], .vb-menu-empty[hidden] { display: none; }
     .vb-menu-empty, .vb-combo-empty { padding: 10px 8px; text-align: center; font-size: 12px; color: var(--vb-muted); }
     .vb-native-select { display: none; }
@@ -2437,7 +2530,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     }
     .vb-combo-btn:hover { border-color: var(--vb-accent-border); }
     .vb-combo-label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .vb-combo-caret { flex: none; color: var(--vb-muted); font-size: 11px; line-height: 1; }
+    .vb-combo-caret { flex: none; color: var(--vb-muted); display: inline-flex; align-items: center; }
     .vb-combo-pop {
       margin: 0;
       padding: 0;
@@ -2449,10 +2542,11 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       width: min(320px, calc(100vw - 16px));
       max-height: min(340px, 60vh);
       overflow: hidden;
+      overscroll-behavior: contain;
     }
     .vb-combo-pop:popover-open { display: flex; flex-direction: column; position: fixed; }
     .vb-combo-search-wrap { padding: 7px; border-bottom: 1px solid var(--vb-border); background: var(--vb-surface-soft); }
-    .vb-combo-list { flex: 1; overflow-y: auto; padding: 5px; display: flex; flex-direction: column; gap: 2px; }
+    .vb-combo-list { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 5px; display: flex; flex-direction: column; gap: 2px; }
     .vb-combo-sep { height: 1px; margin: 4px 6px; background: var(--vb-border); }
     .vb-combo-opt {
       width: 100%;
@@ -2473,14 +2567,13 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     .vb-combo-opt[hidden], .vb-combo-sep[hidden], .vb-combo-empty[hidden] { display: none; }
     .vb-combo-opt:hover, .vb-combo-opt.is-active { background: var(--vb-hover); color: var(--vb-bright); }
     .vb-combo-opt[aria-selected="true"] { background: var(--vb-accent-soft); color: var(--vb-accent-text); font-weight: 600; }
-    .vb-combo-check { width: 14px; flex: none; text-align: center; color: var(--vb-accent-text); font-weight: 700; }
+    .vb-combo-check { width: 14px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--vb-accent-text); font-weight: 700; }
     .vb-combo-opt-text { min-width: 0; flex: 1; overflow-wrap: anywhere; }
     .vb-lang-pills {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 4px;
       padding: 3px;
-      margin-bottom: 6px;
       border-radius: 8px;
       border: 1px solid var(--vb-border);
       background: var(--vb-surface-soft);
@@ -2612,6 +2705,8 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     .vb-onboard-pill.done .vb-onboard-check {
       color: var(--vb-ok);
       font-weight: 700;
+      display: inline-flex;
+      align-items: center;
     }
     .vb-onboard-body {
       padding: 9px 10px;
@@ -2901,17 +2996,12 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           : `<div class="vb-card">
               ${agentSettings.engine}
               <div>
-                <label for="vb-ui-language">${en ? "Interface language" : "Ngôn ngữ giao diện"}</label>
-                <div class="vb-lang-pills" role="group" aria-label="${en ? "Interface language" : "Ngôn ngữ giao diện"}">
+                <label id="vb-ui-language-label">${en ? "Interface language" : "Ngôn ngữ giao diện"}</label>
+                <div id="vb-ui-language" class="vb-lang-pills" role="group" aria-labelledby="vb-ui-language-label">
                   <button type="button" class="vb-lang-pill${langSetting === "vi" ? " is-on" : ""}" data-ui-lang-pick="vi" aria-pressed="${langSetting === "vi"}">Tiếng Việt</button>
                   <button type="button" class="vb-lang-pill${langSetting === "en" ? " is-on" : ""}" data-ui-lang-pick="en" aria-pressed="${langSetting === "en"}">English</button>
-                  <button type="button" class="vb-lang-pill${langSetting === "auto" ? " is-on" : ""}" data-ui-lang-pick="auto" aria-pressed="${langSetting === "auto"}">${en ? "Auto" : "Tự động"}</button>
+                  <button type="button" class="vb-lang-pill${langSetting === "auto" ? " is-on" : ""}" data-ui-lang-pick="auto" aria-pressed="${langSetting === "auto"}" title="${en ? "Auto (English)" : "Tự động (Tiếng Việt)"}">${en ? "Auto" : "Tự động"}</button>
                 </div>
-                <select id="vb-ui-language">
-                  <option value="auto" ${langSetting === "auto" ? "selected" : ""}>${en ? "Auto (English)" : "Tự động (Tiếng Việt)"}</option>
-                  <option value="vi" ${langSetting === "vi" ? "selected" : ""}>Tiếng Việt</option>
-                  <option value="en" ${langSetting === "en" ? "selected" : ""}>English</option>
-                </select>
               </div>
               <div>
                 <label for="show-usage">${en ? "Show tokens, estimated cost or quota below answers" : "Hiện số token, chi phí ước tính hoặc hạn mức dưới câu trả lời"}</label>
@@ -2948,7 +3038,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               state.queue?.length
                 ? `<div class="vb-queue" role="group" aria-label="${en ? "Waiting messages" : "Tin nhắn đang chờ"}">${state.queue
                     .map(
-                      (q) => `<div class="vb-ctx-pill"><span class="vb-pill-text" title="${escapeHtml(q.text)}">${en ? "Next" : "Chờ gửi"}: ${escapeHtml(q.text)}${q.files ? ` (+${q.files})` : ""}</span>${state.isBusy ? "" : `<button type="button" class="vb-btn-sm" data-action="sendQueued" data-value="${q.id}">${en ? "Send" : "Gửi"}</button>`}<button type="button" class="vb-pill-x" data-action="removeQueued" data-value="${q.id}" aria-label="${en ? "Remove waiting message" : "Bỏ tin nhắn đang chờ"}">✕</button></div>`,
+                      (q) => `<div class="vb-ctx-pill"><span class="vb-pill-text" title="${escapeHtml(q.text)}">${en ? "Next" : "Chờ gửi"}: ${escapeHtml(q.text)}${q.files ? ` (+${q.files})` : ""}</span>${state.isBusy ? "" : `<button type="button" class="vb-btn-sm" data-action="sendQueued" data-value="${q.id}">${en ? "Send" : "Gửi"}</button>`}<button type="button" class="vb-pill-x" data-action="removeQueued" data-value="${q.id}" aria-label="${en ? "Remove waiting message" : "Bỏ tin nhắn đang chờ"}">${svgIcon("close", 11)}</button></div>`,
                     )
                     .join("")}</div>`
                 : ""
@@ -2957,7 +3047,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
             <div class="vb-ctx-row vb-ctx-line">
               <span class="vb-ctx-pill vb-ctx-shrink" ${state.activeFilePath ? "" : "hidden"}>${svgIcon("code", 11)} <span id="vb-file" class="vb-pill-text">${escapeHtml(state.activeFilePath ?? noFileLabel(en))}</span></span>
               ${state.diagnosticCount > 0 ? `<span class="vb-ctx-pill">${svgIcon("alert", 11)} ${en ? `${state.diagnosticCount} ${state.diagnosticCount === 1 ? "problem" : "problems"}` : `${state.diagnosticCount} lỗi, cảnh báo`}</span>` : ""}
-              ${state.strixOptIn ? `<span class="vb-ctx-pill">${svgIcon("shield", 11)} ${en ? "Security check" : "Check bảo mật"}<button type="button" class="vb-pill-x" data-action="toggleStrixOptIn" aria-label="${en ? "Turn off the security check" : "Tắt check bảo mật"}">✕</button></span>` : ""}
+              ${state.strixOptIn ? `<span class="vb-ctx-pill">${svgIcon("shield", 11)} ${en ? "Security check" : "Check bảo mật"}<button type="button" class="vb-pill-x" data-action="toggleStrixOptIn" aria-label="${en ? "Turn off the security check" : "Tắt check bảo mật"}">${svgIcon("close", 11)}</button></span>` : ""}
             </div>
             <textarea id="vb-prompt" rows="2" aria-label="${state.activeTab === "spec" ? (en ? "Describe the feature to write specs for" : "Mô tả tính năng cần viết đặc tả") : en ? "Enter prompt for AI assistant" : "Nhập yêu cầu cho trợ lý AI"}" placeholder="${state.activeTab === "spec" ? (en ? "Describe the feature; AI will draft requirements, design, and tasks" : "Mô tả tính năng, AI sẽ viết yêu cầu, thiết kế và việc cần làm") : en ? "Ask anything, @ to mention, / for actions" : "Hỏi gì cũng được, @ nhắc tệp, / xem lệnh"}"></textarea>
             <div class="vb-composer-foot">
@@ -3001,7 +3091,14 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           </form>
           <div class="vb-git-line">
             ${svgIcon("git", 11)} <span id="vb-git" class="vb-pill-text" title="${escapeHtml(state.gitSummary.split(": ")[0] ?? "")}">${escapeHtml(state.gitSummary.split(": ")[0] ?? "")}</span>
-            ${renderMenu("setPersona", svgIcon(state.persona === "teach" ? "graduation" : "sparkle", 12), en ? "Response style" : "Cách trả lời", personaChoices, state.persona)}
+            ${renderMenu(
+              "setPersona",
+              svgIcon(state.persona === "teach" ? "graduation" : state.persona === "fde" ? "layers" : "sparkle", 12),
+              en ? "Response style" : "Cách trả lời",
+              personaChoices,
+              state.persona,
+              `<hr class="vb-menu-line"><button type="button" class="vb-menu-item" role="menuitem" data-action="openFdeWorkbench"><span class="vb-menu-check">${svgIcon("layers", 13)}</span><span><b>${en ? "Open FDE Workbench…" : "Mở FDE Workbench…"}</b></span></button>`,
+            )}
           </div>
         </div>`
       : state.activeTab === "settings"
@@ -3013,6 +3110,9 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     (() => {
       const vscode = typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : null;
       const post = (msg) => vscode && vscode.postMessage(msg);
+      const CHECK_SVG_12 = ${scriptJson(svgIcon("check", 12))};
+      const CHECK_SVG_13 = ${scriptJson(svgIcon("check", 13))};
+      const CARET_SVG = ${scriptJson(svgIcon("chevronDown", 11))};
       const chatId = ${scriptJson(state.chatId ?? "")};
       document.querySelector(".vb-chat-tab[data-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
       const saved = () => vscode?.getState() || {};
@@ -3027,7 +3127,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
 
       // The page is rebuilt when a background check ends, so settings that are not saved yet are kept.
       const settings = [...document.querySelectorAll('[id^="vb-"]:is(select, input)')].filter(
-        (el) => !el.id.startsWith("vb-cr-") && !["vb-deploy-provider", "vb-other-model", "vb-ui-language"].includes(el.id),
+        (el) => !el.id.startsWith("vb-cr-") && !["vb-deploy-provider", "vb-other-model"].includes(el.id),
       );
       const apiFields = ["vb-provider", "vb-model", "vb-baseurl"];
       const saveBar = document.getElementById("vb-save-bar");
@@ -3051,6 +3151,76 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         save({ settings: Object.fromEntries(kept) });
       };
 
+      const scrollComboOptIntoView = (listEl, optEl) => {
+        if (!listEl || !optEl || optEl.hidden) return;
+        const top = optEl.offsetParent === listEl ? optEl.offsetTop : optEl.offsetTop - listEl.offsetTop;
+        const bottom = top + optEl.offsetHeight;
+        if (top < listEl.scrollTop) listEl.scrollTop = top;
+        else if (bottom > listEl.scrollTop + listEl.clientHeight) listEl.scrollTop = bottom - listEl.clientHeight;
+      };
+      const isInsideOpenPopover = (t) =>
+        t instanceof Element && Boolean(t.closest(":popover-open, [popover][open]"));
+      let restoringScroll = true;
+      let programmaticScrollLocks = 0;
+      const releaseProgrammaticScroll = () => {
+        const dec = () => setTimeout(() => { programmaticScrollLocks = Math.max(0, programmaticScrollLocks - 1); }, 60);
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(dec);
+        else dec();
+      };
+      const runProgrammaticScroll = (fn) => {
+        programmaticScrollLocks++;
+        try {
+          fn();
+        } finally {
+          releaseProgrammaticScroll();
+        }
+      };
+      const scrollProgrammatically = (el, top) => {
+        if (!el) return;
+        runProgrammaticScroll(() => {
+          el.scrollTop = top;
+        });
+      };
+      const closeOpenPopovers = () => {
+        const openList = [
+          ...document.querySelectorAll(":popover-open"),
+          ...document.querySelectorAll("[popover][open]"),
+        ];
+        if (!openList.length) return;
+        save({ menu: null });
+        openList.forEach((p) => {
+          try {
+            p.hidePopover();
+          } catch {
+            p.removeAttribute("open");
+          }
+        });
+      };
+      window.addEventListener(
+        "scroll",
+        (e) => {
+          if (restoringScroll || programmaticScrollLocks > 0) return;
+          if (!isInsideOpenPopover(e.target)) closeOpenPopovers();
+        },
+        { capture: true, passive: true },
+      );
+      window.addEventListener(
+        "wheel",
+        (e) => {
+          if (!isInsideOpenPopover(e.target)) closeOpenPopovers();
+        },
+        { capture: true, passive: true },
+      );
+      window.addEventListener(
+        "touchmove",
+        (e) => {
+          if (!isInsideOpenPopover(e.target)) closeOpenPopovers();
+        },
+        { capture: true, passive: true },
+      );
+      window.addEventListener("resize", closeOpenPopovers);
+      window.addEventListener("blur", closeOpenPopovers);
+
       const enhanceSearchableSelect = (sel) => {
         if (!sel || sel.dataset.comboEnhanced === "1") return;
         sel.dataset.comboEnhanced = "1";
@@ -3070,7 +3240,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         btn.setAttribute("aria-haspopup", "listbox");
         btn.setAttribute("aria-expanded", "false");
         btn.setAttribute("aria-controls", popId);
-        btn.innerHTML = '<span class="vb-combo-label"></span><span class="vb-combo-caret" aria-hidden="true">▾</span>';
+        btn.innerHTML = '<span class="vb-combo-label"></span><span class="vb-combo-caret" aria-hidden="true">' + CARET_SVG + "</span>";
         wrap.appendChild(btn);
 
         const pop = document.createElement("div");
@@ -3094,9 +3264,10 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         const empty = pop.querySelector(".vb-combo-empty");
         const norm = (s) =>
           String(s || "")
+            .toLowerCase()
             .normalize("NFD")
             .replace(/[\\u0300-\\u036f]/g, "")
-            .toLowerCase();
+            .replaceAll("\\u0111", "d");
 
         const syncTrigger = () => {
           const text = sel.selectedOptions?.[0]?.textContent?.trim() || "";
@@ -3107,7 +3278,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
             const on = (o.dataset.comboValue || "") === val;
             o.setAttribute("aria-selected", on ? "true" : "false");
             const chk = o.querySelector(".vb-combo-check");
-            if (chk) chk.textContent = on ? "✓" : "";
+            if (chk) chk.innerHTML = on ? CHECK_SVG_12 : "";
           });
         };
 
@@ -3130,7 +3301,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               const chk = document.createElement("span");
               chk.className = "vb-combo-check";
               chk.setAttribute("aria-hidden", "true");
-              chk.textContent = on ? "✓" : "";
+              chk.innerHTML = on ? CHECK_SVG_12 : "";
               const txt = document.createElement("span");
               txt.className = "vb-combo-opt-text";
               txt.textContent = node.textContent || "";
@@ -3149,7 +3320,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           list.querySelectorAll(".vb-combo-opt.is-active").forEach((o) => o.classList.remove("is-active"));
           if (opt) {
             opt.classList.add("is-active");
-            opt.scrollIntoView({ block: "nearest" });
+            scrollComboOptIntoView(list, opt);
           }
         };
 
@@ -3204,9 +3375,9 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           const top = below >= Math.min(popH, 160) || below >= above ? Math.min(r.bottom + 4, innerHeight - Math.min(popH, below) - 8) : Math.max(8, r.top - Math.min(popH, above) - 4);
           pop.style.left = Math.round(left) + "px";
           pop.style.top = Math.round(top) + "px";
-          search.focus();
+          search.focus({ preventScroll: true });
           const cur = list.querySelector('.vb-combo-opt[aria-selected="true"]');
-          if (cur && !cur.hidden) cur.scrollIntoView({ block: "nearest" });
+          if (cur && !cur.hidden) scrollComboOptIntoView(list, cur);
         });
 
         const lblFor = sel.id ? document.querySelector('label[for="' + sel.id + '"]') : null;
@@ -3370,7 +3541,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         const itemsOf = (panel) => [...panel.querySelectorAll(".vb-menu-item")].filter((item) => item.closest(".vb-menu") === panel);
         const focusIn = (panel) => {
           const shown = itemsOf(panel);
-          (shown.find((item) => item.matches('[role="menuitemradio"][aria-checked="true"], [aria-current]')) || shown[0])?.focus();
+          (shown.find((item) => item.matches('[role="menuitemradio"][aria-checked="true"], [aria-current]')) || shown[0])?.focus({ preventScroll: true });
         };
         const openRows = () => [...menu.querySelectorAll('[data-menu-open][aria-expanded="true"]')];
         // The panel is drawn again when an AI answers with its models. The menu opens again where it was.
@@ -3411,9 +3582,15 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           });
           return out;
         };
+        const normMenuText = (s) =>
+          String(s || "")
+            .toLowerCase()
+            .normalize("NFD")
+            .replace(/[\\u0300-\\u036f]/g, "")
+            .replaceAll("\\u0111", "d");
         const filterMenuSearch = (q) => {
           if (!menuDefault || !menuResults || !menuEmpty) return;
-          const clean = String(q || "").trim().toLowerCase();
+          const clean = normMenuText(q).trim();
           if (!clean) {
             menuDefault.hidden = false;
             menuResults.hidden = true;
@@ -3423,7 +3600,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           menuDefault.hidden = true;
           const tokens = clean.split(/\\s+/).filter(Boolean);
           const matches = collectFlatModels().filter((m) => {
-            const hay = m.label.toLowerCase();
+            const hay = normMenuText(m.label);
             return tokens.every((t) => hay.includes(t));
           });
           menuResults.textContent = "";
@@ -3435,7 +3612,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
             b.setAttribute("aria-checked", m.on ? "true" : "false");
             b.dataset.action = "setModel";
             b.dataset.value = m.value;
-            b.innerHTML = (m.on ? '<span class="vb-menu-check" aria-hidden="true">✓</span>' : '<span class="vb-menu-check" aria-hidden="true"></span>') + "<b></b>";
+            b.innerHTML = '<span class="vb-menu-check" aria-hidden="true">' + (m.on ? CHECK_SVG_13 : "") + "</span><b></b>";
             b.querySelector("b").textContent = m.label;
             b.addEventListener("click", () => {
               post({ type: "setModel", value: m.value });
@@ -3471,7 +3648,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           // The one in the header opens downwards.
           const above = button.top > innerHeight / 2;
           menu.style.top = (above ? Math.max(8, button.top - menu.offsetHeight - 6) : button.bottom + 6) + "px";
-          if (menuSearch) menuSearch.focus();
+          if (menuSearch) menuSearch.focus({ preventScroll: true });
           else focusIn(menu);
           if (wasOpen()) saved().menu.way.forEach((id) => [...menu.querySelectorAll("[data-menu-open]")].filter((row) => row.dataset.menuOpen === id).forEach((row) => openSub(row)));
           keep();
@@ -3555,6 +3732,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
 
       document.querySelectorAll("[data-tab]").forEach((el) => {
         el.addEventListener("click", () => {
+          closeOpenPopovers();
           save({ settings: {} });
           post({ type: "switchTab", tab: el.dataset.tab });
         });
@@ -3682,12 +3860,9 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       document.getElementById("suggest-memory")?.addEventListener("change", (e) => post({ type: "setSuggestMemory", value: e.target.value === "on" }));
       document.getElementById("show-usage")?.addEventListener("change", (e) => post({ type: "setShowUsage", value: e.target.value === "on" }));
       document.getElementById("vb-deploy-provider")?.addEventListener("change", (e) => post({ type: "setDeployProvider", provider: e.target.value }));
-      document.getElementById("vb-ui-language")?.addEventListener("change", (e) => post({ type: "setUiLanguage", value: e.target.value }));
       document.querySelectorAll("[data-ui-lang-pick]").forEach((btn) =>
         btn.addEventListener("click", () => {
           const val = btn.dataset.uiLangPick;
-          const sel = document.getElementById("vb-ui-language");
-          if (sel && val) sel.value = val;
           if (val) post({ type: "setUiLanguage", value: val });
         }),
       );
@@ -3738,7 +3913,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           if (!part) return;
           part.open = true;
           save({ open: { ...saved().open, [msg.part]: true } });
-          part.scrollIntoView({ block: "start" });
+          runProgrammaticScroll(() => part.scrollIntoView({ block: "start" }));
           return;
         }
         if (msg && msg.type === "attachments") {
@@ -3767,7 +3942,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               return row;
             }),
           );
-          if (chat) chat.scrollTop = chat.scrollHeight;
+          if (chat) scrollProgrammatically(chat, chat.scrollHeight);
           return;
         }
         if (!msg || msg.type !== "streamChunk") return;
@@ -3786,7 +3961,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           stream.appendChild(wrap);
         }
         body.textContent = msg.text;
-        stream.scrollTop = stream.scrollHeight;
+        scrollProgrammatically(stream, stream.scrollHeight);
       });
 
       const chat = document.querySelector(".vb-chat-stream");
@@ -3794,12 +3969,15 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         // The page is rebuilt on every state change, which puts the chat back at its start.
         const shown = chat.querySelectorAll(".vb-msg");
         const place = (document.querySelector(".vb-tab.active")?.dataset.tab || "") + chatId + shown.length;
-        if (document.querySelector('[data-action="stopGeneration"]')) chat.scrollTop = chat.scrollHeight;
-        else if (saved().place === place) chat.scrollTop = saved().scroll || 0;
-        else shown[shown.length - 1]?.scrollIntoView({ block: "start" });
+        if (document.querySelector('[data-action="stopGeneration"]')) scrollProgrammatically(chat, chat.scrollHeight);
+        else if (saved().place === place) scrollProgrammatically(chat, saved().scroll || 0);
+        else runProgrammaticScroll(() => shown[shown.length - 1]?.scrollIntoView({ block: "start" }));
         save({ place, scroll: chat.scrollTop });
         chat.addEventListener("scroll", () => save({ scroll: chat.scrollTop }));
       }
+      const finishScrollRestore = () => setTimeout(() => { restoringScroll = false; }, 50);
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(finishScrollRestore);
+      else finishScrollRestore();
 
       const form = document.getElementById("vb-chat-form");
       const input = document.getElementById("vb-prompt");
@@ -3829,7 +4007,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
             const remove = document.createElement("button");
             remove.type = "button";
             remove.className = "vb-pill-x";
-            remove.textContent = "✕";
+            remove.innerHTML = ${scriptJson(svgIcon("close", 11))};
             remove.ariaLabel = ${scriptJson(en ? "Remove" : "Bỏ")} + " " + item.name;
             remove.addEventListener("click", () => post({ type: "removeAttachment", value: item.id }));
             pill.append(name, remove);
@@ -3858,7 +4036,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         chosen = index;
         options().forEach((el, i) => {
           el.ariaSelected = String(i === index);
-          if (i === index) el.scrollIntoView({ block: "nearest" });
+          if (i === index) runProgrammaticScroll(() => el.scrollIntoView({ block: "nearest" }));
         });
         input.setAttribute("aria-activedescendant", "vb-mention-" + index);
       };
@@ -3945,7 +4123,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         const wanted = words.join(" ");
         const best = [names.indexOf(wanted), names.findIndex((name) => name.startsWith(wanted)), names.findIndex((name) => name.includes(wanted))].find((i) => i >= 0) ?? 0;
         chooseMention(best);
-        if (best === 0) mentionBox.scrollTop = 0;
+        if (best === 0) scrollProgrammatically(mentionBox, 0);
       };
       const openCommands = () => {
         if (!input) return;

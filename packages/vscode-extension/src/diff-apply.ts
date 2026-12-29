@@ -1,6 +1,8 @@
 import { tr } from "@vibecode/studio-ui";
 import * as vscode from "vscode";
 import type { VirtualFile } from "@vibecode/studio-ui";
+import { merge3Text } from "./agents/merge3.ts";
+import { decodeText, hashContent, type ProposedFileBase } from "./agents/workspace-copy.ts";
 
 export const VIBECODE_PROPOSED_SCHEME = "vibecode-proposed";
 
@@ -80,6 +82,7 @@ export async function previewFileDiffInVscode(
   provider: VibecodeProposedContentProvider,
   relPath: string,
   proposedContent: string,
+  base?: ProposedFileBase,
 ): Promise<void> {
   const rootUri = getPrimaryWorkspaceUri();
   const cleanRel = sanitizeRelativeWorkspacePath(relPath);
@@ -89,19 +92,36 @@ export async function previewFileDiffInVscode(
   }
 
   let leftUri: vscode.Uri;
+  let rightContent = proposedContent;
+  let title = tr`So sánh: ${cleanRel}`;
   try {
     await vscode.workspace.fs.stat(targetUri);
     leftUri = targetUri;
+    if (base && base.baseHash !== null && typeof base.baseContent === "string") {
+      const diskBytes = await vscode.workspace.fs.readFile(targetUri);
+      if (hashContent(diskBytes) !== base.baseHash) {
+        const diskText = decodeText(diskBytes);
+        if (diskText !== null) {
+          const merged = merge3Text(base.baseContent, diskText, proposedContent);
+          if (merged.ok) {
+            rightContent = merged.content;
+            title = tr`So sánh (đã gộp thay đổi mới): ${cleanRel}`;
+          } else {
+            title = tr`So sánh (cần gộp tay): ${cleanRel}`;
+          }
+        }
+      }
+    }
   } catch {
     leftUri = provider.setContent(`__empty__/${cleanRel}`, "");
   }
 
-  const rightUri = provider.setContent(cleanRel, proposedContent);
+  const rightUri = provider.setContent(cleanRel, rightContent);
   await vscode.commands.executeCommand(
     "vscode.diff",
     leftUri,
     rightUri,
-    tr`So sánh: ${cleanRel}`,
+    title,
   );
 }
 

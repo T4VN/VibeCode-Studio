@@ -3,7 +3,7 @@
   "publisher": "t4vn",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "license": "MIT",
   "homepage": "https://vibecode.t4vn.com",
   "repository": {
@@ -47,6 +47,7 @@
     "gemini",
     "antigravity",
     "kiro",
+    "copilot",
     "ollama",
     "acp",
     "n8n",
@@ -266,6 +267,18 @@
         "command": "vibecode.previewN8nWorkflow",
         "title": "%cmd.previewN8nWorkflow%",
         "icon": "$(open-preview)"
+      },
+      {
+        "command": "vibecode.openFdeWorkbench",
+        "title": "%cmd.openFdeWorkbench%"
+      },
+      {
+        "command": "vibecode.runEvals",
+        "title": "%cmd.runEvals%"
+      },
+      {
+        "command": "vibecode.generateHandover",
+        "title": "%cmd.generateHandover%"
       }
     ],
     "menus": {
@@ -388,9 +401,16 @@
           "type": "string",
           "enum": [
             "dev",
-            "teach"
+            "teach",
+            "fde"
+          ],
+          "enumDescriptions": [
+            "%config.persona.dev%",
+            "%config.persona.teach%",
+            "%config.persona.fde%"
           ],
           "default": "dev",
+          "scope": "application",
           "description": "%config.persona%"
         },
         "vibecode.engine": {
@@ -403,6 +423,7 @@
             "grok",
             "opencode",
             "kiro",
+            "copilot",
             "acp"
           ],
           "default": "api",
@@ -478,6 +499,7 @@
             "grok",
             "opencode",
             "kiro",
+            "copilot",
             "acp",
             "api-gemini",
             "api-openai",
@@ -498,6 +520,7 @@
             "grok",
             "opencode",
             "kiro",
+            "copilot",
             "acp",
             "api-gemini",
             "api-openai",
@@ -510,6 +533,21 @@
         },
         "vibecode.agents.secondaryCoder": {
           "type": "string",
+          "enum": [
+            "",
+            "claude-code",
+            "codex",
+            "antigravity",
+            "grok",
+            "opencode",
+            "kiro",
+            "copilot",
+            "acp",
+            "api-gemini",
+            "api-openai",
+            "api-claude",
+            "api-custom"
+          ],
           "default": "",
           "scope": "application",
           "description": "%config.agents.secondaryCoder%"
@@ -524,6 +562,7 @@
             "grok",
             "opencode",
             "kiro",
+            "copilot",
             "acp",
             "api-gemini",
             "api-openai",
@@ -603,6 +642,7 @@
               "grok",
               "opencode",
               "kiro",
+              "copilot",
               "acp",
               "api-gemini",
               "api-openai",
@@ -650,6 +690,12 @@
           "default": "",
           "scope": "machine",
           "description": "%config.agents.kiroPath%"
+        },
+        "vibecode.agents.copilotPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "%config.agents.copilotPath%"
         },
         "vibecode.agents.acpPath": {
           "type": "string",
@@ -731,6 +777,30 @@
           "default": "https://account.t4vn.com",
           "scope": "application",
           "description": "%config.accountOrigin%"
+        },
+        "vibecode.agents.nativeTools": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "%config.agents.nativeTools%"
+        },
+        "vibecode.agents.allowWebFetch": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "%config.agents.allowWebFetch%"
+        },
+        "vibecode.mcp.servers": {
+          "type": "array",
+          "default": [],
+          "scope": "application",
+          "description": "%config.mcp.servers%"
+        },
+        "vibecode.fde.enabled": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "%config.fde.enabled%"
         }
       }
     },

@@ -1,9 +1,11 @@
+import { scanFilesForLeakedSecrets } from "@vibecode/deployers";
 import { tr } from "@vibecode/studio-ui";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { findOnPath } from "./cli-locator.ts";
 import { runProcess } from "./cli-process.ts";
+import { merge3Text } from "./merge3.ts";
 
 /**
  * Agents never edit the real project. They work in a plain copy of it, which behaves the same
@@ -99,7 +101,8 @@ export function alwaysAsks(relPath: string): boolean {
     /(^|\/)(AGENTS|CLAUDE|CLAUDE\.local|GEMINI)\.md$/i.test(clean) ||
     /(^|\/)\.(cursorrules|windsurfrules|clinerules)$/i.test(clean) ||
     /(^|\/)\.github\/copilot-instructions\.md$/i.test(clean) ||
-    /(^|\/)\.vibecode\/(memory\.md$|workflows(\/|$))/i.test(clean)
+    /(^|\/)promptfooconfig\.(ya?ml|json)$/i.test(clean) ||
+    /(^|\/)\.vibecode\/(memory\.md$|workflows(\/|$)|evals(\/|$))/i.test(clean)
   );
 }
 
@@ -293,6 +296,15 @@ export class ProjectTooLargeError extends Error {
   }
 }
 
+export const MAX_MERGE_BASE_FILE_BYTES = 512 * 1024;
+export const MAX_MERGE_BASE_TOTAL_BYTES = 16 * 1024 * 1024;
+const MAX_COPY_BASE_TOTAL_BYTES = 32 * 1024 * 1024;
+
+export interface ProposedFileBase {
+  readonly baseHash: string | null;
+  readonly baseContent?: string | null;
+}
+
 export interface FileChange {
   readonly path: string;
   readonly kind: "added" | "modified" | "deleted";
@@ -300,8 +312,38 @@ export interface FileChange {
   readonly content: string | null;
   /** Hash of the original file, or null for added files. */
   readonly baseHash: string | null;
+  /** Optional UTF-8 baseline text at copy/turn start for safe 3-way merging. */
+  readonly baseContent?: string | null;
   /** Not UTF-8 text now or, for deleted files, before. */
   readonly binary: boolean;
+}
+
+/**
+ * Captures a lightweight baseline snapshot (SHA-256 + bounded non-secret UTF-8 text) of the
+ * workspace at turn start so concurrent Chat tabs can 3-way merge without overwriting each other.
+ */
+export async function captureProjectBaseline(root: string): Promise<ReadonlyMap<string, ProposedFileBase>> {
+  const baseline = new Map<string, ProposedFileBase>();
+  const files = await listForCopy(root);
+  let usedBytes = 0;
+  for (const file of files) {
+    try {
+      const data = await fs.promises.readFile(path.join(root, file.path));
+      const baseHash = hashContent(data);
+      if (data.byteLength <= MAX_MERGE_BASE_FILE_BYTES && usedBytes + data.byteLength <= MAX_MERGE_BASE_TOTAL_BYTES) {
+        const text = decodeText(data);
+        if (text !== null && scanFilesForLeakedSecrets([{ path: file.path, content: text }]).length === 0) {
+          usedBytes += data.byteLength;
+          baseline.set(file.path, { baseHash, baseContent: text });
+          continue;
+        }
+      }
+      baseline.set(file.path, { baseHash });
+    } catch {
+      // Ignore files that disappeared mid-scan.
+    }
+  }
+  return baseline;
 }
 
 export const hashContent = (data: Uint8Array): string =>
@@ -426,18 +468,32 @@ export class WorkspaceCopy {
   readonly #container: string;
   readonly #baseline: ReadonlyMap<string, BaseFile>;
   readonly #keepDirs: ReadonlySet<string>;
+  readonly #forkBaseDir: string | null;
+  readonly #existedAtFork: ReadonlySet<string> | null;
+  readonly #forkPreHashes: ReadonlyMap<string, string> | null;
   /** Files that came from the project. One that .gitignore names now would not be found in the copy. */
   #copied: ReadonlySet<string>;
   /** When each original last changed in any way. A program can set the usual time of a file back, but not this one. */
   readonly #changedAt = new Map<string, number>();
   readonly #limits: CopyLimits;
 
-  private constructor(root: string, container: string, baseline: ReadonlyMap<string, BaseFile>, limits: CopyLimits) {
+  private constructor(
+    root: string,
+    container: string,
+    baseline: ReadonlyMap<string, BaseFile>,
+    limits: CopyLimits,
+    forkBaseDir: string | null = null,
+    existedAtFork: ReadonlySet<string> | null = null,
+    forkPreHashes: ReadonlyMap<string, string> | null = null,
+  ) {
     this.root = root;
     this.dir = path.join(container, "project");
     this.#container = container;
     this.#baseline = baseline;
     this.#limits = limits;
+    this.#forkBaseDir = forkBaseDir;
+    this.#existedAtFork = existedAtFork;
+    this.#forkPreHashes = forkPreHashes;
     this.#copied = new Set(baseline.keys());
     const keepDirs = new Set<string>();
     for (const file of baseline.keys()) {
@@ -455,12 +511,21 @@ export class WorkspaceCopy {
 
     const container = await createContainer(baseDir);
     const dir = path.join(container, "project");
+    const baseSnapshotDir = path.join(container, "base");
     try {
       const baseline = new Map<string, BaseFile>();
+      let snapshotBytes = 0;
       await forEachLimit(files, async (file) => {
         signal?.throwIfAborted();
         const data = await copyFile(root, dir, file);
-        baseline.set(file.path, { hash: hashContent(data), binary: decodeText(data) === null });
+        const binary = decodeText(data) === null;
+        baseline.set(file.path, { hash: hashContent(data), binary });
+        if (!binary && data.byteLength <= MAX_MERGE_BASE_FILE_BYTES && snapshotBytes + data.byteLength <= MAX_COPY_BASE_TOTAL_BYTES) {
+          snapshotBytes += data.byteLength;
+          const snapPath = path.join(baseSnapshotDir, file.path);
+          await fs.promises.mkdir(path.dirname(snapPath), { recursive: true });
+          await fs.promises.writeFile(snapPath, data);
+        }
       });
       const copy = new WorkspaceCopy(root, container, baseline, opts);
       for (const { path: file, stat } of files) copy.#changedAt.set(file, stat.ctimeMs);
@@ -507,6 +572,7 @@ export class WorkspaceCopy {
   /** A second copy in the same state, for an agent that works at the same time. */
   async fork(signal?: AbortSignal): Promise<WorkspaceCopy> {
     const container = await createContainer(path.dirname(this.#container));
+    const forkBaseDir = path.join(container, "fork-base");
     try {
       await fs.promises.cp(this.dir, path.join(container, "project"), {
         recursive: true,
@@ -514,29 +580,168 @@ export class WorkspaceCopy {
         filter: (source) => !signal?.aborted && !ALWAYS_SKIPPED_DIRS.has(path.basename(source)),
       });
       signal?.throwIfAborted();
-      return new WorkspaceCopy(this.root, container, this.#baseline, this.#limits);
+      const preForkFiles = await walkProject(this.dir, this.#keepDirs);
+      const existedAtFork = new Set<string>();
+      const forkPreHashes = new Map<string, string>();
+      let snapBytes = 0;
+      for (const rel of preForkFiles) {
+        signal?.throwIfAborted();
+        const full = path.join(this.dir, rel);
+        const stat = await fs.promises.lstat(full).catch(() => null);
+        if (!stat || stat.isSymbolicLink() || !stat.isFile()) continue;
+        existedAtFork.add(rel);
+        const data = await fs.promises.readFile(full).catch(() => null);
+        if (!data) continue;
+        forkPreHashes.set(rel, hashContent(data));
+        if (stat.size > MAX_MERGE_BASE_FILE_BYTES || snapBytes + stat.size > MAX_COPY_BASE_TOTAL_BYTES) continue;
+        if (decodeText(data) === null) continue;
+        snapBytes += data.byteLength;
+        const snap = path.join(forkBaseDir, rel);
+        await fs.promises.mkdir(path.dirname(snap), { recursive: true });
+        await fs.promises.writeFile(snap, data);
+      }
+      return new WorkspaceCopy(
+        this.root,
+        container,
+        this.#baseline,
+        this.#limits,
+        forkBaseDir,
+        existedAtFork,
+        forkPreHashes,
+      );
     } catch (err) {
       await fs.promises.rm(container, { recursive: true, force: true });
       throw err;
     }
   }
 
+  #readBaseText(relPath: string, expectedHash: string | null): string | null {
+    if (expectedHash === null) return "";
+    for (const candidate of [path.join(this.#container, "base", relPath), path.join(this.root, relPath)]) {
+      try {
+        const data = fs.readFileSync(candidate);
+        if (hashContent(data) === expectedHash) return decodeText(data);
+      } catch {
+        // Missing or unreadable candidate.
+      }
+    }
+    return null;
+  }
+
+  #readForkBaseText(relPath: string): string | null | undefined {
+    if (!this.#forkBaseDir) return undefined;
+    const snap = path.join(this.#forkBaseDir, relPath);
+    try {
+      const data = fs.readFileSync(snap);
+      return decodeText(data);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+      return undefined;
+    }
+  }
+
   /**
-   * Brings the changes of a fork into this copy. When both changed the same place, nothing is
-   * merged and the clashing paths are returned. Throws rather than write through a link, which
-   * could lead into the real project.
+   * Brings the changes of a fork into this copy, performing a strict 3-way merge when both edited
+   * non-overlapping regions of the same text file. When a real conflict exists, nothing is merged
+   * and the clashing paths are returned. Throws rather than write through a link.
    */
   async merge(fork: WorkspaceCopy): Promise<string[]> {
     const [ours, theirs] = await Promise.all([this.changes(), fork.changes()]);
-    const clashes = theirs.filter((t) =>
-      ours.some((o) => pathsOverlap(o.path, t.path) && !(o.path === t.path && isSameChange(o, t))),
-    );
-    if (clashes.length > 0) return clashes.map((c) => c.path);
     const isPlain = linkGuard(this.dir);
-    for (const { path: file } of theirs) {
-      if (!(await isPlain(file))) throw new Error(tr`Không gộp ${file} vì đường dẫn đi qua một liên kết.`);
+
+    const readForkState = (file: string): { readonly exists: boolean; readonly hash: string | null; readonly text: string | null } => {
+      const full = path.join(fork.dir, file);
+      try {
+        if (fs.lstatSync(full).isSymbolicLink()) return { exists: true, hash: null, text: null };
+        const data = fs.readFileSync(full);
+        return { exists: true, hash: hashContent(data), text: decodeText(data) };
+      } catch {
+        return { exists: false, hash: null, text: null };
+      }
+    };
+
+    const hasUtf8Bom = (buf: Uint8Array): boolean =>
+      buf.byteLength >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf;
+
+    const clashes: string[] = [];
+    const stagedMerged: { readonly path: string; readonly content: string }[] = [];
+    const stagedCopies: FileChange[] = [];
+
+    for (const t of theirs) {
+      const forkBase = fork.#readForkBaseText(t.path);
+      const forkNow = readForkState(t.path);
+      // If `fork` did not change this file relative to the pre-fork state, skip it.
+      if (fork.#existedAtFork !== null) {
+        const wasPresent = fork.#existedAtFork.has(t.path);
+        const preHash = fork.#forkPreHashes?.get(t.path);
+        const unchangedSinceFork =
+          (!wasPresent && !forkNow.exists) ||
+          (wasPresent &&
+            forkNow.exists &&
+            ((preHash !== undefined && forkNow.hash === preHash) ||
+              (typeof forkBase === "string" && forkNow.text === forkBase)));
+        if (unchangedSinceFork) continue;
+      } else if (forkBase !== undefined) {
+        const unchangedSinceFork =
+          (forkBase === null && !forkNow.exists) ||
+          (typeof forkBase === "string" && forkNow.exists && forkNow.text === forkBase);
+        if (unchangedSinceFork) continue;
+      }
+
+      const overlapping = ours.filter((o) => pathsOverlap(o.path, t.path));
+      if (overlapping.length === 0) {
+        stagedCopies.push(t);
+        continue;
+      }
+
+      const exact = overlapping.find((o) => o.path === t.path);
+      if (overlapping.length === 1 && exact) {
+        if (isSameChange(exact, t)) continue;
+        let baseText: string | null = null;
+        if (typeof forkBase === "string") {
+          baseText = forkBase;
+        } else if (fork.#existedAtFork !== null) {
+          if (!fork.#existedAtFork.has(t.path)) {
+            if (exact.kind === "added" && t.kind === "added") baseText = "";
+          } else {
+            const preForkHash = fork.#forkPreHashes?.get(t.path) ?? null;
+            if (preForkHash !== null && preForkHash === exact.baseHash) {
+              baseText = this.#readBaseText(t.path, preForkHash);
+            }
+          }
+        } else {
+          baseText =
+            exact.kind === "added" && t.kind === "added"
+              ? ""
+              : this.#readBaseText(t.path, exact.baseHash);
+        }
+        if (
+          typeof baseText === "string" &&
+          !exact.binary &&
+          !t.binary &&
+          exact.content !== null &&
+          t.content !== null
+        ) {
+          const merged = merge3Text(baseText, exact.content, t.content);
+          if (merged.ok) {
+            const destRaw = await fs.promises.readFile(path.join(this.dir, t.path)).catch(() => null);
+            const keepBom = destRaw !== null && hasUtf8Bom(destRaw);
+            const content =
+              keepBom && !merged.content.startsWith("\uFEFF") ? `\uFEFF${merged.content}` : merged.content;
+            stagedMerged.push({ path: t.path, content });
+            continue;
+          }
+        }
+      }
+
+      clashes.push(t.path);
     }
-    for (const change of theirs) {
+
+    if (clashes.length > 0) return clashes;
+    for (const item of [...stagedCopies, ...stagedMerged]) {
+      if (!(await isPlain(item.path))) throw new Error(tr`Không gộp ${item.path} vì đường dẫn đi qua một liên kết.`);
+    }
+    for (const change of stagedCopies) {
       const target = path.join(this.dir, change.path);
       if (change.kind === "deleted") {
         await fs.promises.rm(target, { force: true });
@@ -544,6 +749,11 @@ export class WorkspaceCopy {
         await fs.promises.mkdir(path.dirname(target), { recursive: true });
         await fs.promises.copyFile(path.join(fork.dir, change.path), target);
       }
+    }
+    for (const merged of stagedMerged) {
+      const target = path.join(this.dir, merged.path);
+      await fs.promises.mkdir(path.dirname(target), { recursive: true });
+      await fs.promises.writeFile(target, merged.content, "utf8");
     }
     return [];
   }
@@ -568,7 +778,18 @@ export class WorkspaceCopy {
         changes.push({ path: file, kind: "deleted", content: null, baseHash, binary: base.binary });
       } else if (hashContent(data) !== baseHash) {
         const content = decodeText(data);
-        changes.push({ path: file, kind: "modified", content, baseHash, binary: content === null });
+        const baseContent =
+          content !== null && !base.binary && data.byteLength <= MAX_MERGE_BASE_FILE_BYTES
+            ? this.#readBaseText(file, baseHash)
+            : undefined;
+        changes.push({
+          path: file,
+          kind: "modified",
+          content,
+          baseHash,
+          ...(typeof baseContent === "string" ? { baseContent } : {}),
+          binary: content === null,
+        });
       }
     });
     const added = (await walkProject(this.dir, this.#keepDirs)).filter((f) => !this.#baseline.has(f));

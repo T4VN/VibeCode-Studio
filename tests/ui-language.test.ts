@@ -36,6 +36,7 @@ const ext = (file: string) => import(`../packages/vscode-extension/src/${file}`)
 const { buildSidebarHtml } = await ext("sidebar-webview.ts");
 const { buildTeamBoardHtml } = await ext("team-board.ts");
 const { buildOnboardingPanelHtml } = await ext("onboarding.ts");
+const { buildFdeWorkbenchHtml } = await ext("fde/fde-workbench.ts");
 const { buildFeedbackHtml } = await ext("feedback-form.ts");
 const { VibecodeN8nViewProvider } = await ext("automation/n8n-view.ts");
 const { buildN8nPreviewHtml } = await ext("automation/n8n-preview-graph.ts");
@@ -168,7 +169,23 @@ async function allPages(lang: "vi" | "en"): Promise<Map<string, string>> {
       lang,
     ),
   );
-  for (const track of ["beginner", "pro"] as const) pages.set(`welcome ${track}`, buildOnboardingPanelHtml(track, lang));
+  for (const track of ["beginner", "pro", "fde"] as const) pages.set(`welcome ${track}`, buildOnboardingPanelHtml(track, lang));
+  pages.set(
+    "fde workbench",
+    buildFdeWorkbenchHtml(
+      {
+        nativeTools: true,
+        allowWebFetch: false,
+        mcpServers: [{ id: "n8n-local", name: "n8n MCP", url: "http://127.0.0.1:5678/mcp-server/http", enabled: true, access: "ask" }],
+        mcpHasToken: { "n8n-local": true },
+        evalSuites: [".vibecode/evals/sample.eval.json"],
+        evalReports: {},
+        traces: [],
+        hasWorkspace: true,
+      },
+      lang,
+    ),
+  );
   pages.set("feedback", buildFeedbackHtml("Vibecode Studio"));
   pages.set("n8n", await renderView(new VibecodeN8nViewProvider({ getNamedSecret: async () => undefined }, async () => {})));
   pages.set(

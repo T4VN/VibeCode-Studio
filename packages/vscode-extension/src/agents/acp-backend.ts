@@ -32,7 +32,7 @@ const METHOD_NOT_FOUND = -32601;
 const START_TIMEOUT_MS = 30_000;
 
 /** Arguments that would let an agent work without being asked. */
-export const UNSAFE_ARGS = /dangerous|bypass|yolo|always-approve|full-access|skip-permission|trust-all-tools/i;
+export const UNSAFE_ARGS = /dangerous|bypass|yolo|always-approve|allow-all|full-access|skip-permission|trust-all-tools/i;
 
 const LAUNCH_ARGS: Readonly<Record<AcpAgentId, readonly string[]>> = {
   grok: [
@@ -45,6 +45,7 @@ const LAUNCH_ARGS: Readonly<Record<AcpAgentId, readonly string[]>> = {
   ],
   opencode: ["acp"],
   kiro: ["acp"],
+  copilot: ["--acp", "--stdio"],
   acp: [],
 };
 

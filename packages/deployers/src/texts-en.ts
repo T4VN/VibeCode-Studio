@@ -679,12 +679,12 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "n8n on this computer",
   "Kiểm tra lại":
     "Check again",
-  "● Đang chạy":
-    "● Running",
+  "Đang chạy":
+    "Running",
   "Địa chỉ:":
     "Address:",
-  "⚠ Máy khác trong mạng cũng mở được n8n này. Hãy tạo lại để chỉ máy này dùng, dữ liệu vẫn giữ.":
-    "⚠ Other computers in the network can open this n8n too. Create it again so that only this computer can. The data stays.",
+  "Máy khác trong mạng cũng mở được n8n này. Hãy tạo lại để chỉ máy này dùng, dữ liệu vẫn giữ.":
+    "Other computers in the network can open this n8n too. Create it again so that only this computer can. The data stays.",
   "Tạo lại cho an toàn":
     "Create again, safely",
   "Dừng Docker":
@@ -797,6 +797,10 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Blocked an unsafe path: \"{0}\"",
   "So sánh: {0}":
     "Compare: {0}",
+  "So sánh (đã gộp thay đổi mới): {0}":
+    "Compare (merged with newer changes): {0}",
+  "So sánh (cần gộp tay): {0}":
+    "Compare (manual merge needed): {0}",
   "{0} tệp đã có trong dự án.":
     "{0} {0|file|files} already {0|exists|exist} in the project.",
   "{0}\n\nGhi đè sẽ thay toàn bộ nội dung các tệp này.":
@@ -889,6 +893,8 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Changed but not saved: {0}. Save these files yourself.",
   "Đã áp dụng {0} tệp.":
     "Applied {0} {0|file|files}.",
+  "Đã áp dụng {0} tệp (tự gộp an toàn {1} tệp có thay đổi từ tab khác).":
+    "Applied {0} {0|file|files} (safely merged {1} {1|file|files} changed in another tab).",
   "Vibecode đang làm việc. Hãy dừng lượt đang chạy trước.":
     "Vibecode is working. Stop the current run first.",
   "{0}{1}\n\n> Để AI phân tích và sửa giúp, hãy nhập API key trong **Cài đặt**. Để quét sâu bằng Docker, bấm **Quét sâu bằng Strix** trong tab **Đăng web**.":
@@ -1834,8 +1840,8 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Ignored files outside the spec folder: {0}",
   "AI chưa xuất ra tệp đặc tả hợp lệ trong .vibecode/specs/.":
     "The AI did not output valid spec files under .vibecode/specs/.",
-  "Tùy chỉnh đội AI →":
-    "Customize AI Team →",
+  "Tùy chỉnh đội AI":
+    "Customize AI Team",
   "Tùy chỉnh đội AI…":
     "Customize AI Team…",
   "Bàn phân vai AI":
@@ -1956,4 +1962,148 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Fix n8n workflow error: {0}",
   "Kéo về":
     "Pull",
+  "Địa chỉ MCP không hợp lệ: {0}":
+    "Invalid MCP URL: {0}",
+  "Không đặt mật khẩu hay token trực tiếp trong URL MCP.":
+    "Do not put passwords or tokens directly in the MCP URL.",
+  "MCP chỉ cho phép HTTPS, hoặc HTTP trên máy cục bộ (localhost / 127.0.0.1).":
+    "MCP only allows HTTPS, or HTTP on localhost / 127.0.0.1.",
+  "MCP server chuyển hướng không hợp lệ.":
+    "Invalid MCP server redirect.",
+  "Đã chặn chuyển hướng MCP sang nguồn khác ({0}).":
+    "Blocked MCP redirect to another origin ({0}).",
+  "MCP server báo lỗi ({0}).":
+    "MCP server returned an error ({0}).",
+  "Không đọc được phản hồi JSON-RPC từ MCP server.":
+    "Could not parse JSON-RPC response from the MCP server.",
+  "Phản hồi MCP không phải JSON hợp lệ.":
+    "MCP response is not valid JSON.",
+  "MCP trả về lỗi.":
+    "MCP returned an error.",
+  "Đường dẫn không được phép: {0}":
+    "Path not allowed: {0}",
+  "Không cho phép truy cập qua liên kết: {0}":
+    "Access through a symlink is not allowed: {0}",
+  "URL không hợp lệ: {0}":
+    "Invalid URL: {0}",
+  "Chỉ cho phép truy cập địa chỉ HTTPS công khai.":
+    "Only public HTTPS URLs are allowed.",
+  "Không đặt thông tin đăng nhập trong URL.":
+    "Do not put credentials in the URL.",
+  "Đã chặn địa chỉ nội bộ: {0}":
+    "Blocked internal address: {0}",
+  "Đã chặn địa chỉ IP nội bộ: {0}":
+    "Blocked internal IP address: {0}",
+  "Đã chặn tên miền trỏ về IP nội bộ: {0}":
+    "Blocked domain resolving to an internal IP: {0}",
+  "Cho phép AI chạy lệnh kiểm tra?":
+    "Allow AI to run a check command?",
+  "Cho phép AI đọc trang web công khai?":
+    "Allow AI to read a public web page?",
+  "Cho phép gọi công cụ MCP \"{0}\" ({1})?":
+    "Allow calling MCP tool \"{0}\" ({1})?",
+  "{0} chưa hoàn thành sau {1} lượt gọi công cụ.":
+    "{0} did not finish after {1} tool calls.",
+  "Không đọc được tệp Eval {0}: {1}":
+    "Could not parse Eval file {0}: {1}",
+  "Tệp Eval {0} phải là một object hợp lệ.":
+    "Eval file {0} must be a valid object.",
+  "{0}: có địa chỉ email thật (nên ẩn danh hóa trước khi commit)":
+    "{0}: contains a real email address (anonymize before committing)",
+  "{0}: có số điện thoại (nên ẩn danh hóa trước khi commit)":
+    "{0}: contains a phone number (anonymize before committing)",
+  "Chưa cấu hình AI chấm điểm (LLM Judge).":
+    "LLM Judge is not configured.",
+  "Chạy bộ kiểm thử AI cục bộ":
+    "Run local AI eval suite",
+  "RAG Chatbot tài liệu nội bộ":
+    "Internal Docs RAG Chatbot",
+  "Giao diện hỏi đáp, tài liệu mẫu và bộ kiểm thử Golden Dataset sẵn sàng.":
+    "Q&A interface, sample docs, and a ready-to-run Golden Dataset eval.",
+  "Tự động hóa Hybrid (0-token)":
+    "Hybrid Automation (0-token)",
+  "Form nhận đơn, Cloudflare Worker webhook và mẫu quy trình n8n.":
+    "Intake form, Cloudflare Worker webhook, and sample n8n workflow.",
+  "Cổng vận hành nội bộ (Ops Portal)":
+    "Internal Ops Portal",
+  "Bảng điều khiển nội bộ, dữ liệu mẫu và bài kiểm thử Eval cục bộ.":
+    "Internal ops dashboard, sample data, and local Eval checks.",
+  "Tên máy chủ MCP":
+    "MCP server name",
+  "Địa chỉ MCP (HTTPS hoặc localhost)":
+    "MCP URL (HTTPS or localhost)",
+  "Nhập Bearer token cho {0}":
+    "Enter Bearer token for {0}",
+  "MCP \"{0}\" hoạt động ({1} công cụ).":
+    "MCP \"{0}\" is working ({1} {1|tool|tools}).",
+  "Cho phép 1 lần":
+    "Allow once",
+  "Từ chối":
+    "Decline",
+  "Chưa có bộ kiểm thử .vibecode/evals/*.eval.json hoặc promptfooconfig.yaml.":
+    "No .vibecode/evals/*.eval.json or promptfooconfig.yaml suites found.",
+  "Chọn bộ kiểm thử AI Eval":
+    "Choose an AI Eval suite",
+  "Eval \"{0}\": đạt {1}/{2} ({3}%), P95 {4}ms, hồi quy: {5}.":
+    "Eval \"{0}\": {1}/{2} passed ({3}%), P95 {4}ms, regressions: {5}.",
+  "Đã tạo {0}.":
+    "Created {0}.",
+  "Autopilot · vòng {0} (không giới hạn)":
+    "Autopilot · round {0} (unlimited)",
+  "Tùy chỉnh thời gian...":
+    "Custom duration...",
+  "Nhập số phút hoặc giờ (ví dụ: 45, 90m, 6h)":
+    "Enter minutes or hours (e.g. 45, 90m, 6h)",
+  "Không giới hạn thời gian":
+    "No time limit",
+  "Chạy tới khi hoàn thành mục tiêu (cẩn thận tốn hạn mức / tiền API)":
+    "Run until the goal is finished (watch your quota / API spend)",
+  "Autopilot: thời gian tùy chỉnh":
+    "Autopilot: custom duration",
+  "Nhập số phút hoặc giờ (ví dụ: 45, 90m, 1.5h, 6h — tối đa 168h)":
+    "Enter minutes or hours (e.g. 45, 90m, 1.5h, 6h — up to 168h)",
+  "Nhập thời gian hợp lệ từ 1 phút đến 168 giờ (ví dụ: 45, 90m, 6h).":
+    "Enter a valid duration between 1 minute and 168 hours (e.g. 45, 90m, 6h).",
+  "Autopilot: giới hạn số vòng (tùy chọn)":
+    "Autopilot: round limit (optional)",
+  "Nhập số vòng tối đa (1–500), hoặc để trống để không giới hạn số vòng.":
+    "Enter maximum rounds (1–500), or leave blank for unlimited rounds.",
+  "Để trống = không giới hạn số vòng":
+    "Leave blank = unlimited rounds",
+  "Nhập số nguyên từ 1 đến 500, hoặc để trống.":
+    "Enter a whole number from 1 to 500, or leave blank.",
+  "VD: Internal Docs MCP":
+    "e.g. Internal Docs MCP",
+  "Mở FDE Workbench":
+    "Open FDE Workbench",
+  "Quản lý MCP, chạy AI Eval và xem Run Trace":
+    "Manage MCP servers, run AI Evals, and inspect Run Traces",
+  "Chạy kiểm thử AI (Eval)":
+    "Run AI Evals",
+  "Chạy bộ Golden Dataset .eval.json trong dự án":
+    "Run .eval.json Golden Dataset suites in this project",
+  "Xuất tài liệu bàn giao":
+    "Generate Handover Runbook",
+  "Tạo docs/HANDOVER.md từ cấu trúc dự án":
+    "Create docs/HANDOVER.md from the project structure",
+  "Đã chuyển sang FDE: AI ưu tiên kiểm thử Eval, bảo mật và bàn giao vận hành.":
+    "Switched to FDE: AI prioritizes Eval checks, security, and operational handover.",
+  "Chuyển giữa Vibe, Teach và FDE":
+    "Switch between Vibe, Teach, and FDE",
+  "Tính năng FDE đang tắt. Bật FDE Workbench và kiểm thử AI Eval?":
+    "FDE features are turned off. Enable FDE Workbench and AI Evals?",
+  "Bật FDE":
+    "Enable FDE",
+  "Bộ Eval \"{0}\" có cảnh báo dữ liệu nhạy cảm. Vẫn gửi tới AI?":
+    "Eval suite \"{0}\" has sensitive-data warnings. Send to AI anyway?",
+  "Vẫn chạy":
+    "Run anyway",
+  "Đã hủy chạy Eval do cảnh báo dữ liệu nhạy cảm.":
+    "Cancelled Eval run due to sensitive-data warnings.",
+  "Đã chặn chạy tự động Eval \"{0}\" vì có cảnh báo dữ liệu nhạy cảm.":
+    "Blocked unattended Eval \"{0}\" due to sensitive-data warnings.",
+  "Tệp Eval {0} chưa có ca kiểm thử nào (tests rỗng).":
+    "Eval file {0} has no test cases (empty tests).",
+  "Ca kiểm thử \"{0}\" trong {1} có assertion không hợp lệ: \"{2}\".":
+    "Test case \"{0}\" in {1} has an unsupported assertion: \"{2}\".",
 };

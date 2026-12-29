@@ -4,7 +4,7 @@ import { registerHooks } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
-import { hashFile, type FileChange } from "../packages/vscode-extension/src/agents/workspace-copy.ts";
+import { WorkspaceCopy, hashFile, type FileChange } from "../packages/vscode-extension/src/agents/workspace-copy.ts";
 
 /** Just enough of VS Code to apply edits to real files. */
 interface Doc {
@@ -182,6 +182,56 @@ test("Apply: a failed save is reported, and undo keeps what it could not restore
   assert.equal(read("dir/b.js"), "b");
 });
 
+test("Apply: cross-tab 3-way merge preserves non-overlapping edits and Undo restores Tab 1 state", async (t) => {
+  const baseText = [
+    "export const header = 'v1';",
+    "export function top() { return 1; }",
+    "export function middle() { return 2; }",
+    "export function bottom() { return 3; }",
+    "",
+  ].join("\n");
+  const { root, read } = project(t, { "app.ts": baseText });
+
+  const tab1Text = [
+    "export const header = 'v1';",
+    "export function top() { return 100; }",
+    "export const extra = true;",
+    "export function middle() { return 2; }",
+    "export function bottom() { return 3; }",
+    "",
+  ].join("\n");
+  const tab2Text = [
+    "export const header = 'v1';",
+    "export function top() { return 1; }",
+    "export function middle() { return 2; }",
+    "export function bottom() { return 300; }",
+    "",
+  ].join("\n");
+
+  const baseHash = hashFile(path.join(root, "app.ts"));
+  const res1 = await applyChanges(root, [
+    { path: "app.ts", kind: "modified", content: tab1Text, baseHash, baseContent: baseText, binary: false },
+  ]);
+  assert.deepEqual(res1.applied, ["app.ts"]);
+  assert.deepEqual(res1.merged, []);
+
+  // Tab 2 started from the same baseHash/baseContent and edits a disjoint region at the bottom.
+  const res2 = await applyChanges(root, [
+    { path: "app.ts", kind: "modified", content: tab2Text, baseHash, baseContent: baseText, binary: false },
+  ]);
+  assert.deepEqual(res2.applied, ["app.ts"]);
+  assert.deepEqual(res2.merged, ["app.ts"]);
+  assert.deepEqual(res2.conflicts, []);
+  const afterMerge = read("app.ts") ?? "";
+  assert.match(afterMerge, /return 100;/);
+  assert.match(afterMerge, /extra = true/);
+  assert.match(afterMerge, /return 300;/);
+
+  // Undoing Tab 2 restores Tab 1's state cleanly.
+  assert.deepEqual(await undoChanges(root, res2.undo), []);
+  assert.equal(read("app.ts"), tab1Text);
+});
+
 test("Feedback: closing the form while signing in cancels sending", async (t) => {
   let sent = 0;
   const realFetch = globalThis.fetch;
@@ -224,4 +274,128 @@ test("Sign-in: the account server must use https, except on this computer", () =
     accountOrigin = good;
     assert.equal(auth.getAccountOrigin(), expected);
   }
+});
+
+test("WorkspaceCopy.fork & merge: propagates deletion of >512 KiB / binary files and preserves UTF-8 BOM on merged files", async (t) => {
+  const { root, at } = project(t, { "plain.ts": "start\n" });
+  const copiesBase = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-copies-test-"));
+  t.after(() => fs.rmSync(copiesBase, { recursive: true, force: true }));
+
+  // Create a >512 KiB file and a UTF-8 BOM text file in the real project before creating the copy.
+  const largeText = `${"X".repeat(600 * 1024)}\n`;
+  fs.writeFileSync(at("oversized.txt"), largeText);
+  const bomBase = "\uFEFFconst top = 1;\nconst mid = 2;\nconst bot = 3;\n";
+  fs.writeFileSync(at("bom.ts"), bomBase, "utf8");
+
+  const parent = await WorkspaceCopy.create({ root, baseDir: copiesBase });
+  t.after(() => parent.dispose());
+
+  const child = await parent.fork();
+  t.after(() => child.dispose());
+
+  // [14] Child deletes >512 KiB file (which exceeds MAX_MERGE_BASE_FILE_BYTES so has no fork-base text snapshot).
+  fs.rmSync(path.join(child.dir, "oversized.txt"));
+
+  // [15] Parent edits top of UTF-8 BOM file, child edits bottom of UTF-8 BOM file.
+  fs.writeFileSync(path.join(parent.dir, "bom.ts"), "\uFEFFconst top = 100;\nconst mid = 2;\nconst bot = 3;\n", "utf8");
+  fs.writeFileSync(path.join(child.dir, "bom.ts"), "const top = 1;\nconst mid = 2;\nconst bot = 300;\n", "utf8");
+
+  const clashes = await parent.merge(child);
+  assert.deepEqual(clashes, []);
+  assert.equal(fs.existsSync(path.join(parent.dir, "oversized.txt")), false);
+
+  const mergedBomRaw = fs.readFileSync(path.join(parent.dir, "bom.ts"));
+  assert.equal(mergedBomRaw[0], 0xef);
+  assert.equal(mergedBomRaw[1], 0xbb);
+  assert.equal(mergedBomRaw[2], 0xbf);
+  assert.match(mergedBomRaw.toString("utf8"), /const top = 100;/);
+  assert.match(mergedBomRaw.toString("utf8"), /const bot = 300;/);
+});
+
+test("Apply: re-scans post-merge text and prompts again when a new secret enters during a modal even after pass-1 secret approval", async (t) => {
+  const baseB = ["export const top = 1;", "export const mid = 2;", "export const bot = 3;", ""].join("\n");
+  const { root, at, read } = project(t, {
+    "a.ts": "export const key = 'placeholder';\n",
+    "b.ts": baseB,
+  });
+
+  const baseHashA = hashFile(at("a.ts"));
+  const baseHashB = hashFile(at("b.ts"));
+  const pass1SecretA = `export const key = "sk-proj-${"A1b2C3d4E5f6G7h8I9j0K1l2"}";\n`;
+  const agentEditB = ["export const top = 1;", "export const mid = 2;", "export const bot = 300;", ""].join("\n");
+  const diskSecretEditB = [
+    `export const top = "ghp_${"Z9y8X7w6V5u4T3s2R1q0P9o8N7m6"}";`,
+    "export const mid = 2;",
+    "export const bot = 3;",
+    "",
+  ].join("\n");
+
+  // 1. User approves pass-1 secret on a.ts, while b.ts gains a secret on disk during the modal, then user declines the 2nd modal.
+  let warningPrompts = 0;
+  whileAsking = () => {
+    warningPrompts++;
+    if (warningPrompts === 1) {
+      fs.writeFileSync(at("b.ts"), diskSecretEditB);
+      answer = "Vẫn áp dụng";
+    } else {
+      answer = undefined; // Decline the new post-merge secret in b.ts
+    }
+  };
+  const declined = await applyChanges(root, [
+    { path: "a.ts", kind: "modified", content: pass1SecretA, baseHash: baseHashA, baseContent: "export const key = 'placeholder';\n", binary: false },
+    { path: "b.ts", kind: "modified", content: agentEditB, baseHash: baseHashB, baseContent: baseB, binary: false },
+  ]);
+  assert.equal(warningPrompts, 2);
+  assert.deepEqual(declined.applied, []);
+  assert.equal(read("a.ts"), "export const key = 'placeholder';\n");
+
+  // 2. When user explicitly approves the 2nd modal as well, both apply cleanly.
+  fs.writeFileSync(at("b.ts"), baseB);
+  warningPrompts = 0;
+  whileAsking = () => {
+    warningPrompts++;
+    if (warningPrompts === 1) {
+      fs.writeFileSync(at("b.ts"), diskSecretEditB);
+    }
+    answer = "Vẫn áp dụng";
+  };
+  const approved = await applyChanges(root, [
+    { path: "a.ts", kind: "modified", content: pass1SecretA, baseHash: baseHashA, baseContent: "export const key = 'placeholder';\n", binary: false },
+    { path: "b.ts", kind: "modified", content: agentEditB, baseHash: baseHashB, baseContent: baseB, binary: false },
+  ]);
+  assert.equal(warningPrompts, 2);
+  assert.deepEqual(approved.applied, ["a.ts", "b.ts"]);
+  assert.deepEqual(approved.merged, ["b.ts"]);
+});
+
+test("WorkspaceCopy.fork & merge Round-3: refuses stale real-project baseline when >512 KiB file already differed before fork", async (t) => {
+  // [8] + ARCH #7: >512 KiB file modified in parent BEFORE fork omits fork text snapshot; parent reverting top line must NOT be undone by stale root baseline.
+  const padding = Array.from({ length: 10_000 }, (_, i) => `const pad_${i} = "${"P".repeat(42)}";`);
+  const makeBig = (topVal: string, midVal: string, botVal: string) =>
+    [`const top = "${topVal}";`, ...padding.slice(0, 5_000), `const mid = "${midVal}";`, ...padding.slice(5_000), `const bot = "${botVal}";`, ""].join("\n");
+
+  const origBig = makeBig("original", "m0", "b0");
+  assert.ok(Buffer.byteLength(origBig, "utf8") > 512 * 1024);
+
+  const { root } = project(t, { "big.ts": origBig });
+  const copiesBase = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-copies-r3-"));
+  t.after(() => fs.rmSync(copiesBase, { recursive: true, force: true }));
+
+  const parent = await WorkspaceCopy.create({ root, baseDir: copiesBase });
+  t.after(() => parent.dispose());
+
+  // 1. Parent edits top -> "inherited" BEFORE forking.
+  fs.writeFileSync(path.join(parent.dir, "big.ts"), makeBig("inherited", "m0", "b0"));
+  const child = await parent.fork();
+  t.after(() => child.dispose());
+
+  // 2. Parent deliberately reverts top -> "original" and edits mid -> "m1"; child keeps inherited top and edits bot -> "b1".
+  const parentWanted = makeBig("original", "m1", "b0");
+  fs.writeFileSync(path.join(parent.dir, "big.ts"), parentWanted);
+  fs.writeFileSync(path.join(child.dir, "big.ts"), makeBig("inherited", "m0", "b1"));
+
+  // Must report a clash instead of substituting root baseline and restoring top="inherited"!
+  const clashes = await parent.merge(child);
+  assert.deepEqual(clashes, ["big.ts"]);
+  assert.equal(fs.readFileSync(path.join(parent.dir, "big.ts"), "utf8"), parentWanted);
 });

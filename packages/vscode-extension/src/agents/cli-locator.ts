@@ -101,6 +101,20 @@ export const CLI_INFO: Readonly<Record<CliAgentId, CliInfo>> = {
     usageUrl: "https://kiro.dev/",
     billingEnvVars: ["KIRO_API_KEY"],
   },
+  copilot: {
+    id: "copilot",
+    label: "GitHub Copilot CLI",
+    binary: "copilot",
+    installCommand: {
+      win32: "winget install --id GitHub.Copilot -e",
+      posix: "curl -fsSL https://gh.io/copilot-install | bash",
+    },
+    installUrl: "https://docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli",
+    loginArgs: ["login"],
+    statusArgs: [],
+    usageUrl: "https://github.com/settings/copilot",
+    billingEnvVars: ["COPILOT_PROVIDER_API_KEY"],
+  },
   // The program that the user names in the settings.
   acp: {
     id: "acp",
@@ -146,11 +160,21 @@ function defaultInstallDirs(id: CliAgentId): string[] {
   if (id === "grok") dirs.unshift(path.join(process.env.GROK_HOME ?? path.join(os.homedir(), ".grok"), "bin"));
   if (id === "opencode") dirs.unshift(path.join(os.homedir(), ".opencode", "bin"));
   if (id === "kiro") dirs.unshift(path.join(os.homedir(), ".kiro", "bin"));
+  if (id === "copilot") dirs.unshift(path.join(os.homedir(), ".copilot", "bin"));
   if (process.platform === "win32") {
     const local = process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local");
+    const roaming = process.env.APPDATA ?? path.join(os.homedir(), "AppData", "Roaming");
     if (id === "codex") dirs.unshift(path.join(local, "Programs", "OpenAI", "Codex", "bin"));
     if (id === "antigravity") dirs.unshift(path.join(local, "agy", "bin"));
     if (id === "kiro") dirs.unshift(path.join(local, "Programs", "Kiro", "bin"));
+    if (id === "copilot") {
+      dirs.unshift(
+        path.join(local, "Microsoft", "WinGet", "Links"),
+        path.join(roaming, "npm", "node_modules", "@github", `copilot-win32-${process.arch}`),
+        path.join(roaming, "npm", "node_modules", "@github", "copilot", "node_modules", "@github", `copilot-win32-${process.arch}`),
+        path.join(local, "Programs", "GitHub Copilot", "bin"),
+      );
+    }
   } else {
     dirs.push("/opt/homebrew/bin", "/usr/local/bin");
   }

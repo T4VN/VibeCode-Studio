@@ -1,13 +1,13 @@
 import type { AiEffort, AiImage } from "@vibecode/studio-ui";
 
 /** Agents that are spoken to over the Agent Client Protocol. "acp" is one that the user names. */
-export type AcpAgentId = "grok" | "opencode" | "kiro" | "acp";
+export type AcpAgentId = "grok" | "opencode" | "kiro" | "copilot" | "acp";
 export type CliAgentId = "claude-code" | "codex" | "antigravity" | AcpAgentId;
 
-export const CLI_AGENT_IDS: readonly CliAgentId[] = ["claude-code", "codex", "antigravity", "grok", "opencode", "kiro", "acp"];
+export const CLI_AGENT_IDS: readonly CliAgentId[] = ["claude-code", "codex", "antigravity", "grok", "opencode", "kiro", "copilot", "acp"];
 
 export const isAcpAgentId = (id: unknown): id is AcpAgentId =>
-  id === "grok" || id === "opencode" || id === "kiro" || id === "acp";
+  id === "grok" || id === "opencode" || id === "kiro" || id === "copilot" || id === "acp";
 
 export function isCliAgentId(value: unknown): value is CliAgentId {
   return CLI_AGENT_IDS.includes(value as CliAgentId);
@@ -81,6 +81,8 @@ export interface AgentResult {
   readonly costUsd?: number;
   readonly errorKind?: AgentErrorKind;
   readonly errorMessage?: string;
+  /** True when a failed edit run could not guarantee that its workspace copy was restored cleanly. */
+  readonly taintedCopy?: boolean;
 }
 
 export interface AgentBackend {

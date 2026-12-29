@@ -6,6 +6,7 @@ import { askInTurn } from "../chat-session.ts";
 import {
   DEFAULT_AI_MODELS,
   detectProjectTasks,
+  fdeRule,
   parseVibeFilesFromResponse,
   SPEC_RULES,
   teachRule,
@@ -19,6 +20,9 @@ import {
 import { createApiBackend } from "./api-backend.ts";
 import { runAutopilot, type AutopilotOutcome } from "./autopilot.ts";
 import { createCliBackend } from "./backends.ts";
+import type { HarnessApprovalFn } from "./harness-tools.ts";
+import { readMcpToken, sanitizeMcpServers, type McpSecretStore, type McpServerConfig } from "./mcp-client.ts";
+import { RunTraceCollector, type RunTraceMode, type RunTraceStore } from "./run-trace.ts";
 import { CLI_INFO, locateCli, readCliStatus, type CliStatus } from "./cli-locator.ts";
 import { sanitizeCustomRoles, type CustomRoleConfig } from "./custom-roles.ts";
 import {
@@ -52,6 +56,7 @@ import {
 } from "./orchestrator.ts";
 import { notifyUser } from "../notify.ts";
 import { quotaEndsAt } from "./quota.ts";
+import { parseAutopilotDurationInput, parseAutopilotMaxRoundsInput } from "./schedule.ts";
 import { readSiteRulesPrompt } from "../site-rules.ts";
 import { specContext } from "../specs.ts";
 import { readMemoryPrompt, readProjectRulesPrompt } from "./project-memory.ts";
@@ -79,6 +84,13 @@ import { ProjectTooLargeError, removeStaleCopies, WorkspaceCopy, type FileChange
 
 export type AgentEngine = "api" | CliAgentId;
 
+interface MemberRunOptions {
+  readonly traceMode?: RunTraceMode | "none";
+  readonly unattended?: boolean;
+  readonly copy?: WorkspaceCopy;
+  readonly copySignal?: AbortSignal;
+}
+
 const PATH_SETTINGS: Readonly<Record<CliAgentId, string>> = {
   "claude-code": "agents.claudeCodePath",
   codex: "agents.codexPath",
@@ -86,6 +98,7 @@ const PATH_SETTINGS: Readonly<Record<CliAgentId, string>> = {
   grok: "agents.grokPath",
   opencode: "agents.opencodePath",
   kiro: "agents.kiroPath",
+  copilot: "agents.copilotPath",
   acp: "agents.acpPath",
 };
 
@@ -244,7 +257,9 @@ function buildChatInstructions(persona: IdePersona, specMode: boolean, planOnly:
         ]),
     persona === "teach"
       ? teachRule(!specMode && !planOnly)
-      : "Dev mode: be concise and production-minded.",
+      : persona === "fde"
+        ? fdeRule()
+        : "Dev mode: be concise and production-minded.",
     ...(specMode
       ? [SPEC_RULES]
       : []),
@@ -311,6 +326,8 @@ export interface TeamRunRequest {
 
 export interface AutopilotOptions {
   readonly budgetMinutes: number;
+  /** Optional round cap (0 = unlimited rounds; positive integer = custom max rounds; undefined = default 12). */
+  readonly maxRounds?: number;
   /** Package install commands for the workspace copy, run only when manifests change. */
   readonly setupCommands?: readonly string[];
   /** Commands the user approved, and the package.json scripts they had seen when doing so. */
@@ -373,6 +390,8 @@ export class AgentController {
   readonly #getKey: (provider: AiProviderId) => Promise<string | undefined>;
   readonly #onStatusChange: () => void;
   readonly #globalState: vscode.Memento | undefined;
+  readonly #secrets: McpSecretStore | undefined;
+  readonly #traceStore: RunTraceStore | undefined;
   readonly #statuses = new Map<CliAgentId, CliStatus>();
   readonly #dailyUsage = new Map<CliAgentId, CliDailyUsage>();
   readonly #models = new Map<AgentId, readonly AgentModel[]>();
@@ -390,11 +409,14 @@ export class AgentController {
     getKey: (provider: AiProviderId) => Promise<string | undefined>,
     onStatusChange: () => void,
     globalState?: vscode.Memento,
+    extras?: { readonly secrets?: McpSecretStore; readonly traceStore?: RunTraceStore },
   ) {
     this.#getKey = getKey;
     this.#copiesDir = storageDir ? path.join(storageDir, "agent-copies") : null;
     this.#onStatusChange = onStatusChange;
     this.#globalState = globalState;
+    this.#secrets = extras?.secrets;
+    this.#traceStore = extras?.traceStore;
     this.#loadDailyUsage();
     if (this.#copiesDir) void removeStaleCopies(this.#copiesDir).catch(() => 0);
   }
@@ -592,18 +614,58 @@ export class AgentController {
       : tr`${labelOf(from)} đã hết lượt. ${labelOf(next)} làm thay, thử lại ${labelOf(from)} sau ${new Date(until).toLocaleTimeString(uiLanguage(), { hour: "2-digit", minute: "2-digit" })}`;
   }
 
-  #member(id: AgentId, roleModelOverride?: string): TeamMember {
+  #member(id: AgentId, roleModelOverride?: string, runOpts?: MemberRunOptions): TeamMember {
     const cfg = vscode.workspace.getConfiguration("vibecode");
     const pinned = roleModelOverride?.trim() || undefined;
     const model = pinned ?? (cfg.get<Record<string, string>>("agents.models")?.[id]?.trim() || undefined);
     const effort = readAgentSettings().effort || undefined;
+    const traceMode = runOpts?.traceMode ?? "team";
+    const unattended = Boolean(runOpts?.unattended);
     if (isCliAgentId(id)) {
       // Used by Chat (#chatWith), Team, Autopilot, Custom Roles and Fallbacks so every CLI run updates daily usage once.
       const raw = createCliBackend(id, () => locateCli(id, configuredPath(id)), acpArgs(id));
       const backend: AgentBackend = {
         ...raw,
         run: async (req, onEvent) => {
-          const result = await raw.run(req, onEvent);
+          const fdeEnabled = vscode.workspace.getConfiguration("vibecode").get<boolean>("fde.enabled", false);
+          const trace =
+            fdeEnabled && traceMode !== "none" && this.#traceStore
+              ? new RunTraceCollector(traceMode, req.prompt)
+              : undefined;
+          let lastStepAt = Date.now();
+          let pendingTool: { name: string; target?: string } | null = null;
+          const flushPending = (now: number) => {
+            if (!pendingTool || !trace) return;
+            trace.addSpan({
+              tool: pendingTool.name,
+              ...(pendingTool.target ? { target: pendingTool.target } : {}),
+              durationMs: Math.max(0, now - lastStepAt),
+              status: "ok",
+            });
+            pendingTool = null;
+          };
+          const result = await raw.run(req, (event) => {
+            const now = Date.now();
+            if (event.type === "tool") {
+              flushPending(now);
+              lastStepAt = now;
+              pendingTool = { name: event.name, target: event.target };
+            }
+            onEvent(event);
+          });
+          flushPending(Date.now());
+          if (trace && this.#traceStore) {
+            if (result.usage) {
+              trace.addUsage(result.usage.inputTokens, result.usage.outputTokens, result.costUsd ?? 0);
+            }
+            try {
+              await this.#traceStore.save(
+                trace.finish(result.status === "ok" ? "ok" : result.status === "cancelled" ? "cancelled" : "failed"),
+              );
+            } catch {
+              // Never discard a settled AgentResult or skip noteFailure when trace storage fails.
+            }
+          }
           this.#recordCliRun(id, result);
           this.noteFailure(id, result.errorKind, result.errorMessage);
           return result;
@@ -614,20 +676,96 @@ export class AgentController {
     const provider = providerOf(id);
     // The model in Settings belongs to the provider selected there.
     const selected = cfg.get<string>("provider") === provider ? cfg.get<string>("model")?.trim() : "";
-    const raw = createApiBackend({
-      provider,
-      getKey: () => this.#getKey(provider),
-      customUrl: cfg.get<string>("customBaseUrl"),
-    });
-    return {
-      backend: {
-        ...raw,
-        run: async (req, onEvent) => {
-          const result = await raw.run(req, onEvent);
-          this.noteFailure(id, result.errorKind, result.errorMessage);
-          return result;
-        },
+    const approvalFn: HarnessApprovalFn = async (req) => {
+      const allowBtn = tr("Cho phép 1 lần");
+      const denyBtn = tr("Từ chối");
+      const answer = await askInTurn(() =>
+        vscode.window.showWarningMessage(req.title, { modal: true, detail: req.detail }, allowBtn, denyBtn),
+      );
+      return answer === allowBtn;
+    };
+    const backend: AgentBackend = {
+      id,
+      label: `${provider} API`,
+      isolateReads: false,
+      run: async (req, onEvent) => {
+        const liveCfg = vscode.workspace.getConfiguration("vibecode");
+        const fdeEnabled = liveCfg.get<boolean>("fde.enabled", false);
+        const nativeTools = liveCfg.get<boolean>("agents.nativeTools", true);
+        const allowWebFetch = liveCfg.get<boolean>("agents.allowWebFetch", false);
+        const mcpServers: Array<{ config: McpServerConfig; token?: string }> = [];
+        if (fdeEnabled) {
+          const mcpConfigs = sanitizeMcpServers(liveCfg.get<unknown>("mcp.servers")).filter((s) => s.enabled);
+          for (const s of mcpConfigs) {
+            const token = this.#secrets ? await readMcpToken(this.#secrets, s.id, s.url) : undefined;
+            mcpServers.push({ config: s, token });
+          }
+        }
+        const trace =
+          fdeEnabled && traceMode !== "none" && this.#traceStore
+            ? new RunTraceCollector(traceMode, req.prompt)
+            : undefined;
+        const raw = createApiBackend({
+          provider,
+          getKey: () => this.#getKey(provider),
+          customUrl: liveCfg.get<string>("customBaseUrl"),
+          nativeTools,
+          allowWebFetch,
+          mcpServers,
+          revalidateMcpServer: async (serverId: string) => {
+            const currentCfg = vscode.workspace.getConfiguration("vibecode");
+            if (!currentCfg.get<boolean>("fde.enabled", false)) return null;
+            const srv = sanitizeMcpServers(currentCfg.get<unknown>("mcp.servers")).find(
+              (s) => s.id === serverId && s.enabled,
+            );
+            if (!srv) return null;
+            const token = this.#secrets ? await readMcpToken(this.#secrets, srv.id, srv.url) : undefined;
+            return { server: srv, token };
+          },
+          hasPriorCopyChanges: runOpts?.copy
+            ? async (cwd: string) =>
+                path.resolve(cwd) !== path.resolve(runOpts.copy!.dir) ||
+                (await runOpts.copy!.changes()).length > 0
+            : undefined,
+          onTaintedFailure: runOpts?.copy
+            ? async ({ cwd, restoredFiles, hadPriorChanges }) => {
+                const activeCopy = runOpts.copy!;
+                const isFork = path.resolve(cwd) !== path.resolve(activeCopy.dir);
+                if (!isFork) {
+                  activeCopy.installed = null;
+                }
+                for (const skipped of ["node_modules", ".git", ".hg", ".svn"]) {
+                  await fs.promises.rm(path.join(cwd, skipped), { recursive: true, force: true }).catch(() => {});
+                }
+                const depsClean = !fs.existsSync(path.join(cwd, "node_modules"));
+                if (restoredFiles) return depsClean;
+                if (!isFork && !hadPriorChanges) {
+                  await activeCopy.sync(runOpts.copySignal);
+                  return depsClean && (await activeCopy.changes()).length === 0;
+                }
+                return false;
+              }
+            : undefined,
+          requestApproval: unattended ? undefined : approvalFn,
+          onTraceSpan: (span) => trace?.addSpan(span),
+        });
+        const result = await raw.run(req, onEvent);
+        if (trace && this.#traceStore) {
+          if (result.usage) trace.addUsage(result.usage.inputTokens, result.usage.outputTokens, result.costUsd ?? 0);
+          try {
+            await this.#traceStore.save(
+              trace.finish(result.status === "ok" ? "ok" : result.status === "cancelled" ? "cancelled" : "failed"),
+            );
+          } catch {
+            // Never discard a settled AgentResult or skip noteFailure when trace storage fails.
+          }
+        }
+        this.noteFailure(id, result.errorKind, result.errorMessage);
+        return result;
       },
+    };
+    return {
+      backend,
       model: model || selected || DEFAULT_AI_MODELS[provider],
       effort,
     };
@@ -800,7 +938,7 @@ export class AgentController {
   /** One short text from one AI. It runs in an empty folder: everything it needs is in the prompt. */
   async writeText(engine: AgentId, instructions: string, prompt: string, signal: AbortSignal): Promise<AgentResult | null> {
     if (isCliAgentId(engine) && !(await this.#confirmBilling(engine))) return null;
-    const { backend, model } = this.#member(engine);
+    const { backend, model } = this.#member(engine, undefined, { traceMode: "none", unattended: true });
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-text-"));
     try {
       return await backend.run({ cwd, access: "read", instructions, prompt, model, timeoutMs: 90_000, signal }, () => {});
@@ -810,7 +948,7 @@ export class AgentController {
   }
 
   async #chatWith(engine: AgentId, req: ChatRequest): Promise<AgentResult | null> {
-    const { backend, model, effort } = this.#member(engine);
+    const { backend, model, effort } = this.#member(engine, undefined, { traceMode: "chat", unattended: false });
     const held = backend.isolateReads ? await this.#openChatCopy(req) : null;
     if (backend.isolateReads && !held) return null;
     const known = req.session?.engine === engine ? req.session.id : undefined;
@@ -891,6 +1029,7 @@ export class AgentController {
   #teamBasics(
     root: string,
     crew: Crew,
+    runOpts: MemberRunOptions = { traceMode: "team", unattended: false },
   ): Pick<
     TeamRequest,
     | "members"
@@ -914,18 +1053,18 @@ export class AgentController {
         stage: r.stage,
         access: r.access,
         instructions: r.instructions,
-        member: this.#member(r.agent || crew.defaultEngine),
+        member: this.#member(r.agent || crew.defaultEngine, undefined, runOpts),
       }));
     return {
       members: {
-        planner: this.#member(crew.ids.planner, roleModels.planner),
-        coder: this.#member(crew.ids.coder, roleModels.coder),
-        reviewer: this.#member(crew.ids.reviewer, roleModels.reviewer),
+        planner: this.#member(crew.ids.planner, roleModels.planner, runOpts),
+        coder: this.#member(crew.ids.coder, roleModels.coder, runOpts),
+        reviewer: this.#member(crew.ids.reviewer, roleModels.reviewer, runOpts),
       },
       // The same agent as the first coder can still have a model of its own.
       secondaryCoder:
         crew.secondaryCoderId || roleModels.secondaryCoder
-          ? this.#member(crew.secondaryCoderId ?? crew.ids.coder, roleModels.secondaryCoder)
+          ? this.#member(crew.secondaryCoderId ?? crew.ids.coder, roleModels.secondaryCoder, runOpts)
           : undefined,
       parallel: parallelCoders,
       crossAudit,
@@ -933,7 +1072,12 @@ export class AgentController {
       askPages: uiCheck && findSite(root) !== null,
       focus: TEAM_TEMPLATES[template].focus,
       forLearner: vscode.workspace.getConfiguration("vibecode").get<string>("persona") === "teach",
-      projectNotes: [readSiteRulesPrompt(), readProjectRulesPrompt(root), readMemoryPrompt(root)]
+      projectNotes: [
+        vscode.workspace.getConfiguration("vibecode").get<string>("persona") === "fde" ? fdeRule() : "",
+        readSiteRulesPrompt(),
+        readProjectRulesPrompt(root),
+        readMemoryPrompt(root),
+      ]
         .filter(Boolean)
         .join("\n\n"),
       customRoles: mappedCustom,
@@ -991,15 +1135,18 @@ export class AgentController {
     const crew = await this.#assembleMeetingCrew(req.engine);
     if (!crew) return null;
     const { roleModels } = readAgentSettings();
+    const meetingOpts: MemberRunOptions = { traceMode: "meeting", unattended: false };
     const seats: Record<MeetingSeat, TeamMember> = {
-      planner: this.#member(crew.ids.planner, roleModels.planner),
-      coder: this.#member(crew.ids.coder, roleModels.coder),
-      reviewer: this.#member(crew.ids.reviewer, roleModels.reviewer),
+      planner: this.#member(crew.ids.planner, roleModels.planner, meetingOpts),
+      coder: this.#member(crew.ids.coder, roleModels.coder, meetingOpts),
+      reviewer: this.#member(crew.ids.reviewer, roleModels.reviewer, meetingOpts),
     };
     const seatKey = (seat: MeetingSeat): string => `${crew.ids[seat]}::${seats[seat].model ?? ""}`;
     const sameModel =
       seatKey("planner") === seatKey("coder") && seatKey("coder") === seatKey("reviewer");
+    const rawMeetingPersona = vscode.workspace.getConfiguration("vibecode").get<string>("persona");
     const projectContext = [
+      rawMeetingPersona === "fde" ? fdeRule() : "",
       readSiteRulesPrompt(),
       readProjectRulesPrompt(req.root),
       readMemoryPrompt(req.root),
@@ -1028,7 +1175,7 @@ export class AgentController {
           onProgress: req.onProgress,
           replaceMember: async (seat, reason) => {
             if (reason === "other") return null;
-            return this.#takeOver(crew, seat, { secondary: false, optional: true }, req.onProgress);
+            return this.#takeOver(crew, seat, { secondary: false, optional: true }, req.onProgress, meetingOpts);
           },
         },
       });
@@ -1063,8 +1210,9 @@ export class AgentController {
         secondaryCoderId: null,
       },
     };
+    const rawPersona = vscode.workspace.getConfiguration("vibecode").get<string>("persona");
     const persona: IdePersona =
-      vscode.workspace.getConfiguration("vibecode").get<string>("persona") === "teach" ? "teach" : "dev";
+      rawPersona === "teach" || rawPersona === "fde" ? rawPersona : "dev";
     const instructions = [
       buildChatInstructions(persona, true, false),
       readSiteRulesPrompt(),
@@ -1080,7 +1228,8 @@ export class AgentController {
       .filter(Boolean)
       .join("\n\n");
 
-    let member = this.#member(crew.ids.planner, roleModels.planner);
+    const meetingOpts: MemberRunOptions = { traceMode: "meeting", unattended: false };
+    let member = this.#member(crew.ids.planner, roleModels.planner, meetingOpts);
     let copy: WorkspaceCopy | null = null;
     let totalUsage: AgentUsage | undefined;
     let totalCostUsd: number | undefined;
@@ -1147,8 +1296,8 @@ export class AgentController {
         if (kind === "other") throw new Error(message);
         const slot: MemberSlot = { secondary: false, optional: false };
         const replacement =
-          (await this.#takeOver(crew, "planner", slot, req.onProgress)) ??
-          (await this.#askReplacement(crew, "planner", slot, message));
+          (await this.#takeOver(crew, "planner", slot, req.onProgress, meetingOpts)) ??
+          (await this.#askReplacement(crew, "planner", slot, message, meetingOpts));
         if (!replacement) return null;
         member = replacement;
       }
@@ -1166,9 +1315,10 @@ export class AgentController {
     // What the user agreed to run, which an agent may change afterwards.
     let approved: { site: SiteSource | null; scripts: string } = { site: null, scripts: "" };
     let refusedScripts: string | null = null;
+    const teamOpts: MemberRunOptions = { traceMode: "team", unattended: false, copy, copySignal: req.signal };
     try {
       let outcome = await runTeam({
-        ...this.#teamBasics(req.root, crew),
+        ...this.#teamBasics(req.root, crew, teamOpts),
         prompt: req.prompt,
         images: req.images,
         copy,
@@ -1190,8 +1340,8 @@ export class AgentController {
             return allowed;
           },
           replaceMember: async (role, _reason, message, slot) =>
-            (await this.#takeOver(crew, role, slot, req.onProgress)) ??
-            this.#askReplacement(crew, role, slot, message),
+            (await this.#takeOver(crew, role, slot, req.onProgress, teamOpts)) ??
+            this.#askReplacement(crew, role, slot, message, teamOpts),
         },
       });
       const { site } = approved;
@@ -1214,17 +1364,19 @@ export class AgentController {
     req.onProgress(tr("Đang sao chép dự án"));
     const copy = await this.#createCopy(req.root, req.signal, req.unattended);
     if (!copy) return null;
+    const autopilotOpts: MemberRunOptions = { traceMode: "autopilot", unattended: true, copy, copySignal: req.signal };
     try {
       const outcome = await runAutopilot({
         goal: req.prompt,
-        budgetMs: req.budgetMinutes * 60_000,
+        budgetMs: req.budgetMinutes > 0 ? req.budgetMinutes * 60_000 : 0,
+        ...(req.maxRounds !== undefined ? { maxRounds: req.maxRounds } : {}),
         signal: req.signal,
         onProgress: req.onProgress,
         runRound: (plannerNote, signal) => {
           for (const id of this.#returnToChosen(crew)) req.onProgress(tr`${labelOf(id)} đã có lượt lại và làm tiếp`);
           return runTeam({
             // Read again each round, so that an agent that took over stays.
-            ...this.#teamBasics(req.root, crew),
+            ...this.#teamBasics(req.root, crew, autopilotOpts),
             prompt: req.prompt,
             images: req.images,
             plannerNote,
@@ -1242,7 +1394,7 @@ export class AgentController {
               // Only the user can allow commands that an agent has rewritten.
               approveChangedScripts: async () => false,
               replaceMember: (role, _reason, _message, slot) =>
-                this.#takeOver(crew, role, slot, req.onProgress),
+                this.#takeOver(crew, role, slot, req.onProgress, autopilotOpts),
             },
           });
         },
@@ -1264,29 +1416,97 @@ export class AgentController {
 
   /** Lets the user choose the time and commands for a run that will not ask anything later. */
   async askAutopilotOptions(root: string): Promise<AutopilotOptions | null> {
-    const budget = await askInTurn(() => vscode.window.showQuickPick(
-      [30, 60, 120, 240].map((minutes) => ({
-        label: minutes < 60 ? tr`${minutes} phút` : tr`${minutes / 60} giờ`,
-        minutes,
-      })),
+    type BudgetChoice = {
+      readonly label: string;
+      readonly description?: string;
+      readonly mode: "preset" | "custom" | "unlimited";
+      readonly minutes: number;
+    };
+    const choices: BudgetChoice[] = [
+      ...[15, 30, 60, 120, 240, 480].map(
+        (minutes): BudgetChoice => ({
+          label: minutes < 60 ? tr`${minutes} phút` : tr`${minutes / 60} giờ`,
+          mode: "preset",
+          minutes,
+        }),
+      ),
       {
+        label: tr("Tùy chỉnh thời gian..."),
+        description: tr("Nhập số phút hoặc giờ (ví dụ: 45, 90m, 6h)"),
+        mode: "custom",
+        minutes: 0,
+      },
+      {
+        label: tr("Không giới hạn thời gian"),
+        description: tr("Chạy tới khi hoàn thành mục tiêu (cẩn thận tốn hạn mức / tiền API)"),
+        mode: "unlimited",
+        minutes: 0,
+      },
+    ];
+    const budget = await askInTurn(() =>
+      vscode.window.showQuickPick(choices, {
         ignoreFocusOut: true,
         title: tr("Autopilot được làm việc trong bao lâu?"),
-        placeHolder: tr("Autopilot tự duyệt kế hoạch và có thể tốn nhiều hạn mức hoặc tiền API. Bạn tự áp dụng kết quả."),
-      },
-    ));
+        placeHolder: tr(
+          "Autopilot tự duyệt kế hoạch và có thể tốn nhiều hạn mức hoặc tiền API. Bạn tự áp dụng kết quả.",
+        ),
+      }),
+    );
     if (!budget) return null;
+
+    let budgetMinutes = budget.minutes;
+    let maxRounds: number | undefined;
+    if (budget.mode === "custom") {
+      const rawDuration = await askInTurn(() =>
+        vscode.window.showInputBox({
+          ignoreFocusOut: true,
+          title: tr("Autopilot: thời gian tùy chỉnh"),
+          prompt: tr("Nhập số phút hoặc giờ (ví dụ: 45, 90m, 1.5h, 6h — tối đa 168h)"),
+          placeHolder: "90m",
+          validateInput: (value) =>
+            parseAutopilotDurationInput(value) !== null
+              ? undefined
+              : tr("Nhập thời gian hợp lệ từ 1 phút đến 168 giờ (ví dụ: 45, 90m, 6h)."),
+        }),
+      );
+      if (rawDuration === undefined) return null;
+      const parsed = parseAutopilotDurationInput(rawDuration);
+      if (parsed === null) return null;
+      budgetMinutes = parsed;
+    } else if (budget.mode === "unlimited") {
+      budgetMinutes = 0;
+      const rawMaxRounds = await askInTurn(() =>
+        vscode.window.showInputBox({
+          ignoreFocusOut: true,
+          title: tr("Autopilot: giới hạn số vòng (tùy chọn)"),
+          prompt: tr("Nhập số vòng tối đa (1–500), hoặc để trống để không giới hạn số vòng."),
+          placeHolder: tr("Để trống = không giới hạn số vòng"),
+          validateInput: (value) =>
+            parseAutopilotMaxRoundsInput(value) !== null
+              ? undefined
+              : tr("Nhập số nguyên từ 1 đến 500, hoặc để trống."),
+        }),
+      );
+      if (rawMaxRounds === undefined) return null;
+      const parsedRounds = parseAutopilotMaxRoundsInput(rawMaxRounds);
+      if (parsedRounds === null) return null;
+      maxRounds = parsedRounds;
+    }
+
     // Read before the question: a script that changes while it is open was not approved.
     const approvedScripts = readScripts(root);
     const picked = await pickChecks(root);
-    return picked && {
-      budgetMinutes: budget.minutes,
-      setupCommands: picked.setupCommands,
-      checks: picked.checks,
-      uiCheck: picked.site,
-      approvedScripts,
-      unattended: false,
-    };
+    return (
+      picked && {
+        budgetMinutes,
+        ...(maxRounds !== undefined ? { maxRounds } : {}),
+        setupCommands: picked.setupCommands,
+        checks: picked.checks,
+        uiCheck: picked.site,
+        approvedScripts,
+        unattended: false,
+      }
+    );
   }
 
   async #approvePlan(
@@ -1389,6 +1609,7 @@ export class AgentController {
     role: TeamRole,
     slot: MemberSlot,
     onProgress: (line: string) => void,
+    runOpts?: MemberRunOptions,
   ): Promise<TeamMember | null> {
     const from = (slot.secondary ? crew.secondaryCoderId : null) ?? crew.ids[role];
     crew.failed.add(from);
@@ -1396,7 +1617,7 @@ export class AgentController {
     if (!next) return null;
     onProgress(tr`${labelOf(from)} không chạy tiếp được. ${labelOf(next)} làm thay phần ${tr(ROLE_NAMES[role]).toLowerCase()}`);
     assignSlot(crew, role, slot, next);
-    return this.#member(next);
+    return this.#member(next, undefined, runOpts);
   }
 
   async #askReplacement(
@@ -1404,6 +1625,7 @@ export class AgentController {
     role: TeamRole,
     slot: MemberSlot,
     message: string,
+    runOpts?: MemberRunOptions,
   ): Promise<TeamMember | null> {
     await this.refreshStatuses();
     const ready: AgentId[] = this.statuses
@@ -1423,7 +1645,7 @@ export class AgentController {
     ));
     if (!picked || !(await this.#ensureReady(picked.id))) return null;
     assignSlot(crew, role, slot, picked.id);
-    return this.#member(picked.id);
+    return this.#member(picked.id, undefined, runOpts);
   }
 }
 

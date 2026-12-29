@@ -5,7 +5,8 @@ import * as vscode from "vscode";
 import { askInTurn } from "../chat-session.ts";
 import { scanFilesForLeakedSecrets } from "@vibecode/deployers";
 import { sanitizeRelativeWorkspacePath } from "../diff-apply.ts";
-import { hashFile, type FileChange } from "./workspace-copy.ts";
+import { merge3Text } from "./merge3.ts";
+import { decodeText, hashFile, type FileChange } from "./workspace-copy.ts";
 
 export interface UndoEntry {
   readonly path: string;
@@ -17,6 +18,8 @@ export interface UndoEntry {
 export interface AppliedChanges {
   readonly applied: readonly string[];
   readonly conflicts: readonly string[];
+  /** Subset of `applied` that was cleanly 3-way merged onto newer edits from another tab/user. */
+  readonly merged?: readonly string[];
   /** Changed in the editor, but VS Code could not save them. */
   readonly unsaved: readonly string[];
   readonly undo: readonly UndoEntry[];
@@ -38,28 +41,77 @@ function resolveInside(root: string, relPath: string): string | null {
 const findOpenDocument = (file: string): vscode.TextDocument | undefined =>
   vscode.workspace.textDocuments.find((d) => d.uri.scheme === "file" && d.uri.fsPath === file);
 
+interface ResolvedChange {
+  readonly change: FileChange;
+  readonly file: string;
+  readonly resolvedContent: string | null;
+  readonly wasMerged: boolean;
+}
+
 /**
- * Writes the chosen changes into the real project. A file that was edited after the agents
- * started is never overwritten; it is returned as a conflict instead.
+ * Writes the chosen changes into the real project. When a file was modified after the run started,
+ * non-overlapping text edits are cleanly 3-way merged; true conflicts are never overwritten and
+ * are returned in `conflicts` instead.
  */
 export async function applyChanges(
   root: string,
   selected: readonly FileChange[],
 ): Promise<AppliedChanges> {
   const conflicts: string[] = [];
-  /** Keeps what can still be applied. Files can change while a question is open. */
-  const withoutConflicts = (changes: readonly FileChange[]) =>
-    changes.flatMap((change) => {
+  const normalizeText = (s: string) => s.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
+
+  /** Keeps what can still be applied (or safely 3-way merged). Files can change while a question is open. */
+  const resolveChanges = (changes: readonly FileChange[]): ResolvedChange[] =>
+    changes.flatMap((change): ResolvedChange[] => {
       const file = resolveInside(root, change.path);
-      if (file && !findOpenDocument(file)?.isDirty && hashFile(file) === change.baseHash) return [{ change, file }];
+      if (!file || change.binary || findOpenDocument(file)?.isDirty) {
+        conflicts.push(change.path);
+        return [];
+      }
+      const diskHash = hashFile(file);
+      if (diskHash === change.baseHash) {
+        return [{ change, file, resolvedContent: change.content, wasMerged: false }];
+      }
+      if (
+        (change.kind === "modified" || change.kind === "added") &&
+        diskHash !== null &&
+        change.content !== null
+      ) {
+        let diskText: string | null = null;
+        try {
+          diskText = decodeText(fs.readFileSync(file));
+        } catch {
+          diskText = null;
+        }
+        if (diskText === null) {
+          conflicts.push(change.path);
+          return [];
+        }
+        if (normalizeText(diskText) === normalizeText(change.content)) {
+          return [{ change, file, resolvedContent: diskText, wasMerged: false }];
+        }
+        if (change.kind === "modified" && typeof change.baseContent === "string") {
+          const merged = merge3Text(change.baseContent, diskText, change.content);
+          if (merged.ok) {
+            return [{ change, file, resolvedContent: merged.content, wasMerged: merged.changed }];
+          }
+        }
+      }
       conflicts.push(change.path);
       return [];
     });
-  const nothing = { applied: [], conflicts, unsaved: [], undo: [] };
-  let accepted = withoutConflicts(selected.filter((change) => !change.binary));
+
+  const nothing = { applied: [], conflicts, merged: [], unsaved: [], undo: [] };
+  let accepted = resolveChanges(selected.filter((change) => !change.binary));
+  const scannedContent = new Map(
+    accepted.map((item) => [item.change.path, item.resolvedContent ?? ""]),
+  );
 
   const secrets = scanFilesForLeakedSecrets(
-    accepted.map(({ change }) => ({ path: change.path, content: change.content ?? "" })),
+    accepted.map(({ change, resolvedContent }) => ({
+      path: change.path,
+      content: resolvedContent ?? "",
+    })),
   );
   if (secrets.length > 0) {
     const answer = await askInTurn(() => vscode.window.showWarningMessage(
@@ -83,27 +135,55 @@ export async function applyChanges(
   }
 
   const docs = new Map<string, vscode.TextDocument>();
-  for (const { change, file } of accepted) {
-    if (change.kind !== "modified") continue;
-    // A file that is gone by now is a conflict below.
-    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file)).then((d) => d, () => null);
-    if (doc) docs.set(file, doc);
+  for (;;) {
+    docs.clear();
+    for (const { change, file } of accepted) {
+      if (change.kind !== "modified" && !(change.kind === "added" && hashFile(file) !== null)) continue;
+      // A file that is gone by now is a conflict below.
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file)).then((d) => d, () => null);
+      if (doc) docs.set(file, doc);
+    }
+    // From here to applyEdit nothing waits unless a new post-merge secret requires user confirmation.
+    accepted = resolveChanges(accepted.map(({ change }) => change));
+    const changedAfterScan = accepted.filter(
+      (item) => (item.resolvedContent ?? "") !== scannedContent.get(item.change.path),
+    );
+    if (changedAfterScan.length === 0) break;
+
+    for (const item of changedAfterScan) {
+      scannedContent.set(item.change.path, item.resolvedContent ?? "");
+    }
+    const postMergeSecrets = scanFilesForLeakedSecrets(
+      changedAfterScan.map(({ change, resolvedContent }) => ({
+        path: change.path,
+        content: resolvedContent ?? "",
+      })),
+    );
+    if (postMergeSecrets.length === 0) break;
+
+    const answer = await askInTurn(() =>
+      vscode.window.showWarningMessage(
+        tr("Các thay đổi này có vẻ chứa khóa bí mật."),
+        { modal: true, detail: postMergeSecrets.join("\n") },
+        tr("Vẫn áp dụng"),
+      ),
+    );
+    if (answer !== tr("Vẫn áp dụng")) return nothing;
   }
-  // From here to applyEdit nothing waits, so no other edit can slip in between.
-  accepted = withoutConflicts(accepted.map(({ change }) => change));
   if (accepted.length === 0) return nothing;
 
   const edit = new vscode.WorkspaceEdit();
   const before = new Map<string, Uint8Array | null>();
-  for (const { change, file } of accepted) {
+  for (const { change, file, resolvedContent } of accepted) {
     const uri = vscode.Uri.file(file);
-    before.set(file, change.kind === "added" ? null : fs.readFileSync(file));
+    const existsOnDisk = hashFile(file) !== null;
+    before.set(file, change.kind === "added" && !existsOnDisk ? null : fs.readFileSync(file));
     // VS Code keeps a file's byte order mark by itself.
-    const text = (change.content ?? "").replace(/^\uFEFF/, "");
+    const text = (resolvedContent ?? "").replace(/^\uFEFF/, "");
     if (change.kind === "deleted") {
       edit.deleteFile(uri);
-    } else if (change.kind === "added") {
-      edit.createFile(uri, { contents: new TextEncoder().encode(change.content ?? "") });
+    } else if (change.kind === "added" && !existsOnDisk) {
+      edit.createFile(uri, { contents: new TextEncoder().encode(resolvedContent ?? "") });
     } else {
       const doc = docs.get(file);
       if (!doc) throw new Error(tr`Không mở được ${change.path}.`);
@@ -124,6 +204,9 @@ export async function applyChanges(
   return {
     applied: accepted.map(({ change }) => change.path).filter((file) => !unsaved.includes(file)),
     conflicts,
+    merged: accepted
+      .filter((item) => item.wasMerged && !unsaved.includes(item.change.path))
+      .map((item) => item.change.path),
     unsaved,
     undo: accepted.map(({ change, file }) => ({
       path: change.path,

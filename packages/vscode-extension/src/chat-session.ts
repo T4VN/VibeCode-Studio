@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
+import { scanFilesForLeakedSecrets } from "@vibecode/deployers";
 import type { Attachment } from "./attachments.ts";
 import type { AppliedChanges } from "./agents/change-apply.ts";
 import { sanitizeMeetingRecord, type SpecRunMode } from "./agents/meeting.ts";
@@ -8,7 +9,7 @@ import type { AgentId } from "./agents/types.ts";
 import { parseSavedUndo, type SavedUndo } from "./agents/undo-store.ts";
 import { parseMessageUsage, serializeMessageUsage } from "./agents/usage.ts";
 import type { ClarifyQuestion } from "./clarify.ts";
-import type { FileChange } from "./agents/workspace-copy.ts";
+import { isSecretFile, type FileChange, type ProposedFileBase } from "./agents/workspace-copy.ts";
 import { parsePostApplyReport, serializePostApplyReport } from "./post-apply-check.ts";
 import type { RunMode, SidebarChatMessage } from "./sidebar-webview.ts";
 
@@ -21,6 +22,7 @@ const MAX_CHAT_STORAGE_BYTES = 240 * 1024;
 const MAX_SAVED_MSG_TEXT_CHARS = 32_000;
 /** Proposed files of one message are saved whole or not at all: applying a cut one would destroy the real file. */
 const MAX_SAVED_FILES_CHARS = 120_000;
+const MAX_SAVED_BASE_BYTES = 120 * 1024;
 export const MAX_SAVED_CHATS = 30;
 /** The editor writes everything an extension has stored each time a part of it changes. */
 const MAX_CHAT_LIST_BYTES = 2 * 1024 * 1024;
@@ -113,6 +115,10 @@ export class ChatSession {
   markUndone(message: SidebarChatMessage, restored: readonly string[]): void {
     const shown = this.shownMessages()[this.messages.indexOf(message)];
     message.applied = shown?.applied?.filter((file) => !restored.includes(file));
+    if (message.mergedPaths) {
+      const remainingMerged = message.mergedPaths.filter((file) => !restored.includes(file));
+      message.mergedPaths = remainingMerged.length > 0 ? remainingMerged : undefined;
+    }
   }
 
   forgetUndo(message: SidebarChatMessage, keepApplied = false): void {
@@ -184,7 +190,38 @@ export function serializeChatHistoryForStorage(messages: readonly SidebarChatMes
   let pinnedSaved: SidebarChatMessage | undefined;
   const recent = window.map((m): SidebarChatMessage => {
     const proposed = [...(m.files ?? []), ...(m.changes ?? [])];
-    const fits = proposed.reduce((sum, f) => sum + (f.content?.length ?? 0), 0) <= MAX_SAVED_FILES_CHARS;
+    const proposedChars = proposed.reduce((sum, f) => sum + (f.content?.length ?? 0), 0);
+    const fits = proposedChars <= MAX_SAVED_FILES_CHARS;
+    const proposedBytes = proposed.reduce(
+      (sum, f) => sum + (typeof f.content === "string" ? Buffer.byteLength(JSON.stringify(f.content), "utf8") : 0),
+      0,
+    );
+    let remainingBaseBytes = Math.max(0, MAX_SAVED_BASE_BYTES - proposedBytes);
+    const canKeepBaseText = (filePath: string, text: string | null | undefined): text is string => {
+      if (typeof text !== "string") return false;
+      const textBytes = Buffer.byteLength(JSON.stringify(text), "utf8");
+      if (textBytes > remainingBaseBytes) return false;
+      if (isSecretFile(filePath)) return false;
+      if (scanFilesForLeakedSecrets([{ path: filePath, content: text }]).length > 0) return false;
+      remainingBaseBytes -= textBytes;
+      return true;
+    };
+    const sanitizedChanges = m.changes?.map((c): FileChange => {
+      if (typeof c.baseContent !== "string") return c;
+      if (canKeepBaseText(c.path, c.baseContent)) return c;
+      const { baseContent: _drop, ...rest } = c;
+      return rest;
+    });
+    const sanitizedFileBases = m.fileBases
+      ? Object.fromEntries(
+          Object.entries(m.fileBases).map(([p, base]): [string, ProposedFileBase] => [
+            p,
+            canKeepBaseText(p, base.baseContent)
+              ? { baseHash: base.baseHash, baseContent: base.baseContent }
+              : { baseHash: base.baseHash },
+          ]),
+        )
+      : undefined;
     const postApply = serializePostApplyReport(m.postApply);
     const memorySuggestion = serializeMemorySuggestion(m.memorySuggestion);
     const usage = serializeMessageUsage(m.usage);
@@ -196,6 +233,7 @@ export function serializeChatHistoryForStorage(messages: readonly SidebarChatMes
       // Only the names: what was in them stays out of the storage.
       ...(m.attached?.length ? { attached: m.attached } : {}),
       ...(m.applied?.length ? { applied: m.applied } : {}),
+      ...(m.mergedPaths?.length ? { mergedPaths: m.mergedPaths } : {}),
       ...(m.filesNotSaved ? { filesNotSaved: true } : {}),
       ...(m.savedUndo ? { savedUndo: m.savedUndo } : {}),
       ...(postApply ? { postApply } : {}),
@@ -211,26 +249,59 @@ export function serializeChatHistoryForStorage(messages: readonly SidebarChatMes
           : {
               ...saved,
               ...(m.files?.length ? { files: m.files } : {}),
-              ...(m.changes?.length ? { changes: m.changes } : {}),
+              ...(sanitizedFileBases && Object.keys(sanitizedFileBases).length ? { fileBases: sanitizedFileBases } : {}),
+              ...(sanitizedChanges?.length ? { changes: sanitizedChanges } : {}),
             };
     if (m === pinnedRaw) pinnedSaved = out;
     return out;
   });
 
+  const stripBaselines = (msg: SidebarChatMessage): SidebarChatMessage => {
+    const { fileBases, changes, ...rest } = msg;
+    const strippedChanges = changes?.map((c): FileChange => {
+      if (c.baseContent === undefined) return c;
+      const { baseContent: _bc, ...cRest } = c;
+      return cRest;
+    });
+    const hashOnlyBases = fileBases
+      ? Object.fromEntries(
+          Object.entries(fileBases).map(([p, b]): [string, ProposedFileBase] => [p, { baseHash: b.baseHash }]),
+        )
+      : undefined;
+    return {
+      ...rest,
+      ...(hashOnlyBases && Object.keys(hashOnlyBases).length ? { fileBases: hashOnlyBases } : {}),
+      ...(strippedChanges ? { changes: strippedChanges } : {}),
+    };
+  };
+
   const tooBig = () => Buffer.byteLength(JSON.stringify(recent), "utf8") > MAX_CHAT_STORAGE_BYTES;
+  // Drop optional baseline text (oldest to newest), preserving baseHash before ever dropping proposed files or messages.
+  if (tooBig()) {
+    for (let i = 0; i < recent.length && tooBig(); i++) {
+      const msg = recent[i];
+      const hasBaseText =
+        Object.values(msg.fileBases ?? {}).some((b) => b.baseContent !== undefined) ||
+        Boolean(msg.changes?.some((c) => c.baseContent !== undefined));
+      if (!hasBaseText) continue;
+      const next = stripBaselines(msg);
+      if (msg === pinnedSaved) pinnedSaved = next;
+      recent[i] = next;
+    }
+  }
   while (recent.length > 1 && tooBig()) {
     // Keep the active waiting meeting card alive while dropping the oldest regular messages first.
     const dropIdx = pinnedSaved && recent[0] === pinnedSaved ? 1 : 0;
     const candidate = recent[dropIdx];
     if (recent.length === 2 && pinnedSaved && recent.includes(pinnedSaved) && (candidate.files || candidate.changes)) {
-      const { files: _f, changes: _c, ...rest } = candidate;
+      const { files: _f, changes: _c, fileBases: _fb, ...rest } = candidate;
       recent[dropIdx] = { ...rest, filesNotSaved: true };
       if (!tooBig()) break;
     }
     recent.splice(dropIdx, 1);
   }
   if (recent.length === 1 && tooBig()) {
-    const { files, changes, ...rest } = recent[0];
+    const { files, changes, fileBases: _fb, ...rest } = recent[0];
     recent[0] = files || changes ? { ...rest, filesNotSaved: true } : rest;
   }
   return recent;
@@ -286,11 +357,32 @@ export function deserializeChatHistory(raw: unknown): SidebarChatMessage[] {
             content: c.content,
             binary: c.binary,
             baseHash: c.baseHash,
+            ...(typeof (c as { baseContent?: unknown }).baseContent === "string"
+              ? { baseContent: (c as { baseContent: string }).baseContent }
+              : {}),
           }))
       : undefined;
+    const fileBases =
+      rec.fileBases && typeof rec.fileBases === "object" && !Array.isArray(rec.fileBases)
+        ? Object.fromEntries(
+            Object.entries(rec.fileBases as Record<string, unknown>).flatMap(([k, v]): [string, ProposedFileBase][] => {
+              if (!v || typeof v !== "object") return [];
+              const bv = v as Record<string, unknown>;
+              if (bv.baseHash !== null && typeof bv.baseHash !== "string") return [];
+              return [[
+                k,
+                {
+                  baseHash: bv.baseHash as string | null,
+                  ...(typeof bv.baseContent === "string" ? { baseContent: bv.baseContent } : {}),
+                },
+              ]];
+            }),
+          )
+        : undefined;
     const action = rec.action === "openFolder" || rec.action === "runPlan" ? rec.action : undefined;
     const strings = (value: unknown) => (Array.isArray(value) ? value.filter((p): p is string => typeof p === "string") : []);
     const applied = strings(rec.applied);
+    const mergedPaths = strings(rec.mergedPaths);
     const attached = strings(rec.attached);
     const savedUndo = parseSavedUndo(rec.savedUndo);
     const postApply = parsePostApplyReport(rec.postApply);
@@ -301,8 +393,10 @@ export function deserializeChatHistory(raw: unknown): SidebarChatMessage[] {
       role,
       text: rec.text,
       ...(files?.length ? { files } : {}),
+      ...(fileBases && Object.keys(fileBases).length ? { fileBases } : {}),
       ...(changes?.length ? { changes } : {}),
       ...(applied.length ? { applied } : {}),
+      ...(mergedPaths.length ? { mergedPaths } : {}),
       ...(attached.length ? { attached } : {}),
       ...(savedUndo ? { savedUndo } : {}),
       ...(rec.filesNotSaved === true ? { filesNotSaved: true } : {}),

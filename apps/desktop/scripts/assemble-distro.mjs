@@ -267,13 +267,15 @@ function applyBuiltinDefaults(extensionDir, settings) {
   const pkg = JSON.parse(fs.readFileSync(packageJsonPath, "utf8").replace(/^\uFEFF/, ""));
   pkg.displayName = "Vibecode";
   const desktopDefaults = Object.fromEntries(
-    Object.entries(settings ?? {}).filter(([k]) => !k.startsWith("vibecode.")),
+    Object.entries(settings ?? {}).filter(([k]) => !k.startsWith("vibecode.") && k !== "telemetry.telemetryLevel"),
   );
+  const existingDefaults = { ...(pkg.contributes?.configurationDefaults ?? {}) };
+  delete existingDefaults["telemetry.telemetryLevel"];
   const configuredTheme = normalizeBuiltinThemeId(
-    desktopDefaults["workbench.colorTheme"] ?? pkg.contributes?.configurationDefaults?.["workbench.colorTheme"],
+    desktopDefaults["workbench.colorTheme"] ?? existingDefaults["workbench.colorTheme"],
   );
   pkg.contributes.configurationDefaults = {
-    ...pkg.contributes.configurationDefaults,
+    ...existingDefaults,
     ...desktopDefaults,
     ...(configuredTheme ? { "workbench.colorTheme": configuredTheme } : {}),
   };
@@ -793,7 +795,7 @@ function runVerifyMode() {
     applyBuiltinDefaults(extDest, settings);
     const patchedExtPkg = JSON.parse(fs.readFileSync(path.join(extDest, "package.json"), "utf8"));
     if (
-      patchedExtPkg.contributes?.configurationDefaults?.["telemetry.telemetryLevel"] !== "off" ||
+      "telemetry.telemetryLevel" in (patchedExtPkg.contributes?.configurationDefaults ?? {}) ||
       patchedExtPkg.contributes?.configurationDefaults?.["workbench.colorTheme"] !== "Dark Modern"
     ) {
       throw new Error("applyBuiltinDefaults failed to inject default-settings.json into built-in extension.");

@@ -450,7 +450,7 @@ test("Agent Settings UI: renders CLI account, plan badge, quota summary, daily u
   assert.match(html, /2\.1\.358 · Đã đăng nhập: alice@example\.com/);
   assert.match(html, /<span class="vb-pill vb-pill-warn">Pro<\/span>/);
   assert.match(html, /Hôm nay trong Vibecode: 3 lượt · 15\.4k tokens/);
-  assert.match(html, /⚠ Lần gần nhất báo hết lượt: 5-hour usage limit reached until 14:00/);
+  assert.match(html, /<svg\b[^>]*>[\s\S]*?Lần gần nhất báo hết lượt: 5-hour usage limit reached until 14:00/);
   assert.match(html, /1\.6\.4 · Đã đăng nhập: builder@example\.com/);
   assert.match(html, /Hạn mức: tuần còn 88%, 5h còn 83% · Hôm nay trong Vibecode: 1 lượt/);
   assert.match(html, /data-action="cliUsage" data-cli="claude-code">Mức dùng<\/button>/);
@@ -1131,7 +1131,7 @@ test("Team: two coders work at the same time in separate copies and are merged",
   assert.equal(fs.readdirSync(path.join(root, "..", "copies")).length, 1, "the second copy is removed");
 });
 
-test("Team: when both coders change the same file, the second part is done again", async (t) => {
+test("Team: when both coders change the same file in overlapping lines, the second part is done again", async (t) => {
   const { outcome, backends } = await team(
     t,
     {
@@ -1144,6 +1144,40 @@ test("Team: when both coders change the same file, the second part is done again
   const result = await outcome;
   assert.deepEqual(result.changes.map((c) => c.content), ["first and second\n"]);
   assert.match(backends.coder.seen[2].prompt, /already done in this folder/);
+});
+
+test("Team: when both coders edit non-overlapping functions in the same file, fork.merge() 3-way merges without redo", async (t) => {
+  const baseFile = [
+    "export function first() {",
+    "  return 1;",
+    "}",
+    "",
+    "export function middle() {",
+    "  return 2;",
+    "}",
+    "",
+    "export function second() {",
+    "  return 3;",
+    "}",
+    "",
+  ].join("\n");
+  const { outcome, backends } = await team(
+    t,
+    {
+      planner: [answer(SPLIT_PLAN)],
+      coder: [
+        edit(baseFile.replace("return 1;", "return 111;")),
+        edit(baseFile.replace("return 3;", "return 333;")),
+      ],
+      reviewer: [answer(PASS)],
+    },
+    { files: { "a.js": baseFile }, request: { parallel: true } },
+  );
+  const result = await outcome;
+  assert.equal(backends.coder.seen.length, 2, "no sequential redo needed");
+  assert.equal(result.changes.length, 1);
+  assert.match(result.changes[0].content ?? "", /return 111;/);
+  assert.match(result.changes[0].content ?? "", /return 333;/);
 });
 
 test("Team: work is only split when it is allowed and the steps share no file", async (t) => {

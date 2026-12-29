@@ -17,9 +17,11 @@ import { hashContent } from "./agents/workspace-copy.ts";
 import { resolveCfCommand } from "./cf-cli.ts";
 import { askInTurn } from "./chat-session.ts";
 import { sanitizeRelativeWorkspacePath } from "./diff-apply.ts";
+import { discoverEvalSuites } from "./evals/eval-runner.ts";
 import { MAX_RAW_CHARS, sanitizeTerminalFailure, type TerminalFailure } from "./terminal-failure.ts";
 
 export const POST_APPLY_STORAGE_KEY = "vibecode.postApplyChecks.v1";
+export const POST_APPLY_EVAL_SUITES_KEY = "vibecode.postApplyEvalSuites.v1";
 /** The same as checkTimeoutMs of a team. The card has a stop button and the chat stays usable. */
 export const POST_APPLY_CHECK_TIMEOUT_MS = 10 * 60_000;
 
@@ -39,6 +41,8 @@ export interface PostApplyConfig {
   readonly site: SiteSource | null;
   /** Result of scriptsOf(package.json) at the moment the user approved these checks. */
   readonly approvedScripts: string;
+  /** Optional relative paths to .vibecode/evals/* suites to run after applying. */
+  readonly evalSuites?: readonly string[];
 }
 
 export interface PostApplyCheckItem {
@@ -64,6 +68,17 @@ export interface PostApplyReport {
   readonly changedByChecks?: readonly string[];
   /** Shown to the user only; never included in any AI prompt. */
   readonly uiCheck?: UiCheckReport;
+  /** Optional summary of AI Eval suites executed after applying. */
+  readonly evalSummary?: {
+    readonly suites: number;
+    readonly passed: number;
+    readonly total: number;
+    readonly regressions: number;
+    readonly p95LatencyMs: number;
+    readonly costUsd: number;
+  };
+  /** Optional sanitized error message when an AI Eval suite threw before completing. */
+  readonly evalError?: string;
 }
 
 /** Lightweight tag kept on a Team/Autopilot assistant message to prevent duplicate post-apply runs. */
@@ -96,6 +111,13 @@ export interface RunPostApplyCheckOptions {
   readonly onUpdate?: (report: PostApplyReport) => void;
   /** Called when the user approves updated package.json scripts or a changed SiteSource. */
   readonly onApproveConfig?: (updated: PostApplyConfig) => Promise<void> | void;
+  /** Optional runner for AI Eval suites configured in config.evalSuites. */
+  readonly runEvalSuite?: (
+    suiteRelPath: string,
+    signal: AbortSignal,
+  ) => Promise<{ passed: number; total: number; regressions: number; p95LatencyMs: number; costUsd: number }>;
+  /** Re-checked right before starting each Eval suite so mid-run deselection or FDE disable takes effect immediately. */
+  readonly isEvalSuiteEnabled?: (suiteRelPath: string) => boolean;
 }
 
 const isRecord = (val: unknown): val is Record<string, unknown> =>
@@ -122,6 +144,14 @@ export function sameSite(a: SiteSource | null, b: SiteSource | null): boolean {
     : (a as { readonly dir?: string }).dir === (b as { readonly dir?: string }).dir;
 }
 
+function sanitizeEvalSuiteList(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const list = raw
+    .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+    .map((s) => s.trim());
+  return list.length > 0 ? list : undefined;
+}
+
 export function readPostApplyConfig(state: Pick<vscode.Memento, "get"> | undefined): PostApplyConfig | null {
   const raw = state?.get<unknown>(POST_APPLY_STORAGE_KEY);
   if (!isRecord(raw)) return null;
@@ -131,8 +161,14 @@ export function readPostApplyConfig(state: Pick<vscode.Memento, "get"> | undefin
   const site = parseSiteSource(raw.site);
   if (site === undefined || typeof raw.approvedScripts !== "string") return null;
   const commands = raw.commands.map((c) => (c as string).trim());
-  if (commands.length === 0 && site === null) return null;
-  return { commands, site, approvedScripts: raw.approvedScripts };
+  const evalSuites = sanitizeEvalSuiteList(raw.evalSuites);
+  if (commands.length === 0 && site === null && (!evalSuites || evalSuites.length === 0)) return null;
+  return {
+    commands,
+    site,
+    approvedScripts: raw.approvedScripts,
+    ...(evalSuites && evalSuites.length > 0 ? { evalSuites } : {}),
+  };
 }
 
 export async function savePostApplyConfig(
@@ -140,14 +176,22 @@ export async function savePostApplyConfig(
   config: PostApplyConfig | null,
 ): Promise<void> {
   if (!state) return;
-  if (!config || (config.commands.length === 0 && config.site === null)) {
+  await state.update(POST_APPLY_EVAL_SUITES_KEY, undefined);
+  if (!config || (config.commands.length === 0 && config.site === null && (!config.evalSuites || config.evalSuites.length === 0))) {
     await state.update(POST_APPLY_STORAGE_KEY, undefined);
     return;
   }
+  const commands = config.commands.map((c) => c.trim()).filter(Boolean);
+  const evalSuites =
+    config.evalSuites && config.evalSuites.length > 0
+      ? config.evalSuites.map((s) => s.trim()).filter(Boolean)
+      : undefined;
+  const hasEvals = Boolean(evalSuites && evalSuites.length > 0);
   await state.update(POST_APPLY_STORAGE_KEY, {
-    commands: [...config.commands],
+    commands,
     site: config.site,
     approvedScripts: config.approvedScripts,
+    ...(hasEvals ? { evalSuites } : {}),
   });
 }
 
@@ -203,12 +247,15 @@ const describeSiteLabel = (site: SiteSource): string =>
   site.kind === "dev" ? site.command : site.dir ? `${site.dir}/index.html` : tr("mở index.html");
 
 export function summarizePostApplyConfig(config: PostApplyConfig | null): string {
-  if (!config || (config.commands.length === 0 && config.site === null)) {
+  if (!config || (config.commands.length === 0 && config.site === null && (!config.evalSuites || config.evalSuites.length === 0))) {
     return tr("Chưa chọn lệnh kiểm tra nào cho dự án này.");
   }
   const parts = [...config.commands];
   if (config.site) {
     parts.push(`UI Check: ${config.site.kind === "dev" ? config.site.command : tr("mở index.html")}`);
+  }
+  if (config.evalSuites?.length) {
+    parts.push(`AI Eval (${config.evalSuites.length})`);
   }
   return parts.join(", ");
 }
@@ -226,11 +273,20 @@ export async function pickPostApplyChecks(
   const approvedScripts = scriptsOf(readPackageJson(root));
   const suggested = suggestPostApplyChecks(root);
   const site = findSite(root);
-  const items: { label: string; description: string; picked: boolean; site?: SiteSource }[] = suggested.map((c) => ({
+  const evals = discoverEvalSuites(root);
+  const items: { label: string; description: string; picked: boolean; site?: SiteSource; evalPath?: string }[] = suggested.map((c) => ({
     label: c.command,
     description: c.source,
     picked: current ? current.commands.includes(c.command) : true,
   }));
+  for (const rel of evals) {
+    items.push({
+      label: `AI Eval: ${rel}`,
+      description: tr("Chạy bộ kiểm thử AI cục bộ"),
+      picked: current?.evalSuites?.includes(rel) ?? false,
+      evalPath: rel,
+    });
+  }
   if (site) {
     const browser = findBrowser(configuredBrowserPath());
     items.push({
@@ -250,10 +306,12 @@ export async function pickPostApplyChecks(
     }),
   );
   if (!picked) return null;
+  const evalSuites = picked.map((p) => p.evalPath).filter((p): p is string => Boolean(p));
   return {
-    commands: picked.filter((p) => !p.site).map((p) => p.label),
+    commands: picked.filter((p) => !p.site && !p.evalPath).map((p) => p.label),
     site: picked.find((p) => p.site)?.site ?? null,
     approvedScripts,
+    ...(evalSuites.length > 0 ? { evalSuites } : {}),
   };
 }
 
@@ -291,7 +349,8 @@ export function shouldSkipRedundantTeamChecks(
       }
     }
   }
-  return { commands, site, skipAll: commands.length === 0 && site === null };
+  const hasEvals = Boolean(config.evalSuites && config.evalSuites.length > 0);
+  return { commands, site, skipAll: commands.length === 0 && site === null && !hasEvals };
 }
 
 const isPackageManagerCommand = (command: string): boolean => /^(npm|pnpm|yarn)\s/i.test(command.trim());
@@ -567,17 +626,83 @@ export async function runPostApplyCheck(opts: RunPostApplyCheckOptions): Promise
     }
   }
 
+  let evalSummary: PostApplyReport["evalSummary"];
+  let evalError: string | undefined;
+  if (allCommandsPassed && !opts.signal.aborted && activeConfig.evalSuites?.length && opts.runEvalSuite) {
+    let suites = 0;
+    let passed = 0;
+    let total = 0;
+    let regressions = 0;
+    let p95LatencyMs = 0;
+    let costUsd = 0;
+    for (const suiteRel of activeConfig.evalSuites) {
+      if (opts.signal.aborted) {
+        completed.push({ command: `AI Eval: ${suiteRel}`, result: "stopped" });
+        break;
+      }
+      if (opts.isEvalSuiteEnabled && !opts.isEvalSuiteEnabled(suiteRel)) {
+        completed.push({ command: `AI Eval: ${suiteRel}`, result: "stopped" });
+        continue;
+      }
+      opts.onUpdate?.({ state: "running", activeStep: `AI Eval: ${suiteRel}`, checks: [...completed] });
+      try {
+        const res = await opts.runEvalSuite(suiteRel, opts.signal);
+        suites++;
+        passed += res.passed;
+        total += res.total;
+        regressions += res.regressions;
+        p95LatencyMs = Math.max(p95LatencyMs, res.p95LatencyMs);
+        costUsd += res.costUsd;
+        const suitePassed = res.total > 0 && res.passed === res.total;
+        completed.push({
+          command: `AI Eval: ${suiteRel}`,
+          result: suitePassed ? "passed" : "failed",
+        });
+      } catch (err) {
+        const aborted = opts.signal.aborted || (err instanceof Error && err.name === "AbortError");
+        completed.push({
+          command: `AI Eval: ${suiteRel}`,
+          result: aborted ? "stopped" : "failed",
+        });
+        if (aborted) break;
+        const rawMsg = (err instanceof Error ? err.message : String(err)).trim();
+        const safePreview = sanitizeTerminalFailure({ command: `AI Eval: ${suiteRel}`, exitCode: 1, output: rawMsg })?.preview ?? rawMsg.slice(0, 200);
+        if (safePreview && !evalError) {
+          evalError = `${suiteRel}: ${safePreview}`;
+        }
+      }
+    }
+    if (suites > 0) {
+      evalSummary = { suites, passed, total, regressions, p95LatencyMs, costUsd };
+    }
+  }
+
   return {
     state: "done",
     checks: completed,
     ...(failure ? { failure } : {}),
     ...(changedByChecks.length > 0 ? { changedByChecks } : {}),
     ...(uiCheck ? { uiCheck } : {}),
+    ...(evalSummary ? { evalSummary } : {}),
+    ...(evalError ? { evalError } : {}),
   };
 }
 
+function selectChecksWithinLimit(checks: readonly PostApplyCheckItem[], limit: number): PostApplyCheckItem[] {
+  if (checks.length <= limit) return [...checks];
+  const rank = (result: PostApplyCheckItem["result"]): number => {
+    if (result === "failed" || result === "timeout" || result === "stopped") return 0;
+    if (result === "not-started") return 1;
+    return 2;
+  };
+  const indices = checks.map((_, idx) => idx);
+  indices.sort((a, b) => rank(checks[a].result) - rank(checks[b].result) || a - b);
+  const chosen = indices.slice(0, limit).sort((a, b) => a - b);
+  return chosen.map((idx) => checks[idx]);
+}
+
 function clampReport(report: PostApplyReport, maxOutputChars: number, maxFindings: number): PostApplyReport {
-  const checks = report.checks.slice(0, 20).map((item) => ({
+  const checks = selectChecksWithinLimit(report.checks, 20).map((item) => ({
     command: item.command.slice(0, 240),
     result: item.result,
   }));
@@ -613,6 +738,8 @@ function clampReport(report: PostApplyReport, maxOutputChars: number, maxFinding
     ...(failure ? { failure } : {}),
     ...(changedByChecks && changedByChecks.length > 0 ? { changedByChecks } : {}),
     ...(uiCheck ? { uiCheck } : {}),
+    ...(report.evalSummary ? { evalSummary: report.evalSummary } : {}),
+    ...(report.evalError ? { evalError: report.evalError.slice(0, 240) } : {}),
   };
 }
 
@@ -633,7 +760,7 @@ export function serializePostApplyReport(report: PostApplyReport | undefined): P
   const compactFallback: PostApplyReport = {
     state: report.state,
     ...(report.reason ? { reason: report.reason.slice(0, 160) } : {}),
-    checks: report.checks.slice(0, 8).map((c) => ({ command: c.command.slice(0, 100), result: c.result })),
+    checks: selectChecksWithinLimit(report.checks, 8).map((c) => ({ command: c.command.slice(0, 100), result: c.result })),
     ...(report.failure
       ? {
           failure: {
@@ -656,6 +783,8 @@ export function serializePostApplyReport(report: PostApplyReport | undefined): P
           },
         }
       : {}),
+    ...(report.evalSummary ? { evalSummary: report.evalSummary } : {}),
+    ...(report.evalError ? { evalError: report.evalError.slice(0, 160) } : {}),
   };
   if (Buffer.byteLength(JSON.stringify(compactFallback), "utf8") <= MAX_SERIALIZED_REPORT_BYTES) {
     return compactFallback;
@@ -663,7 +792,7 @@ export function serializePostApplyReport(report: PostApplyReport | undefined): P
   return {
     state: report.state,
     ...(report.reason ? { reason: report.reason.slice(0, 120) } : {}),
-    checks: report.checks.slice(0, 6).map((c) => ({ command: c.command.slice(0, 80), result: c.result })),
+    checks: selectChecksWithinLimit(report.checks, 6).map((c) => ({ command: c.command.slice(0, 80), result: c.result })),
     ...(report.failure
       ? {
           failure: {
@@ -676,6 +805,8 @@ export function serializePostApplyReport(report: PostApplyReport | undefined): P
         }
       : {}),
     ...(report.uiCheck ? { uiCheck: { status: report.uiCheck.status, pages: [], skipped: [], findings: [] } } : {}),
+    ...(report.evalSummary ? { evalSummary: report.evalSummary } : {}),
+    ...(report.evalError ? { evalError: report.evalError.slice(0, 120) } : {}),
   };
 }
 
@@ -742,6 +873,23 @@ export function parsePostApplyReport(raw: unknown): PostApplyReport | undefined 
   const changedByChecks = Array.isArray(raw.changedByChecks)
     ? raw.changedByChecks.filter((f): f is string => typeof f === "string")
     : undefined;
+  const evalSummary =
+    isRecord(raw.evalSummary) &&
+    typeof raw.evalSummary.suites === "number" &&
+    typeof raw.evalSummary.passed === "number" &&
+    typeof raw.evalSummary.total === "number" &&
+    typeof raw.evalSummary.regressions === "number" &&
+    typeof raw.evalSummary.p95LatencyMs === "number" &&
+    typeof raw.evalSummary.costUsd === "number"
+      ? {
+          suites: raw.evalSummary.suites,
+          passed: raw.evalSummary.passed,
+          total: raw.evalSummary.total,
+          regressions: raw.evalSummary.regressions,
+          p95LatencyMs: raw.evalSummary.p95LatencyMs,
+          costUsd: raw.evalSummary.costUsd,
+        }
+      : undefined;
   return {
     state: raw.state,
     ...(typeof raw.reason === "string" && raw.reason ? { reason: raw.reason } : {}),
@@ -749,5 +897,7 @@ export function parsePostApplyReport(raw: unknown): PostApplyReport | undefined 
     ...(failure ? { failure } : {}),
     ...(changedByChecks && changedByChecks.length > 0 ? { changedByChecks } : {}),
     ...(uiCheck ? { uiCheck } : {}),
+    ...(evalSummary ? { evalSummary } : {}),
+    ...(typeof raw.evalError === "string" && raw.evalError ? { evalError: raw.evalError } : {}),
   };
 }

@@ -50,7 +50,7 @@ import {
 } from "./agents/meeting.ts";
 import { isCopySetupCommand, scriptsOf, type TeamOutcome } from "./agents/orchestrator.ts";
 import { findSite } from "./agents/site-server.ts";
-import { alwaysAsks, hashFile, isSecretFile } from "./agents/workspace-copy.ts";
+import { alwaysAsks, captureProjectBaseline, hashContent, hashFile, isSecretFile, type ProposedFileBase } from "./agents/workspace-copy.ts";
 import { applyChanges, undoChanges, type UndoEntry } from "./agents/change-apply.ts";
 import { addAnswers, CLARIFY_INSTRUCTIONS, CLARIFY_TIMEOUT_MS, isShortRequest, parseClarifyQuestions, type ClarifyQuestion } from "./clarify.ts";
 import { checkMachine, type MachineTool } from "./machine-check.ts";
@@ -77,6 +77,15 @@ import {
 import { TerminalErrorTracker } from "./terminal-errors.ts";
 import { buildFixPrompt, describeTerminalFailure, type TerminalFailure } from "./terminal-failure.ts";
 import { mergeUndo, UndoStore } from "./agents/undo-store.ts";
+import { RunTraceCollector, RunTraceStore } from "./agents/run-trace.ts";
+import {
+  EvalHistoryStore,
+  discoverEvalSuites,
+  parseLlmJudgeResponse,
+  type EvalJudgeFn,
+  type EvalRunReport,
+} from "./evals/eval-runner.ts";
+import { FdeWorkbenchPanel, generateHandoverRunbook, runEvalSuiteFromWorkspace } from "./fde/fde-workbench.ts";
 import { estimateApiCostUsd, type MessageUsage } from "./agents/usage.ts";
 import { CLI_INFO } from "./agents/cli-locator.ts";
 import {
@@ -205,7 +214,9 @@ import {
   ONBOARDING_GUIDE_VISIBLE_KEY,
   ONBOARDING_STEP_KEY,
   ONBOARDING_TRACK_KEY,
+  saveFdeEnabled,
   savePersona,
+  trackOfPersona,
   OnboardingPanel,
   clampOnboardingStep,
   computeRecommendedOnboardingStep,
@@ -309,11 +320,13 @@ const strixLimitPrompt = ({ truncated, tooLarge }: StrixFiles): string =>
 
 function getConfig() {
   const cfg = vscode.workspace.getConfiguration("vibecode");
+  const rawPersona = cfg.get<string>("persona");
+  const persona: IdePersona = rawPersona === "teach" || rawPersona === "fde" ? rawPersona : "dev";
   return {
     provider: (cfg.get<AiProviderId>("provider") || "gemini") as AiProviderId,
     model: cfg.get<string>("model") || DEFAULT_AI_MODELS.gemini,
     customBaseUrl: cfg.get<string>("customBaseUrl") || DEFAULT_CUSTOM_AI_URL,
-    persona: (cfg.get<IdePersona>("persona") || "dev") as IdePersona,
+    persona,
     deployProvider: getConfiguredDeployProvider(),
   };
 }
@@ -334,6 +347,165 @@ function readOpenFileName(): string | null {
 
 /** The problems that an AI may see. The message of one can quote the line it is about. */
 const readProblems = () => collectWorkspaceDiagnostics(20).filter((d) => !isSecretFile(d.file.replaceAll("\\", "/")));
+
+const BASELINE_SKIP_DIRS = new Set([
+  ".git",
+  ".hg",
+  ".svn",
+  "node_modules",
+  ".venv",
+  "venv",
+  "__pycache__",
+  ".next",
+  ".nuxt",
+  ".turbo",
+  ".cache",
+  ".gradle",
+  ".terraform",
+  ".wrangler",
+  ".cloudflare",
+]);
+const BASELINE_EXISTING_WALK_CAP = 25_000;
+
+interface TurnStartInventory {
+  readonly files: ReadonlySet<string>;
+  readonly complete: boolean;
+}
+
+async function scanExistingFilesAtTurnStart(root: string): Promise<TurnStartInventory> {
+  const files = new Set<string>();
+  let complete = true;
+  const visit = async (rel: string): Promise<void> => {
+    if (!complete) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = await fs.promises.readdir(rel ? path.join(root, rel) : root, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const child = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (BASELINE_SKIP_DIRS.has(entry.name)) continue;
+        await visit(child);
+        if (!complete) return;
+      } else if (entry.isFile()) {
+        files.add(child);
+        if (files.size >= BASELINE_EXISTING_WALK_CAP) {
+          complete = false;
+          return;
+        }
+      }
+    }
+  };
+  await visit("");
+  return { files, complete };
+}
+
+function captureExplicitBaselineEntry(root: string, relPath: string): ProposedFileBase | undefined {
+  try {
+    const clean = sanitizeRelativeWorkspacePath(relPath.replaceAll("\\", "/"));
+    if (!clean || isSecretFile(clean)) return undefined;
+    let cur = root;
+    for (const part of clean.split("/")) {
+      cur = path.join(cur, part);
+      const st = fs.lstatSync(cur, { throwIfNoEntry: false });
+      if (!st || st.isSymbolicLink()) return undefined;
+    }
+    const st = fs.lstatSync(cur, { throwIfNoEntry: false });
+    if (!st || !st.isFile() || st.size > 64 * 1024 * 1024) return undefined;
+    const bytes = fs.readFileSync(cur);
+    const baseHash = hashContent(bytes);
+    if (bytes.byteLength <= 512 * 1024 && !bytes.includes(0)) {
+      try {
+        const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+        if (scanFilesForLeakedSecrets([{ path: clean, content: text }]).length === 0) {
+          return { baseHash, baseContent: text };
+        }
+      } catch {
+        // Non-UTF-8 file: keep hash-only baseline derived from the same read buffer.
+      }
+    }
+    return { baseHash };
+  } catch {
+    return undefined;
+  }
+}
+
+type EntryIdentityMatch = "same" | "different" | "unknown";
+
+function isMissingPathError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+function compareNonSymlinkEntries(pathA: string, pathB: string): EntryIdentityMatch {
+  try {
+    const statA = fs.lstatSync(pathA, { throwIfNoEntry: false });
+    const statB = fs.lstatSync(pathB, { throwIfNoEntry: false });
+    if (!statA || !statB) return "different";
+    if (statA.isSymbolicLink() || statB.isSymbolicLink()) return "different";
+    if (statA.isFile() !== statB.isFile() || statA.isDirectory() !== statB.isDirectory()) return "different";
+    if (statA.ino !== 0 && statB.ino !== 0 && statA.dev === statB.dev && statA.ino === statB.ino) {
+      return "same";
+    }
+    return fs.realpathSync.native(pathA) === fs.realpathSync.native(pathB) ? "same" : "different";
+  } catch (err) {
+    return isMissingPathError(err) ? "different" : "unknown";
+  }
+}
+
+function probePathExistence(fullPath: string): "exists" | "absent" | "unknown" {
+  try {
+    return fs.lstatSync(fullPath, { throwIfNoEntry: false }) ? "exists" : "absent";
+  } catch (err) {
+    return isMissingPathError(err) ? "absent" : "unknown";
+  }
+}
+
+export function sameWorkspaceFileIgnoreCase(
+  root: string | undefined,
+  proposedRel: string,
+  existingRel: string,
+): EntryIdentityMatch {
+  if (!root || proposedRel === existingRel || proposedRel.toLowerCase() !== existingRel.toLowerCase()) {
+    return "different";
+  }
+  try {
+    const fullExisting = path.join(root, existingRel);
+    const fullProposed = path.join(root, proposedRel);
+    if (fs.lstatSync(fullExisting, { throwIfNoEntry: false })) {
+      return compareNonSymlinkEntries(fullProposed, fullExisting);
+    }
+    const partsA = proposedRel.split("/");
+    const partsB = existingRel.split("/");
+    if (partsA.length !== partsB.length) return "different";
+    for (let len = partsA.length - 1; len >= 1; len--) {
+      const subA = partsA.slice(0, len).join("/");
+      const subB = partsB.slice(0, len).join("/");
+      const fullSubB = path.join(root, subB);
+      if (!fs.lstatSync(fullSubB, { throwIfNoEntry: false })) continue;
+      if (subA !== subB) {
+        return compareNonSymlinkEntries(path.join(root, subA), fullSubB);
+      }
+    }
+    const parentRel = partsB.slice(0, -1).join("/");
+    const parentFull = parentRel ? path.join(root, parentRel) : root;
+    for (const name of fs.readdirSync(parentFull)) {
+      const toggled = name.replace(/[a-zA-Z]/, (ch) => (ch === ch.toLowerCase() ? ch.toUpperCase() : ch.toLowerCase()));
+      if (toggled !== name) {
+        return compareNonSymlinkEntries(path.join(parentFull, name), path.join(parentFull, toggled));
+      }
+    }
+    return process.platform === "win32" || process.platform === "darwin" ? "same" : "different";
+  } catch (err) {
+    if (isMissingPathError(err)) {
+      return process.platform === "win32" || process.platform === "darwin" ? "same" : "different";
+    }
+    return "unknown";
+  }
+}
 
 /** The open file for an AI that cannot open files. */
 function readActiveFile(): VirtualFile | undefined {
@@ -357,6 +529,8 @@ interface Turn {
   readonly isWorkflow?: boolean;
   readonly permission: ChatPermission;
   readonly signal: AbortSignal;
+  readonly baseline?: ReadonlyMap<string, ProposedFileBase>;
+  readonly turnStartInventory?: TurnStartInventory;
 }
 
 interface ActivePostApplyRun {
@@ -391,6 +565,9 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   #openCommands = false;
   #preview: LivePreview | null = null;
   #teamBoardPanel: TeamBoardPanel | null = null;
+  #fdeWorkbenchPanel: FdeWorkbenchPanel | null = null;
+  #evalHistory: EvalHistoryStore | null = null;
+  #onPersonaChanged: (() => void) | null = null;
   #teamBoardWrites: Promise<void> = Promise.resolve();
   #pendingBoardWrites = 0;
   #configuredProviders: readonly AiProviderId[] = [];
@@ -403,6 +580,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   readonly #secrets: VscodeSecretKeyStore;
   readonly #proposedProvider: VibecodeProposedContentProvider;
   readonly #agents: AgentController;
+  readonly #traceStore: RunTraceStore;
   readonly #undoStore: UndoStore;
   readonly #workspaceState: vscode.Memento | undefined;
   readonly #globalState: vscode.Memento | undefined;
@@ -422,6 +600,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     storageDir: string | null,
     workspaceState: vscode.Memento | undefined,
     openOnboarding: () => void,
+    traceStore?: RunTraceStore,
   ) {
     this.#workspaceState = workspaceState;
     this.#globalState = context.globalState;
@@ -430,6 +609,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     this.#secrets = secrets;
     this.#proposedProvider = proposedProvider;
     this.#userWorkflowsDir = storageDir ? path.join(storageDir, "workflows") : null;
+    this.#traceStore = traceStore ?? new RunTraceStore(workspaceState);
     this.#agents = new AgentController(
       storageDir,
       (provider) => secrets.getKey(provider),
@@ -438,6 +618,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         void this.refresh();
       },
       context.globalState,
+      { secrets: context.secrets, traceStore: this.#traceStore },
     );
     this.#undoStore = new UndoStore(context.storageUri?.fsPath ?? null);
     this.#chats = loadChats(this.#chatHistoryStore());
@@ -450,6 +631,152 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
 
   setTeamBoardPanel(panel: TeamBoardPanel): void {
     this.#teamBoardPanel = panel;
+  }
+
+  setFdeWorkbench(panel: FdeWorkbenchPanel, evalHistory: EvalHistoryStore): void {
+    this.#fdeWorkbenchPanel = panel;
+    this.#evalHistory = evalHistory;
+  }
+
+  setOnPersonaChanged(listener: () => void): void {
+    this.#onPersonaChanged = listener;
+  }
+
+  async runWorkspaceEvalSuite(
+    root: string,
+    suiteRel: string,
+    signal?: AbortSignal,
+    opts?: { readonly unattended?: boolean },
+  ): Promise<EvalRunReport> {
+    if (vscode.workspace.isTrusted === false) {
+      throw new Error(tr("Hãy xác nhận tin cậy thư mục này trước khi cho AI chạy."));
+    }
+    const cfg = getConfig();
+    const apiKey = (await this.#secrets.getKey(cfg.provider)) ?? "";
+    const agentSettings = readAgentSettings();
+    const { engine } = agentSettings;
+    const hasApi = Boolean(apiKey) || cfg.provider === "custom";
+    const primaryAgent: AgentId = engine !== "api" ? engine : apiAgentOf(cfg.provider);
+    const initialTried = new Set<AgentId>();
+    let activeAgent: AgentId = primaryAgent;
+    if (engine === "api" && !hasApi) {
+      initialTried.add(primaryAgent);
+      const standIn = await this.#agents.nextFallback(initialTried);
+      if (!standIn) {
+        throw new Error(tr`Chưa có API key cho ${cfg.provider}.`);
+      }
+      activeAgent = standIn;
+    }
+
+    let totalInputTokens = 0;
+    let totalOutputTokens = 0;
+    const callModel = async (
+      systemPrompt: string,
+      userPrompt: string,
+      sig: AbortSignal,
+    ): Promise<{ output: string; latencyMs: number; costUsd?: number }> => {
+      const started = Date.now();
+      const callTried = new Set<AgentId>(initialTried);
+      let candidate: AgentId = activeAgent;
+      for (;;) {
+        if (isCliAgentId(candidate)) {
+          const res = await this.#agents.writeText(candidate, systemPrompt, userPrompt, sig);
+          if (!res || res.status === "cancelled") {
+            sig.throwIfAborted();
+            throw new Error(tr("Đã dừng kiểm tra."));
+          }
+          if (res.status === "ok") {
+            activeAgent = candidate;
+            totalInputTokens += res.usage?.inputTokens ?? 0;
+            totalOutputTokens += res.usage?.outputTokens ?? 0;
+            const cliCost = typeof res.costUsd === "number" && Number.isFinite(res.costUsd) ? res.costUsd : undefined;
+            return {
+              output: res.text,
+              latencyMs: Math.max(1, Date.now() - started),
+              ...(cliCost !== undefined ? { costUsd: cliCost } : {}),
+            };
+          }
+          callTried.add(candidate);
+          this.#agents.noteFailure(candidate, res.errorKind, res.errorMessage);
+          const replaceable = (res.errorKind ?? "other") !== "other" && !sig.aborted;
+          const next = replaceable ? await this.#agents.nextFallback(callTried) : null;
+          if (!next) {
+            throw new Error(res.errorMessage ?? tr("AI trả lời trống."));
+          }
+          candidate = next;
+          continue;
+        }
+
+        const targetProvider = candidate.slice(4) as AiProviderId;
+        const targetKey = targetProvider === cfg.provider ? apiKey : ((await this.#secrets.getKey(targetProvider)) ?? "");
+        const targetModel =
+          targetProvider === cfg.provider
+            ? cfg.model
+            : (agentSettings.models[candidate] || DEFAULT_AI_MODELS[targetProvider]);
+        try {
+          let usage: AiUsage | undefined;
+          const output = await streamAiGeneration({
+            provider: targetProvider,
+            apiKey: targetKey || "ollama",
+            model: targetModel,
+            customEndpoint: cfg.customBaseUrl,
+            customBaseUrl: cfg.customBaseUrl,
+            systemPrompt,
+            userPrompt,
+            signal: sig,
+            onUsage: (u) => {
+              usage = u;
+            },
+          });
+          activeAgent = candidate;
+          totalInputTokens += usage?.inputTokens ?? 0;
+          totalOutputTokens += usage?.outputTokens ?? 0;
+          const estimated = usage ? estimateApiCostUsd(targetProvider, targetModel, usage) : null;
+          const costUsd = estimated !== null ? estimated : undefined;
+          return {
+            output,
+            latencyMs: Math.max(1, Date.now() - started),
+            ...(costUsd !== undefined ? { costUsd } : {}),
+          };
+        } catch (err) {
+          callTried.add(candidate);
+          const reason = describeFailure(err, labelOf(candidate), targetProvider, cfg.customBaseUrl);
+          this.#agents.noteFailure(candidate, reason.kind, reason.message);
+          const next =
+            sig.aborted || reason.kind === "other"
+              ? null
+              : await this.#agents.nextFallback(callTried);
+          if (!next) throw err;
+          candidate = next;
+        }
+      }
+    };
+
+    const evalSig = signal ?? new AbortController().signal;
+    const judgeFn: EvalJudgeFn = async (rubric, output) => {
+      const judgeRes = await callModel(
+        'You are an objective evaluation judge. Grade the assistant output strictly against the rubric and respond ONLY with a JSON object: {"pass": boolean, "score": number, "reason": string} where score is 0 to 1.',
+        `Rubric:\n${rubric}\n\nAssistant output:\n${output}`,
+        evalSig,
+      );
+      return parseLlmJudgeResponse(judgeRes.output);
+    };
+
+    const evalHistory = this.#evalHistory ?? new EvalHistoryStore(this.#workspaceState);
+    return runEvalSuiteFromWorkspace(
+      root,
+      suiteRel,
+      evalHistory,
+      (prompt, _vars, sig) => callModel("Answer the prompt accurately and concisely.", prompt, sig),
+      signal,
+      {
+        judgeFn,
+        traceStore: this.#traceStore,
+        inputTokens: () => totalInputTokens,
+        outputTokens: () => totalOutputTokens,
+        unattended: opts?.unattended,
+      },
+    );
   }
 
   get isWritingTeamBoard(): boolean {
@@ -794,6 +1121,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   }
 
   async refresh(): Promise<void> {
+    this.#onPersonaChanged?.();
     const configuredProviders = await this.#secrets.getConfiguredProviders();
     this.#configuredProviders = configuredProviders;
     if (!this.#view) return;
@@ -835,8 +1163,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     if (savedStep !== activeOnboardingStep) {
       void this.#globalState?.update(ONBOARDING_STEP_KEY, activeOnboardingStep);
     }
-    const rawTrack = this.#globalState?.get<string>(ONBOARDING_TRACK_KEY);
-    const onboardingTrack: OnboardingTrack = rawTrack === "pro" ? "pro" : "beginner";
+    const onboardingTrack: OnboardingTrack = trackOfPersona(cfg.persona);
     const onboarding: OnboardingViewState = {
       visible: Boolean(this.#globalState?.get<boolean>(ONBOARDING_GUIDE_VISIBLE_KEY)),
       track: onboardingTrack,
@@ -1318,7 +1645,42 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   }
 
   get #schedules(): readonly Schedule[] {
-    return this.#workspaceState?.get<Schedule[]>(SCHEDULES_KEY) ?? [];
+    const raw = this.#workspaceState?.get<unknown>(SCHEDULES_KEY);
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((item): item is Schedule => {
+      if (!item || typeof item !== "object") return false;
+      const s = item as Partial<Schedule>;
+      return (
+        typeof s.id === "string" &&
+        s.id.length > 0 &&
+        typeof s.goal === "string" &&
+        s.goal.trim().length > 0 &&
+        (s.repeat === "once" || s.repeat === "daily" || s.repeat === "weekdays" || s.repeat === "weekly") &&
+        typeof s.hour === "number" &&
+        Number.isInteger(s.hour) &&
+        s.hour >= 0 &&
+        s.hour <= 23 &&
+        typeof s.minute === "number" &&
+        Number.isInteger(s.minute) &&
+        s.minute >= 0 &&
+        s.minute <= 59 &&
+        typeof s.budgetMinutes === "number" &&
+        Number.isFinite(s.budgetMinutes) &&
+        s.budgetMinutes >= 0 &&
+        (s.maxRounds === undefined ||
+          (typeof s.maxRounds === "number" &&
+            Number.isInteger(s.maxRounds) &&
+            s.maxRounds >= 0 &&
+            s.maxRounds <= 500)) &&
+        Array.isArray(s.checks) &&
+        s.checks.every((c) => typeof c === "string") &&
+        (s.setupCommands === undefined ||
+          (Array.isArray(s.setupCommands) && s.setupCommands.every((c) => typeof c === "string"))) &&
+        typeof s.approvedScripts === "string" &&
+        typeof s.nextRun === "number" &&
+        Number.isFinite(s.nextRun)
+      );
+    });
   }
 
   async #saveSchedules(schedules: readonly Schedule[]): Promise<void> {
@@ -1359,6 +1721,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       goal,
       ...when,
       budgetMinutes: options.budgetMinutes,
+      ...(options.maxRounds !== undefined ? { maxRounds: options.maxRounds } : {}),
       ...(options.setupCommands !== undefined ? { setupCommands: options.setupCommands } : {}),
       checks: [...setupCommands, ...options.checks.filter((c) => !setupCommands.includes(c))],
       approvedScripts: options.approvedScripts,
@@ -1397,6 +1760,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         const setupSet = new Set(schedule.setupCommands ?? []);
         const options: AutopilotOptions = {
           budgetMinutes: schedule.budgetMinutes,
+          ...(schedule.maxRounds !== undefined ? { maxRounds: schedule.maxRounds } : {}),
           ...(schedule.setupCommands !== undefined ? { setupCommands: schedule.setupCommands } : {}),
           checks: schedule.setupCommands ? schedule.checks.filter((c) => !setupSet.has(c)) : schedule.checks,
           approvedScripts: schedule.approvedScripts,
@@ -1577,7 +1941,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     const current = readPostApplyConfig(this.#workspaceState);
     const picked = await pickPostApplyChecks(root, current);
     if (picked === null) return;
-    const isEmpty = picked.commands.length === 0 && picked.site === null;
+    const isEmpty =
+      picked.commands.length === 0 &&
+      picked.site === null &&
+      (!picked.evalSuites || picked.evalSuites.length === 0);
     await savePostApplyConfig(this.#workspaceState, isEmpty ? null : picked);
     if (isEmpty) {
       await this.#stopPostApplyForRoot(root, tr("Đã dừng kiểm tra."));
@@ -1591,7 +1958,11 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         return;
       }
       if (isEmpty) {
-        if (suggestPostApplyChecks(root).length === 0 && findSite(root) === null) {
+        if (
+          suggestPostApplyChecks(root).length === 0 &&
+          findSite(root) === null &&
+          discoverEvalSuites(root).length === 0
+        ) {
           void vscode.window.showInformationMessage(
             tr("Dự án này chưa có lệnh kiểm tra tự động hoặc trang web để mở."),
           );
@@ -1611,7 +1982,12 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       return;
     }
 
-    if (isEmpty && suggestPostApplyChecks(root).length === 0 && findSite(root) === null) {
+    if (
+      isEmpty &&
+      suggestPostApplyChecks(root).length === 0 &&
+      findSite(root) === null &&
+      discoverEvalSuites(root).length === 0
+    ) {
       void vscode.window.showInformationMessage(
         tr("Dự án này chưa có lệnh kiểm tra tự động hoặc trang web để mở."),
       );
@@ -1869,6 +2245,105 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     await this.#finishAnswer(turn, result.text, false, usage);
   }
 
+  /** Maps each proposed file path to the turn-start baseline hash and optional text. */
+  #pickFileBases(
+    baseline: ReadonlyMap<string, ProposedFileBase> | undefined,
+    inventory: TurnStartInventory | undefined,
+    files: readonly VirtualFile[],
+    root?: string,
+  ): Record<string, ProposedFileBase> | undefined {
+    if (!baseline || files.length === 0) return undefined;
+    const out: Record<string, ProposedFileBase> = {};
+    let baselineByLower: Map<string, string[]> | undefined;
+    let inventoryByLower: Map<string, string[]> | undefined;
+    const findBaselineIgnoreCase = (
+      clean: string,
+    ): { readonly kind: "same"; readonly base: ProposedFileBase } | { readonly kind: "unknown" } | undefined => {
+      if (!root) return undefined;
+      if (!baselineByLower) {
+        baselineByLower = new Map();
+        for (const key of baseline.keys()) {
+          const lower = key.toLowerCase();
+          const bucket = baselineByLower.get(lower);
+          if (bucket) bucket.push(key);
+          else baselineByLower.set(lower, [key]);
+        }
+      }
+      const candidates = baselineByLower.get(clean.toLowerCase());
+      if (!candidates) return undefined;
+      let sawUnknown = false;
+      for (const cand of candidates) {
+        const match = sameWorkspaceFileIgnoreCase(root, clean, cand);
+        if (match === "same") {
+          const found = baseline.get(cand);
+          if (found) return { kind: "same", base: found };
+        } else if (match === "unknown") {
+          sawUnknown = true;
+        }
+      }
+      return sawUnknown ? { kind: "unknown" } : undefined;
+    };
+    const checkInventoryIgnoreCase = (clean: string): EntryIdentityMatch => {
+      if (!root || !inventory) return "different";
+      if (!inventoryByLower) {
+        inventoryByLower = new Map();
+        for (const key of inventory.files) {
+          const lower = key.toLowerCase();
+          const bucket = inventoryByLower.get(lower);
+          if (bucket) bucket.push(key);
+          else inventoryByLower.set(lower, [key]);
+        }
+      }
+      const candidates = inventoryByLower.get(clean.toLowerCase());
+      if (!candidates) return "different";
+      let sawUnknown = false;
+      for (const cand of candidates) {
+        const match = sameWorkspaceFileIgnoreCase(root, clean, cand);
+        if (match === "same") return "same";
+        if (match === "unknown") sawUnknown = true;
+      }
+      return sawUnknown ? "unknown" : "different";
+    };
+    for (const f of files) {
+      const clean = sanitizeRelativeWorkspacePath(f.path.replaceAll("\\", "/")) ?? f.path;
+      const direct = baseline.get(clean);
+      if (direct) {
+        out[f.path] = direct;
+        continue;
+      }
+      const caseMatch = findBaselineIgnoreCase(clean);
+      if (caseMatch?.kind === "same") {
+        out[f.path] = caseMatch.base;
+        continue;
+      }
+      if (caseMatch?.kind === "unknown") {
+        out[f.path] = { baseHash: "unseen-existing-file" };
+        continue;
+      }
+      const inSkippedDir = clean.split("/").some((seg) => BASELINE_SKIP_DIRS.has(seg));
+      if (inventory && !inSkippedDir) {
+        const invMatch = inventory.files.has(clean) ? "same" : checkInventoryIgnoreCase(clean);
+        if (invMatch === "same" || invMatch === "unknown") {
+          // File existed at turn start (or disk identity could not be read due to EACCES):
+          // record a non-matching sentinel hash so Apply conservatively flags a conflict instead of overwriting it.
+          out[f.path] = { baseHash: "unseen-existing-file" };
+        } else if (inventory.complete) {
+          // Proven absent at turn start: preserve baseHash: null even if another tab created it mid-turn.
+          out[f.path] = { baseHash: null };
+        } else if (!root || probePathExistence(path.join(root, clean)) === "absent") {
+          out[f.path] = { baseHash: null };
+        } else {
+          out[f.path] = { baseHash: "unseen-existing-file" };
+        }
+      } else if (!root || probePathExistence(path.join(root, clean)) === "absent") {
+        out[f.path] = { baseHash: null };
+      } else {
+        out[f.path] = { baseHash: "unseen-existing-file" };
+      }
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  }
+
   /** Adds the answer to the chat and does with its files what the user allows. */
   async #finishAnswer(
     turn: Turn,
@@ -1897,10 +2372,13 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       return;
     }
     const files = parseVibeFilesFromResponse(text);
+    const rootForBases = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const fileBases = this.#pickFileBases(turn.baseline, turn.turnStartInventory, files, rootForBases);
     chat.push({
       role: "assistant",
       text,
       files,
+      ...(fileBases ? { fileBases } : {}),
       ...(memorySuggestion ? { memorySuggestion } : {}),
       ...(usage ? { usage } : {}),
     });
@@ -2081,7 +2559,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     });
   }
 
-  /** Files that Chat proposes. They are whole files, so they are compared with what is there now. */
+  /** Files that Chat proposes. Use the turn-start baseline when available so concurrent tabs merge safely. */
   async #applyFiles(
     chat: ChatSession,
     msg: SidebarChatMessage,
@@ -2092,8 +2570,17 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     if (!root) throw new Error(tr("Hãy mở một thư mục trước."));
     // When an answer has the same file twice, the last one counts.
     const changes = [...new Map(files.map((f) => [f.path, f])).values()].map(({ path: file, content }): FileChange => {
-      const baseHash = hashFile(path.join(root, file));
-      return { path: file, kind: baseHash === null ? "added" : "modified", content, baseHash, binary: false };
+      const recorded = msg.fileBases?.[file];
+      const baseHash = recorded ? recorded.baseHash : hashFile(path.join(root, file));
+      const baseContent = recorded?.baseContent;
+      return {
+        path: file,
+        kind: baseHash === null ? "added" : "modified",
+        content,
+        baseHash,
+        ...(typeof baseContent === "string" ? { baseContent } : {}),
+        binary: false,
+      };
     });
     await this.#applyChanges(chat, msg, changes, byUser);
   }
@@ -2125,7 +2612,15 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       );
     }
     if (result.applied.length > 0) {
-      void vscode.window.showInformationMessage(tr`Đã áp dụng ${result.applied.length} tệp.`);
+      const mergedCount = result.merged?.length ?? 0;
+      if (result.merged?.length) {
+        msg.mergedPaths = [...new Set([...(msg.mergedPaths ?? []), ...result.merged])];
+      }
+      void vscode.window.showInformationMessage(
+        mergedCount > 0
+          ? tr`Đã áp dụng ${result.applied.length} tệp (tự gộp an toàn ${mergedCount} tệp có thay đổi từ tab khác).`
+          : tr`Đã áp dụng ${result.applied.length} tệp.`,
+      );
     }
 
     let postApplyToStart: PostApplyConfig | null = null;
@@ -2135,22 +2630,39 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       this.#isPostApplyCheckEnabled() &&
       vscode.workspace.isTrusted !== false
     ) {
-      const savedConfig = readPostApplyConfig(this.#workspaceState);
-      standingConfig = savedConfig ?? undefined;
+      const fdeOn = vscode.workspace.getConfiguration("vibecode").get<boolean>("fde.enabled", false);
+      const rawSavedConfig = readPostApplyConfig(this.#workspaceState);
+      standingConfig = rawSavedConfig ?? undefined;
+      const savedConfig: PostApplyConfig | null = !rawSavedConfig
+        ? null
+        : fdeOn
+          ? rawSavedConfig
+          : rawSavedConfig.commands.length === 0 && rawSavedConfig.site === null
+            ? null
+            : {
+                commands: rawSavedConfig.commands,
+                site: rawSavedConfig.site,
+                approvedScripts: rawSavedConfig.approvedScripts,
+              };
       const allClean =
         this.#allMessageChangesApplied(chat, msg) &&
         result.conflicts.length === 0 &&
         result.unsaved.length === 0;
+      const appliedPathsNow = chat.appliedPaths(msg);
+      const hasMergedApplied =
+        Boolean(result.merged?.length) ||
+        Boolean(msg.mergedPaths?.some((p) => appliedPathsNow.has(p)));
       if (!savedConfig) {
-        if (!msg.changes && !msg.verifiedByTeam) {
+        if (!msg.changes && !msg.verifiedByTeam && !rawSavedConfig) {
           const hasSomethingToOffer =
             suggestPostApplyChecks(root).length > 0 ||
+            (fdeOn && discoverEvalSuites(root).length > 0) ||
             (readAgentSettings().uiCheck && findSite(root) !== null);
           if (hasSomethingToOffer) {
             msg.postApply = { state: "unconfigured", checks: [] };
           }
         }
-      } else if (msg.verifiedByTeam) {
+      } else if (msg.verifiedByTeam && !hasMergedApplied) {
         if (allClean && this.#appliedFilesUnchanged(root, chat, msg)) {
           const filtered = shouldSkipRedundantTeamChecks(savedConfig, msg.verifiedByTeam, true, {
             currentScripts: this.#readRootScripts(root),
@@ -2191,6 +2703,20 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     config: PostApplyConfig,
     standingConfig?: PostApplyConfig,
   ): Promise<void> {
+    const fdeOn = vscode.workspace.getConfiguration("vibecode").get<boolean>("fde.enabled", false);
+    const effectiveConfig: PostApplyConfig = fdeOn
+      ? config
+      : { commands: config.commands, site: config.site, approvedScripts: config.approvedScripts };
+    if (
+      effectiveConfig.commands.length === 0 &&
+      effectiveConfig.site === null &&
+      (!effectiveConfig.evalSuites || effectiveConfig.evalSuites.length === 0)
+    ) {
+      delete msg.postApply;
+      await this.#saveChatHistory();
+      await this.refresh();
+      return;
+    }
     let runEntry!: ActivePostApplyRun;
     let abort!: AbortController;
     await this.#runPostApplyOp(root, async () => {
@@ -2201,7 +2727,13 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       this.#latestPostApplyRun.set(msg, runEntry);
       msg.postApply = {
         state: "running",
-        activeStep: config.commands[0] ?? "UI Check",
+        activeStep:
+          effectiveConfig.commands[0] ??
+          (effectiveConfig.site
+            ? "UI Check"
+            : effectiveConfig.evalSuites?.[0]
+              ? `AI Eval: ${effectiveConfig.evalSuites[0]}`
+              : "UI Check"),
         checks: [],
       };
       await this.refresh();
@@ -2211,10 +2743,29 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
           const existingOrigin = (await this.#preview?.activeOriginFor(root)) ?? null;
           const report = await runPostApplyCheck({
             root,
-            config,
+            config: effectiveConfig,
             signal: abort.signal,
             appliedFiles: [...chat.appliedPaths(msg)],
             existingOrigin,
+            runEvalSuite: fdeOn
+              ? async (suiteRel, evalSignal) => {
+                  const rep = await this.runWorkspaceEvalSuite(root, suiteRel, evalSignal);
+                  return {
+                    passed: rep.passed,
+                    total: rep.total,
+                    regressions: rep.regressions.length,
+                    p95LatencyMs: rep.p95LatencyMs,
+                    costUsd: rep.totalCostUsd,
+                  };
+                }
+              : undefined,
+            isEvalSuiteEnabled: (suiteRel) => {
+              if (!vscode.workspace.getConfiguration("vibecode").get<boolean>("fde.enabled", false)) {
+                return false;
+              }
+              const liveCfg = readPostApplyConfig(this.#workspaceState);
+              return Boolean(liveCfg?.evalSuites?.includes(suiteRel));
+            },
             onUpdate: (partial) => {
               if (this.#postApplyRuns.get(root) !== runEntry || this.#latestPostApplyRun.get(msg) !== runEntry) return;
               msg.postApply = partial;
@@ -2321,17 +2872,8 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     chat.progress = [];
     chat.streamText = "";
     const isSpec = message.spec ?? this.#activeTab === "spec";
-    const turn: Turn = {
-      chat,
-      signal,
-      attachments,
-      prompt: message.prompt ?? message.text,
-      mode: message.mode ?? this.#runMode,
-      spec: isSpec,
-      specMode: isSpec ? (message.specMode ?? "solo") : "solo",
-      meetingDecisions: message.meetingDecisions,
-      permission: readAgentSettings().chatPermission ?? "ask",
-    };
+    const promptText = message.prompt ?? message.text;
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     let failed = false;
     chat.failed = false;
     const onAsk = (asking: boolean) => {
@@ -2339,6 +2881,46 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       void this.refresh();
     };
     try {
+      const canSnapshot = Boolean(root && vscode.workspace.isTrusted !== false);
+      const [rawBaseline, turnStartInventory] =
+        canSnapshot && root
+          ? await Promise.all([
+              captureProjectBaseline(root).catch(() => undefined),
+              scanExistingFilesAtTurnStart(root).catch(() => undefined),
+            ])
+          : [undefined, undefined];
+      let baseline = rawBaseline;
+      if (root && rawBaseline) {
+        const explicitCandidates = [
+          readOpenFileName(),
+          ...attachments.flatMap((a) => (a.kind === "project" ? [a.name] : [])),
+          ...readMentions(root, promptText),
+        ].filter((p): p is string => Boolean(p));
+        let mutable: Map<string, ProposedFileBase> | null = null;
+        for (const candidate of explicitCandidates) {
+          const clean = sanitizeRelativeWorkspacePath(candidate.replaceAll("\\", "/"));
+          if (!clean || (mutable ?? rawBaseline).has(clean)) continue;
+          const entry = captureExplicitBaselineEntry(root, clean);
+          if (entry) {
+            mutable ??= new Map(rawBaseline);
+            mutable.set(clean, entry);
+          }
+        }
+        if (mutable) baseline = mutable;
+      }
+      const turn: Turn = {
+        chat,
+        signal,
+        attachments,
+        prompt: promptText,
+        mode: message.mode ?? this.#runMode,
+        spec: isSpec,
+        specMode: isSpec ? (message.specMode ?? "solo") : "solo",
+        meetingDecisions: message.meetingDecisions,
+        permission: readAgentSettings().chatPermission ?? "ask",
+        ...(baseline ? { baseline } : {}),
+        ...(turnStartInventory ? { turnStartInventory } : {}),
+      };
       await this.#saveChatHistory();
       await this.refresh();
       await inTurnOf(onAsk, () => work(turn));
@@ -2527,10 +3109,13 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         text: summarizeMeetingText(nextRecord, decisions),
       };
     }
+    const rootForMeetingBases = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const fileBases = this.#pickFileBases(turn.baseline, turn.turnStartInventory, out.files, rootForMeetingBases);
     turn.chat.push({
       role: "assistant",
       text: out.text,
       files: out.files,
+      ...(fileBases ? { fileBases } : {}),
       ...(usage ? { usage } : {}),
     });
     if (!completeDraft) {
@@ -2724,6 +3309,9 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       },
     });
 
+    const recordDirectTrace = vscode.workspace.getConfiguration("vibecode").get<boolean>("fde.enabled", false);
+    const directTrace = recordDirectTrace ? new RunTraceCollector("chat", prompt) : null;
+    const directStarted = Date.now();
     let fullText: string;
     try {
       fullText = await request;
@@ -2734,7 +3322,23 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         signal.aborted || reason.kind === "other"
           ? null
           : await this.#agents.nextFallback(new Set([apiAgent]));
-      if (!next) throw err;
+      if (!next) {
+        if (directTrace) {
+          directTrace.addSpan({
+            tool: "stream_ai",
+            target: `${cfg.provider}/${cfg.model}`,
+            durationMs: Math.max(0, Date.now() - directStarted),
+            status: "error",
+            error: reason.message,
+          });
+          try {
+            await this.#traceStore.save(directTrace.finish(signal.aborted ? "cancelled" : "failed"));
+          } catch {
+            // Do not mask the primary request error if trace storage fails.
+          }
+        }
+        throw err;
+      }
       chat.streamText = "";
       await this.refresh();
       this.#showProgress(chat, this.#agents.describeStandIn(apiAgent, next));
@@ -2742,6 +3346,22 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     }
 
     const usage = this.#buildDirectApiUsage(cfg.provider, cfg.model, rawUsage);
+    if (directTrace) {
+      directTrace.addSpan({
+        tool: "stream_ai",
+        target: `${cfg.provider}/${cfg.model}`,
+        durationMs: Math.max(0, Date.now() - directStarted),
+        status: "ok",
+      });
+      if (rawUsage) {
+        directTrace.addUsage(rawUsage.inputTokens, rawUsage.outputTokens, usage?.costUsd ?? 0);
+      }
+      try {
+        await this.#traceStore.save(directTrace.finish("ok"));
+      } catch {
+        // Never discard a completed chat response when trace storage fails.
+      }
+    }
     await this.#finishAnswer(turn, fullText, cutOff, usage);
     if (cutOff) {
       chat.push({
@@ -2784,6 +3404,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       }
       case "openTeamBoard": {
         await this.openTeamBoard();
+        break;
+      }
+      case "openFdeWorkbench": {
+        await vscode.commands.executeCommand("vibecode.openFdeWorkbench");
         break;
       }
       case "setPostApplyCheck": {
@@ -3186,8 +3810,10 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         break;
       }
       case "setPersona": {
-        if (msg.value !== "dev" && msg.value !== "teach") break;
+        if (msg.value !== "dev" && msg.value !== "teach" && msg.value !== "fde") break;
         await savePersona(msg.value);
+        await this.#globalState?.update(ONBOARDING_TRACK_KEY, trackOfPersona(msg.value));
+        await saveFdeEnabled(msg.value === "fde");
         await this.refresh();
         break;
       }
@@ -3398,12 +4024,16 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       case "diffFile": {
         const mIdx = Number(msg.msgIndex);
         const fIdx = Number(msg.fileIndex);
-        const change = this.#chat.messages[mIdx]?.changes?.[fIdx];
+        const target = this.#chat.messages[mIdx];
+        const change = target?.changes?.[fIdx];
         const file = change
           ? { path: change.path, content: change.content ?? "" }
-          : this.#chat.messages[mIdx]?.files?.[fIdx];
+          : target?.files?.[fIdx];
         if (file) {
-          await previewFileDiffInVscode(this.#proposedProvider, file.path, file.content);
+          const base = change
+            ? { baseHash: change.baseHash, baseContent: change.baseContent }
+            : target?.fileBases?.[file.path];
+          await previewFileDiffInVscode(this.#proposedProvider, file.path, file.content, base);
         }
         break;
       }
@@ -3677,16 +4307,24 @@ export function activate(context: vscode.ExtensionContext): void {
   const updatePersonaBar = () => {
     const { persona } = getConfig();
     const en = currentUiLanguage() === "en";
-    personaBar.text = persona === "teach" ? "$(mortar-board) Vibecode: Teach" : "$(sparkle) Vibecode: Vibe";
+    personaBar.text =
+      persona === "teach"
+        ? "$(mortar-board) Vibecode: Teach"
+        : persona === "fde"
+          ? "$(layers) Vibecode: FDE"
+          : "$(sparkle) Vibecode: Vibe";
     personaBar.tooltip = en
-      ? "Click to switch between Vibe (concise) and Teach (step-by-step)"
-      : "Bấm để đổi giữa Vibe (trả lời gọn) và Teach (giải thích từng bước)";
+      ? "Click to switch mode: Vibe (concise) · Teach (step-by-step) · FDE (evals & ops)"
+      : "Bấm để đổi chế độ: Vibe (trả lời gọn) · Teach (giải thích từng bước) · FDE (kiểm thử & bàn giao)";
   };
   updatePersonaBar();
   personaBar.show();
 
-  const onboardingPanel = new OnboardingPanel(context);
   let sidebarProvider: VibecodeSidebarProvider;
+  const onboardingPanel = new OnboardingPanel(context, () => {
+    updatePersonaBar();
+    void sidebarProvider?.refresh();
+  });
   const handleOnboardingTrackChosen = (track: OnboardingTrack) => {
     if (track === "beginner") {
       sidebarProvider.beginOnboardingAtStep(0);
@@ -3709,6 +4347,7 @@ export function activate(context: vscode.ExtensionContext): void {
     context.subscriptions.push(onboardingSerializer);
   }
 
+  const traceStore = new RunTraceStore(context.workspaceState);
   sidebarProvider = new VibecodeSidebarProvider(
     context,
     auth,
@@ -3717,6 +4356,7 @@ export function activate(context: vscode.ExtensionContext): void {
     context.globalStorageUri?.fsPath ?? null,
     context.workspaceState,
     openOnboarding,
+    traceStore,
   );
   const teamBoardPanel = new TeamBoardPanel(
     context,
@@ -3724,6 +4364,10 @@ export function activate(context: vscode.ExtensionContext): void {
     (patch) => sidebarProvider.applyTeamBoardPatchFromPanel(patch),
   );
   sidebarProvider.setTeamBoardPanel(teamBoardPanel);
+  sidebarProvider.setOnPersonaChanged(() => {
+    updatePersonaBar();
+    onboardingPanel.refresh();
+  });
   closeCopies = async () => {
     sidebarProvider.stopAllPostApplyChecks();
     await sidebarProvider.closeChatCopies();
@@ -3789,6 +4433,14 @@ export function activate(context: vscode.ExtensionContext): void {
       void sidebarProvider.refresh();
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration("vibecode.persona")) {
+        const nextPersona = getConfig().persona;
+        const nextTrack = trackOfPersona(nextPersona);
+        if (context.globalState?.get<string>(ONBOARDING_TRACK_KEY) !== nextTrack) {
+          void context.globalState?.update(ONBOARDING_TRACK_KEY, nextTrack);
+        }
+        void saveFdeEnabled(nextPersona === "fde");
+      }
       if (e.affectsConfiguration("vibecode")) {
         updatePersonaBar();
         auth.refreshStatusBar();
@@ -3898,6 +4550,91 @@ export function activate(context: vscode.ExtensionContext): void {
   );
   reg("vibecode.createWorkflow", () => sidebarProvider.createWorkflow().catch(showError));
   reg("vibecode.manageWorkflows", () => sidebarProvider.manageWorkflows().catch(showError));
+
+  const evalHistory = new EvalHistoryStore(context.workspaceState);
+  const fdeWorkbench = new FdeWorkbenchPanel(context, traceStore, evalHistory);
+  sidebarProvider.setFdeWorkbench(fdeWorkbench, evalHistory);
+  context.subscriptions.push(
+    fdeWorkbench,
+    traceStore.onDidChange(() => void fdeWorkbench.refresh()),
+  );
+
+  const ensureFdeEnabled = async (): Promise<boolean> => {
+    const cfg = vscode.workspace.getConfiguration("vibecode");
+    if (cfg.get<boolean>("fde.enabled", false)) return true;
+    const enableBtn = tr("Bật FDE");
+    const picked = await vscode.window.showWarningMessage(
+      tr("Tính năng FDE đang tắt. Bật FDE Workbench và kiểm thử AI Eval?"),
+      { modal: true },
+      enableBtn,
+    );
+    if (picked !== enableBtn) return false;
+    await saveFdeEnabled(true);
+    return true;
+  };
+
+  reg("vibecode.openFdeWorkbench", async () => {
+    if (!(await ensureFdeEnabled())) return;
+    await fdeWorkbench.open().catch(showError);
+  });
+  reg("vibecode.runEvals", async (rawSuitePath?: unknown) => {
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    if (!root) return void vscode.window.showInformationMessage(tr("Hãy mở một thư mục trước."));
+    if (vscode.workspace.isTrusted === false) {
+      return void vscode.window.showWarningMessage(tr("Hãy xác nhận tin cậy thư mục này trước khi cho AI chạy."));
+    }
+    if (!(await ensureFdeEnabled())) return;
+    const suites = discoverEvalSuites(root);
+    if (suites.length === 0) {
+      return void vscode.window.showInformationMessage(tr("Chưa có bộ kiểm thử .vibecode/evals/*.eval.json hoặc promptfooconfig.yaml."));
+    }
+    const target =
+      typeof rawSuitePath === "string" && suites.includes(rawSuitePath)
+        ? rawSuitePath
+        : suites.length === 1
+          ? suites[0]
+          : (await vscode.window.showQuickPick(suites, { title: tr("Chọn bộ kiểm thử AI Eval") }));
+    if (!target) return;
+    try {
+      const rep = await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Notification, title: `AI Eval: ${target}`, cancellable: true },
+        (_progress, token) => {
+          const stop = new AbortController();
+          token.onCancellationRequested(() => stop.abort());
+          return sidebarProvider.runWorkspaceEvalSuite(root, target, stop.signal);
+        },
+      );
+      void vscode.window.showInformationMessage(
+        tr`Eval "${rep.suiteName}": đạt ${rep.passed}/${rep.total} (${rep.passRate}%), P95 ${rep.p95LatencyMs}ms, hồi quy: ${rep.regressions.length}.`,
+      );
+      await fdeWorkbench.refresh();
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") return;
+      void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
+    }
+  });
+  reg("vibecode.generateHandover", async () => {
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    if (!root) return void vscode.window.showInformationMessage(tr("Hãy mở một thư mục trước."));
+    if (vscode.workspace.isTrusted === false) {
+      return void vscode.window.showWarningMessage(tr("Hãy xác nhận tin cậy thư mục này trước khi cho AI chạy."));
+    }
+    if (!(await ensureFdeEnabled())) return;
+    try {
+      const res = generateHandoverRunbook(root, uiLanguage());
+      const written = await createProjectFiles([{ path: res.relPath, content: res.content }]);
+      if (!written || (written.written.length === 0 && written.kept.length === 0)) return;
+      const targetFile = path.join(root, res.relPath);
+      if (fs.existsSync(targetFile)) {
+        await vscode.window.showTextDocument(vscode.Uri.file(targetFile));
+      }
+      void vscode.window.showInformationMessage(
+        written.written.length > 0 ? tr`Đã tạo ${res.relPath}.` : describeCreatedFiles(written),
+      );
+    } catch (err) {
+      void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
+    }
+  });
   const feedback = new FeedbackForm(auth, String(context.extension?.packageJSON?.version ?? ""));
   context.subscriptions.push(feedback);
   reg("vibecode.giveFeedback", () => feedback.open());
@@ -3938,14 +4675,19 @@ export function activate(context: vscode.ExtensionContext): void {
   });
 
   reg("vibecode.toggleTeachMode", async () => {
-    const cfg = vscode.workspace.getConfiguration("vibecode");
-    const current = cfg.get<IdePersona>("persona") || "dev";
-    const next: IdePersona = current === "dev" ? "teach" : "dev";
+    const current = getConfig().persona;
+    const next: IdePersona = current === "dev" ? "teach" : current === "teach" ? "fde" : "dev";
     await savePersona(next);
+    await context.globalState?.update(ONBOARDING_TRACK_KEY, trackOfPersona(next));
+    await saveFdeEnabled(next === "fde");
     updatePersonaBar();
     await sidebarProvider.refresh();
     void vscode.window.showInformationMessage(
-      `${next === "teach" ? tr("Đã chuyển sang Teach: AI giải thích từng bước.") : tr("Đã chuyển sang Vibe: AI trả lời gọn.")}`,
+      next === "teach"
+        ? tr("Đã chuyển sang Teach: AI giải thích từng bước.")
+        : next === "fde"
+          ? tr("Đã chuyển sang FDE: AI ưu tiên kiểm thử Eval, bảo mật và bàn giao vận hành.")
+          : tr("Đã chuyển sang Vibe: AI trả lời gọn."),
     );
   });
 

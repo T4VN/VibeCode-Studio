@@ -132,11 +132,30 @@ test("ACP: Grok and OpenCode start with their commands turned off", async (t) =>
   assert.equal(CLI_INFO.kiro.binary, "kiro-cli");
   assert.deepEqual(CLI_INFO.kiro.loginArgs, ["login"]);
   assert.equal(UNSAFE_ARGS.test("--trust-all-tools"), true);
+
+  const copilot = await run("copilot", "ok", cwd);
+  assert.equal(copilot.result.status, "ok");
+  assert.deepEqual(JSON.parse(copilot.result.text).args.slice(-2), ["--acp", "--stdio"]);
+  assert.equal(CLI_INFO.copilot.label, "GitHub Copilot CLI");
+  assert.equal(CLI_INFO.copilot.binary, "copilot");
+  assert.deepEqual(CLI_INFO.copilot.loginArgs, ["login"]);
+  for (const flag of ["--allow-all", "--allow-all-tools", "--allow-all-paths", "--allow-all-urls"]) {
+    assert.equal(UNSAFE_ARGS.test(flag), true, flag);
+  }
 });
 
 test("ACP: arguments that skip the permission step are refused", async (t) => {
   const cwd = folder(t);
-  for (const arg of ["--yolo", "--always-approve", "--dangerously-skip-permissions", "--permission-mode=bypassPermissions"]) {
+  for (const arg of [
+    "--yolo",
+    "--always-approve",
+    "--allow-all",
+    "--allow-all-tools",
+    "--allow-all-paths",
+    "--allow-all-urls",
+    "--dangerously-skip-permissions",
+    "--permission-mode=bypassPermissions",
+  ]) {
     const result = await createCliBackend("acp", () => process.execPath, [fake, "ok", arg]).run(
       { cwd, access: "read", instructions: "", prompt: "x", timeoutMs: 5_000, signal: new AbortController().signal },
       () => {},

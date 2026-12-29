@@ -813,17 +813,18 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
     }
 
     if (env.serverRunning) {
+      const isExposed = Boolean(env.dockerContainerRunning && env.dockerExposed);
       return `
       <div class="vb-setup-box">
         <div class="vb-setup-head">
           <span class="vb-setup-title">${tr("n8n trên máy này")}</span>
-          <span class="vb-pill-running">${tr("● Đang chạy")}</span>
+          <span class="vb-pill-running"><span class="vb-live-dot" aria-hidden="true"></span><span>${tr("Đang chạy")}</span></span>
         </div>
         <div class="vb-muted">${tr("Địa chỉ:")} <code>${escapeHtml(hostLabel)}</code>${env.dockerContainerRunning ? " (Docker)" : ""}</div>
-        <button type="button" class="vb-btn vb-btn-primary" data-action="openN8nUi">${svgIcon("globe", 13)}<span>${tr("Mở n8n")}</span></button>
+        <button type="button" class="vb-btn${isExposed ? "" : " vb-btn-primary"}" data-action="openN8nUi">${svgIcon("globe", 13)}<span>${tr("Mở n8n")}</span></button>
         ${
-          env.dockerContainerRunning && env.dockerExposed
-            ? `<div class="vb-muted">${tr("⚠ Máy khác trong mạng cũng mở được n8n này. Hãy tạo lại để chỉ máy này dùng, dữ liệu vẫn giữ.")}</div>
+          isExposed
+            ? `<div class="vb-warn-note">${svgIcon("alert", 13)}<span>${tr("Máy khác trong mạng cũng mở được n8n này. Hãy tạo lại để chỉ máy này dùng, dữ liệu vẫn giữ.")}</span></div>
                <button type="button" class="vb-btn vb-btn-primary" data-action="startDockerN8n">${svgIcon("refresh", 13)}<span>${tr("Tạo lại cho an toàn")}</span></button>`
             : ""
         }
@@ -915,14 +916,14 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
       : data.localFiles.length === 0
         ? tr("<div class=\"vb-muted\">Chưa có quy trình nào.</div>")
         : data.localFiles
-            .map((f) => {
+            .map((f, idx) => {
               const linked = this.#getLinkForUri(f.uri);
               return `<div class="vb-row">
                 <span class="vb-path" title="${escapeHtml(f.label)}">${escapeHtml(f.label)}${linked ? ` <span class="vb-muted">#${escapeHtml(linked.id)}</span>` : ""}</span>
                 <div class="vb-row-actions">
                   <button type="button" class="vb-btn-sm" data-action="previewFile" data-file="${escapeHtml(f.uri.toString())}">${tr("Sơ đồ")}</button>
                   <button type="button" class="vb-btn-sm" data-action="openFile" data-file="${escapeHtml(f.uri.toString())}">${tr("JSON")}</button>
-                  <button type="button" class="vb-btn-sm vb-btn-primary" data-action="pushFile" data-file="${escapeHtml(f.uri.toString())}">${linked ? tr("Cập nhật") : tr("Đưa lên n8n")}</button>
+                  <button type="button" class="vb-btn-sm${idx === 0 ? " vb-btn-primary" : ""}" data-action="pushFile" data-file="${escapeHtml(f.uri.toString())}">${linked ? tr("Cập nhật") : tr("Đưa lên n8n")}</button>
                 </div>
               </div>`;
             })
@@ -962,7 +963,10 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
     .vb-setup-box { border-radius: 8px; border: 1px solid var(--vb-accent-border); background: var(--vb-surface-soft); padding: 8px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
     .vb-setup-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
     .vb-setup-title { font-size: 12.5px; font-weight: 600; color: var(--vb-bright); }
-    .vb-pill-running { font-size: 12px; font-weight: 600; color: var(--vb-ok); background: var(--vb-ok-soft); border: 1px solid var(--vb-ok); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+    .vb-pill-running { font-size: 12px; font-weight: 600; color: var(--vb-ok); background: var(--vb-ok-soft); border: 1px solid var(--vb-ok); border-radius: 999px; padding: 2px 8px; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; }
+    .vb-live-dot { width: 7px; height: 7px; border-radius: 999px; background: currentColor; flex-shrink: 0; }
+    .vb-warn-note { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; color: var(--vb-warn); line-height: 1.4; overflow-wrap: anywhere; }
+    .vb-warn-note svg { flex-shrink: 0; margin-top: 2px; }
     .vb-name { font-size: 13px; font-weight: 600; color: var(--vb-bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .vb-muted { font-size: 12px; color: var(--vb-muted); line-height: 1.4; overflow-wrap: anywhere; }
     .vb-path { font-size: 12.5px; color: var(--vb-bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 135px; }
@@ -980,6 +984,7 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
     .vb-btn-sm.vb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent-line); color: var(--vb-on-accent); }
     .vb-btn-sm.vb-btn-primary:hover { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); color: var(--vb-on-accent); }
     input, textarea { width: 100%; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--vb-border-strong); background: var(--vb-field); color: var(--vb-bright); font-family: inherit; font-size: 13px; }
+    :where(button, input, textarea):focus-visible { outline: 2px solid var(--vb-focus); outline-offset: 2px; }
     textarea { resize: vertical; }
     label { font-size: 12px; color: var(--vb-muted); display: block; margin-bottom: 3px; }
     .vb-status { font-size: 12.5px; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--vb-accent-border); background: var(--vb-accent-soft); color: var(--vb-bright); overflow-wrap: anywhere; }

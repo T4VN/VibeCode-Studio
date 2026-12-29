@@ -1,6 +1,6 @@
 import { tr, uiLanguage } from "@vibecode/studio-ui";
 import { randomBytes } from "node:crypto";
-import { escapeHtml } from "./webview-ui-kit.ts";
+import { escapeHtml, pageColorsCss } from "./webview-ui-kit.ts";
 
 /** The feedback form and its request, which uses the same API as the contact page of t4vn.com. */
 
@@ -96,25 +96,27 @@ export function buildFeedbackHtml(app: string): string {
 <html lang="${uiLanguage()}">
 <head>
 <meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';" />
 <title>${tr("Gửi góp ý")}</title>
-<style nonce="${nonce}">
-  body { max-width: 560px; margin: 0 auto; padding: 24px 16px; font-family: var(--vscode-font-family); font-size: 13px; color: var(--vscode-foreground); }
-  h1 { font-size: 20px; margin: 0 0 16px; }
-  label, legend { display: block; margin: 14px 0 6px; font-weight: 600; padding: 0; }
-  select, textarea, input[type="email"] { box-sizing: border-box; width: 100%; padding: 7px 8px; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 4px; }
+<style nonce="${nonce}">${pageColorsCss()}
+  body { max-width: 560px; margin: 0 auto; padding: 24px 16px; font-family: var(--vscode-font-family, sans-serif); font-size: 13px; background: var(--vscode-editor-background, var(--vb-bg)); color: var(--vb-text); }
+  h1 { font-size: 20px; margin: 0 0 16px; color: var(--vb-bright); }
+  label, legend { display: block; margin: 14px 0 6px; font-weight: 600; padding: 0; color: var(--vb-bright); }
+  select, textarea, input[type="email"] { box-sizing: border-box; width: 100%; padding: 7px 8px; font: inherit; color: var(--vb-bright); background: var(--vb-field); border: 1px solid var(--vb-border-strong); border-radius: 6px; }
   textarea { min-height: 110px; resize: vertical; }
   fieldset { border: 0; margin: 14px 0 0; padding: 0; }
   legend { margin-top: 0; }
   .levels { display: flex; flex-wrap: wrap; gap: 6px; }
-  .levels label { flex: 1 1 90px; margin: 0; padding: 8px 6px; font-weight: 400; text-align: center; border: 1px solid var(--vscode-panel-border); border-radius: 4px; cursor: pointer; }
-  .levels input { display: block; margin: 0 auto 4px; accent-color: var(--vscode-focusBorder); }
-  .levels label:has(:checked) { border-color: var(--vscode-focusBorder); background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
-  :focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
-  .note { margin: 14px 0; color: var(--vscode-descriptionForeground); }
+  .levels label { flex: 1 1 90px; margin: 0; padding: 8px 6px; font-weight: 400; text-align: center; border: 1px solid var(--vb-border-strong); background: var(--vb-surface); color: var(--vb-text); border-radius: 6px; cursor: pointer; }
+  .levels input { display: block; margin: 0 auto 4px; accent-color: var(--vb-accent); }
+  .levels label:has(:checked) { border-color: var(--vb-accent-border); background: var(--vb-accent-soft); color: var(--vb-bright); }
+  .note { margin: 14px 0; color: var(--vb-muted); line-height: 1.45; }
   .actions { display: flex; justify-content: flex-end; gap: 8px; }
-  button { padding: 6px 14px; font: inherit; border: 0; border-radius: 4px; cursor: pointer; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
-  button[type="submit"] { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+  button { padding: 6px 14px; font: inherit; font-weight: 500; border: 1px solid var(--vb-border-strong); border-radius: 6px; cursor: pointer; color: var(--vb-bright); background: var(--vb-surface-soft); }
+  button:hover:not(:disabled) { border-color: var(--vb-accent-border); }
+  button[type="submit"] { color: var(--vb-on-accent); background: var(--vb-accent); border-color: var(--vb-accent-line); }
+  button[type="submit"]:hover:not(:disabled) { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); }
   button:disabled { opacity: .6; cursor: default; }
 </style>
 </head>
