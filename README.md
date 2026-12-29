@@ -72,22 +72,22 @@ You do not need a T4VN account to use AI.
 
 | | |
 |---|---|
-| **Chat** | Ask about your code or fix something small, with a diff for every change. Paste screenshots and files, name project files with `@`, and run several chats at the same time with safe Patience 3-way merging when non-overlapping edits touch the same file |
-| **You choose the freedom** | Plan only, ask before each change, or accept edits with undo. Secret files, runnable configs, Eval datasets and AI instruction files still wait for your click |
-| **Post-apply checks** | Run the test, typecheck, local AI Eval or UI Check commands you approved for this folder right after applying files |
-| **FDE Workbench (`MCP` · `Eval` · `Trace`)** | Connect whitelisted HTTPS/localhost MCP servers (`SecretStorage` tokens), run Golden Dataset `.eval.json` suites (with LLM-as-a-Judge & Promptfoo YAML export), inspect local Run Traces (25-run ring buffer in VS Code `workspaceState`, keeping Git clean with zero telemetry), and generate `docs/HANDOVER.md` runbooks |
-| **Project notes & `/workflows`** | Offers to save repeated conventions to `.vibecode/memory.md` after you review the wording, and turns frequent requests into reusable `/custom-name` commands |
+| **Chat & `/compact`** | Ask about your code or fix something small, with a diff for every change. Paste screenshots and files, name project files with `@`, compact long threads with `/compact` (keeping Undo intact), and run several chats at the same time with Patience 3-way merging (plus optional anchor-verified **AI Merge Arbiter**) |
+| **You choose the freedom** | Plan only, ask before each change, or accept edits with undo. Secret files, runnable configs, specs, hooks, Eval datasets, AI instruction files and AI-merged conflicts still wait for your click |
+| **Post-apply checks & Hooks** | Run approved test, typecheck, local AI Eval or UI Check commands after applying files, plus opt-in **Safe Local Event Hooks** (`.vibecode/hooks.json` on save, task completion, or before commit) |
+| **FDE Workbench (`MCP` · `Eval` · `Trace`)** | Unified in-copy tool & check loop across API, CLI and ACP (`commandLoopMode`), whitelisted HTTPS/localhost MCP servers (`SecretStorage` tokens & `onDemandOnly` loading), Golden Dataset `.eval.json` suites, local Run Traces in `workspaceState` (zero telemetry), and `docs/HANDOVER.md` runbooks (with static Cron & Multi-Spec rollups) |
+| **Project notes & Vibecode Powers** | Saves repeated conventions to `.vibecode/memory.md` after you review the wording, and turns `.vibecode/workflows/*.md` into `/custom-name` commands or contextual **Vibecode Powers** (`triggers`, `mcp`, `autoActivate`) |
 | **Usage & cost footer** | Shows token counts, estimated API key cost or CLI-reported quota below each answer |
-| **Templates** | Start with a personal page, a React app, a sample online shop, or 3 FDE starter packs (RAG Chatbot, Hybrid Automation, Ops Portal) |
-| **Specs (`Solo` & `Meeting`)** | Write a spec with one AI in **Solo**, or let Product, Engineering and Risk weigh in and debate once in **Meeting** so you decide trade-offs before writing the spec |
-| **Team & AI Role Board** | A Planner, a Coder and a Reviewer share the work. Assign models, specialist roles and fallbacks on the drag-and-drop **AI Role Board** |
+| **Templates & Team Spaces** | Start with a personal page, a React app, an online shop, 3 **Self-Hosted Team Spaces** on Cloudflare Workers + D1 (Content Planner, Design Board, Event & Q&A Hub), or 3 FDE starter packs (RAG Chatbot, Hybrid Automation, Ops Portal) |
+| **Multi-Spec (`Solo` & `Meeting`)** | Manage multiple `feature`, `bugfix`, and `quick` specs under `.vibecode/specs/<slug>/` in **Solo** or 3-seat read-only **Meeting** mode |
+| **Team, `Flow ↔ Board` & Live Feed** | Planner, parallel Coders and Reviewer share the work with an identical-error **Circuit-Breaker**. Switch the **AI Role Board** between **Column Board** and SVG **Flow Diagram**, watch real-time `thinking` in **AI Live Feed** (`/live-feed`), steer or pause mid-run, and consult read-only **Roundtable** roles |
 | **Autopilot** | Give a goal and let the team work for 15m–8h, a custom duration (up to 168h), or unlimited time with an optional round limit, now or on a schedule. You apply the result |
 | **Vibe, Teach & FDE** | Concise output for pros (`Vibe`), step-by-step explanations for learners (`Teach`), or eval- & handover-focused delivery (`FDE`) |
 | **Deploy** | Cloudflare, Vercel, Netlify or GitHub Pages, with your own account. The app scans for secret keys first |
 | **Preview** | Runs your project and opens it beside the chat. When a command fails, one click asks the AI to fix it |
 | **Debug and Git** | Creates the `F5` setup, fixes reported problems and writes commit messages |
 | **All commands** | Type `/` in the chat box to search everything the app can do |
-| **Automation** | Open **n8n** directly inside the editor, preview `.n8n.json` visual graphs, update (`PUT`), pull back to Git, run **AI Fix** on failed executions, and deploy **Cloudflare** online schedules |
+| **Automation** | Open **n8n** directly inside the editor, drag-and-drop & quick-edit `.n8n.json` visual graphs (`Ctrl+Z`, proactive credential checks), update (`PUT`), pull back to Git, run **AI Fix** on failed executions, and deploy **Cloudflare** online schedules |
 | **UI Check** (optional) | Opens your site in a hidden browser and reports page errors |
 | **Security scan** | Finds common weaknesses on your computer, without calling AI |
 | **Website rules** (optional) | Reminds the AI of privacy law (Vietnam, EU, US), policy pages and SEO. This is not legal advice |

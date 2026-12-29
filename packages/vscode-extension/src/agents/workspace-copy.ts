@@ -102,7 +102,7 @@ export function alwaysAsks(relPath: string): boolean {
     /(^|\/)\.(cursorrules|windsurfrules|clinerules)$/i.test(clean) ||
     /(^|\/)\.github\/copilot-instructions\.md$/i.test(clean) ||
     /(^|\/)promptfooconfig\.(ya?ml|json)$/i.test(clean) ||
-    /(^|\/)\.vibecode\/(memory\.md$|workflows(\/|$)|evals(\/|$))/i.test(clean)
+    /(^|\/)\.vibecode\/(memory\.md$|hooks\.json$|workflows(\/|$)|evals(\/|$)|specs(\/|$)|spec-templates(\/|$))/i.test(clean)
   );
 }
 
@@ -167,6 +167,49 @@ function parseSegment(text: string): PatternToken[] {
     }
     return new RegExp(`^${token.slice(-1).replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}$`);
   });
+}
+
+function expandSingleBraceGroup(pattern: string): string[] {
+  const open = pattern.indexOf("{");
+  if (open < 0) return [pattern];
+  const close = pattern.indexOf("}", open + 1);
+  if (close < 0) return [pattern];
+  const prefix = pattern.slice(0, open);
+  const suffix = pattern.slice(close + 1);
+  const items = pattern
+    .slice(open + 1, close)
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 8);
+  return items.length > 0 ? items.map((item) => `${prefix}${item}${suffix}`) : [pattern];
+}
+
+/**
+ * Linear-time wildcard glob matcher (`*`, `**`, `?`, `[...]`, and one `{a,b}` group up to 8 choices).
+ * Never compiles untrusted unbounded regular expressions, so repository globs cannot trigger ReDoS.
+ */
+export function matchGlobPattern(relPath: string, globPattern: string): boolean {
+  const cleanPath = normalizeRelPath(relPath);
+  if (!cleanPath || cleanPath.startsWith("../") || cleanPath === "..") return false;
+  const trimmed = globPattern.trim().replaceAll("\\", "/").replace(/^\/+/, "").replace(/\/+$/, "");
+  if (!trimmed) return false;
+  for (const variant of expandSingleBraceGroup(trimmed)) {
+    const anchored = variant.includes("/");
+    try {
+      const segments = variant
+        .split("/")
+        .filter(Boolean)
+        .map((part): PatternSegment => (part === "**" ? part : parseSegment(part)));
+      if (segments.length === 0) continue;
+      if (!anchored) segments.unshift("**");
+      if (segments.at(-1) === "**") segments.push(["*"]);
+      if (matchesPath(segments, cleanPath)) return true;
+    } catch {
+      // Malformed character class in pattern fails closed.
+    }
+  }
+  return false;
 }
 
 interface IgnoreRule {

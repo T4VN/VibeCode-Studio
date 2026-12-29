@@ -116,6 +116,13 @@ export async function runAutopilot(req: AutopilotRequest): Promise<AutopilotOutc
     if (outcome.error) return end(signal.aborted ? interrupted() : "failed", outcome, outcome.error);
     if (!outcome.plan || outcome.plan.steps.length === 0) return end("finished");
     learned.push(...outcome.learned);
+    if (outcome.circuitBreakerTripped) {
+      if (outcome.changes.length > 0) {
+        last = outcome;
+        rounds.push(outcome.plan.summary);
+      }
+      return end("no-progress", outcome);
+    }
     const stuck = fingerprint(outcome) === fingerprint(last);
     last = outcome;
     if (stuck) return end("no-progress");

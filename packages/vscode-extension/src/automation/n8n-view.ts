@@ -9,6 +9,7 @@ import {
   buildN8nGeneratorPrompt,
   getLatestFailedN8nExecution,
   getN8nWorkflow,
+  listN8nCredentialMetadata,
   listN8nWorkflows,
   N8nHttpError,
   n8nLinkKey,
@@ -17,9 +18,10 @@ import {
   serializeN8nKey,
   setN8nWorkflowActive,
   updateN8nWorkflow,
+  validateLocalWorkflowBeforePush,
   validateN8nBaseUrl,
-  validateN8nWorkflowJson,
   type N8nConnection,
+  type N8nCredentialListOutcome,
   type N8nWorkflowLink,
   type N8nWorkflowLinkMap,
   type N8nWorkflowSummary,
@@ -106,7 +108,20 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
       getBaseUrl: () => this.#getBaseUrl(),
       getLinkedWorkflow: (uri) => this.#getLinkForUri(uri),
       debugWorkflow: (id, name) => this.#debugWorkflowById(id, name),
+      listCredentials: () => this.#listRemoteCredentialsSafe(),
     });
+  }
+
+  async #listRemoteCredentialsSafe(): Promise<N8nCredentialListOutcome | null> {
+    const checkUrl = validateN8nBaseUrl(this.#getBaseUrl());
+    if (!checkUrl.ok) return null;
+    const apiKey = await this.#getApiKey(checkUrl.url);
+    if (!apiKey) return null;
+    try {
+      return await listN8nCredentialMetadata(checkUrl.url, apiKey);
+    } catch {
+      return null;
+    }
   }
 
   #readLinks(): N8nWorkflowLinkMap {
@@ -762,9 +777,10 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
     }
     try {
       const bytes = await vscode.workspace.fs.readFile(uri);
-      const validated = validateN8nWorkflowJson(new TextDecoder().decode(bytes));
-      if (!validated.ok) return { ok: false, error: validated.error };
+      const rawText = new TextDecoder().decode(bytes);
       const relPath = this.#relPathOf(uri);
+      const validated = validateLocalWorkflowBeforePush(relPath, rawText);
+      if (!validated.ok) return { ok: false, error: validated.error };
       const existing = this.#getLinkForUri(uri);
       let saved: N8nWorkflowSummary;
       let updated = false;

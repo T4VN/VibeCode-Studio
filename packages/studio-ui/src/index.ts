@@ -7,6 +7,7 @@ export { escapeHtml, renderRichChatMarkdown, stripVibeFileBlocks } from "./ui/ma
 export {
   CURATED_VSCODE_EXTENSIONS,
   buildIdeSystemPrompt,
+  buildSpecRules,
   SPEC_RULES,
   fdeRule,
   teachRule,
@@ -18,6 +19,7 @@ export type {
   IdeDiagnosticItem,
   IdePersona,
   ProjectTask,
+  SpecKind,
   VscodeDebugBlueprint,
 } from "./ide/ide-agent.ts";
 

@@ -26,6 +26,7 @@ export function listCommands(workflows: readonly WorkflowSummary[] = []): Comman
       title: tr("Trò chuyện"),
       items: [
         { id: "remember", name: "/remember", hint: tr("Ghi điều mọi AI cần nhớ về dự án này"), insert: "/remember " },
+        { id: "compact", name: "/compact", hint: tr("Tóm tắt bớt tin nhắn cũ, vẫn giữ nút hoàn tác tệp"), command: "vibecode.compactChat" },
         { id: "mention", name: tr("@ nhắc tới tệp"), hint: tr("Chọn tệp hoặc thư mục để AI xem"), insert: "@" },
         { id: "attach", name: tr("Gửi kèm ảnh hoặc tệp"), hint: tr("Hoặc dán bằng Ctrl+V, kéo thả vào ô chat"), message: { type: "pickAttachments" } },
         { id: "new-chat", name: tr("Chat mới"), hint: tr("Mở tab mới, chat cũ vẫn còn"), message: { type: "clearChat" } },
@@ -63,6 +64,7 @@ export function listCommands(workflows: readonly WorkflowSummary[] = []): Comman
       title: tr("Đặc tả"),
       items: [
         { id: "spec", name: tr("Tạo đặc tả mới"), hint: tr("Yêu cầu, thiết kế và việc cần làm"), command: "vibecode.newSpec" },
+        { id: "spec-switch", name: tr("Chọn hoặc tạo đặc tả khác"), hint: tr("Quản lý nhiều đặc tả theo tính năng hoặc lỗi cần sửa"), command: "vibecode.switchSpec" },
         { id: "spec-add", name: tr("Thêm đoạn đang chọn vào đặc tả"), hint: tr("Thành việc cần làm hoặc lỗi cần sửa"), command: "vibecode.addToSpec" },
         { id: "spec-branch", name: tr("Viết đặc tả từ nhánh Git"), hint: tr("Cho phần code đã làm rồi"), message: { type: "specFromBranch" } },
         { id: "spec-templates", name: tr("Dùng mẫu đặc tả của riêng bạn"), hint: tr("Đặc tả mới viết theo đề mục của bạn"), message: { type: "specTemplates" } },
@@ -72,6 +74,7 @@ export function listCommands(workflows: readonly WorkflowSummary[] = []): Comman
       title: tr("Git và đăng web"),
       items: [
         { id: "commit", name: tr("Viết lời commit"), hint: tr("AI đọc thay đổi rồi điền sẵn"), command: "vibecode.generateCommitMessage" },
+        { id: "hooks-precommit", name: tr("Chạy kiểm tra trước khi commit"), hint: tr("Chạy các lệnh onBeforeCommit trong .vibecode/hooks.json"), command: "vibecode.runBeforeCommitHooks" },
         { id: "release-notes", name: tr("Viết ghi chú phát hành"), hint: tr("Có gì mới cho người dùng, lấy từ các commit"), message: { type: "releaseNotes" } },
         { id: "preview", name: tr("Xem thử website"), hint: tr("Mở trang web trên máy bạn"), command: "vibecode.livePreview" },
         { id: "check-site", name: tr("Kiểm tra website"), hint: tr("Trang chính sách, luật và SEO"), command: "vibecode.checkWebsite" },
@@ -84,6 +87,7 @@ export function listCommands(workflows: readonly WorkflowSummary[] = []): Comman
       items: [
         { id: "workflow-new", name: tr("Lưu quy trình riêng (/lệnh)"), hint: tr("Biến yêu cầu hay dùng thành lệnh /tên-riêng"), command: "vibecode.createWorkflow" },
         { id: "workflow-manage", name: tr("Quản lý quy trình riêng"), hint: tr("Mở sửa hoặc xóa các lệnh /tên-riêng"), command: "vibecode.manageWorkflows" },
+        { id: "hooks-manage", name: tr("Tự kiểm tra khi lưu hoặc commit (Hooks)"), hint: tr("Mở và bật/tắt .vibecode/hooks.json cho dự án"), command: "vibecode.manageHooks" },
         { id: "schedule", name: tr("Đặt lịch cho Autopilot"), hint: tr("AI tự làm vào giờ bạn chọn"), command: "vibecode.addSchedule" },
         { id: "n8n", name: tr("Quy trình n8n"), hint: tr("Tạo bằng AI, đưa lên n8n và bật"), command: "vibecode.n8nView.focus" },
         { id: "cron", name: tr("Lịch chạy trên mạng"), hint: tr("Cron job trên Cloudflare, chạy cả khi tắt máy"), command: "vibecode.cronView.focus" },
@@ -92,6 +96,7 @@ export function listCommands(workflows: readonly WorkflowSummary[] = []): Comman
     {
       title: tr("Dự án và cài đặt"),
       items: [
+        { id: "live-feed", name: tr("Bảng trực tiếp Đội AI (/live-feed)"), hint: tr("Xem luồng suy nghĩ, góp ý giữa chừng và bàn tròn @vai-trò"), command: "vibecode.openLiveFeed" },
         { id: "fde-workbench", name: tr("Mở FDE Workbench"), hint: tr("Quản lý MCP, chạy AI Eval và xem Run Trace"), command: "vibecode.openFdeWorkbench" },
         { id: "run-evals", name: tr("Chạy kiểm thử AI (Eval)"), hint: tr("Chạy bộ Golden Dataset .eval.json trong dự án"), command: "vibecode.runEvals" },
         { id: "handover", name: tr("Xuất tài liệu bàn giao"), hint: tr("Tạo docs/HANDOVER.md từ cấu trúc dự án"), command: "vibecode.generateHandover" },

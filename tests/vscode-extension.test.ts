@@ -46,7 +46,7 @@ test("Pages use the editor's theme colours, and green only in Vibecode Studio", 
   assert.deepEqual(names(inVsCode), names(inApp));
 
   const srcDir = path.join(rootDir, "packages", "vscode-extension", "src");
-  for (const page of ["onboarding.ts", "sidebar-webview.ts", "team-board.ts", "fde/fde-workbench.ts", "feedback-form.ts", "automation/cron-view.ts", "automation/n8n-view.ts", "automation/n8n-preview-graph.ts"]) {
+  for (const page of ["onboarding.ts", "sidebar-webview.ts", "team-board.ts", "live-feed.ts", "fde/fde-workbench.ts", "feedback-form.ts", "automation/cron-view.ts", "automation/n8n-view.ts", "automation/n8n-preview-graph.ts"]) {
     const source = readFileSync(path.join(srcDir, page), "utf8");
     assert.doesNotMatch(source, /color: ?#|rgba\((?:109|143|94), ?/, `${page} must take its colours from pageColorsCss()`);
     for (const [, name] of source.matchAll(/var\((--vb-[\w-]+)/g)) {
@@ -2416,13 +2416,38 @@ test("OnboardingPanel revives persisted tabs, disposes completed/duplicate zombi
   assert.match(n8nSource, /class="vb-btn\$\{isExposed \? "" : " vb-btn-primary"\}" data-action="openN8nUi"/);
   assert.match(n8nSource, /class="vb-btn-sm\$\{idx === 0 \? " vb-btn-primary" : ""\}" data-action="pushFile"/);
 
-  // Extension manifest exposes quick language switching, application-scoped 3-mode persona, and GitHub Copilot CLI (ACP)
+  // Extension manifest exposes quick language switching, application-scoped 3-mode persona, GitHub Copilot CLI (ACP), and v1.6.0 commands & safe-off application settings
   const pkgJson = JSON.parse((await import("node:fs")).readFileSync(path.resolve("packages/vscode-extension/package.json"), "utf8"));
+  const nlsVi = JSON.parse((await import("node:fs")).readFileSync(path.resolve("packages/vscode-extension/package.nls.vi.json"), "utf8"));
+  const nlsEn = JSON.parse((await import("node:fs")).readFileSync(path.resolve("packages/vscode-extension/package.nls.json"), "utf8"));
+  assert.equal(pkgJson.version, "1.6.0");
   assert.ok(pkgJson.contributes.commands.some((c: { command: string }) => c.command === "vibecode.switchLanguage"));
   assert.ok(pkgJson.contributes.menus["view/title"].some((m: { command: string }) => m.command === "vibecode.switchLanguage"));
-  assert.equal(pkgJson.contributes.configuration.properties["vibecode.persona"].scope, "application");
-  assert.deepEqual(pkgJson.contributes.configuration.properties["vibecode.persona"].enum, ["dev", "teach", "fde"]);
-  assert.ok(pkgJson.contributes.configuration.properties["vibecode.engine"].enum.includes("copilot"));
-  assert.equal(pkgJson.contributes.configuration.properties["vibecode.agents.copilotPath"].scope, "machine");
+  for (const cmdId of [
+    "vibecode.compactChat",
+    "vibecode.switchSpec",
+    "vibecode.manageHooks",
+    "vibecode.runBeforeCommitHooks",
+    "vibecode.openLiveFeed",
+  ]) {
+    assert.ok(pkgJson.contributes.commands.some((c: { command: string }) => c.command === cmdId), `Missing command ${cmdId}`);
+  }
+  const props = pkgJson.contributes.configuration.properties;
+  assert.equal(props["vibecode.persona"].scope, "application");
+  assert.deepEqual(props["vibecode.persona"].enum, ["dev", "teach", "fde"]);
+  assert.ok(props["vibecode.engine"].enum.includes("copilot"));
+  assert.equal(props["vibecode.agents.copilotPath"].scope, "machine");
+  assert.equal(props["vibecode.hooks.enabled"].scope, "application");
+  assert.equal(props["vibecode.hooks.enabled"].default, false);
+  assert.equal(props["vibecode.agents.commandLoopMode"].scope, "application");
+  assert.equal(props["vibecode.agents.commandLoopMode"].default, "off");
+  assert.deepEqual(props["vibecode.agents.commandLoopMode"].enum, ["off", "ask", "approved-scripts"]);
+  assert.equal(props["vibecode.agents.semanticMergeArbiter"].scope, "application");
+  assert.equal(props["vibecode.agents.semanticMergeArbiter"].default, false);
+  for (const match of JSON.stringify(pkgJson).matchAll(/"%([^%]+)%"/g)) {
+    const key = match[1];
+    assert.equal(typeof nlsVi[key], "string", `Missing key ${key} in package.nls.vi.json`);
+    assert.equal(typeof nlsEn[key], "string", `Missing key ${key} in package.nls.json`);
+  }
 });
 

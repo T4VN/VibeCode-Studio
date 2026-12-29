@@ -2106,4 +2106,302 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Eval file {0} has no test cases (empty tests).",
   "Ca kiểm thử \"{0}\" trong {1} có assertion không hợp lệ: \"{2}\".":
     "Test case \"{0}\" in {1} has an unsupported assertion: \"{2}\".",
+  "Lịch nội dung & phân công nhóm":
+    "Team Content Planner",
+  "Bảng kế hoạch bài viết 4 cột, lưu trên Cloudflare D1 + đồng bộ n8n.":
+    "4-column editorial board backed by Cloudflare D1 + n8n sync.",
+  "Bảng chốt thiết kế & phương án":
+    "Design & Decision Mood Board",
+  "So sánh phương án, bình chọn và khóa quyết định của nhóm trên Cloudflare D1.":
+    "Compare options, vote, and lock team decisions on Cloudflare D1.",
+  "Trang sự kiện & gom câu hỏi Q&A":
+    "Team Event & Live Q&A Hub",
+  "Đăng ký tham dự, bình chọn câu hỏi trực tiếp trên Cloudflare D1 và đồng bộ n8n.":
+    "Event RSVPs and live question voting on Cloudflare D1 with n8n sync.",
+  "Tóm tắt bớt tin nhắn cũ, vẫn giữ nút hoàn tác tệp":
+    "Summarize older messages while keeping file undo history",
+  "Chọn hoặc tạo đặc tả khác":
+    "Switch or create another spec",
+  "Quản lý nhiều đặc tả theo tính năng hoặc lỗi cần sửa":
+    "Manage multiple specs by feature or bugfix",
+  "Chạy kiểm tra trước khi commit":
+    "Run pre-commit checks",
+  "Chạy các lệnh onBeforeCommit trong .vibecode/hooks.json":
+    "Run onBeforeCommit commands from .vibecode/hooks.json",
+  "Tự kiểm tra khi lưu hoặc commit (Hooks)":
+    "Auto-checks on save or commit (Hooks)",
+  "Mở và bật/tắt .vibecode/hooks.json cho dự án":
+    "Open and toggle .vibecode/hooks.json for this project",
+  "Bảng trực tiếp Đội AI (/live-feed)":
+    "AI Live Feed (/live-feed)",
+  "Xem luồng suy nghĩ, góp ý giữa chừng và bàn tròn @vai-trò":
+    "Watch live reasoning, steer mid-run, and ask @role roundtable",
+  "Hãy đợi lượt trả lời hiện tại xong rồi mới nén cuộc trò chuyện.":
+    "Wait for the current reply to finish before compacting the chat.",
+  "Cuộc trò chuyện này còn ngắn, chưa cần nén.":
+    "This conversation is still short and does not need compacting yet.",
+  "Cho phép và chạy":
+    "Allow and run",
+  "Tắt Hooks":
+    "Disable Hooks",
+  "Các lệnh trong package.json vừa thay đổi nên cần bạn xác nhận lại:":
+    "Scripts in package.json changed, so please confirm again:",
+  "Hook này muốn chạy các lệnh sau trong thư mục dự án:":
+    "This Hook wants to run the following commands in the project folder:",
+  "Bật Hooks cho Vibecode":
+    "Enable Hooks in Vibecode",
+  "Đã mở .vibecode/hooks.json. Hiện Event Hooks đang tắt — bạn có muốn bật ngay không?":
+    "Opened .vibecode/hooks.json. Event Hooks are currently off — enable them now?",
+  "Chưa có lệnh onBeforeCommit nào đang bật trong .vibecode/hooks.json.":
+    "No enabled onBeforeCommit checks found in .vibecode/hooks.json.",
+  "Kiểm tra trước khi commit đã đạt.":
+    "Pre-commit checks passed.",
+  "Vẫn tiếp tục":
+    "Continue anyway",
+  "Kiểm tra trước khi commit chưa đạt.":
+    "Pre-commit checks failed.",
+  "Bản xem trước của tệp này không còn trong bộ nhớ tạm.":
+    "The preview snapshot for this file is no longer in temporary memory.",
+  "Bạn":
+    "You",
+  "Ngắt và làm lại vai":
+    "Interrupt and rerun role",
+  "Đã đạt giới hạn ngắt vai":
+    "Role interrupt limit reached",
+  "Chỉ đạo chung":
+    "Team guidance",
+  "Bàn tròn":
+    "Roundtable",
+  "Tính năng mới (Feature)":
+    "New feature (Feature)",
+  "Đầy đủ yêu cầu, thiết kế và việc cần làm":
+    "Full requirements, design, and task checklist",
+  "Sửa lỗi (Bugfix)":
+    "Bug fix (Bugfix)",
+  "Tái hiện lỗi, nguyên nhân gốc và test chống hồi quy":
+    "Reproduction steps, root cause, and regression tests",
+  "Việc nhỏ (Quick)":
+    "Quick task (Quick)",
+  "Gọn nhẹ 2–5 đầu việc nhỏ":
+    "Lightweight 2–5 checklist items",
+  "Chọn loại đặc tả mới":
+    "Choose the new spec type",
+  "Tên đặc tả mới":
+    "New spec title",
+  "Ví dụ: Thanh toán QR, Sửa lỗi đăng nhập...":
+    "Example: QR checkout, Fix sign-in bug...",
+  "Mã thư mục đặc tả (.vibecode/specs/<mã>)":
+    "Spec folder slug (.vibecode/specs/<slug>)",
+  "Chỉ dùng chữ thường a-z, số 0-9 và dấu gạch ngang (2–48 ký tự, khác 'default').":
+    "Use only lowercase a-z, digits 0-9, and hyphens (2–48 characters, not 'default').",
+  "+ Tạo đặc tả mới...":
+    "+ Create new spec...",
+  "Đang mở":
+    "Active",
+  "Chọn hoặc tạo đặc tả dự án":
+    "Switch or create a project spec",
+  "Vẫn nén tin cũ":
+    "Compact older messages anyway",
+  "Một số tin nhắn cũ vẫn còn tệp đề xuất chưa áp dụng. Nếu nén bây giờ, các bản đề xuất cũ đó sẽ được đóng lại (tệp đã áp dụng vẫn giữ nút Hoàn tác).":
+    "Some older messages still have unapplied proposed files. Compacting now closes those older proposals (already applied files keep their Undo button).",
+  "Duyệt lệnh Hook \"{0}\"?":
+    "Approve Hook \"{0}\" commands?",
+  "Đặc tả ({0}): {1}":
+    "Spec ({0}): {1}",
+  "Đã nén gọn {0} tin nhắn cũ.":
+    "Compacted {0} older {0|message|messages}.",
+  "Họp đặc tả":
+    "Spec Meeting",
+  "Kiểm tra xung đột":
+    "Decision Gate",
+  "Trước kế hoạch":
+    "Before Plan",
+  "Gộp thay đổi":
+    "Merge",
+  "Hoàn tất":
+    "Done",
+  "Đưa vào chỉ dẫn bước tới":
+    "Promote to next-step guidance",
+  "Các phiên chat":
+    "Chat sessions",
+  "Làn song song 1":
+    "Parallel Lane 1",
+  "Làn song song 2":
+    "Parallel Lane 2",
+  "Dòng suy nghĩ trực tiếp, 2 làn viết code song song và thảo luận bàn tròn sẽ hiện tại đây. Bạn cũng có thể đặt câu hỏi chỉ-đọc cho @all ở ô bên dưới.":
+    "Live reasoning, parallel coder lanes, and roundtable replies appear here. You can also ask @all a read-only roundtable question below.",
+  "Đang chờ hết bước…":
+    "Pausing after step…",
+  "Tạm dừng sau bước này":
+    "Pause after this step",
+  "Bảng trực tiếp Đội AI":
+    "AI Live Feed",
+  "Dừng":
+    "Stop",
+  "Các chặng thực thi":
+    "Execution stages",
+  "Chọn vai nhận chỉ dẫn":
+    "Choose guidance recipient",
+  "Thảo luận bàn tròn hoặc chỉ đạo bước kế tiếp":
+    "Roundtable discussion or next-step guidance",
+  "Hỏi bàn tròn @all (chỉ đọc) hoặc gửi chỉ dẫn cho bước tới (Enter để gửi)…":
+    "Ask @all in read-only roundtable or send next-step guidance (Enter to send)…",
+  "Ngắt vai đang chọn, khôi phục bản sao của bước đó và chạy lại theo chỉ dẫn mới":
+    "Interrupt the selected role, restore that step's copy checkpoint, and rerun with new guidance",
+  "Ngắt & Đổi hướng":
+    "Interrupt & Redirect",
+  "Đã ẩn {0} bước cũ":
+    "Hid {0} older {0|step|steps}",
+  "Xem trước bản sao (chỉ đọc): {0}":
+    "Copy preview (read-only): {0}",
+  "Mẫu cơ bản":
+    "Starter templates",
+  "Không gian nhóm tự chủ":
+    "Self-hosted team spaces",
+  "Mẫu thực chiến FDE":
+    "FDE production templates",
+  "Tính năng":
+    "Feature",
+  "Đặc tả chung":
+    "Default spec",
+  "Chọn bộ đặc tả":
+    "Select active spec",
+  "Đặc tả mới":
+    "New spec",
+  "Tìm đặc tả…":
+    "Search specs…",
+  "Tìm đặc tả":
+    "Search specs",
+  "Không tìm thấy đặc tả phù hợp":
+    "No matching specs",
+  "Đặc tả tính năng mới":
+    "New feature spec",
+  "Đặc tả sửa lỗi":
+    "New bugfix spec",
+  "Đặc tả nhanh":
+    "New quick spec",
+  "Ẩn thông báo Hook":
+    "Dismiss Hook notice",
+  "Chạy rà soát":
+    "Run review",
+  "Xem diễn biến đội AI":
+    "View AI Live Feed",
+  "Tệp này có xung đột đã được AI Trọng tài gộp ngữ nghĩa. Hãy bấm Xem khác biệt trước khi Áp dụng.":
+    "This file had a conflict resolved by the AI Semantic Merge Arbiter. Review View diff before clicking Apply.",
+  "Đã gộp bằng AI — hãy xem Diff":
+    "AI-merged — review Diff",
+  "Mẫu dự án FDE & AI":
+    "FDE & AI starters",
+  "Không gian nhóm tự chủ (Cloudflare + D1)":
+    "Self-hosted team spaces (Cloudflare + D1)",
+  "Tạm dừng":
+    "Paused",
+  "Mở bảng trực tiếp":
+    "Open Live Feed",
+  "Tiến độ thực hiện":
+    "Execution progress",
+  "Ghim ngữ cảnh này cho cuộc trò chuyện":
+    "Pin this context for this chat",
+  "Đang chạy Hook \"{0}\"…":
+    "Running Hook \"{0}\"…",
+  "Hook \"{0}\" báo lỗi khi chạy {1}.":
+    "Hook \"{0}\" failed while running {1}.",
+  "Hook \"{0}\" báo lỗi.":
+    "Hook \"{0}\" failed.",
+  "Hook \"{0}\" sẵn sàng rà soát.":
+    "Hook \"{0}\" is ready to review.",
+  "Đã tóm tắt {0} tin nhắn trước đó":
+    "Summarized {0} earlier {0|message|messages}",
+  "{0} vai đang chạy":
+    "{0} active {0|role|roles}",
+  "Đang dùng ngữ cảnh: {0}":
+    "Active context: {0}",
+  "Ghim ngữ cảnh {0}":
+    "Pin context {0}",
+  "Tắt ngữ cảnh {0}":
+    "Dismiss context {0}",
+  "Bật ngữ cảnh: {0}":
+    "Enable context: {0}",
+  "Đang mở bàn tròn chỉ đọc":
+    "Running read-only roundtable",
+  "Viết đặc tả":
+    "Write spec",
+  "[Cảnh báo: scripts trong package.json đã thay đổi so với bản bạn đã duyệt]":
+    "[Warning: scripts in package.json changed since your approval]",
+  "Bàn tròn đã dừng vì một AI tự ý sửa tệp trong bản sao chỉ đọc.":
+    "Roundtable stopped because an AI modified files inside the read-only copy.",
+  "Đã gộp thay đổi trùng vùng của hai nhánh.":
+    "Merged overlapping edits from both parallel branches.",
+  "Đã tạm dừng sau bước hiện tại.":
+    "Paused after the current step.",
+  "Đã tiếp tục lượt chạy.":
+    "Resumed the run.",
+  "Không khôi phục sạch bản sao sau khi ngắt vai đang sửa tệp. Đã dừng lượt chạy để bảo vệ dự án.":
+    "Could not cleanly restore the workspace copy after interrupting a writable role. Stopped the run to protect the project.",
+  "Đã ngắt để chạy lại theo chỉ dẫn mới.":
+    "Interrupted to rerun with updated guidance.",
+  "Đã gộp sạch thay đổi từ 2 nhánh viết song song.":
+    "Cleanly merged changes from both parallel coder branches.",
+  "Cùng một lỗi lặp lại sau lượt sửa đầu — chuyển cho AI viết code thứ hai đổi hướng xử lý":
+    "Identical failure repeated after the first fix round — switching to the secondary coder for a fresh approach",
+  "Đã dừng vòng tự sửa sớm vì cùng một lỗi xuất hiện liên tiếp mà chưa đổi được hướng giải quyết.":
+    "Stopped the auto-fix loop early because the exact same failure repeated without progress.",
+  "Kiểm tra":
+    "Check",
+  "{0} · chạy lại theo chỉ dẫn mới":
+    "{0} · rerunning with new guidance",
+  "{0} · chuyển sang AI dự phòng":
+    "{0} · switching to fallback AI",
+  "Đang nhờ Trọng tài AI gộp xung đột trên {0}":
+    "Asking AI Merge Arbiter to resolve conflict in {0}",
+  "Trọng tài AI đã gộp {0} (cần bạn xem Diff trước khi áp dụng).":
+    "AI Merge Arbiter resolved {0} (review Diff before applying).",
+  "Không đưa quy trình lên n8n vì phát hiện khóa bí mật trong tệp: {0}. Hãy chuyển khóa vào mục Credentials của n8n.":
+    "Blocked workflow upload to n8n because leaked secrets were detected in: {0}. Move secrets to n8n Credentials instead.",
+  "Tên tham số không hợp lệ.":
+    "Invalid parameter name.",
+  "Không dùng biểu thức $env trong quy trình n8n. Hãy đặt giá trị thường hoặc dùng Credentials của n8n.":
+    "Do not use $env expressions in n8n workflows. Use plain values or n8n Credentials instead.",
+  "Không tìm thấy bước cần sửa trong tệp JSON.":
+    "Could not find the target node in the JSON file.",
+  "Tọa độ bước không hợp lệ.":
+    "Invalid node coordinates.",
+  "Chỉ hỗ trợ chỉnh nhanh tham số trên bước Settings / Set.":
+    "Quick parameter editing is only supported on Settings / Set nodes.",
+  "Trạng thái bước":
+    "Node status",
+  "Tắt bước này":
+    "Disable this node",
+  "Bật lại bước này":
+    "Enable this node",
+  "Chưa có trên n8n này":
+    "Missing on this n8n server",
+  "Cần chọn lại tài khoản trong n8n":
+    "Re-select credential in n8n",
+  "Chỉnh nhanh cấu hình (Settings)":
+    "Quick-edit parameters (Settings)",
+  "Lưu cấu hình bước":
+    "Save node settings",
+  "Mẹo: Kéo các bước hoặc nhấn Alt + Phím mũi tên để sắp lại sơ đồ (Ctrl+Z để hoàn tác).":
+    "Tip: Drag nodes or press Alt + Arrow keys to rearrange the diagram (Ctrl+Z to undo).",
+  "Thiếu {0} tài khoản trên n8n":
+    "Missing {0} {0|credential|credentials} on n8n",
+  "Đủ {0} tài khoản trên n8n":
+    "{0} {0|credential|credentials} ready on n8n",
+  "Hãy tin cậy thư mục dự án trước khi sửa tệp quy trình.":
+    "Trust this project folder before editing workflow files.",
+  "Chỉ hỗ trợ chỉnh nhanh các tệp .n8n.json trong dự án.":
+    "Quick-edit only supports .n8n.json files inside the project.",
+  "Không tìm thấy tệp quy trình trên đĩa.":
+    "Workflow file not found on disk.",
+  "Không sửa tệp quy trình qua liên kết tượng trưng (symlink).":
+    "Refusing to edit a workflow file through a symbolic link (symlink).",
+  "Không đọc được đường dẫn thật của tệp quy trình.":
+    "Could not resolve the real path of the workflow file.",
+  "Không được phép sửa tệp bí mật.":
+    "Editing secret files is not allowed.",
+  "Tệp quy trình nằm ngoài thư mục dự án đang mở.":
+    "The workflow file is outside the open project folder.",
+  "Đã lưu thay đổi vào tệp quy trình.":
+    "Saved changes to the workflow file.",
 };

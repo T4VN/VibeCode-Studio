@@ -49,10 +49,11 @@ import type { FileChange } from "./agents/workspace-copy.ts";
 import type { Attachment } from "./attachments.ts";
 import type { ChatStatus } from "./chat-session.ts";
 import { listCommands } from "./command-list.ts";
+import type { HookEventType, HookNoticeState } from "./hooks.ts";
 import type { UiLanguage, UiLanguageSetting } from "./i18n.ts";
 import type { OnboardingViewState } from "./onboarding.ts";
-import { taskKey, type SpecPart, type SpecState, type SpecTask } from "./specs.ts";
-import type { WorkflowSummary } from "./workflows.ts";
+import { taskKey, type SpecKind, type SpecPart, type SpecState, type SpecSummary, type SpecTask } from "./specs.ts";
+import type { WorkflowScope, WorkflowSummary } from "./workflows.ts";
 import {
   escapeHtml,
   guideUrl,
@@ -271,6 +272,44 @@ export interface SidebarChatMessage {
   readonly usage?: MessageUsage;
   /** [Part 3] Multi-role specification meeting record and decision state. */
   meeting?: MeetingRecord;
+  /** [v1.6.0 - /compact] Number of older chat messages summarized into this message. */
+  readonly compactedCount?: number;
+  /** [v1.6.0 - Merge Arbiter] Relative paths resolved by AI Semantic Merge Arbiter (always requires manual diff review). */
+  arbiterMergedPaths?: readonly string[];
+}
+
+export type SidebarSpecItem =
+  | SpecSummary
+  | {
+      readonly slug: string;
+      readonly title: string;
+      readonly kind: SpecKind;
+      readonly hasRequirements?: boolean;
+      readonly hasDesign?: boolean;
+      readonly hasTasks?: boolean;
+      readonly tasksDone?: number;
+      readonly tasksTotal?: number;
+      readonly totalTasks?: number;
+      readonly doneTasks?: number;
+      readonly parts?: readonly SpecPart[];
+      readonly updatedAtMs: number;
+    };
+
+export interface SidebarHookNotice {
+  readonly id?: string;
+  readonly hookId: string;
+  readonly title?: string;
+  readonly hookName?: string;
+  readonly event?: HookEventType;
+  readonly status: "running" | "passed" | "failed" | "prompt-ready";
+  readonly detail?: string;
+  readonly activeCommand?: string;
+  readonly failure?: TerminalFailure;
+  readonly pendingPrompt?: {
+    readonly text?: string;
+    readonly workflowSlug?: string;
+    readonly filePath?: string;
+  };
 }
 
 export interface SidebarChatEntry {
@@ -350,6 +389,43 @@ export interface SidebarWebviewState {
   readonly suggestMemory?: boolean;
   readonly showUsage?: boolean;
   readonly specMode?: SpecRunMode;
+  readonly specs?: readonly SidebarSpecItem[];
+  readonly activeSpecSlug?: string;
+  readonly activePowers?: readonly {
+    readonly slug: string;
+    readonly title: string;
+    readonly scope: WorkflowScope;
+    readonly reason: "explicit" | "pinned" | "auto-trigger";
+  }[];
+  readonly suggestedPowers?: readonly { readonly slug: string; readonly title: string }[];
+  readonly hookNotice?: HookNoticeState | SidebarHookNotice | null;
+  readonly liveFeedSummary?: {
+    readonly stageLabel: string;
+    readonly activeCount: number;
+    readonly paused: boolean;
+  } | null;
+}
+
+function specKindLabel(kind: SpecKind): string {
+  if (kind === "bugfix") return tr("Sửa lỗi");
+  if (kind === "quick") return tr("Nhanh");
+  return tr("Tính năng");
+}
+
+function specProgressCounts(item: SidebarSpecItem): { readonly done: number; readonly total: number } {
+  const done =
+    "doneTasks" in item && typeof item.doneTasks === "number"
+      ? item.doneTasks
+      : "tasksDone" in item && typeof item.tasksDone === "number"
+        ? item.tasksDone
+        : 0;
+  const total =
+    "totalTasks" in item && typeof item.totalTasks === "number"
+      ? item.totalTasks
+      : "tasksTotal" in item && typeof item.tasksTotal === "number"
+        ? item.tasksTotal
+        : 0;
+  return { done, total };
 }
 
 /** The task list of the spec, with a button that gives one task to the AI. */
@@ -365,6 +441,68 @@ function renderSpec(state: SidebarWebviewState, en: boolean): string {
   };
   const open = spec?.tasks.filter((t) => !t.done) ?? [];
   const done = spec?.tasks.filter((t) => t.done) ?? [];
+  const rawSpecs = state.specs ?? [];
+  const activeSlug = state.activeSpecSlug || rawSpecs[0]?.slug || "default";
+  const fallbackSpecs: readonly SidebarSpecItem[] =
+    rawSpecs.length > 0
+      ? rawSpecs
+      : spec
+        ? [
+            {
+              slug: activeSlug,
+              title: activeSlug === "default" ? tr("Đặc tả chung") : activeSlug,
+              kind: "feature",
+              doneTasks: done.length,
+              totalTasks: spec.tasks.length,
+              updatedAtMs: 0,
+            },
+          ]
+        : [];
+  const activeItem =
+    fallbackSpecs.find((s) => s.slug === activeSlug) ??
+    fallbackSpecs[0] ??
+    null;
+  const activeTitle = activeItem
+    ? activeItem.title || (activeItem.slug === "default" ? tr("Đặc tả chung") : activeItem.slug)
+    : tr("Đặc tả chung");
+  const activeCounts = activeItem ? specProgressCounts(activeItem) : { done: done.length, total: spec?.tasks.length ?? 0 };
+  const switcherHtml =
+    fallbackSpecs.length > 0
+      ? `<div class="vb-card vb-spec-bar">
+          <div class="vb-spec-bar-row">
+            <button type="button" class="vb-spec-switch-btn" popovertarget="vb-menu-specs" aria-haspopup="menu" aria-label="${escapeHtml(tr("Chọn bộ đặc tả"))}" title="${escapeHtml(activeTitle)}">
+              ${svgIcon("layers", 13)}
+              <span class="vb-spec-switch-title">${escapeHtml(activeTitle)}</span>
+              ${activeItem ? `<span class="vb-pill">${escapeHtml(specKindLabel(activeItem.kind))}</span>` : ""}
+              ${activeCounts.total > 0 ? `<small class="vb-spec-switch-count">${activeCounts.done}/${activeCounts.total}</small>` : ""}
+              ${svgIcon("chevronDown", 11)}
+            </button>
+            <button type="button" class="vb-btn-sm" data-action="createSpec" title="${escapeHtml(tr("Tạo đặc tả mới"))}">${svgIcon("plus", 12)}<span>${tr("Đặc tả mới")}</span></button>
+          </div>
+          <div id="vb-menu-specs" class="vb-menu" role="menu" aria-label="${escapeHtml(tr("Chọn bộ đặc tả"))}" popover>
+            <div class="vb-menu-search-wrap vb-spec-search-wrap">
+              <input type="search" id="vb-spec-search" class="vb-spec-search" placeholder="${escapeHtml(tr("Tìm đặc tả…"))}" aria-label="${escapeHtml(tr("Tìm đặc tả"))}" autocomplete="off" />
+            </div>
+            <div class="vb-spec-menu-list">
+              ${fallbackSpecs
+                .map((item) => {
+                  const isCurrent = item.slug === (activeItem?.slug ?? activeSlug);
+                  const title = item.title || (item.slug === "default" ? tr("Đặc tả chung") : item.slug);
+                  const counts = specProgressCounts(item);
+                  const kindText = specKindLabel(item.kind);
+                  const meta = counts.total > 0 ? `${kindText} · ${counts.done}/${counts.total}` : kindText;
+                  return `<button type="button" class="vb-menu-item vb-menu-row vb-spec-menu-opt" role="menuitemradio" aria-checked="${isCurrent}" ${isCurrent ? 'aria-current="true"' : ""} data-action="switchSpec" data-slug="${escapeHtml(item.slug)}" data-search="${escapeHtml(`${title} ${item.slug} ${kindText}`)}"><span class="vb-menu-check">${isCurrent ? svgIcon("check", 13) : ""}</span><b>${escapeHtml(title)}</b><small>${escapeHtml(meta)}</small></button>`;
+                })
+                .join("")}
+            </div>
+            <div class="vb-menu-empty vb-spec-menu-empty" hidden>${tr("Không tìm thấy đặc tả phù hợp")}</div>
+            <hr class="vb-menu-line">
+            <button type="button" class="vb-menu-item vb-menu-row" role="menuitem" data-action="createSpec" data-kind="feature"><span class="vb-menu-check">${svgIcon("plus", 13)}</span><b>${tr("Đặc tả tính năng mới")}</b><small>${tr("Tính năng")}</small></button>
+            <button type="button" class="vb-menu-item vb-menu-row" role="menuitem" data-action="createSpec" data-kind="bugfix"><span class="vb-menu-check">${svgIcon("bug", 13)}</span><b>${tr("Đặc tả sửa lỗi")}</b><small>${tr("Sửa lỗi")}</small></button>
+            <button type="button" class="vb-menu-item vb-menu-row" role="menuitem" data-action="createSpec" data-kind="quick"><span class="vb-menu-check">${svgIcon("bolt", 13)}</span><b>${tr("Đặc tả nhanh")}</b><small>${tr("Nhanh")}</small></button>
+          </div>
+        </div>`
+      : "";
   const names: Record<SpecPart, string> = en
     ? { requirements: "Requirements", design: "Design", tasks: "Tasks" }
     : { requirements: "Yêu cầu", design: "Thiết kế", tasks: "Việc cần làm" };
@@ -384,29 +522,69 @@ function renderSpec(state: SidebarWebviewState, en: boolean): string {
       </div>`;
   const tool = (action: string, icon: string, name: string, hint: string) =>
     `<button type="button" class="vb-quick-card" data-action="${action}">${svgIcon(icon as Parameters<typeof svgIcon>[0], 13)}<span>${name}<small>${hint}</small></span></button>`;
-  return `${list}
+  return `${switcherHtml}${list}
     <details class="vb-group vb-card" data-keep="spec-tools"><summary><span class="vb-group-title">${en ? "More tools" : "Công cụ khác"}</span><small>${en ? "From a Git branch, release notes, templates" : "Từ nhánh Git, ghi chú phát hành, mẫu riêng"}</small></summary>
       <div class="vb-group-body">
         ${tool("specFromBranch", "git", en ? "Write a spec from a branch" : "Viết đặc tả từ nhánh Git", en ? "For code that exists already" : "Cho phần code đã làm rồi")}
         ${tool("releaseNotes", "sparkle", en ? "Write release notes" : "Viết ghi chú phát hành", en ? "What is new for users, from the commits" : "Có gì mới cho người dùng, lấy từ các commit")}
         ${tool("specTemplates", "layers", en ? "Use your own templates" : "Dùng mẫu của riêng bạn", en ? "New specs follow your headings" : "Đặc tả mới viết theo đề mục của bạn")}
-        ${spec ? tool("newSpec", "plus", en ? "Create New Spec" : "Tạo đặc tả mới", en ? "Asks before it replaces the current one" : "Hỏi trước khi thay đặc tả hiện tại") : ""}
+        ${spec ? tool("newSpec", "plus", en ? "Create New Spec" : "Tạo đặc tả mới", en ? "Add another feature, bugfix, or quick spec" : "Thêm bộ đặc tả tính năng, sửa lỗi hoặc nhanh") : ""}
       </div>
     </details>`;
 }
 
-/** Also sent alone, so that the page is not built again while the user writes. */
-export function renderNotices(failure: TerminalFailure | null | undefined, missingLibraries = 0): string {
-  if (!failure && !missingLibraries) return "";
-  // One at a time: the missing libraries are often the reason of the error, but the error is what the user looks at.
-  if (!failure) {
+function renderHookNotice(notice: HookNoticeState | SidebarHookNotice | null | undefined): string {
+  if (!notice || notice.status === "passed") return "";
+  const rawName = ("title" in notice && notice.title) || ("hookName" in notice && notice.hookName) || notice.hookId;
+  const rawDetail =
+    ("detail" in notice && notice.detail) ||
+    (notice.status === "running"
+      ? notice.activeCommand
+      : notice.status === "failed"
+        ? notice.failure?.preview || (notice.failure ? describeTerminalFailure(notice.failure) : notice.activeCommand)
+        : notice.pendingPrompt?.filePath || notice.pendingPrompt?.workflowSlug || notice.pendingPrompt?.text) ||
+    "";
+  const hookIdAttr = escapeHtml(notice.hookId);
+  if (notice.status === "running") {
     return `<div class="vb-notice" role="status">
+      <div class="vb-notice-text"><b>${escapeHtml(tr`Đang chạy Hook "${rawName}"…`)}</b>${rawDetail ? `<small>${escapeHtml(rawDetail)}</small>` : ""}</div>
+      <button type="button" class="vb-pill-x" data-action="dismissHookNotice" aria-label="${escapeHtml(tr("Ẩn thông báo Hook"))}">${svgIcon("close", 12)}</button>
+    </div>`;
+  }
+  if (notice.status === "failed") {
+    const headline = notice.activeCommand
+      ? tr`Hook "${rawName}" báo lỗi khi chạy ${notice.activeCommand}.`
+      : tr`Hook "${rawName}" báo lỗi.`;
+    return `<div class="vb-notice vb-notice-error" role="status">
+      <div class="vb-notice-text"><b>${escapeHtml(headline)}</b>${rawDetail ? `<small>${escapeHtml(rawDetail)}</small>` : ""}</div>
+      <button type="button" class="vb-btn-sm vb-btn-primary" data-action="fixHookFailure" data-hook-id="${hookIdAttr}">${tr("Nhờ AI sửa")}</button>
+      <button type="button" class="vb-pill-x" data-action="dismissHookNotice" aria-label="${escapeHtml(tr("Ẩn thông báo Hook"))}">${svgIcon("close", 12)}</button>
+    </div>`;
+  }
+  return `<div class="vb-notice" role="status">
+      <div class="vb-notice-text"><b>${escapeHtml(tr`Hook "${rawName}" sẵn sàng rà soát.`)}</b>${rawDetail ? `<small>${escapeHtml(rawDetail)}</small>` : ""}</div>
+      <button type="button" class="vb-btn-sm vb-btn-primary" data-action="runHookPrompt" data-hook-id="${hookIdAttr}">${tr("Chạy rà soát")}</button>
+      <button type="button" class="vb-pill-x" data-action="dismissHookNotice" aria-label="${escapeHtml(tr("Ẩn thông báo Hook"))}">${svgIcon("close", 12)}</button>
+    </div>`;
+}
+
+/** Also sent alone, so that the page is not built again while the user writes. */
+export function renderNotices(
+  failure: TerminalFailure | null | undefined,
+  missingLibraries = 0,
+  hookNotice?: HookNoticeState | SidebarHookNotice | null,
+): string {
+  const hookHtml = renderHookNotice(hookNotice);
+  if (!failure && !missingLibraries) return hookHtml;
+  // One at a time between terminal failure and missing libraries; hook notice renders alongside if active.
+  if (!failure) {
+    return `${hookHtml}<div class="vb-notice" role="status">
       <div class="vb-notice-text"><b>${tr`Dự án có ${missingLibraries} thư viện chưa cài.`}</b></div>
       <button type="button" class="vb-btn-sm vb-btn-primary" data-action="installLibraries">${tr("Cài thư viện")}</button>
       <button type="button" class="vb-btn-sm" data-action="installLater">${tr("Để sau")}</button>
     </div>`;
   }
-  return `<div class="vb-notice vb-notice-error" role="status">
+  return `${hookHtml}<div class="vb-notice vb-notice-error" role="status">
       <div class="vb-notice-text"><b>${escapeHtml(describeTerminalFailure(failure))}</b>${failure.preview ? `<small>${escapeHtml(failure.preview)}</small>` : ""}</div>
       <button type="button" class="vb-btn-sm vb-btn-primary" data-action="fixTerminalError" data-value="${failure.id}">${tr("Nhờ AI sửa")}</button>
       <button type="button" class="vb-pill-x" data-action="dismissTerminalError" aria-label="${tr("Ẩn thông báo lỗi này")}">${svgIcon("close", 12)}</button>
@@ -1291,9 +1469,12 @@ function renderMeetingCard(meeting: MeetingRecord, msgIdx: number, isBusy: boole
     ? `<div class="vb-file-actions">
         <button type="button" class="vb-btn-sm vb-btn-primary" data-action="meetingWriteSpec" data-msg="${msgIdx}" ${disabledAttr}>${en ? "Write spec" : "Chốt thành đặc tả"}</button>
         <button type="button" class="vb-btn-sm" data-action="meetingMoreRound" data-msg="${msgIdx}" ${disabledAttr}>${en ? "Meet another round (4 to 7 AI calls)" : "Họp thêm (4 đến 7 lượt AI)"}</button>
+        <button type="button" class="vb-btn-sm" data-action="openLiveFeed">${svgIcon("activity", 12)}<span>${tr("Xem diễn biến đội AI")}</span></button>
         <button type="button" class="vb-btn-sm" data-action="meetingClose" data-msg="${msgIdx}" ${disabledAttr}>${en ? "Discard meeting" : "Bỏ cuộc họp"}</button>
       </div>`
-    : "";
+    : `<div class="vb-file-actions">
+        <button type="button" class="vb-btn-sm" data-action="openLiveFeed">${svgIcon("activity", 12)}<span>${tr("Xem diễn biến đội AI")}</span>${svgIcon("arrowRight", 11)}</button>
+      </div>`;
 
   return `<div class="vb-card vb-meeting-card" data-meeting-msg="${msgIdx}" data-meeting-round="${meeting.round}" data-meeting-state="${meeting.state}">
       <div class="vb-meeting-head">
@@ -1639,22 +1820,33 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               <div class="vb-edit-body">
                 ${cards
                   .map(
-                    (f, fileIdx) => `<div class="vb-file-card">
+                    (f, fileIdx) => {
+                      const isArbiterMerged = Boolean(msg.arbiterMergedPaths?.includes(f.path));
+                      return `<div class="vb-file-card">
                       <div class="vb-file-info">
                         ${renderFileTypeBadge(f.path)}
                         ${renderFilePath(f.path)}
                         ${f.tag ? `<span class="vb-eco-id vb-file-tag">${f.tag}</span>` : ""}
+                        ${
+                          isArbiterMerged
+                            ? `<span class="vb-pill vb-pill-warn vb-arbiter-badge" title="${escapeHtml(tr("Tệp này có xung đột đã được AI Trọng tài gộp ngữ nghĩa. Hãy bấm Xem khác biệt trước khi Áp dụng."))}">${svgIcon("alert", 11)}<span>${tr("Đã gộp bằng AI — hãy xem Diff")}</span></span>`
+                            : ""
+                        }
                       </div>
                       <div class="vb-file-actions">
                         <button type="button" class="vb-btn-sm" data-action="diffFile" data-msg="${msgIdx}" data-file="${fileIdx}">${en ? "View diff" : "Xem khác biệt"}</button>
                         ${f.canApply ? `<button type="button" class="vb-btn-sm vb-btn-primary" data-action="applyFile" data-msg="${msgIdx}" data-file="${fileIdx}">${svgIcon("check", 12)}<span>${en ? "Apply" : "Áp dụng"}</span></button>` : ""}
                       </div>
-                    </div>`,
+                    </div>`;
+                    },
                   )
                   .join("")}
                 ${
-                  state.undoableMessages.includes(msgIdx)
-                    ? `<button type="button" class="vb-btn-sm" data-action="undoChanges" data-msg="${msgIdx}">${en ? "Undo" : "Hoàn tác"}</button>`
+                  state.undoableMessages.includes(msgIdx) || msg.changes || msg.verifiedByTeam
+                    ? `<div class="vb-file-actions">
+                        ${state.undoableMessages.includes(msgIdx) ? `<button type="button" class="vb-btn-sm" data-action="undoChanges" data-msg="${msgIdx}">${en ? "Undo" : "Hoàn tác"}</button>` : ""}
+                        ${msg.changes || msg.verifiedByTeam ? `<button type="button" class="vb-btn-sm" data-action="openLiveFeed">${svgIcon("activity", 12)}<span>${tr("Xem diễn biến đội AI")}</span>${svgIcon("arrowRight", 11)}</button>` : ""}
+                      </div>`
                     : ""
                 }
               </div>
@@ -1665,12 +1857,17 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         msg.role === "assistant"
           ? renderRichChatMarkdown(msg.text)
           : `<div class="vb-plain-body">${escapeHtml(msg.text)}</div>`;
+      const compactedHtml =
+        typeof msg.compactedCount === "number" && msg.compactedCount > 0
+          ? `<div class="vb-compact-badge">${svgIcon("history", 12)}<span>${escapeHtml(tr`Đã tóm tắt ${msg.compactedCount} tin nhắn trước đó`)}</span></div>`
+          : "";
       const meetingHtml = msg.meeting ? renderMeetingCard(msg.meeting, msgIdx, state.isBusy, en) : "";
       const postApplyHtml = renderPostApplyCard(msg.postApply, msgIdx, en);
       const memoryHtml = renderMemorySuggestionCard(msg.memorySuggestion, msgIdx, state.suggestMemory, en);
       const usageHtml = renderMessageUsageFooter(msg.usage, state.showUsage, lang, en);
 
       return `<div class="vb-msg vb-msg-${msg.role}">
+        ${compactedHtml}
         ${msg.meeting ? "" : `<div class="vb-msg-body">${bodyHtml}</div>`}
         ${meetingHtml}
         ${editCardHtml}
@@ -1735,11 +1932,28 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       }</div>
       ${
         state.isEmptyProject
-          ? `<div class="vb-group-title">${tr("Tạo ứng dụng mới")}</div>
-      <div class="vb-quick-list">${listStarters()
-        .filter((s) => (state.persona === "fde" ? s.category === "fde" : s.category !== "fde"))
-        .map(({ id, title, hint }) => `<button type="button" class="vb-quick-card" data-action="createFromTemplate" data-value="${id}">${svgIcon(id === "react-vite" ? "code" : id === "landing" ? "globe" : "layers", 13)}<span>${title}<small>${hint}</small></span></button>`)
-        .join("")}</div>`
+          ? (() => {
+              const allStarters = listStarters();
+              const primaryCat = state.persona === "fde" ? "fde" : "basic";
+              const primaryStarters = allStarters.filter((s) => s.category === primaryCat);
+              const teamStarters = allStarters.filter((s) => s.category === "team");
+              const starterIcon = (id: string): UiIconName =>
+                id === "react-vite" ? "code" : id === "landing" ? "globe" : id.startsWith("team-") ? "cloud" : "layers";
+              const renderStarterCards = (items: typeof allStarters) =>
+                items
+                  .map(
+                    ({ id, title, hint }) =>
+                      `<button type="button" class="vb-quick-card" data-action="createFromTemplate" data-value="${id}">${svgIcon(starterIcon(id), 13)}<span>${title}<small>${hint}</small></span></button>`,
+                  )
+                  .join("");
+              return `<div class="vb-group-title">${state.persona === "fde" ? tr("Mẫu dự án FDE & AI") : tr("Tạo ứng dụng mới")}</div>
+      <div class="vb-quick-list">${renderStarterCards(primaryStarters)}</div>${
+        teamStarters.length > 0
+          ? `<div class="vb-group-title" style="margin-top:4px;">${tr("Không gian nhóm tự chủ (Cloudflare + D1)")}</div>
+      <div class="vb-quick-list">${renderStarterCards(teamStarters)}</div>`
+          : ""
+      }`;
+            })()
           : `<div class="vb-quick-list">
         ${
           state.persona === "fde"
@@ -2191,7 +2405,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       gap: 6px;
     }
     /* In a narrow panel the buttons go below, so that the file name stays readable. */
-    .vb-file-info { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 170px; }
+    .vb-file-info { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; flex: 1 1 170px; }
     .vb-file-badge, .vb-ftype {
       font-size: 11px;
       font-weight: 600;
@@ -2902,6 +3116,129 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       color: var(--vb-muted);
       line-height: 1.4;
     }
+    .vb-spec-bar { padding: 8px 10px; gap: 6px; }
+    .vb-spec-bar-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .vb-spec-switch-btn {
+      flex: 1 1 0;
+      min-width: 0;
+      min-height: 30px;
+      padding: 4px 8px;
+      border-radius: 7px;
+      border: 1px solid var(--vb-border-strong);
+      background: var(--vb-field);
+      color: var(--vb-bright);
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      text-align: left;
+    }
+    .vb-spec-switch-btn:hover { border-color: var(--vb-accent-border); }
+    .vb-spec-switch-btn svg { flex: none; }
+    .vb-spec-switch-title { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .vb-spec-switch-count { flex: none; font-weight: 500; color: var(--vb-muted); font-size: 11.5px; }
+    .vb-spec-search {
+      width: 100%;
+      min-height: 28px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--vb-border-strong);
+      background: var(--vb-field);
+      color: var(--vb-bright);
+      font: inherit;
+      font-size: 12.5px;
+    }
+    .vb-spec-menu-list { max-height: min(240px, 44vh); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+    .vb-spec-menu-opt[hidden] { display: none; }
+    .vb-powers-row { gap: 4px; }
+    .vb-power-pill {
+      border-color: var(--vb-accent-border);
+      background: var(--vb-accent-soft);
+      color: var(--vb-bright);
+    }
+    .vb-power-suggest {
+      border-style: dashed;
+      background: transparent;
+      color: var(--vb-muted);
+      cursor: pointer;
+      font: inherit;
+    }
+    .vb-power-suggest:hover {
+      border-color: var(--vb-accent-border);
+      color: var(--vb-bright);
+      background: var(--vb-accent-soft);
+    }
+    .vb-steps-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .vb-steps-list { display: flex; flex-direction: column; gap: 5px; }
+    .vb-live-bar {
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border-color: var(--vb-accent-border);
+      background: var(--vb-accent-soft);
+    }
+    .vb-live-bar-info {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex: 1 1 140px;
+      flex-wrap: wrap;
+    }
+    .vb-live-stage {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--vb-bright);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .vb-live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--vb-accent);
+      flex: none;
+      animation: vb-pulse 1.5s ease-in-out infinite;
+    }
+    .vb-live-dot.is-paused {
+      background: var(--vb-warn);
+      animation: none;
+    }
+    @keyframes vb-pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.85); }
+    }
+    .vb-compact-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      align-self: flex-start;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--vb-border);
+      background: var(--vb-surface-soft);
+      color: var(--vb-muted);
+      font-size: 11.5px;
+    }
+    .vb-arbiter-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
     @media (max-width: 295px) {
       .vb-tabs { padding: 6px 5px; gap: 3px; }
       .vb-tab {
@@ -2943,7 +3280,26 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               : ""
           }
           ${hasConversation || state.activeTab === "spec" ? chatHtml : `${heroWelcome}${chatHtml}`}
-          <div class="vb-steps-card" id="vb-progress" ${state.progress.length > 0 && !state.awaitingPlan && !state.clarify?.length ? "" : "hidden"}>${state.progress.map((line) => `<div class="vb-step">${escapeHtml(line)}</div>`).join("")}</div>
+          ${
+            state.liveFeedSummary
+              ? `<div class="vb-card vb-live-bar">
+                  <div class="vb-live-bar-info">
+                    <span class="vb-live-dot${state.liveFeedSummary.paused ? " is-paused" : ""}" aria-hidden="true"></span>
+                    <span class="vb-live-stage">${escapeHtml(state.liveFeedSummary.stageLabel)}</span>
+                    ${state.liveFeedSummary.activeCount > 0 ? `<span class="vb-pill">${escapeHtml(tr`${state.liveFeedSummary.activeCount} vai đang chạy`)}</span>` : ""}
+                    ${state.liveFeedSummary.paused ? `<span class="vb-pill vb-pill-warn">${tr("Tạm dừng")}</span>` : ""}
+                  </div>
+                  <button type="button" class="vb-btn-sm" data-action="openLiveFeed">${svgIcon("activity", 12)}<span>${tr("Mở bảng trực tiếp")}</span>${svgIcon("arrowRight", 11)}</button>
+                </div>`
+              : ""
+          }
+          <div class="vb-steps-card" id="vb-progress" ${state.progress.length > 0 && !state.awaitingPlan && !state.clarify?.length ? "" : "hidden"}>
+            <div class="vb-steps-head">
+              <span style="display:inline-flex;align-items:center;gap:6px;font-weight:600;color:var(--vb-bright);"><span class="vb-live-dot" aria-hidden="true"></span><span>${tr("Tiến độ thực hiện")}</span></span>
+              <button type="button" class="vb-btn-sm" data-action="openLiveFeed">${svgIcon("activity", 12)}<span>${tr("Xem diễn biến đội AI")}</span>${svgIcon("arrowRight", 11)}</button>
+            </div>
+            <div class="vb-steps-list" id="vb-progress-lines">${state.progress.map((line) => `<div class="vb-step">${escapeHtml(line)}</div>`).join("")}</div>
+          </div>
           ${renderClarify(state.clarify)}
           ${state.isBusy && state.streamText ? `<div class="vb-msg vb-msg-assistant" data-streaming="true"><div class="vb-msg-body">${escapeHtml(state.streamText)}</div></div>` : ""}`
         : state.activeTab === "deploy"
@@ -3028,7 +3384,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     }
   </div>
 
-  <div id="vb-notices">${renderNotices(state.terminalFailure, state.missingLibraries)}</div>
+  <div id="vb-notices">${renderNotices(state.terminalFailure, state.missingLibraries, state.hookNotice)}</div>
   ${
     isChatTab
       ? `<div class="vb-composer-wrap">
@@ -3049,6 +3405,25 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               ${state.diagnosticCount > 0 ? `<span class="vb-ctx-pill">${svgIcon("alert", 11)} ${en ? `${state.diagnosticCount} ${state.diagnosticCount === 1 ? "problem" : "problems"}` : `${state.diagnosticCount} lỗi, cảnh báo`}</span>` : ""}
               ${state.strixOptIn ? `<span class="vb-ctx-pill">${svgIcon("shield", 11)} ${en ? "Security check" : "Check bảo mật"}<button type="button" class="vb-pill-x" data-action="toggleStrixOptIn" aria-label="${en ? "Turn off the security check" : "Tắt check bảo mật"}">${svgIcon("close", 11)}</button></span>` : ""}
             </div>
+            ${
+              (state.activePowers?.length ?? 0) > 0 || (state.suggestedPowers?.length ?? 0) > 0
+                ? `<div class="vb-ctx-row vb-powers-row">${(state.activePowers ?? [])
+                    .map(
+                      (p) =>
+                        `<span class="vb-ctx-pill vb-power-pill" title="${escapeHtml(tr`Đang dùng ngữ cảnh: ${p.title}`)}">${svgIcon("bolt", 11)}<span class="vb-pill-text">${escapeHtml(p.title)}</span>${
+                          p.reason !== "pinned"
+                            ? `<button type="button" class="vb-pill-x" data-action="pinPower" data-slug="${escapeHtml(p.slug)}" title="${escapeHtml(tr("Ghim ngữ cảnh này cho cuộc trò chuyện"))}" aria-label="${escapeHtml(tr`Ghim ngữ cảnh ${p.title}`)}">${svgIcon("check", 10)}</button>`
+                            : ""
+                        }<button type="button" class="vb-pill-x" data-action="dismissPower" data-slug="${escapeHtml(p.slug)}" aria-label="${escapeHtml(tr`Tắt ngữ cảnh ${p.title}`)}">${svgIcon("close", 11)}</button></span>`,
+                    )
+                    .join("")}${(state.suggestedPowers ?? [])
+                    .map(
+                      (s) =>
+                        `<button type="button" class="vb-ctx-pill vb-power-suggest" data-action="enableSuggestedPower" data-slug="${escapeHtml(s.slug)}" title="${escapeHtml(tr`Bật ngữ cảnh: ${s.title}`)}">${svgIcon("plus", 11)}<span class="vb-pill-text">${escapeHtml(s.title)}</span></button>`,
+                    )
+                    .join("")}</div>`
+                : ""
+            }
             <textarea id="vb-prompt" rows="2" aria-label="${state.activeTab === "spec" ? (en ? "Describe the feature to write specs for" : "Mô tả tính năng cần viết đặc tả") : en ? "Enter prompt for AI assistant" : "Nhập yêu cầu cho trợ lý AI"}" placeholder="${state.activeTab === "spec" ? (en ? "Describe the feature; AI will draft requirements, design, and tasks" : "Mô tả tính năng, AI sẽ viết yêu cầu, thiết kế và việc cần làm") : en ? "Ask anything, @ to mention, / for actions" : "Hỏi gì cũng được, @ nhắc tệp, / xem lệnh"}"></textarea>
             <div class="vb-composer-foot">
               ${renderAddMenu(Boolean(state.strixOptIn), en)}
@@ -3127,7 +3502,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
 
       // The page is rebuilt when a background check ends, so settings that are not saved yet are kept.
       const settings = [...document.querySelectorAll('[id^="vb-"]:is(select, input)')].filter(
-        (el) => !el.id.startsWith("vb-cr-") && !["vb-deploy-provider", "vb-other-model"].includes(el.id),
+        (el) => !el.id.startsWith("vb-cr-") && !["vb-deploy-provider", "vb-other-model", "vb-spec-search"].includes(el.id),
       );
       const apiFields = ["vb-provider", "vb-model", "vb-baseurl"];
       const saveBar = document.getElementById("vb-save-bar");
@@ -3635,11 +4010,49 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
             }
           });
         }
+        const specSearch = menu.querySelector(".vb-spec-search");
+        const specOpts = [...menu.querySelectorAll(".vb-spec-menu-opt")];
+        const specEmpty = menu.querySelector(".vb-spec-menu-empty");
+        const filterSpecSearch = (q) => {
+          if (!specOpts.length) return;
+          const tokens = normMenuText(q).trim().split(/\\s+/).filter(Boolean);
+          let count = 0;
+          for (const opt of specOpts) {
+            const hay = normMenuText(opt.dataset.search || opt.textContent);
+            const ok = tokens.every((t) => hay.includes(t));
+            opt.hidden = !ok;
+            if (ok) count++;
+          }
+          if (specEmpty) specEmpty.hidden = count > 0;
+        };
+        if (specSearch) {
+          specSearch.closest(".vb-spec-search-wrap")?.addEventListener("click", (e) => e.stopPropagation());
+          specSearch.addEventListener("input", () => filterSpecSearch(specSearch.value));
+          specSearch.addEventListener("keydown", (e) => {
+            if (e.key === "ArrowDown") {
+              const first = specOpts.find((o) => !o.hidden);
+              if (first) {
+                e.preventDefault();
+                first.focus();
+              }
+            } else if (e.key === "Enter") {
+              const first = specOpts.find((o) => !o.hidden);
+              if (first) {
+                e.preventDefault();
+                first.click();
+              }
+            }
+          });
+        }
         menu.addEventListener("toggle", (e) => {
           if (e.newState !== "open") return keep();
           if (menuSearch) {
             menuSearch.value = "";
             filterMenuSearch("");
+          }
+          if (specSearch) {
+            specSearch.value = "";
+            filterSpecSearch("");
           }
           if (menu.dataset.loading !== undefined) post({ type: "loadModels" });
           const button = document.querySelector('[popovertarget="' + menu.id + '"]').getBoundingClientRect();
@@ -3649,6 +4062,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           const above = button.top > innerHeight / 2;
           menu.style.top = (above ? Math.max(8, button.top - menu.offsetHeight - 6) : button.bottom + 6) + "px";
           if (menuSearch) menuSearch.focus({ preventScroll: true });
+          else if (specSearch) specSearch.focus({ preventScroll: true });
           else focusIn(menu);
           if (wasOpen()) saved().menu.way.forEach((id) => [...menu.querySelectorAll("[data-menu-open]")].filter((row) => row.dataset.menuOpen === id).forEach((row) => openSub(row)));
           keep();
@@ -3848,6 +4262,9 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
             value: el.dataset.value,
             roleId: el.dataset.roleId,
             dir: el.dataset.dir,
+            ...(el.dataset.slug !== undefined ? { slug: el.dataset.slug } : {}),
+            ...(el.dataset.kind !== undefined ? { kind: el.dataset.kind } : {}),
+            ...(el.dataset.hookId !== undefined ? { hookId: el.dataset.hookId } : {}),
             step: el.dataset.step !== undefined ? Number(el.dataset.step) : undefined,
             msgIndex: el.dataset.msg !== undefined ? Number(el.dataset.msg) : undefined,
             fileIndex: el.dataset.file !== undefined ? Number(el.dataset.file) : undefined,
@@ -3923,7 +4340,15 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         if (msg && msg.type === "notices") {
           const box = document.getElementById("vb-notices");
           box.innerHTML = msg.html;
-          box.querySelectorAll("[data-action]").forEach((el) => el.addEventListener("click", () => post({ type: el.dataset.action, value: el.dataset.value })));
+          box.querySelectorAll("[data-action]").forEach((el) =>
+            el.addEventListener("click", () =>
+              post({
+                type: el.dataset.action,
+                value: el.dataset.value,
+                ...(el.dataset.hookId !== undefined ? { hookId: el.dataset.hookId } : {}),
+              }),
+            ),
+          );
           return;
         }
         if (msg && msg.type === "fileNames") {
@@ -3933,9 +4358,10 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         if (msg && msg.type === "agentProgress") {
           const box = document.getElementById("vb-progress");
           if (!box) return;
-          box.hidden = false;
-          box.replaceChildren(
-            ...msg.lines.map((line) => {
+          const list = document.getElementById("vb-progress-lines") || box;
+          box.hidden = !Array.isArray(msg.lines) || msg.lines.length === 0;
+          list.replaceChildren(
+            ...(msg.lines || []).map((line) => {
               const row = document.createElement("div");
               row.className = "vb-step";
               row.textContent = line;

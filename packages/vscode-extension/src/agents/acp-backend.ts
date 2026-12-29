@@ -1,16 +1,27 @@
 import { tr, type AiEffort } from "@vibecode/studio-ui";
 import fs from "node:fs";
 import path from "node:path";
+import { captureCopyCheckpoint, restoreCopyCheckpoint, type CopyCheckpoint } from "./api-backend.ts";
 import { classifyAgentError, insideFolder, listFiles, parseStructured, saveImages } from "./backends.ts";
 import { JsonLineReader, runProcess, type ProcessInput } from "./cli-process.ts";
 import { CLIENT_INFO } from "./client-info.ts";
+import {
+  authorizeHarnessCommand,
+  resolveSafePublicHttpsTarget,
+  scrubHarnessOutput,
+  type HarnessApprovalFn,
+} from "./harness-tools.ts";
+import { filterMcpGrantsForTurn, isMcpToolReadOnly, type McpServerConfig } from "./mcp-client.ts";
 import type { AgentModel } from "./models.ts";
 import {
   type AcpAgentId,
   type AgentAccess,
   type AgentBackend,
   type AgentErrorKind,
+  type AgentMcpServerGrant,
   type AgentResult,
+  type AgentRunRequest,
+  type ApprovedCommandPolicy,
 } from "./types.ts";
 import { decodeText, isSecretFile } from "./workspace-copy.ts";
 
@@ -65,19 +76,43 @@ class AcpError extends Error {
   }
 }
 
+interface AcpCapabilityFlags {
+  readonly allowCommand?: boolean;
+  readonly allowMcp?: boolean;
+  readonly allowWebFetch?: boolean;
+}
+
+function buildAcpLaunchArgs(id: AcpAgentId, caps?: AcpCapabilityFlags): readonly string[] {
+  if (id !== "grok") return LAUNCH_ARGS[id];
+  return [
+    "--no-auto-update",
+    "--permission-mode", "default",
+    ...(caps?.allowCommand ? [] : ["--deny", "Bash"]),
+    ...(caps?.allowMcp ? [] : ["--deny", "MCPTool"]),
+    ...(caps?.allowWebFetch ? [] : ["--deny", "WebFetch"]),
+    "agent", "stdio",
+  ];
+}
+
 /** Our rules must be the last word, so a project that brings its own is not opened with OpenCode. */
-function writeOpencodeRules(cwd: string): () => void {
+function writeOpencodeRules(cwd: string, caps?: AcpCapabilityFlags): () => void {
   if ([".opencode", "opencode.json", "opencode.jsonc"].some((name) => fs.existsSync(path.join(cwd, name)))) {
     throw new AcpError(
       tr("Dự án có cấu hình OpenCode riêng, có thể cho phép chạy lệnh. Hãy chọn AI khác cho dự án này."),
       "other",
     );
   }
+  const rules = {
+    permissions: [
+      { action: "shell", resource: "*", effect: caps?.allowCommand ? "ask" : "deny" },
+      { action: "webfetch", resource: "*", effect: caps?.allowWebFetch ? "ask" : "deny" },
+    ],
+  };
   // A copy of the project is always in a folder of its own, and settings are also looked up there.
   const isCopy = fs.existsSync(path.join(cwd, "..", "vibecode-copy.json"));
   const dir = path.join(isCopy ? path.dirname(cwd) : cwd, ".opencode");
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, "opencode.json"), JSON.stringify(OPENCODE_RULES));
+  fs.writeFileSync(path.join(dir, "opencode.json"), JSON.stringify(rules));
   // Another agent can be at work in the same copy, whose folder is deleted as a whole anyway.
   return () => {
     if (!isCopy) fs.rmSync(dir, { recursive: true, force: true });
@@ -101,7 +136,14 @@ function allowedPath(cwd: string, target: string): string | null {
   return isSecretFile(rel) || /(^|\/)\.git(\/|$)/i.test(rel) ? null : full;
 }
 
-/** What to answer when the agent asks whether it may do something. */
+function selectOneTimeOutcome(params: Json, allowed: boolean): Json {
+  const option = list(params.options).find((o) => o.kind === (allowed ? "allow_once" : "reject_once"));
+  return option
+    ? { outcome: { outcome: "selected", optionId: option.optionId } }
+    : { outcome: { outcome: "cancelled" } };
+}
+
+/** What to answer when the agent asks whether it may do something (synchronous file/default guard). */
 export function decidePermission(params: Json, cwd: string, access: AgentAccess): Json {
   const call = obj(params.toolCall);
   const places = list(call.locations).map((l) => str(l.path));
@@ -111,16 +153,183 @@ export function decidePermission(params: Json, cwd: string, access: AgentAccess)
     (kind === "read" || kind === "search" || kind === "think"
       ? true
       : access === "edit" && places.length > 0 && (kind === "edit" || kind === "delete" || kind === "move"));
-  const option = list(params.options).find((o) => o.kind === (allowed ? "allow_once" : "reject_once"));
-  return option
-    ? { outcome: { outcome: "selected", optionId: option.optionId } }
-    : { outcome: { outcome: "cancelled" } };
+  return selectOneTimeOutcome(params, allowed);
+}
+
+function extractAcpCommand(call: Json): string {
+  const rawInput = obj(call.rawInput);
+  if (typeof rawInput.command === "string" && rawInput.command.trim()) {
+    if (Array.isArray(rawInput.args) && rawInput.args.length > 0) {
+      return [rawInput.command.trim(), ...rawInput.args.map((a) => String(a))].join(" ").trim();
+    }
+    return rawInput.command.trim();
+  }
+  if (typeof call.command === "string" && call.command.trim()) return call.command.trim();
+  const title = str(call.title).trim();
+  return title.replace(/^(?:Run|Execute|Shell|Bash)\s*:?\s+/i, "").trim();
+}
+
+function extractAcpFetchUrl(call: Json): string {
+  const rawInput = obj(call.rawInput);
+  for (const candidate of [rawInput.url, rawInput.uri, call.url, list(call.locations)[0]?.path]) {
+    if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+  }
+  const match = /https?:\/\/[^\s"'<>]+/i.exec(str(call.title));
+  return match ? match[0] : "";
+}
+
+function matchAcpMcpCall(
+  call: Json,
+  mcpServers: readonly AgentMcpServerGrant[],
+): { readonly grant: AgentMcpServerGrant; readonly toolName: string } | null {
+  if (mcpServers.length === 0) return null;
+  const rawInput = obj(call.rawInput);
+  const explicitServerId = str(rawInput.serverId) || str(call.serverId);
+  const rawName = str(call.name) || str(rawInput.tool) || str(rawInput.name) || str(call.title);
+  if (explicitServerId) {
+    const found = mcpServers.find((g) => g.config.id === explicitServerId);
+    if (found) return { grant: found, toolName: rawName || "tool" };
+  }
+  for (const grant of mcpServers) {
+    const id = grant.config.id;
+    const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const prefixMatch = new RegExp(`^(?:mcp__${escaped}__|${escaped}[:/])([A-Za-z0-9_.-]+)`, "i").exec(rawName);
+    if (prefixMatch) {
+      return { grant, toolName: prefixMatch[1] };
+    }
+  }
+  if (str(call.kind) === "mcp" && mcpServers.length === 1) {
+    return { grant: mcpServers[0], toolName: rawName || "tool" };
+  }
+  return null;
+}
+
+export interface AcpPermissionContext {
+  readonly cwd: string;
+  readonly access: AgentAccess;
+  readonly signal: AbortSignal;
+  readonly commandPolicy?: ApprovedCommandPolicy;
+  readonly allowWebFetch?: boolean;
+  readonly mcpServers?: readonly AgentMcpServerGrant[];
+  readonly requestApproval?: HarnessApprovalFn;
+  readonly revalidateMcpServer?: AgentRunRequest["revalidateMcpServer"];
+  readonly lookupImpl?: (hostname: string) => Promise<readonly { address: string }[]>;
+  readonly onBeforeMutate?: () => void | Promise<void>;
+  readonly onBeforeCommand?: () => void | Promise<void>;
+}
+
+/**
+ * Asynchronous permission gate for ACP `session/request_permission`, adding controlled parity for
+ * `commandLoopMode` (`execute`), `allowWebFetch` (`fetch`), and `mcp.servers` (`mcp`) while keeping
+ * `allow_once` / `reject_once` semantics.
+ */
+export async function decidePermissionAsync(params: Json, ctx: AcpPermissionContext): Promise<Json> {
+  const call = obj(params.toolCall);
+  const kind = str(call.kind);
+
+  if (
+    kind === "read" ||
+    kind === "search" ||
+    kind === "think" ||
+    kind === "edit" ||
+    kind === "delete" ||
+    kind === "move"
+  ) {
+    const decision = decidePermission(params, ctx.cwd, ctx.access);
+    const chosen = list(params.options).find((o) => o.optionId === obj(decision.outcome).optionId);
+    if (chosen?.kind === "allow_once" && (kind === "edit" || kind === "delete" || kind === "move")) {
+      await ctx.onBeforeMutate?.();
+    }
+    return decision;
+  }
+
+  if (kind === "execute") {
+    const command = extractAcpCommand(call);
+    const auth = await authorizeHarnessCommand({
+      cwd: ctx.cwd,
+      access: ctx.access,
+      command,
+      policy: ctx.commandPolicy,
+      requestApproval: ctx.requestApproval,
+      signal: ctx.signal,
+    });
+    if (auth.allowed) {
+      await ctx.onBeforeMutate?.();
+      await ctx.onBeforeCommand?.();
+    }
+    return selectOneTimeOutcome(params, auth.allowed);
+  }
+
+  if (kind === "fetch") {
+    if (!ctx.allowWebFetch || !ctx.requestApproval || ctx.signal.aborted) {
+      return selectOneTimeOutcome(params, false);
+    }
+    const rawUrl = extractAcpFetchUrl(call);
+    if (!rawUrl) return selectOneTimeOutcome(params, false);
+    try {
+      const target = await resolveSafePublicHttpsTarget(rawUrl, ctx.lookupImpl);
+      const approved = await ctx.requestApproval({
+        kind: "web-fetch",
+        title: tr("Cho phép AI đọc trang web công khai?"),
+        detail: target.url.toString(),
+      });
+      return selectOneTimeOutcome(params, !ctx.signal.aborted && Boolean(approved));
+    } catch {
+      return selectOneTimeOutcome(params, false);
+    }
+  }
+
+  const mcpMatch = matchAcpMcpCall(call, ctx.mcpServers ?? []);
+  if (mcpMatch) {
+    let activeServer: McpServerConfig = mcpMatch.grant.config;
+    if (ctx.revalidateMcpServer) {
+      const live = await ctx.revalidateMcpServer(activeServer.id);
+      if (!live || !live.server.enabled || live.server.url !== activeServer.url) {
+        return selectOneTimeOutcome(params, false);
+      }
+      activeServer = live.server;
+    }
+    const synthTool = {
+      serverId: activeServer.id,
+      serverName: activeServer.name,
+      name: mcpMatch.toolName,
+      description: "",
+      inputSchema: {},
+      ...(typeof call.readOnlyHint === "boolean" ? { readOnlyHint: call.readOnlyHint } : {}),
+    };
+    if (ctx.access === "read" && !isMcpToolReadOnly(synthTool, activeServer)) {
+      return selectOneTimeOutcome(params, false);
+    }
+    const autoAllowed = ctx.requestApproval
+      ? isMcpToolReadOnly(synthTool, activeServer)
+      : activeServer.access === "read" && isMcpToolReadOnly(synthTool, activeServer);
+    if (!autoAllowed) {
+      if (!ctx.requestApproval || ctx.signal.aborted) {
+        return selectOneTimeOutcome(params, false);
+      }
+      const approved = await ctx.requestApproval({
+        kind: "mcp-tool",
+        title: tr`Cho phép gọi công cụ MCP "${mcpMatch.toolName}" (${activeServer.name})?`,
+        detail: JSON.stringify(obj(call.rawInput)).slice(0, 300),
+      });
+      if (!approved || ctx.signal.aborted) return selectOneTimeOutcome(params, false);
+      if (ctx.revalidateMcpServer) {
+        const liveAfter = await ctx.revalidateMcpServer(activeServer.id);
+        if (!liveAfter || !liveAfter.server.enabled || liveAfter.server.url !== activeServer.url) {
+          return selectOneTimeOutcome(params, false);
+        }
+      }
+    }
+    return selectOneTimeOutcome(params, true);
+  }
+
+  return selectOneTimeOutcome(params, false);
 }
 
 interface Handlers {
   onUpdate(update: Json): void;
-  /** Answers a question of the agent. Throwing sends the message back as an error. */
-  onRequest(method: string, params: Json): Json;
+  /** Answers a question of the agent. Throwing or rejecting sends the message back as an error. */
+  onRequest(method: string, params: Json): Json | Promise<Json>;
 }
 
 /** The questions and answers of one running agent. */
@@ -174,12 +383,17 @@ class AcpConnection {
         if (message.method === "session/update") this.#handlers.onUpdate(obj(params.update));
         return;
       }
-      try {
-        this.#send({ id: message.id, result: this.#handlers.onRequest(message.method, params) });
-      } catch (err) {
-        const code = err instanceof UnknownMethod ? METHOD_NOT_FOUND : -32603;
-        this.#send({ id: message.id, error: { code, message: err instanceof Error ? err.message : String(err) } });
-      }
+      const reqId = message.id;
+      const methodName = message.method;
+      Promise.resolve()
+        .then(() => this.#handlers.onRequest(methodName, params))
+        .then(
+          (result) => this.#send({ id: reqId, result }),
+          (err: unknown) => {
+            const code = err instanceof UnknownMethod ? METHOD_NOT_FOUND : -32603;
+            this.#send({ id: reqId, error: { code, message: err instanceof Error ? err.message : String(err) } });
+          },
+        );
       return;
     }
     const waiting = this.#waiting.get(num(message.id));
@@ -205,14 +419,21 @@ export interface AcpLaunch {
 /** Starts the agent, opens one session and always ends the program again. */
 async function withSession<T>(
   launch: AcpLaunch,
-  opts: { readonly cwd: string; readonly timeoutMs: number; readonly signal?: AbortSignal; readonly handlers: Handlers },
+  opts: {
+    readonly cwd: string;
+    readonly timeoutMs: number;
+    readonly signal?: AbortSignal;
+    readonly handlers: Handlers;
+    readonly capabilities?: AcpCapabilityFlags;
+    readonly mcpServers?: readonly AgentMcpServerGrant[];
+  },
   work: (connection: AcpConnection, session: Json, agent: Json) => Promise<T>,
 ): Promise<T> {
-  const args = [...(launch.args ?? []), ...LAUNCH_ARGS[launch.id]];
+  const args = [...(launch.args ?? []), ...buildAcpLaunchArgs(launch.id, opts.capabilities)];
   if ((launch.args ?? []).some((arg) => UNSAFE_ARGS.test(arg))) {
     throw new AcpError(tr("Tham số của AI này tắt bước xin phép nên app không chạy. Hãy sửa trong Cài đặt."), "other");
   }
-  const cleanUp = launch.id === "opencode" ? writeOpencodeRules(opts.cwd) : () => {};
+  const cleanUp = launch.id === "opencode" ? writeOpencodeRules(opts.cwd, opts.capabilities) : () => {};
   const stop = new AbortController();
   const connection = new AcpConnection(opts.handlers);
   let input: ProcessInput | null = null;
@@ -253,7 +474,13 @@ async function withSession<T>(
         clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: false },
         clientInfo: CLIENT_INFO,
       });
-      const session = await connection.request("session/new", { cwd: opts.cwd, mcpServers: [] });
+      const acpMcpServers = (opts.mcpServers ?? []).map(({ config, token }) => ({
+        name: config.id,
+        type: "http",
+        url: config.url,
+        headers: token ? [{ name: "Authorization", value: `Bearer ${token}` }] : [],
+      }));
+      const session = await connection.request("session/new", { cwd: opts.cwd, mcpServers: acpMcpServers });
       return { agent, session };
     };
     const { agent, session } = await Promise.race([
@@ -372,6 +599,33 @@ export function createAcpBackend(
       /** What came after the last tool. Before that, agents only say what they are about to do. */
       let last = "";
       let usage: AgentResult["usage"];
+      const timeout = AbortSignal.timeout(req.timeoutMs);
+      const runSignal = AbortSignal.any([req.signal, timeout]);
+      const allowedMcp = filterMcpGrantsForTurn(req.mcpServers, req.access, {
+        canPromptPerCall: Boolean(req.requestApproval),
+      });
+      const allowCommand =
+        req.access === "edit" &&
+        req.commandPolicy !== undefined &&
+        req.commandPolicy.mode !== "off" &&
+        (req.commandPolicy.mode === "approved-scripts" || Boolean(req.requestApproval));
+      const allowWebFetch = Boolean(req.allowWebFetch && req.requestApproval);
+      const capabilities: AcpCapabilityFlags = {
+        allowCommand,
+        allowMcp: allowedMcp.length > 0,
+        allowWebFetch,
+      };
+      let checkpoint: CopyCheckpoint | null = null;
+      let ranCheckCommand = false;
+      const ensureCheckpoint = (): void => {
+        if (!checkpoint) {
+          try {
+            checkpoint = captureCopyCheckpoint(req.cwd);
+          } catch {
+            checkpoint = null;
+          }
+        }
+      };
       const handlers: Handlers = {
         onUpdate(update) {
           if (update.sessionUpdate === "agent_message_chunk") {
@@ -379,6 +633,9 @@ export function createAcpBackend(
             answer += delta;
             last += delta;
             if (delta) onEvent({ type: "text", delta });
+          } else if (update.sessionUpdate === "agent_thought_chunk") {
+            const delta = str(obj(update.content).text);
+            if (delta) onEvent({ type: "thinking", delta });
           } else if (update.sessionUpdate === "tool_call") {
             if (answer && !answer.endsWith("\n")) {
               answer += "\n\n";
@@ -388,16 +645,31 @@ export function createAcpBackend(
             const target = str(list(update.locations)[0]?.path);
             onEvent({
               type: "tool",
-              name: str(update.title).slice(0, 80) || str(update.kind) || "tool",
-              target: target ? insideFolder(req.cwd, target) : undefined,
+              name: scrubHarnessOutput(str(update.title).slice(0, 80) || str(update.kind) || "tool"),
+              target: target ? scrubHarnessOutput(insideFolder(req.cwd, target)) : undefined,
             });
           }
         },
-        onRequest(method, params) {
+        async onRequest(method, params) {
           if (method === "session/request_permission") {
-            const decision = decidePermission(params, req.cwd, req.access);
+            const decision = await decidePermissionAsync(params, {
+              cwd: req.cwd,
+              access: req.access,
+              signal: runSignal,
+              commandPolicy: req.commandPolicy,
+              allowWebFetch: req.allowWebFetch,
+              mcpServers: allowedMcp,
+              requestApproval: req.requestApproval,
+              revalidateMcpServer: req.revalidateMcpServer,
+              onBeforeMutate: allowCommand ? ensureCheckpoint : undefined,
+              onBeforeCommand: () => {
+                ranCheckCommand = true;
+              },
+            });
             const chosen = list(params.options).find((o) => o.optionId === obj(decision.outcome).optionId);
-            if (chosen?.kind !== "allow_once") denied.add(str(obj(params.toolCall).title).slice(0, 80) || "tool");
+            if (chosen?.kind !== "allow_once") {
+              denied.add(scrubHarnessOutput(str(obj(params.toolCall).title).slice(0, 80)) || "tool");
+            }
             return decision;
           }
           if (method === "fs/read_text_file") {
@@ -414,6 +686,7 @@ export function createAcpBackend(
               denied.add("write");
               throw new Error("Writing is not allowed here");
             }
+            if (allowCommand) ensureCheckpoint();
             fs.mkdirSync(path.dirname(file), { recursive: true });
             fs.writeFileSync(file, str(params.content));
             return {};
@@ -422,11 +695,20 @@ export function createAcpBackend(
         },
       };
 
-      const timeout = AbortSignal.timeout(req.timeoutMs);
       const images = req.images ?? [];
       let dropImages = () => {};
       try {
-        await withSession({ id, command, args }, { cwd: req.cwd, timeoutMs: req.timeoutMs, signal: req.signal, handlers }, async (connection, session, agent) => {
+        await withSession(
+          { id, command, args },
+          {
+            cwd: req.cwd,
+            timeoutMs: req.timeoutMs,
+            signal: req.signal,
+            handlers,
+            capabilities,
+            mcpServers: allowedMcp,
+          },
+          async (connection, session, agent) => {
           await applyChoices(connection, session, req.model, req.effort);
           const { sessionId } = session;
           const seesImages = obj(obj(agent.agentCapabilities).promptCapabilities).image === true;
@@ -437,9 +719,12 @@ export function createAcpBackend(
             imageNote = `Attached images, open them first: ${saved.paths.map((p) => insideFolder(req.cwd, p)).join(", ")}`;
           }
           const files = listFiles(req.cwd);
+          const shellRule = allowCommand
+            ? "You have no interactive terminal. You may propose single verification commands inside the current folder when permitted."
+            : "You have no terminal: shell commands are refused. Use only your tools for files, and only inside the current folder.";
           const text = [
             req.instructions,
-            "You have no terminal: shell commands are refused. Use only your tools for files, and only inside the current folder.",
+            shellRule,
             req.access === "edit" ? "" : "This is a read-only task: do not edit files. Give the whole answer in your final reply.",
             req.outputSchema
               ? `Answer with only one JSON object that matches this JSON schema:\n${JSON.stringify(req.outputSchema)}`
@@ -479,12 +764,29 @@ export function createAcpBackend(
           if (result.stopReason === "cancelled") throw new AcpError(tr`${label} đã tự dừng.`, "other");
         });
       } catch (err) {
-        const partial = { ...base(), text: answer, usage };
+        let taintedCopy = false;
+        if (checkpoint) {
+          let restored = false;
+          try {
+            restored = restoreCopyCheckpoint(req.cwd, checkpoint);
+          } catch {
+            restored = false;
+          }
+          if (!restored || ranCheckCommand) taintedCopy = true;
+        } else if (ranCheckCommand) {
+          taintedCopy = true;
+        }
+        const partial = {
+          ...base(),
+          text: answer,
+          usage,
+          ...(taintedCopy ? { taintedCopy: true as const } : {}),
+        };
         if (req.signal.aborted) return { ...partial, status: "cancelled" };
         if (timeout.aborted) {
           return { ...partial, status: "timeout", errorMessage: tr`${label} chưa làm xong sau ${Math.round(req.timeoutMs / 60_000)} phút.` };
         }
-        const message = err instanceof Error ? err.message : String(err);
+        const message = scrubHarnessOutput(err instanceof Error ? err.message : String(err));
         return { ...partial, status: "failed", errorKind: err instanceof AcpError ? err.kind : "other", errorMessage: message || tr`${label} báo lỗi.` };
       } finally {
         dropImages();

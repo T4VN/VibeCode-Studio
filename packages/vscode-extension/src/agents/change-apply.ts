@@ -5,14 +5,43 @@ import * as vscode from "vscode";
 import { askInTurn } from "../chat-session.ts";
 import { scanFilesForLeakedSecrets } from "@vibecode/deployers";
 import { sanitizeRelativeWorkspacePath } from "../diff-apply.ts";
+import { requiresExplicitApplyConfirmation, type MergeArbiterResult } from "./merge-arbiter.ts";
 import { merge3Text } from "./merge3.ts";
 import { decodeText, hashFile, type FileChange } from "./workspace-copy.ts";
+
+export { requiresExplicitApplyConfirmation };
 
 export interface UndoEntry {
   readonly path: string;
   /** Null when the file did not exist before. */
   readonly before: Uint8Array | null;
   readonly afterHash: string | null;
+}
+
+export interface ArbiterConflictProposal {
+  readonly path: string;
+  readonly content: string;
+  readonly explanation: string;
+}
+
+export interface ApplyChangesOptions {
+  /**
+   * Paths previously merged by the opt-in AI Semantic Merge Arbiter. Always treated on par with
+   * `alwaysAsks()` — never written automatically when `autoAccept === true`.
+   */
+  readonly arbiterMergedPaths?: readonly string[];
+  /** True when called from automatic `Accept edits`; withholds `alwaysAsks()` and `arbiterMergedPaths` for manual click. */
+  readonly autoAccept?: boolean;
+  /**
+   * Optional read-only AI Merge Arbiter callback invoked when `merge3Text()` detects a 3-way conflict
+   * against newer workspace edits. Produces a Diff proposal without ever silently overwriting the file on disk.
+   */
+  readonly mergeArbiter?: (conflict: {
+    readonly path: string;
+    readonly baseContent: string;
+    readonly diskContent: string;
+    readonly proposedContent: string;
+  }) => Promise<MergeArbiterResult>;
 }
 
 export interface AppliedChanges {
@@ -23,6 +52,10 @@ export interface AppliedChanges {
   /** Changed in the editor, but VS Code could not save them. */
   readonly unsaved: readonly string[];
   readonly undo: readonly UndoEntry[];
+  /** Files withheld during `autoAccept` because they match `alwaysAsks()` or `arbiterMergedPaths`. */
+  readonly pendingConfirmation?: readonly string[];
+  /** Optional read-only AI Merge Arbiter suggestions for 3-way conflicts (require explicit Diff review + click). */
+  readonly arbiterProposals?: readonly ArbiterConflictProposal[];
 }
 
 /** Resolves a project path and refuses anything that leaves the project, also through links. */
@@ -56,9 +89,25 @@ interface ResolvedChange {
 export async function applyChanges(
   root: string,
   selected: readonly FileChange[],
+  opts?: ApplyChangesOptions,
 ): Promise<AppliedChanges> {
   const conflicts: string[] = [];
+  const pendingConfirmation: string[] = [];
+  const conflictCandidates = new Map<
+    string,
+    { readonly baseContent: string; readonly diskContent: string; readonly proposedContent: string }
+  >();
   const normalizeText = (s: string) => s.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
+
+  const eligibleSelected = opts?.autoAccept
+    ? selected.filter((change) => {
+        if (requiresExplicitApplyConfirmation(change.path, opts.arbiterMergedPaths)) {
+          pendingConfirmation.push(change.path);
+          return false;
+        }
+        return true;
+      })
+    : selected;
 
   /** Keeps what can still be applied (or safely 3-way merged). Files can change while a question is open. */
   const resolveChanges = (changes: readonly FileChange[]): ResolvedChange[] =>
@@ -95,14 +144,47 @@ export async function applyChanges(
           if (merged.ok) {
             return [{ change, file, resolvedContent: merged.content, wasMerged: merged.changed }];
           }
+          conflictCandidates.set(change.path, {
+            baseContent: change.baseContent,
+            diskContent: diskText,
+            proposedContent: change.content,
+          });
         }
       }
       conflicts.push(change.path);
       return [];
     });
 
-  const nothing = { applied: [], conflicts, merged: [], unsaved: [], undo: [] };
-  let accepted = resolveChanges(selected.filter((change) => !change.binary));
+  const collectArbiterProposals = async (): Promise<ArbiterConflictProposal[]> => {
+    if (!opts?.mergeArbiter || conflictCandidates.size === 0) return [];
+    const proposals: ArbiterConflictProposal[] = [];
+    for (const [conflictPath, data] of conflictCandidates) {
+      if (requiresExplicitApplyConfirmation(conflictPath, opts.arbiterMergedPaths)) continue;
+      const res = await opts.mergeArbiter({
+        path: conflictPath,
+        baseContent: data.baseContent,
+        diskContent: data.diskContent,
+        proposedContent: data.proposedContent,
+      });
+      if (res.ok) {
+        proposals.push({ path: conflictPath, content: res.content, explanation: res.explanation });
+      }
+    }
+    return proposals;
+  };
+
+  const uniqueConflicts = () => [...new Set(conflicts)];
+  let accepted = resolveChanges(eligibleSelected.filter((change) => !change.binary));
+  const arbiterProposals = await collectArbiterProposals();
+  const nothing: AppliedChanges = {
+    applied: [],
+    conflicts: uniqueConflicts(),
+    merged: [],
+    unsaved: [],
+    undo: [],
+    ...(pendingConfirmation.length > 0 ? { pendingConfirmation } : {}),
+    ...(arbiterProposals.length > 0 ? { arbiterProposals } : {}),
+  };
   const scannedContent = new Map(
     accepted.map((item) => [item.change.path, item.resolvedContent ?? ""]),
   );
@@ -203,7 +285,7 @@ export async function applyChanges(
 
   return {
     applied: accepted.map(({ change }) => change.path).filter((file) => !unsaved.includes(file)),
-    conflicts,
+    conflicts: uniqueConflicts(),
     merged: accepted
       .filter((item) => item.wasMerged && !unsaved.includes(item.change.path))
       .map((item) => item.change.path),
@@ -213,6 +295,8 @@ export async function applyChanges(
       before: before.get(file) ?? null,
       afterHash: hashFile(file),
     })),
+    ...(pendingConfirmation.length > 0 ? { pendingConfirmation } : {}),
+    ...(arbiterProposals.length > 0 ? { arbiterProposals } : {}),
   };
 }
 

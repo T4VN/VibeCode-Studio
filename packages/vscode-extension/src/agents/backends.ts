@@ -4,8 +4,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createAcpBackend } from "./acp-backend.ts";
+import { captureCopyCheckpoint, restoreCopyCheckpoint, type CopyCheckpoint } from "./api-backend.ts";
 import { CLI_INFO } from "./cli-locator.ts";
 import { JsonLineReader, runProcess } from "./cli-process.ts";
+import {
+  isIsolatedWorkspaceCopy,
+  isSingleUnchainedCommand,
+  readPackageScriptsSnapshot,
+  scrubHarnessOutput,
+} from "./harness-tools.ts";
+import { filterMcpGrantsForTurn } from "./mcp-client.ts";
 import { isAcpAgentId } from "./types.ts";
 import { SECRET_FILE_GLOBS } from "./workspace-copy.ts";
 import type {
@@ -13,6 +21,7 @@ import type {
   AgentBackend,
   AgentErrorKind,
   AgentEvent,
+  AgentMcpServerGrant,
   AgentResult,
   AgentRunRequest,
   AgentUsage,
@@ -43,12 +52,26 @@ interface Transcript {
   readonly denied: Set<string>;
 }
 
+interface CliRuntimeOptions {
+  /** Temp MCP config file written in os.tmpdir() outside WorkspaceCopy (mode 0o600). */
+  readonly mcpConfigFile?: string | null;
+  /** Exact MCP server IDs authorized for read-only CLI invocation. */
+  readonly allowedMcpServerIds?: readonly string[];
+  /** Exact pre-verified commands allowed inside an isolated WorkspaceCopy under "approved-scripts". */
+  readonly approvedBashCommands?: readonly string[];
+}
+
 interface CliAdapter {
   readonly isolateReads: boolean;
   /** True when images go through files instead of the input. */
   readonly imageFiles: boolean;
   /** `schemaFile` is set when the request has an output schema. */
-  buildArgs(req: AgentRunRequest, schemaFile: string | null, imagePaths: readonly string[]): string[];
+  buildArgs(
+    req: AgentRunRequest,
+    schemaFile: string | null,
+    imagePaths: readonly string[],
+    runtime?: CliRuntimeOptions,
+  ): string[];
   buildStdin(req: AgentRunRequest, imagePaths: readonly string[]): string;
   handle(event: Json, transcript: Transcript, emit: (event: AgentEvent) => void): void;
 }
@@ -88,25 +111,75 @@ export function listFiles(root: string): string {
 
 const secretReadRules = (): string[] => SECRET_FILE_GLOBS.map((glob) => `Read(**/${glob})`);
 
+const dangerousBashDenyRules = (): string[] => [
+  ...SECRET_FILE_GLOBS.map((glob) => `Bash(*${glob}*)`),
+  "Edit(package.json)",
+  "Write(package.json)",
+  "Edit(**/package.json)",
+  "Write(**/package.json)",
+  "Bash(sudo *)",
+  "Bash(su *)",
+  "Bash(git push*)",
+  "Bash(cf deploy*)",
+  "Bash(wrangler deploy*)",
+  "Bash(vercel deploy*)",
+  "Bash(netlify deploy*)",
+  "Bash(npm publish*)",
+];
+
+export function resolveApprovedCliCommands(req: AgentRunRequest): string[] {
+  if (req.access !== "edit" || req.commandPolicy?.mode !== "approved-scripts") return [];
+  if (!isIsolatedWorkspaceCopy(req.cwd)) return [];
+  if (readPackageScriptsSnapshot(req.cwd) !== req.commandPolicy.approvedScripts) return [];
+  return req.commandPolicy.approvedCommands
+    .map((c) => c.trim())
+    .filter((c) => isSingleUnchainedCommand(c));
+}
+
+export function buildClaudeMcpConfigJson(grants: readonly AgentMcpServerGrant[]): string {
+  const mcpServers: Record<string, { type: "http"; url: string; headers?: Record<string, string> }> = {};
+  for (const { config, token } of grants) {
+    mcpServers[config.id] = {
+      type: "http",
+      url: config.url,
+      ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+    };
+  }
+  return JSON.stringify({ mcpServers });
+}
+
 /** Codex and Antigravity call the highest level that all their models know "xhigh". */
 const effortName = (effort: AiEffort): string => (effort === "max" ? "xhigh" : effort);
 
 const claudeCode: CliAdapter = {
   isolateReads: false,
   imageFiles: false,
-  buildArgs(req) {
-    const tools = req.access === "edit" ? "Read,Grep,Glob,Edit,Write" : "Read,Grep,Glob";
+  buildArgs(req, _schemaFile, _imagePaths, runtime) {
+    const bashCommands = runtime?.approvedBashCommands ?? [];
+    const mcpIds = runtime?.allowedMcpServerIds ?? [];
+    const baseTools = req.access === "edit" ? ["Read", "Grep", "Glob", "Edit", "Write"] : ["Read", "Grep", "Glob"];
+    if (bashCommands.length > 0) baseTools.push("Bash");
+    const allowedExtraTools = [
+      ...mcpIds.map((id) => `mcp__${id.replace(/[^a-zA-Z0-9_-]/g, "_")}__*`),
+      ...bashCommands.map((cmd) => `Bash(${cmd})`),
+    ];
+    const denyRules = [
+      ...secretReadRules(),
+      ...(bashCommands.length > 0 ? dangerousBashDenyRules() : []),
+    ];
     return [
       "-p",
       ...(req.images?.length ? ["--input-format", "stream-json"] : []),
       "--output-format", "stream-json",
       "--verbose",
       "--include-partial-messages",
-      // No shell, and no settings, hooks or MCP servers from the opened project.
+      // No hooks or MCP servers from the opened project.
       "--restricted",
       "--strict-mcp-config",
-      "--tools", tools,
-      "--settings", JSON.stringify({ permissions: { deny: secretReadRules() } }),
+      ...(runtime?.mcpConfigFile ? ["--mcp-config", runtime.mcpConfigFile] : []),
+      "--tools", baseTools.join(","),
+      ...(allowedExtraTools.length > 0 ? ["--allowedTools", ...allowedExtraTools] : []),
+      "--settings", JSON.stringify({ permissions: { deny: denyRules } }),
       "--permission-prompts", "none",
       ...(req.access === "edit" ? ["--permission-mode", "acceptEdits"] : []),
       ...(req.model ? ["--model", req.model] : []),
@@ -131,6 +204,9 @@ const claudeCode: CliAdapter = {
     if (event.type === "stream_event") {
       const delta = obj(obj(event.event).delta);
       if (delta.type === "text_delta") emit({ type: "text", delta: str(delta.text) });
+      else if (delta.type === "thinking_delta" && str(delta.thinking)) {
+        emit({ type: "thinking", delta: str(delta.thinking) });
+      }
       return;
     }
     if (event.type === "assistant") {
@@ -210,6 +286,14 @@ const codex: CliAdapter = {
           const text = str(item.text);
           emit({ type: "text", delta: `${text}\n\n` });
           lastCodexMessage.set(transcript, text);
+        } else if (item.type === "reasoning") {
+          const thought =
+            str(item.text) ||
+            list(item.summary)
+              .map((s) => str(obj(s).text))
+              .filter(Boolean)
+              .join("\n");
+          if (thought) emit({ type: "thinking", delta: thought });
         } else if (item.type === "file_change") {
           for (const change of list(item.changes).map(obj)) {
             emit({ type: "tool", name: "Edit", target: str(change.path) });
@@ -287,6 +371,8 @@ const antigravity: CliAdapter = {
       transcript.sessionId = str(event.conversation_id) || undefined;
     } else if (event.event === "step_update") {
       const step = obj(event.step_update);
+      const thoughtDelta = str(step.thought_delta) || str(step.thinking_delta);
+      if (thoughtDelta) emit({ type: "thinking", delta: thoughtDelta });
       if (step.text_delta) {
         const delta = str(step.text_delta);
         emit({ type: "text", delta });
@@ -401,28 +487,62 @@ export function createCliBackend(
         };
       }
 
-      // Schemas go through a file because quotes on a Windows command line are fragile.
-      const tempDir = req.outputSchema
-        ? fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-agent-"))
+      // Schemas and temporary read-only MCP configs go through an isolated OS temp folder outside WorkspaceCopy.
+      const cliReadMcpGrants =
+        id === "claude-code"
+          ? filterMcpGrantsForTurn(req.mcpServers, req.access, { canPromptPerCall: false })
+          : [];
+      const approvedBashCommands = id === "claude-code" ? resolveApprovedCliCommands(req) : [];
+      const needsTempDir = Boolean(req.outputSchema) || cliReadMcpGrants.length > 0;
+      const tempDir = needsTempDir
+        ? fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-agent-"), )
         : null;
+      if (tempDir) {
+        try {
+          fs.chmodSync(tempDir, 0o700);
+        } catch {
+          // Windows ignores POSIX mode bits; user-profile %TEMP% ACLs apply.
+        }
+      }
       let images: ReturnType<typeof saveImages> | null = null;
+      let checkpoint: CopyCheckpoint | null = null;
+      if (approvedBashCommands.length > 0) {
+        try {
+          checkpoint = captureCopyCheckpoint(req.cwd);
+        } catch {
+          checkpoint = null;
+        }
+      }
       try {
         if (adapter.imageFiles && req.images?.length) {
           // Codex gets the paths as arguments, so they can stay out of the project it reads.
           images = saveImages(req.images, adapter.isolateReads ? req.cwd : os.tmpdir());
         }
         const imagePaths = images?.paths ?? [];
-        const schemaFile = tempDir ? path.join(tempDir, "schema.json") : null;
-        if (schemaFile) fs.writeFileSync(schemaFile, JSON.stringify(req.outputSchema));
+        const schemaFile = tempDir && req.outputSchema ? path.join(tempDir, "schema.json") : null;
+        if (schemaFile) fs.writeFileSync(schemaFile, JSON.stringify(req.outputSchema), { mode: 0o600 });
+        const mcpConfigFile = tempDir && cliReadMcpGrants.length > 0 ? path.join(tempDir, "mcp.json") : null;
+        if (mcpConfigFile) {
+          fs.writeFileSync(mcpConfigFile, buildClaudeMcpConfigJson(cliReadMcpGrants), { mode: 0o600 });
+        }
+        const runtime: CliRuntimeOptions = {
+          mcpConfigFile,
+          allowedMcpServerIds: cliReadMcpGrants.map((g) => g.config.id),
+          approvedBashCommands,
+        };
 
         const transcript: Transcript = { outcome: null, denied: new Set() };
         // The folder is often a temporary copy with a long path. Only the part inside it means something.
         const emit = (event: AgentEvent): void =>
-          onEvent(event.type === "tool" && event.target ? { ...event, target: insideFolder(req.cwd, event.target) } : event);
+          onEvent(
+            event.type === "tool" && event.target
+              ? { ...event, target: scrubHarnessOutput(insideFolder(req.cwd, event.target)) }
+              : event,
+          );
         const reader = new JsonLineReader((event) => adapter.handle(event, transcript, emit));
         const ended = await runProcess({
           command,
-          args: [...leadingArgs, ...adapter.buildArgs(req, schemaFile, imagePaths)],
+          args: [...leadingArgs, ...adapter.buildArgs(req, schemaFile, imagePaths, runtime)],
           cwd: req.cwd,
           stdin: adapter.buildStdin(req, imagePaths),
           timeoutMs: req.timeoutMs,
@@ -430,6 +550,17 @@ export function createCliBackend(
           onStdout: (chunk) => reader.push(chunk),
         });
         reader.end();
+
+        const rollbackOnFailure = (): boolean => {
+          if (approvedBashCommands.length === 0) return false;
+          if (!checkpoint) return true;
+          try {
+            restoreCopyCheckpoint(req.cwd, checkpoint);
+          } catch {
+            // Tainted regardless because shell commands ran.
+          }
+          return true;
+        };
 
         const { outcome } = transcript;
         const base = {
@@ -439,8 +570,10 @@ export function createCliBackend(
           usage: transcript.usage,
         };
         if (ended.ending === "cancelled" || ended.ending === "timeout") {
+          const tainted = rollbackOnFailure();
           return {
             ...base,
+            ...(tainted ? { taintedCopy: true as const } : {}),
             status: ended.ending,
             errorMessage:
               ended.ending === "timeout"
@@ -449,12 +582,17 @@ export function createCliBackend(
           };
         }
 
-        const fail = (errorMessage: string, errorKind?: AgentErrorKind): AgentResult => ({
-          ...base,
-          status: "failed",
-          errorMessage,
-          errorKind: errorKind ?? classifyAgentError(errorMessage),
-        });
+        const fail = (errorMessage: string, errorKind?: AgentErrorKind): AgentResult => {
+          const tainted = rollbackOnFailure();
+          const safeMessage = scrubHarnessOutput(errorMessage);
+          return {
+            ...base,
+            ...(tainted ? { taintedCopy: true as const } : {}),
+            status: "failed",
+            errorMessage: safeMessage,
+            errorKind: errorKind ?? classifyAgentError(safeMessage),
+          };
+        };
         if (!outcome) {
           // Exit code 0 is not enough: without a final event we cannot tell what happened.
           const detail = ended.stderr.trim().slice(-1_500);

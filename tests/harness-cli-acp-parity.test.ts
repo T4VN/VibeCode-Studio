@@ -1,0 +1,671 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test, { type TestContext } from "node:test";
+import {
+  createLeadingThinkSplitter,
+  splitLeadingThinkBlock,
+  streamAiGeneration,
+} from "../packages/studio-ui/src/ai/relay.ts";
+import { callAiWithTools } from "../packages/studio-ui/src/ai/tool-relay.ts";
+import { decidePermissionAsync } from "../packages/vscode-extension/src/agents/acp-backend.ts";
+import { createApiBackend } from "../packages/vscode-extension/src/agents/api-backend.ts";
+import {
+  buildClaudeMcpConfigJson,
+  createCliBackend,
+  resolveApprovedCliCommands,
+} from "../packages/vscode-extension/src/agents/backends.ts";
+import {
+  authorizeHarnessCommand,
+  isIsolatedWorkspaceCopy,
+  readPackageScriptsSnapshot,
+} from "../packages/vscode-extension/src/agents/harness-tools.ts";
+import {
+  filterMcpGrantsForTurn,
+  sanitizeMcpServers,
+} from "../packages/vscode-extension/src/agents/mcp-client.ts";
+import type {
+  AgentEvent,
+  AgentMcpServerGrant,
+  ApprovedCommandPolicy,
+} from "../packages/vscode-extension/src/agents/types.ts";
+import { WorkspaceCopy } from "../packages/vscode-extension/src/agents/workspace-copy.ts";
+import { svgIcon } from "../packages/vscode-extension/src/webview-ui-kit.ts";
+
+function makeTempDir(t: TestContext, prefix = "vibecode-w1b-"): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  return dir;
+}
+
+function sseResponse(frames: readonly unknown[]): Response {
+  const payload = `${frames.map((f) => `data: ${typeof f === "string" ? f : JSON.stringify(f)}`).join("\n\n")}\n\n`;
+  const encoder = new TextEncoder();
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(payload));
+        controller.close();
+      },
+    }),
+    { status: 200, headers: { "content-type": "text/event-stream" } },
+  );
+}
+
+test("Thinking splitter & SSE/tool extraction across Claude, Gemini, OpenAI, and Ollama", async () => {
+  // 1. Streaming <think>...</think> splitter handles multi-chunk tag boundaries and leaves body <think> literals intact.
+  const textChunks: string[] = [];
+  const thoughtChunks: string[] = [];
+  const splitter = createLeadingThinkSplitter(
+    (c) => textChunks.push(c),
+    (c) => thoughtChunks.push(c),
+  );
+  for (const part of ["  <thi", "nk>\nstep 1", " + step 2</thi", "nk>\nVisible <think>code</think>!"]) {
+    splitter.push(part);
+  }
+  splitter.flush();
+  assert.equal(thoughtChunks.join(""), "step 1 + step 2");
+  assert.equal(textChunks.join(""), "Visible <think>code</think>!");
+  assert.deepEqual(splitLeadingThinkBlock("No think tag here"), { thinking: "", text: "No think tag here" });
+
+  // 2. Claude streaming thinking_delta vs text_delta.
+  const claudeThoughts: string[] = [];
+  const claudeText = await streamAiGeneration({
+    provider: "claude",
+    apiKey: "sk-ant-test",
+    systemPrompt: "sys",
+    userPrompt: "hi",
+    onThinking: (d) => claudeThoughts.push(d),
+    fetchImpl: async () =>
+      sseResponse([
+        { type: "message_start", message: { usage: { input_tokens: 5, output_tokens: 1 } } },
+        { type: "content_block_delta", delta: { type: "thinking_delta", thinking: "Plan A. " } },
+        { type: "content_block_delta", delta: { type: "thinking_delta", thinking: "Plan B." } },
+        { type: "content_block_delta", delta: { type: "text_delta", text: "Final Claude answer" } },
+        { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 9 } },
+      ]),
+  });
+  assert.equal(claudeThoughts.join(""), "Plan A. Plan B.");
+  assert.equal(claudeText, "Final Claude answer");
+
+  // 3. Gemini streaming part.thought === true vs visible text, and callAiWithTools preserving thoughtSignature.
+  const geminiThoughts: string[] = [];
+  const geminiText = await streamAiGeneration({
+    provider: "gemini",
+    apiKey: "AIzaTest",
+    systemPrompt: "sys",
+    userPrompt: "hi",
+    onThinking: (d) => geminiThoughts.push(d),
+    fetchImpl: async () =>
+      sseResponse([
+        {
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { text: "Gemini internal reasoning", thought: true },
+                  { text: "Gemini final reply" },
+                ],
+              },
+              finishReason: "STOP",
+            },
+          ],
+        },
+      ]),
+  });
+  assert.equal(geminiThoughts.join(""), "Gemini internal reasoning");
+  assert.equal(geminiText, "Gemini final reply");
+
+  const geminiToolThoughts: string[] = [];
+  const geminiToolRes = await callAiWithTools({
+    provider: "gemini",
+    apiKey: "AIzaTest",
+    systemPrompt: "sys",
+    messages: [{ role: "user", text: "check" }],
+    tools: [{ name: "list_files", description: "list", inputSchema: { type: "object" } }],
+    onThinking: (d) => geminiToolThoughts.push(d),
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { text: "Checking project tree", thought: true },
+                  {
+                    functionCall: { name: "list_files", args: {} },
+                    thoughtSignature: "sig-keep-me",
+                  },
+                ],
+              },
+              finishReason: "STOP",
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+  });
+  assert.equal(geminiToolThoughts.join(""), "Checking project tree");
+  assert.equal(geminiToolRes.thinking, "Checking project tree");
+  assert.equal(geminiToolRes.text, "");
+  assert.equal(geminiToolRes.toolCalls[0]?.thoughtSignature, "sig-keep-me");
+
+  // 4. OpenAI / Ollama reasoning_content + <think> tag in streamAiGeneration & api-backend AgentEvent forwarding.
+  const copyRoot = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-api-think-"));
+  try {
+    fs.writeFileSync(path.join(copyRoot, "index.ts"), "export const x = 1;\n");
+    const apiEvents: AgentEvent[] = [];
+    const apiBackend = createApiBackend({
+      provider: "custom",
+      customUrl: "http://127.0.0.1:11434/v1/chat/completions",
+      getKey: async () => undefined,
+      nativeTools: true,
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  reasoning_content: "DeepSeek reasoning",
+                  content: "<think>extra tag thought</think>\nClean visible answer",
+                },
+                finish_reason: "stop",
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    });
+    const res = await apiBackend.run(
+      {
+        cwd: copyRoot,
+        access: "read",
+        instructions: "Read only.",
+        prompt: "Explain index.ts",
+        timeoutMs: 10_000,
+        signal: new AbortController().signal,
+      },
+      (ev) => apiEvents.push(ev),
+    );
+    assert.equal(res.status, "ok");
+    assert.equal(res.text, "Clean visible answer");
+    assert.deepEqual(
+      apiEvents.filter((e) => e.type === "thinking").map((e) => e.delta),
+      ["DeepSeek reasoning\nextra tag thought"],
+    );
+  } finally {
+    fs.rmSync(copyRoot, { recursive: true, force: true });
+  }
+});
+
+test("isIsolatedWorkspaceCopy & authorizeHarnessCommand: enforces copy PID, approvedScripts drift, and unattended deny", async (t) => {
+  const realWorkspace = makeTempDir(t, "vibecode-real-ws-");
+  const copiesBase = makeTempDir(t, "vibecode-copies-base-");
+  fs.writeFileSync(
+    path.join(realWorkspace, "package.json"),
+    JSON.stringify({ name: "demo", scripts: { test: "node -e \"process.exit(0)\"" } }),
+  );
+
+  // Real workspace folder is NEVER accepted as an isolated copy.
+  assert.equal(isIsolatedWorkspaceCopy(realWorkspace), false);
+
+  const copy = await WorkspaceCopy.create({ root: realWorkspace, baseDir: copiesBase });
+  t.after(() => copy.dispose());
+  assert.equal(isIsolatedWorkspaceCopy(copy.dir), true);
+
+  const approvedScripts = readPackageScriptsSnapshot(copy.dir);
+  const policy: ApprovedCommandPolicy = {
+    mode: "approved-scripts",
+    approvedCommands: ["npm test"],
+    approvedScripts,
+  };
+  const signal = new AbortController().signal;
+
+  // 1. Denied on real workspace even with valid policy.
+  const onReal = await authorizeHarnessCommand({
+    cwd: realWorkspace,
+    access: "edit",
+    command: "npm test",
+    policy,
+    signal,
+  });
+  assert.equal(onReal.allowed, false);
+
+  // 2. Denied in read-only role even inside WorkspaceCopy.
+  const onRead = await authorizeHarnessCommand({
+    cwd: copy.dir,
+    access: "read",
+    command: "npm test",
+    policy,
+    signal,
+  });
+  assert.equal(onRead.allowed, false);
+
+  // 3. Auto-allowed inside WorkspaceCopy when command & scripts match approvedScripts (0 modals, works unattended).
+  const autoOk = await authorizeHarnessCommand({
+    cwd: copy.dir,
+    access: "edit",
+    command: "npm test",
+    policy,
+    signal,
+  });
+  assert.equal(autoOk.allowed, true);
+
+  // 4. Chained shell command or disallowed deploy/secret command is never auto-allowed.
+  const chained = await authorizeHarnessCommand({
+    cwd: copy.dir,
+    access: "edit",
+    command: "npm test && echo injected",
+    policy,
+    signal,
+  });
+  assert.equal(chained.allowed, false);
+  const pushDenied = await authorizeHarnessCommand({
+    cwd: copy.dir,
+    access: "edit",
+    command: "git push origin main",
+    policy: { mode: "ask", approvedCommands: [], approvedScripts },
+    requestApproval: async () => true,
+    signal,
+  });
+  assert.equal(pushDenied.allowed, false);
+
+  // 5. Mutate package.json scripts inside copy -> unattended auto-denies; interactive prompts with drift warning!
+  fs.writeFileSync(
+    path.join(copy.dir, "package.json"),
+    JSON.stringify({ name: "demo", scripts: { test: "node -e \"console.log('modified')\"" } }),
+  );
+  const unattendedDrift = await authorizeHarnessCommand({
+    cwd: copy.dir,
+    access: "edit",
+    command: "npm test",
+    policy,
+    signal,
+  });
+  assert.equal(unattendedDrift.allowed, false);
+
+  const seenDetails: string[] = [];
+  const interactiveDrift = await authorizeHarnessCommand({
+    cwd: copy.dir,
+    access: "edit",
+    command: "npm test",
+    policy,
+    requestApproval: async (req) => {
+      seenDetails.push(req.detail);
+      return true;
+    },
+    signal,
+  });
+  assert.equal(interactiveDrift.allowed, true);
+  assert.equal(seenDetails.length, 1);
+  assert.match(seenDetails[0], /package\.json/);
+});
+
+test("ACP async permission gate, HTTP MCP pass-through, allowWebFetch SSRF block, and thought chunks", async (t) => {
+  const realWorkspace = makeTempDir(t, "vibecode-acp-ws-");
+  const copiesBase = makeTempDir(t, "vibecode-acp-copies-");
+  fs.writeFileSync(
+    path.join(realWorkspace, "package.json"),
+    JSON.stringify({ name: "acp-demo", scripts: { test: "vitest run" } }),
+  );
+  fs.writeFileSync(path.join(realWorkspace, "app.ts"), "export const v = 1;\n");
+
+  const copy = await WorkspaceCopy.create({ root: realWorkspace, baseDir: copiesBase });
+  t.after(() => copy.dispose());
+  const approvedScripts = readPackageScriptsSnapshot(copy.dir);
+
+  const mcpConfigs = sanitizeMcpServers([
+    { id: "docs-read", name: "Docs MCP", url: "https://mcp.example.com/http", enabled: true, access: "read", onDemandOnly: true },
+    { id: "n8n-local", name: "n8n MCP", url: "http://127.0.0.1:5678/mcp-server/http", enabled: true, access: "ask" },
+  ]);
+  assert.equal(mcpConfigs[0]?.onDemandOnly, true);
+
+  const grants: AgentMcpServerGrant[] = [
+    { config: mcpConfigs[0]!, token: "tok-read" },
+    { config: mcpConfigs[1]!, token: "tok-ask" },
+  ];
+  // Read-only or unattended turns receive ONLY "read" MCP servers.
+  assert.deepEqual(
+    filterMcpGrantsForTurn(grants, "read", { canPromptPerCall: true }).map((g) => g.config.id),
+    ["docs-read"],
+  );
+  assert.deepEqual(
+    filterMcpGrantsForTurn(grants, "edit", { canPromptPerCall: false }).map((g) => g.config.id),
+    ["docs-read"],
+  );
+  assert.deepEqual(
+    filterMcpGrantsForTurn(grants, "edit", { canPromptPerCall: true }).map((g) => g.config.id),
+    ["docs-read", "n8n-local"],
+  );
+
+  // Direct unit verification of decidePermissionAsync for SSRF fetch & live MCP revalidation.
+  const optsList = [
+    { optionId: "always", kind: "allow_always" },
+    { optionId: "once", kind: "allow_once" },
+    { optionId: "no", kind: "reject_once" },
+  ];
+  const ssrfBlocked = await decidePermissionAsync(
+    { toolCall: { kind: "fetch", rawInput: { url: "https://127.0.0.1:8080/admin" } }, options: optsList },
+    {
+      cwd: copy.dir,
+      access: "read",
+      signal: new AbortController().signal,
+      allowWebFetch: true,
+      requestApproval: async () => true,
+    },
+  );
+  assert.deepEqual(ssrfBlocked, { outcome: { outcome: "selected", optionId: "no" } });
+
+  const publicFetchOk = await decidePermissionAsync(
+    { toolCall: { kind: "fetch", rawInput: { url: "https://docs.example.com/guide" } }, options: optsList },
+    {
+      cwd: copy.dir,
+      access: "read",
+      signal: new AbortController().signal,
+      allowWebFetch: true,
+      lookupImpl: async () => [{ address: "93.184.216.34" }],
+      requestApproval: async () => true,
+    },
+  );
+  assert.deepEqual(publicFetchOk, { outcome: { outcome: "selected", optionId: "once" } });
+
+  // MCP "ask" server disabled mid-approval is rejected by post-approval revalidation.
+  let serverEnabled = true;
+  const mcpRevokedMidModal = await decidePermissionAsync(
+    {
+      toolCall: { kind: "mcp", serverId: "n8n-local", name: "activate_workflow", rawInput: { id: "1" } },
+      options: optsList,
+    },
+    {
+      cwd: copy.dir,
+      access: "edit",
+      signal: new AbortController().signal,
+      mcpServers: grants,
+      revalidateMcpServer: async () => (serverEnabled ? { server: mcpConfigs[1]!, token: "tok-ask" } : null),
+      requestApproval: async () => {
+        serverEnabled = false;
+        return true;
+      },
+    },
+  );
+  assert.deepEqual(mcpRevokedMidModal, { outcome: { outcome: "selected", optionId: "no" } });
+
+  // End-to-end fake ACP agent run testing agent_thought_chunk, session/new mcpServers, and async execute permission.
+  const fakeScriptDir = makeTempDir(t, "vibecode-fake-acp-w1b-");
+  const fakeAcpPath = path.join(fakeScriptDir, "fake-copilot-acp.mjs");
+  fs.writeFileSync(
+    fakeAcpPath,
+    `import readline from "node:readline";
+const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n");
+const waiting = new Map();
+let seq = 50;
+const ask = (method, params) => new Promise((r) => { waiting.set(++seq, r); send({ id: seq, method, params }); });
+let receivedMcp = [];
+const OPTIONS = [{ optionId: "once", kind: "allow_once" }, { optionId: "no", kind: "reject_once" }];
+readline.createInterface({ input: process.stdin }).on("line", async (line) => {
+  const msg = JSON.parse(line);
+  if (!msg.method) { waiting.get(msg.id)?.(msg); return; }
+  if (msg.method === "initialize") {
+    send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  } else if (msg.method === "session/new") {
+    receivedMcp = msg.params.mcpServers || [];
+    send({ id: msg.id, result: { sessionId: "s1", configOptions: [] } });
+  } else if (msg.method === "session/prompt") {
+    send({ method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Thinking via ACP..." } } } });
+    const okCmd = await ask("session/request_permission", { sessionId: "s1", toolCall: { kind: "execute", title: "Run npm test", rawInput: { command: "npm test" } }, options: OPTIONS });
+    const badCmd = await ask("session/request_permission", { sessionId: "s1", toolCall: { kind: "execute", title: "Run cat .env", rawInput: { command: "cat .env" } }, options: OPTIONS });
+    const summary = JSON.stringify({ mcpCount: receivedMcp.length, mcpIds: receivedMcp.map((s) => s.name), okCmd: okCmd.result.outcome.optionId, badCmd: badCmd.result.outcome.optionId });
+    send({ method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: summary } } } });
+    send({ id: msg.id, result: { stopReason: "end_turn", usage: { inputTokens: 12, outputTokens: 6 } } });
+  }
+});
+`,
+  );
+
+  const acpEvents: AgentEvent[] = [];
+  const acpBackend = createCliBackend("copilot", () => process.execPath, [fakeAcpPath]);
+  const acpRes = await acpBackend.run(
+    {
+      cwd: copy.dir,
+      access: "edit",
+      instructions: "Test",
+      prompt: "Go",
+      timeoutMs: 15_000,
+      signal: new AbortController().signal,
+      mcpServers: grants,
+      commandPolicy: {
+        mode: "approved-scripts",
+        approvedCommands: ["npm test"],
+        approvedScripts,
+      },
+      requestApproval: async () => false, // Even if modal denies, approved "npm test" auto-allows while "cat .env" denies!
+    },
+    (ev) => acpEvents.push(ev),
+  );
+  assert.equal(acpRes.status, "ok", acpRes.errorMessage);
+  assert.deepEqual(
+    acpEvents.filter((e) => e.type === "thinking").map((e) => e.delta),
+    ["Thinking via ACP..."],
+  );
+  const parsed = JSON.parse(acpRes.text) as { mcpCount: number; mcpIds: string[]; okCmd: string; badCmd: string };
+  assert.equal(parsed.mcpCount, 2);
+  assert.deepEqual(parsed.mcpIds, ["docs-read", "n8n-local"]);
+  assert.equal(parsed.okCmd, "once");
+  assert.equal(parsed.badCmd, "no");
+});
+
+test("CLI backends: Claude Code temp 0o600 --mcp-config outside WorkspaceCopy, package.json deny guard, and CLI thinking events", async (t) => {
+  const realWorkspace = makeTempDir(t, "vibecode-cli-ws-");
+  const copiesBase = makeTempDir(t, "vibecode-cli-copies-");
+  fs.writeFileSync(
+    path.join(realWorkspace, "package.json"),
+    JSON.stringify({ name: "cli-demo", scripts: { typecheck: "tsc --noEmit" } }),
+  );
+  const copy = await WorkspaceCopy.create({ root: realWorkspace, baseDir: copiesBase });
+  t.after(() => copy.dispose());
+  const approvedScripts = readPackageScriptsSnapshot(copy.dir);
+
+  const grants: AgentMcpServerGrant[] = [
+    {
+      config: { id: "docs-read", name: "Docs", url: "https://mcp.example.com/http", enabled: true, access: "read" },
+      token: "secret-mcp-bearer",
+    },
+    {
+      config: { id: "mutating-ask", name: "Mutating", url: "http://127.0.0.1:5678/mcp-server/http", enabled: true, access: "ask" },
+      token: "must-not-go-to-noninteractive-cli",
+    },
+  ];
+  assert.equal(
+    buildClaudeMcpConfigJson([grants[0]!]).includes("secret-mcp-bearer"),
+    true,
+  );
+  assert.deepEqual(
+    resolveApprovedCliCommands({
+      cwd: copy.dir,
+      access: "edit",
+      instructions: "",
+      prompt: "",
+      timeoutMs: 5_000,
+      signal: new AbortController().signal,
+      commandPolicy: {
+        mode: "approved-scripts",
+        approvedCommands: ["npm run typecheck", "npm test && rm -rf ."],
+        approvedScripts,
+      },
+    }),
+    ["npm run typecheck"],
+  );
+
+  const fakeDir = makeTempDir(t, "vibecode-fake-claude-");
+  const fakeClaude = path.join(fakeDir, "fake-claude.mjs");
+  fs.writeFileSync(
+    fakeClaude,
+    `import fs from "node:fs";
+import path from "node:path";
+const args = process.argv.slice(2);
+const mcpIdx = args.indexOf("--mcp-config");
+const mcpFile = mcpIdx !== -1 ? args[mcpIdx + 1] : null;
+const mcpJson = mcpFile ? JSON.parse(fs.readFileSync(mcpFile, "utf8")) : null;
+const insideCwd = mcpFile ? !path.relative(process.cwd(), mcpFile).startsWith("..") : false;
+const settingsIdx = args.indexOf("--settings");
+const settings = settingsIdx !== -1 ? JSON.parse(args[settingsIdx + 1]) : null;
+process.stdout.write(JSON.stringify({ type: "stream_event", event: { delta: { type: "thinking_delta", thinking: "Claude CLI thought" } } }) + "\\n");
+const out = JSON.stringify({ mcpFile, insideCwd, serverIds: Object.keys(mcpJson?.mcpServers ?? {}), strict: args.includes("--strict-mcp-config"), deny: settings?.permissions?.deny ?? [], args });
+process.stdout.write(JSON.stringify({ type: "stream_event", event: { delta: { type: "text_delta", text: out } } }) + "\\n");
+process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: out, usage: { input_tokens: 4, output_tokens: 4 } }) + "\\n");
+`,
+  );
+
+  const cliEvents: AgentEvent[] = [];
+  const claudeBackend = createCliBackend("claude-code", () => process.execPath, [fakeClaude]);
+  const res = await claudeBackend.run(
+    {
+      cwd: copy.dir,
+      access: "edit",
+      instructions: "Sys",
+      prompt: "Run",
+      timeoutMs: 15_000,
+      signal: new AbortController().signal,
+      mcpServers: grants,
+      commandPolicy: {
+        mode: "approved-scripts",
+        approvedCommands: ["npm run typecheck"],
+        approvedScripts,
+      },
+    },
+    (ev) => cliEvents.push(ev),
+  );
+  assert.equal(res.status, "ok", res.errorMessage);
+  assert.deepEqual(
+    cliEvents.filter((e) => e.type === "thinking").map((e) => e.delta),
+    ["Claude CLI thought"],
+  );
+  const report = JSON.parse(res.text) as {
+    mcpFile: string;
+    insideCwd: boolean;
+    serverIds: string[];
+    strict: boolean;
+    deny: string[];
+    args: string[];
+  };
+  assert.equal(report.strict, true);
+  assert.equal(report.insideCwd, false, "temp mcp.json must live outside WorkspaceCopy");
+  assert.deepEqual(report.serverIds, ["docs-read"], "only read-only MCP servers may be passed to non-ACP CLI");
+  assert.equal(fs.existsSync(report.mcpFile), false, "temp mcp.json must be deleted in finally");
+  assert.equal(report.deny.includes("Edit(package.json)"), true);
+  assert.equal(report.deny.includes("Write(**/package.json)"), true);
+  assert.equal(report.args.includes("Bash(npm run typecheck)"), true);
+});
+
+test("webview-ui-kit: new Live Feed SVG icons render vector paths with zero emojis", () => {
+  for (const icon of ["bolt", "pause", "activity", "arrowRight"] as const) {
+    const html = svgIcon(icon, 16);
+    assert.match(html, /^<svg width="16" height="16"[\s\S]*<\/svg>$/);
+  }
+});
+
+test("Codex & Antigravity CLI thinking events and ACP taintedCopy rollback on mid-command crash", async (t) => {
+  const realWorkspace = makeTempDir(t, "vibecode-cli2-ws-");
+  const copiesBase = makeTempDir(t, "vibecode-cli2-copies-");
+  fs.writeFileSync(
+    path.join(realWorkspace, "package.json"),
+    JSON.stringify({ name: "cli2", scripts: { test: "node -v" } }),
+  );
+  fs.writeFileSync(path.join(realWorkspace, "main.ts"), "export const ok = true;\n");
+  const copy = await WorkspaceCopy.create({ root: realWorkspace, baseDir: copiesBase });
+  t.after(() => copy.dispose());
+  const approvedScripts = readPackageScriptsSnapshot(copy.dir);
+
+  const fakeDir = makeTempDir(t, "vibecode-fake-cli2-");
+
+  // 1. Codex reasoning item -> thinking AgentEvent.
+  const fakeCodex = path.join(fakeDir, "fake-codex.mjs");
+  fs.writeFileSync(
+    fakeCodex,
+    `process.stdout.write(JSON.stringify({ type: "thread.started", thread_id: "t1" }) + "\\n");
+process.stdout.write(JSON.stringify({ type: "item.completed", item: { type: "reasoning", summary: [{ text: "Codex step 1" }, { text: "Codex step 2" }] } }) + "\\n");
+process.stdout.write(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "Codex done" } }) + "\\n");
+process.stdout.write(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 3, output_tokens: 2 } }) + "\\n");
+`,
+  );
+  const codexEvents: AgentEvent[] = [];
+  const codexRes = await createCliBackend("codex", () => process.execPath, [fakeCodex]).run(
+    { cwd: copy.dir, access: "read", instructions: "", prompt: "hi", timeoutMs: 10_000, signal: new AbortController().signal },
+    (ev) => codexEvents.push(ev),
+  );
+  assert.equal(codexRes.status, "ok");
+  assert.equal(codexRes.text, "Codex done");
+  assert.deepEqual(
+    codexEvents.filter((e) => e.type === "thinking").map((e) => e.delta),
+    ["Codex step 1\nCodex step 2"],
+  );
+
+  // 2. Antigravity thought_delta -> thinking AgentEvent.
+  const fakeAgy = path.join(fakeDir, "fake-agy.mjs");
+  fs.writeFileSync(
+    fakeAgy,
+    `process.stdout.write(JSON.stringify({ event: "init", conversation_id: "c1" }) + "\\n");
+process.stdout.write(JSON.stringify({ event: "step_update", step_update: { step_index: 0, thought_delta: "Agy thinking..." } }) + "\\n");
+process.stdout.write(JSON.stringify({ event: "step_update", step_update: { step_index: 1, text_delta: "Agy reply" } }) + "\\n");
+process.stdout.write(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "Agy reply", usage: { input_tokens: 2, output_tokens: 2 } } }) + "\\n");
+`,
+  );
+  const agyEvents: AgentEvent[] = [];
+  const agyRes = await createCliBackend("antigravity", () => process.execPath, [fakeAgy]).run(
+    { cwd: copy.dir, access: "read", instructions: "", prompt: "hi", timeoutMs: 10_000, signal: new AbortController().signal },
+    (ev) => agyEvents.push(ev),
+  );
+  assert.equal(agyRes.status, "ok");
+  assert.equal(agyRes.text, "Agy reply");
+  assert.deepEqual(
+    agyEvents.filter((e) => e.type === "thinking").map((e) => e.delta),
+    ["Agy thinking..."],
+  );
+
+  // 3. ACP edit + approved command + mid-run crash -> restores main.ts from checkpoint and flags taintedCopy: true.
+  const fakeCrashAcp = path.join(fakeDir, "fake-crash-acp.mjs");
+  fs.writeFileSync(
+    fakeCrashAcp,
+    `import path from "node:path";
+import readline from "node:readline";
+const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n");
+const waiting = new Map();
+let seq = 10;
+const ask = (method, params) => new Promise((r) => { waiting.set(++seq, r); send({ id: seq, method, params }); });
+let cwd = "";
+readline.createInterface({ input: process.stdin }).on("line", async (line) => {
+  const msg = JSON.parse(line);
+  if (!msg.method) { waiting.get(msg.id)?.(msg); return; }
+  if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  else if (msg.method === "session/new") { cwd = msg.params.cwd; send({ id: msg.id, result: { sessionId: "s", configOptions: [] } }); }
+  else if (msg.method === "session/prompt") {
+    await ask("fs/write_text_file", { sessionId: "s", path: path.join(cwd, "main.ts"), content: "corrupted\\n" });
+    await ask("session/request_permission", { sessionId: "s", toolCall: { kind: "execute", title: "Run npm test", rawInput: { command: "npm test" } }, options: [{ optionId: "once", kind: "allow_once" }] });
+    process.stderr.write("acp crashed after running command");
+    process.exit(2);
+  }
+});
+`,
+  );
+  const crashRes = await createCliBackend("kiro", () => process.execPath, [fakeCrashAcp]).run(
+    {
+      cwd: copy.dir,
+      access: "edit",
+      instructions: "",
+      prompt: "crash",
+      timeoutMs: 10_000,
+      signal: new AbortController().signal,
+      commandPolicy: {
+        mode: "approved-scripts",
+        approvedCommands: ["npm test"],
+        approvedScripts,
+      },
+    },
+    () => {},
+  );
+  assert.equal(crashRes.status, "failed");
+  assert.equal(crashRes.taintedCopy, true);
+  assert.equal(fs.readFileSync(path.join(copy.dir, "main.ts"), "utf8"), "export const ok = true;\n");
+});
+

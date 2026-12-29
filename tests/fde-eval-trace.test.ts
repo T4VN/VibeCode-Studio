@@ -20,7 +20,7 @@ import {
   scanEvalSuiteHygiene,
   type EvalMemento,
 } from "../packages/vscode-extension/src/evals/eval-runner.ts";
-import { generateHandoverRunbook } from "../packages/vscode-extension/src/fde/handover.ts";
+import { extractCrons, generateHandoverRunbook } from "../packages/vscode-extension/src/fde/handover.ts";
 
 function makeMemento(): EvalMemento {
   const map = new Map<string, unknown>();
@@ -895,6 +895,94 @@ test("Phase B: runEvalSuiteFromWorkspace judgeFn + traceStore + path safety, Pos
   } finally {
     hook.deregister();
     delete (globalThis as Record<string, unknown>)[mockKey];
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Handover Runbook v2: extractCrons across 4 providers, Multi-Spec progress rollup, Business Discovery & 0 secret leaks", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-handover-v2-"));
+  const fakeKey = ["sk", "ant", "api03", "z9Y8x7W6v5U4t3S2r1Q0".repeat(4)].join("-");
+  try {
+    fs.writeFileSync(
+      path.join(dir, "package.json"),
+      JSON.stringify({ name: "omni-ops", scripts: { dev: "cf dev", test: "node --test" } }),
+    );
+    fs.writeFileSync(path.join(dir, ".env"), `ANTHROPIC_API_KEY=${fakeKey}\n`);
+    fs.writeFileSync(path.join(dir, ".env.example"), "N8N_WEBHOOK_URL=\nANTHROPIC_API_KEY=\n");
+
+    // 1. Crons across Cloudflare (root + workers/*), Vercel (vercel.cron.*.json), Netlify, and GitHub Actions
+    fs.writeFileSync(
+      path.join(dir, "cloudflare.config.ts"),
+      'export default { name: "omni-main", triggers: { crons: ["0 * * * *"] } };\n',
+    );
+    fs.mkdirSync(path.join(dir, "workers", "cron-gold"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "workers", "cron-gold", "cloudflare.config.ts"),
+      'export default { name: "cron-gold", triggers: { crons: ["*/15 * * * *"] } };\n',
+    );
+    fs.writeFileSync(
+      path.join(dir, "vercel.cron.sync.json"),
+      JSON.stringify({ crons: [{ path: "/api/cron/sync", schedule: "30 2 * * *" }] }),
+    );
+    fs.mkdirSync(path.join(dir, "netlify", "functions"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "netlify", "functions", "cron-clean.ts"),
+      'export const config = { schedule: "0 4 * * 0" };\nexport default async () => new Response("ok");\n',
+    );
+    fs.mkdirSync(path.join(dir, ".github", "workflows"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, ".github", "workflows", "cron-ping.yml"),
+      'name: "Nightly Health Ping"\non:\n  schedule:\n    - cron: "15 1 * * *"\n',
+    );
+
+    const crons = extractCrons(dir);
+    assert.deepEqual(
+      crons.map((c) => [c.provider, c.file, c.schedule, c.target]),
+      [
+        ["cloudflare", "cloudflare.config.ts", "0 * * * *", "omni-main"],
+        ["cloudflare", "workers/cron-gold/cloudflare.config.ts", "*/15 * * * *", "cron-gold"],
+        ["vercel", "vercel.cron.sync.json", "30 2 * * *", "/api/cron/sync"],
+        ["netlify", "netlify/functions/cron-clean.ts", "0 4 * * 0", "cron-clean"],
+        ["github-actions", ".github/workflows/cron-ping.yml", "15 1 * * *", "Nightly Health Ping"],
+      ],
+    );
+
+    // 2. Legacy + Multi-Spec subfolders with discovery headings & task completion
+    fs.mkdirSync(path.join(dir, ".vibecode", "specs", "checkout-v2"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, ".vibecode", "specs", "requirements.md"),
+      "# Requirements\n\n## R1. Customer intake SLA under 30s\n",
+    );
+    fs.writeFileSync(
+      path.join(dir, ".vibecode", "specs", "checkout-v2", "spec.json"),
+      JSON.stringify({ kind: "feature", title: "Checkout v2" }),
+    );
+    fs.writeFileSync(
+      path.join(dir, ".vibecode", "specs", "checkout-v2", "requirements.md"),
+      "# Checkout v2\n\n## R2. Idempotent webhook retry\n",
+    );
+    fs.writeFileSync(
+      path.join(dir, ".vibecode", "specs", "checkout-v2", "tasks.md"),
+      "# Tasks\n\n- [x] Verify HMAC\n- [ ] Persist receipt\n",
+    );
+
+    const enRunbook = generateHandoverRunbook(dir, "en");
+    assert.deepEqual(enRunbook.warnings, []);
+    assert.match(enRunbook.content, /R1\. Customer intake SLA under 30s/);
+    assert.match(enRunbook.content, /\[checkout-v2\] R2\. Idempotent webhook retry/);
+    assert.match(enRunbook.content, /\*\*checkout-v2\*\* \[feature\] \(1\/2 tasks done\)/);
+    assert.match(enRunbook.content, /\*\*cloudflare\*\* \(`workers\/cron-gold\/cloudflare\.config\.ts`\): `\*\/15 \* \* \* \*` → cron-gold/);
+    assert.match(enRunbook.content, /\*\*vercel\*\* \(`vercel\.cron\.sync\.json`\): `30 2 \* \* \*` → \/api\/cron\/sync/);
+    assert.match(enRunbook.content, /\*\*netlify\*\* \(`netlify\/functions\/cron-clean\.ts`\): `0 4 \* \* 0` → cron-clean/);
+    assert.match(enRunbook.content, /\*\*github-actions\*\* \(`\.github\/workflows\/cron-ping\.yml`\): `15 1 \* \* \*` → Nightly Health Ping/);
+    assert.ok(!enRunbook.content.includes(fakeKey));
+
+    const viRunbook = generateHandoverRunbook(dir, "vi");
+    assert.deepEqual(viRunbook.warnings, []);
+    assert.match(viRunbook.content, /xong 1\/2 việc/);
+    assert.match(viRunbook.content, /Lịch chạy tự động \(Cron Jobs\)/);
+    assert.ok(!viRunbook.content.includes(fakeKey));
+  } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

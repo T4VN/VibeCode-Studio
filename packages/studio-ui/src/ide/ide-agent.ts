@@ -8,6 +8,7 @@ export interface ProjectTask {
 }
 
 export type IdePersona = "dev" | "teach" | "fde";
+export type SpecKind = "feature" | "bugfix" | "quick";
 
 export interface IdeDiagnosticItem {
   readonly file: string;
@@ -486,6 +487,8 @@ export interface IdeSystemPromptOptions {
   readonly mode: "vibe" | "spec";
   readonly persona?: IdePersona;
   readonly planOnly?: boolean;
+  readonly specDir?: string;
+  readonly specKind?: SpecKind;
   readonly workspaceName: string;
   readonly fileList: readonly string[];
   readonly activeFile?: VirtualFile | null;
@@ -509,14 +512,29 @@ export const fdeRule = (): string =>
   "FDE mode (Forward Deployed Engineering): deliver production-grade, operational code with strict input validation and zero hardcoded secrets, " +
   "keep outputs deterministic and verifiable against local Golden Dataset evals (.vibecode/evals/), and note required environment variable names (.env.example) or runbook impacts concisely.";
 
+/** Builds Spec-Driven rules targeting the active `.vibecode/specs` or `.vibecode/specs/<slug>` directory. */
+export function buildSpecRules(specDir = ".vibecode/specs", kind: SpecKind = "feature"): string {
+  const cleanDir = specDir.replace(/\/+$/, "") || ".vibecode/specs";
+  const kindRule =
+    kind === "bugfix"
+      ? "Focus on bug reproduction, root-cause isolation, blast-radius safety, and regression tests."
+      : kind === "quick"
+        ? "Keep all three files concise and lightweight (2 to 5 atomic tasks) for a small change."
+        : "";
+  return [
+    `Vibecode Spec-Driven Mode: write or update \`${cleanDir}/requirements.md\`, \`${cleanDir}/design.md\` and \`${cleanDir}/tasks.md\`. Do not write the code of the feature unless the user asks for it.`,
+    kindRule,
+    "requirements.md: number the requirements (R1, R2...). Each has one sentence on who needs what and why, and acceptance criteria that anyone can check, one per line: \"When <situation>, then <result>\", in Vietnamese \"Khi <tình huống>, thì <kết quả>\". Include wrong input, empty data and failures.",
+    "design.md: the parts, the data, security, and how it is tested. Only what this feature needs.",
+    "tasks.md: a checklist in the order of work, `- [ ] Task (R1)`. Each task is small enough for one run and names the requirements it meets. Keep the marks of finished tasks. The user starts each task with its button in the Specs tab.",
+    "Do not invent facts about the business. Write open questions in requirements.md and also ask them in your answer.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 /** For every AI that writes a spec. */
-export const SPEC_RULES = [
-  "Vibecode Spec-Driven Mode: write or update `.vibecode/specs/requirements.md`, `design.md` and `tasks.md`. Do not write the code of the feature unless the user asks for it.",
-  "requirements.md: number the requirements (R1, R2...). Each has one sentence on who needs what and why, and acceptance criteria that anyone can check, one per line: \"When <situation>, then <result>\", in Vietnamese \"Khi <tình huống>, thì <kết quả>\". Include wrong input, empty data and failures.",
-  "design.md: the parts, the data, security, and how it is tested. Only what this feature needs.",
-  "tasks.md: a checklist in the order of work, `- [ ] Task (R1)`. Each task is small enough for one run and names the requirements it meets. Keep the marks of finished tasks. The user starts each task with its button in the Specs tab.",
-  "Do not invent facts about the business. Write open questions in requirements.md and also ask them in your answer.",
-].join("\n");
+export const SPEC_RULES = buildSpecRules();
 
 export function buildIdeSystemPrompt(opts: IdeSystemPromptOptions): string {
   const persona: IdePersona = opts.persona ?? "dev";
@@ -529,7 +547,9 @@ export function buildIdeSystemPrompt(opts: IdeSystemPromptOptions): string {
 
   const modeInstruction =
     opts.mode === "spec"
-      ? SPEC_RULES
+      ? opts.specDir || opts.specKind
+        ? buildSpecRules(opts.specDir, opts.specKind)
+        : SPEC_RULES
       : "Vibe Coding Mode: Provide direct, accurate code edits across any language or framework present in the workspace.";
 
   const activeSnippet = opts.activeFile

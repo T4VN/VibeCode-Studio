@@ -74,6 +74,8 @@ export interface StreamAiRequest {
   /** Left out for the model's own default. A model that does not know it answers without it. */
   readonly effort?: AiEffort;
   readonly onToken?: (chunk: string) => void;
+  /** Called as reasoning / thought chunks arrive (never mixed into fullText or onToken). */
+  readonly onThinking?: (chunk: string) => void;
   /** Called once before onFinish when token usage is reported or the endpoint is local. */
   readonly onUsage?: (usage: AiUsage) => void;
   /** Called once, after the last token. */
@@ -118,6 +120,135 @@ export function parseVibeFilesFromResponse(rawText: string): VirtualFile[] {
   }
 
   return files;
+}
+
+const THINK_OPEN = "<think>";
+const THINK_CLOSE = "</think>";
+
+/**
+ * Splits an optional leading `<think>...</think>` block (used by DeepSeek-R1, Qwen3, Ollama, vLLM)
+ * from the visible response text without touching `<think>` literals appearing later inside code/prose.
+ */
+export function splitLeadingThinkBlock(raw: string): { readonly thinking: string; readonly text: string } {
+  const openMatch = /^\s*<think>(?:\r?\n)?/i.exec(raw);
+  if (!openMatch) return { thinking: "", text: raw };
+  const body = raw.slice(openMatch[0].length);
+  const closeIdx = body.toLowerCase().indexOf(THINK_CLOSE);
+  if (closeIdx === -1) {
+    return { thinking: body, text: "" };
+  }
+  const thinking = body.slice(0, closeIdx);
+  const after = body.slice(closeIdx + THINK_CLOSE.length).replace(/^\r?\n/, "");
+  return { thinking, text: after };
+}
+
+/**
+ * Streaming counterpart of `splitLeadingThinkBlock`: inspects only the leading non-whitespace prefix
+ * for `<think>`, streams thought chunks to `onThinking`, and passes visible content straight to `onText`.
+ */
+export function createLeadingThinkSplitter(
+  onText: (chunk: string) => void,
+  onThinking?: (chunk: string) => void,
+): { push(chunk: string): void; flush(): void } {
+  let state: "detect" | "thinking" | "after-close" | "passthrough" = "detect";
+  let buf = "";
+
+  const handleAfterClose = (incoming: string): void => {
+    buf += incoming;
+    if (!buf) return;
+    if (buf === "\r") return;
+    const rest = buf.startsWith("\r\n") ? buf.slice(2) : buf.startsWith("\n") ? buf.slice(1) : buf;
+    buf = "";
+    state = "passthrough";
+    if (rest) onText(rest);
+  };
+
+  const handleThinking = (incoming: string): void => {
+    buf += incoming;
+    if (!buf) return;
+    const closeIdx = buf.toLowerCase().indexOf(THINK_CLOSE);
+    if (closeIdx !== -1) {
+      const thoughtPart = buf.slice(0, closeIdx);
+      if (thoughtPart) onThinking?.(thoughtPart);
+      const after = buf.slice(closeIdx + THINK_CLOSE.length);
+      buf = "";
+      state = "after-close";
+      handleAfterClose(after);
+      return;
+    }
+    const keepTail = THINK_CLOSE.length - 1;
+    if (buf.length > keepTail) {
+      const emitPart = buf.slice(0, buf.length - keepTail);
+      buf = buf.slice(buf.length - keepTail);
+      onThinking?.(emitPart);
+    }
+  };
+
+  return {
+    push(chunk: string): void {
+      if (!chunk) return;
+      if (state === "passthrough") {
+        onText(chunk);
+        return;
+      }
+      if (state === "after-close") {
+        handleAfterClose(chunk);
+        return;
+      }
+      if (state === "thinking") {
+        handleThinking(chunk);
+        return;
+      }
+
+      buf += chunk;
+      const firstNonWs = /\S/.exec(buf)?.index ?? -1;
+      if (firstNonWs === -1) {
+        if (buf.length > 32) {
+          const out = buf;
+          buf = "";
+          state = "passthrough";
+          onText(out);
+        }
+        return;
+      }
+      const afterWs = buf.slice(firstNonWs);
+      const lower = afterWs.toLowerCase();
+      if (afterWs.length < THINK_OPEN.length) {
+        if (THINK_OPEN.startsWith(lower)) return;
+        const out = buf;
+        buf = "";
+        state = "passthrough";
+        onText(out);
+        return;
+      }
+      if (lower.startsWith(THINK_OPEN)) {
+        let rest = afterWs.slice(THINK_OPEN.length);
+        if (rest.startsWith("\r\n")) rest = rest.slice(2);
+        else if (rest.startsWith("\n")) rest = rest.slice(1);
+        buf = "";
+        state = "thinking";
+        if (rest) handleThinking(rest);
+        return;
+      }
+      const out = buf;
+      buf = "";
+      state = "passthrough";
+      onText(out);
+    },
+    flush(): void {
+      if (!buf) return;
+      const remaining = buf;
+      buf = "";
+      if (state === "thinking") {
+        onThinking?.(remaining);
+      } else if (state === "detect") {
+        onText(remaining);
+      } else if (state === "after-close" && remaining !== "\r") {
+        onText(remaining);
+      }
+      state = "passthrough";
+    },
+  };
 }
 
 async function readSseLines(
@@ -245,6 +376,10 @@ export async function streamAiGeneration(req: StreamAiRequest): Promise<string> 
     fullText += chunk;
     req.onToken?.(chunk);
   };
+  const emitThinking = (chunk: string) => {
+    if (!chunk) return;
+    req.onThinking?.(chunk);
+  };
 
   if (req.provider === "gemini") {
     const model = req.model ?? DEFAULT_AI_MODELS.gemini;
@@ -285,7 +420,13 @@ export async function streamAiGeneration(req: StreamAiRequest): Promise<string> 
         };
       };
       const parts = candidates?.[0]?.content?.parts ?? [];
-      emit(parts.map((p) => (p.thought ? "" : (p.text ?? ""))).join(""));
+      for (const p of parts) {
+        if (p.thought) {
+          if (p.text) emitThinking(p.text);
+        } else if (p.text) {
+          emit(p.text);
+        }
+      }
       if (usageMetadata && typeof usageMetadata === "object") {
         const cached =
           usageMetadata.cachedContentTokenCount !== undefined
@@ -343,7 +484,7 @@ export async function streamAiGeneration(req: StreamAiRequest): Promise<string> 
     await readSseLines(await openStream(res, "Anthropic"), (data) => {
       const { type, delta, message, usage: deltaUsage } = data as {
         type?: string;
-        delta?: { text?: string; stop_reason?: string };
+        delta?: { type?: string; text?: string; thinking?: string; stop_reason?: string };
         message?: { usage?: Record<string, unknown> };
         usage?: Record<string, unknown>;
       };
@@ -354,7 +495,15 @@ export async function streamAiGeneration(req: StreamAiRequest): Promise<string> 
         if (u.output_tokens !== undefined) claudeOut = num(u.output_tokens);
         claudeSawUsage = true;
       }
-      if (type === "content_block_delta" && delta?.text) emit(delta.text);
+      if (type === "content_block_delta") {
+        if (delta?.type === "thinking_delta" && delta.thinking) {
+          emitThinking(delta.thinking);
+        } else if (delta?.thinking && !delta.text) {
+          emitThinking(delta.thinking);
+        } else if (delta?.text) {
+          emit(delta.text);
+        }
+      }
       if (type === "message_delta") {
         if (deltaUsage && typeof deltaUsage === "object") {
           if (deltaUsage.output_tokens !== undefined) claudeOut = num(deltaUsage.output_tokens);
@@ -439,16 +588,28 @@ export async function streamAiGeneration(req: StreamAiRequest): Promise<string> 
     },
     shapes,
   );
+  const thinkSplitter = createLeadingThinkSplitter(emit, emitThinking);
   await readSseLines(await openStream(res, "OpenAI-compatible"), (data) => {
     const { choices, usage: rawUsage } = data as {
-      choices?: Array<{ delta?: { content?: string }; finish_reason?: string | null }>;
+      choices?: Array<{
+        delta?: { content?: string; reasoning_content?: string; reasoning?: string };
+        finish_reason?: string | null;
+      }>;
       usage?: {
         prompt_tokens?: unknown;
         completion_tokens?: unknown;
         prompt_tokens_details?: { cached_tokens?: unknown };
       } | null;
     };
-    emit(choices?.[0]?.delta?.content ?? "");
+    const delta = choices?.[0]?.delta;
+    const reasoningChunk =
+      typeof delta?.reasoning_content === "string"
+        ? delta.reasoning_content
+        : typeof delta?.reasoning === "string"
+          ? delta.reasoning
+          : "";
+    if (reasoningChunk) emitThinking(reasoningChunk);
+    if (delta?.content) thinkSplitter.push(delta.content);
     if (rawUsage && typeof rawUsage === "object") {
       const cachedRaw = rawUsage.prompt_tokens_details?.cached_tokens;
       const cached = cachedRaw !== undefined ? num(cachedRaw) : undefined;
@@ -461,6 +622,7 @@ export async function streamAiGeneration(req: StreamAiRequest): Promise<string> 
     }
     setFinish(choices?.[0]?.finish_reason);
   });
+  thinkSplitter.flush();
   return done();
 }
 

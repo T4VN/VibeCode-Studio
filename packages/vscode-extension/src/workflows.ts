@@ -2,20 +2,32 @@ import fs from "node:fs";
 import path from "node:path";
 import { scanFilesForLeakedSecrets } from "@vibecode/deployers";
 import { tr } from "@vibecode/studio-ui";
-import { decodeText, isSecretFile } from "./agents/workspace-copy.ts";
+import { decodeText, isSecretFile, matchGlobPattern } from "./agents/workspace-copy.ts";
 import { listCommands } from "./command-list.ts";
 
 export type WorkflowScope = "project" | "user";
+
+export interface WorkflowFrontmatter {
+  readonly title?: string;
+  readonly triggers: readonly string[];
+  readonly mcp: readonly string[];
+  readonly autoActivate: boolean;
+}
 
 export interface WorkflowSummary {
   readonly slug: string;
   readonly title: string;
   readonly scope: WorkflowScope;
   readonly filePath: string;
+  readonly triggers?: readonly string[];
+  readonly mcp?: readonly string[];
+  readonly autoActivate?: boolean;
 }
 
 export interface LoadedWorkflow extends WorkflowSummary {
   readonly body: string;
+  /** Original raw text including frontmatter, scanned before prompt expansion so secrets in YAML never slip past. */
+  readonly rawContent?: string;
 }
 
 export interface WorkflowRoots {
@@ -25,19 +37,44 @@ export interface WorkflowRoots {
   readonly userDir?: string | null;
 }
 
+export interface ConfiguredMcpLike {
+  readonly id: string;
+  readonly enabled: boolean;
+  readonly onDemandOnly?: boolean;
+}
+
+export interface ActivePowerMatch {
+  readonly workflow: LoadedWorkflow;
+  readonly reason: "explicit" | "pinned" | "auto-trigger";
+  /** Only `serverId`s already present AND `enabled: true` in application-scoped `vibecode.mcp.servers`. */
+  readonly activeMcpServerIds: readonly string[];
+  /** `serverId`s requested by frontmatter that are absent or disabled in user settings (informational only). */
+  readonly unavailableMcpServerIds: readonly string[];
+}
+
 export const PROJECT_WORKFLOWS_DIR = ".vibecode/workflows";
+export const MAX_ACTIVE_POWERS = 3;
 
 const MAX_WORKFLOW_BYTES = 32 * 1024;
 const MAX_WORKFLOW_CHARS = 12_000;
+const MAX_FRONTMATTER_BYTES = 4 * 1024;
+const MAX_FRONTMATTER_LINES = 25;
+const MAX_POWER_TRIGGERS = 12;
+const MAX_POWER_MCP_IDS = 8;
+const MAX_SINGLE_POWER_CHARS = 4_000;
+const MAX_TOTAL_POWERS_CHARS = 8_000;
 const MAX_WORKFLOWS = 50;
 const MAX_TITLE_CHARS = 80;
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const SAFE_MCP_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 
 export const RESERVED_WORKFLOW_SLUGS: ReadonlySet<string> = new Set([
   "remember",
   "workflow-new",
   "workflow-manage",
   "meeting",
+  "compact",
+  "live-feed",
   ...listCommands().flatMap((group) => group.items.map((item) => item.id.toLowerCase())),
 ]);
 
@@ -47,6 +84,172 @@ export function normalizeWorkflowSlug(raw: string): string | null {
   if (clean.length < 2 || clean.length > 40 || !SLUG_RE.test(clean)) return null;
   if (RESERVED_WORKFLOW_SLUGS.has(clean)) return null;
   return clean;
+}
+
+function unquoteYamlScalar(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2)
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function hasUnsafeYamlTokens(raw: string): boolean {
+  const trimmed = raw.trim();
+  return (
+    trimmed.startsWith("&") ||
+    trimmed.startsWith("*") ||
+    trimmed.startsWith("!") ||
+    trimmed.startsWith("<<")
+  );
+}
+
+function parseInlineYamlList(raw: string): string[] {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) return [];
+  const inner = trimmed.slice(1, -1).trim();
+  if (!inner) return [];
+  const items: string[] = [];
+  let current = "";
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (quote) {
+      if (ch === "\\" && i + 1 < inner.length) {
+        current += inner[i + 1];
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      } else {
+        current += ch;
+      }
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ",") {
+      items.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  if (quote !== null) return [];
+  if (current.trim()) items.push(current.trim());
+  return items.filter((item) => !hasUnsafeYamlTokens(item)).map(unquoteYamlScalar).filter(Boolean);
+}
+
+function sanitizeTriggerList(items: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of items) {
+    const clean = item.trim();
+    if (clean.length < 2 || clean.length > 48) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= MAX_POWER_TRIGGERS) break;
+  }
+  return out;
+}
+
+function sanitizeMcpIdList(items: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of items) {
+    const clean = item.trim();
+    // Reject URLs, hostnames with dots, slashes, or anything outside safe server IDs.
+    if (!SAFE_MCP_ID_RE.test(clean) || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= MAX_POWER_MCP_IDS) break;
+  }
+  return out;
+}
+
+/**
+ * Zero-dependency linear YAML frontmatter parser (`title`, `triggers`, `mcp`, `autoActivate`).
+ * Rejects anchors, aliases, type tags, and oversized headers; never evaluates arbitrary YAML.
+ */
+export function parseWorkflowFrontmatter(raw: string): {
+  readonly frontmatter: WorkflowFrontmatter;
+  readonly body: string;
+} {
+  const normalized = raw.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
+  const empty: WorkflowFrontmatter = { triggers: [], mcp: [], autoActivate: false };
+  if (!normalized.startsWith("---\n")) {
+    return { frontmatter: empty, body: normalized.trim() };
+  }
+  const searchWindow = normalized.slice(4, 4 + MAX_FRONTMATTER_BYTES);
+  const endRel = searchWindow.indexOf("\n---\n");
+  const endAtEof = endRel < 0 && searchWindow.endsWith("\n---") ? searchWindow.length - 3 : -1;
+  const closeIdx = endRel >= 0 ? endRel : endAtEof;
+  if (closeIdx < 0) {
+    return { frontmatter: empty, body: normalized.trim() };
+  }
+
+  const headerBlock = searchWindow.slice(0, closeIdx);
+  const lines = headerBlock.split("\n");
+  if (lines.length > MAX_FRONTMATTER_LINES) {
+    return { frontmatter: empty, body: normalized.trim() };
+  }
+
+  const afterFenceOffset = 4 + closeIdx + (endRel >= 0 ? 5 : 4);
+  const body = normalized.slice(afterFenceOffset).trim();
+
+  let title: string | undefined;
+  const rawTriggers: string[] = [];
+  const rawMcp: string[] = [];
+  let autoActivate = false;
+  let activeListKey: "triggers" | "mcp" | null = null;
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    if (trimmed.startsWith("- ") && activeListKey) {
+      const val = trimmed.slice(2).trim();
+      if (val && !hasUnsafeYamlTokens(val)) {
+        const clean = unquoteYamlScalar(val);
+        if (clean) {
+          if (activeListKey === "triggers") rawTriggers.push(clean);
+          else rawMcp.push(clean);
+        }
+      }
+      continue;
+    }
+
+    activeListKey = null;
+    const colon = trimmed.indexOf(":");
+    if (colon <= 0) continue;
+    const key = trimmed.slice(0, colon).trim();
+    const rest = trimmed.slice(colon + 1).trim();
+    if (rest && hasUnsafeYamlTokens(rest)) continue;
+
+    if (key === "title") {
+      const val = unquoteYamlScalar(rest).slice(0, MAX_TITLE_CHARS);
+      if (val) title = val;
+    } else if (key === "autoActivate") {
+      autoActivate = unquoteYamlScalar(rest).toLowerCase() === "true";
+    } else if (key === "triggers") {
+      if (!rest) activeListKey = "triggers";
+      else rawTriggers.push(...parseInlineYamlList(rest));
+    } else if (key === "mcp") {
+      if (!rest) activeListKey = "mcp";
+      else rawMcp.push(...parseInlineYamlList(rest));
+    }
+  }
+
+  return {
+    frontmatter: {
+      ...(title ? { title } : {}),
+      triggers: sanitizeTriggerList(rawTriggers),
+      mcp: sanitizeMcpIdList(rawMcp),
+      autoActivate,
+    },
+    body,
+  };
 }
 
 function assertRealDir(dirPath: string): string {
@@ -148,11 +351,11 @@ function extractTitle(slug: string, text: string): string {
   return slug;
 }
 
-function trimBodyToLimit(text: string): string {
-  if (text.length <= MAX_WORKFLOW_CHARS) return text;
-  const sliced = text.slice(0, MAX_WORKFLOW_CHARS);
+function trimBodyToLimit(text: string, maxChars = MAX_WORKFLOW_CHARS): string {
+  if (text.length <= maxChars) return text;
+  const sliced = text.slice(0, maxChars);
   const lastNewline = sliced.lastIndexOf("\n");
-  return lastNewline > MAX_WORKFLOW_CHARS * 0.5 ? sliced.slice(0, lastNewline) : sliced;
+  return lastNewline > maxChars * 0.5 ? sliced.slice(0, lastNewline) : sliced;
 }
 
 function readWorkflowDir(dirPath: string, scope: WorkflowScope, relPrefix: string): LoadedWorkflow[] {
@@ -198,12 +401,19 @@ function readWorkflowDir(dirPath: string, scope: WorkflowScope, relPrefix: strin
     const normalized = decoded.replaceAll("\r\n", "\n").trim();
     if (!normalized) continue;
 
+    const { frontmatter, body } = parseWorkflowFrontmatter(normalized);
+    if (!body) continue;
+
     loaded.push({
       slug,
-      title: extractTitle(slug, normalized),
+      title: frontmatter.title ?? extractTitle(slug, body),
       scope,
       filePath: fullPath,
-      body: trimBodyToLimit(normalized),
+      ...(frontmatter.triggers.length > 0 ? { triggers: frontmatter.triggers } : {}),
+      ...(frontmatter.mcp.length > 0 ? { mcp: frontmatter.mcp } : {}),
+      ...(frontmatter.autoActivate ? { autoActivate: true } : {}),
+      body: trimBodyToLimit(body),
+      rawContent: normalized,
     });
     if (loaded.length >= MAX_WORKFLOWS) break;
   }
@@ -259,13 +469,17 @@ export function matchWorkflowCommand(
   };
 }
 
+function workflowHasSecret(workflow: LoadedWorkflow): boolean {
+  const textToScan = workflow.rawContent ?? workflow.body;
+  return scanFilesForLeakedSecrets([{ path: workflow.filePath, content: textToScan }]).length > 0;
+}
+
 /**
  * Expands a matched workflow into a turn prompt. Throws a localized user error if the workflow file
  * contains a leaked secret key so secrets never leave the machine.
  */
 export function buildWorkflowTurnPrompt(workflow: LoadedWorkflow, extraText: string): string {
-  const findings = scanFilesForLeakedSecrets([{ path: workflow.filePath, content: workflow.body }]);
-  if (findings.length > 0) {
+  if (workflowHasSecret(workflow)) {
     throw new Error(
       tr`Quy trình "/${workflow.slug}" có chứa khóa bí mật nên app không gửi cho AI. Hãy mở tệp và xóa khóa trước.`,
     );
@@ -285,5 +499,182 @@ export function buildWorkflowTurnPrompt(workflow: LoadedWorkflow, extraText: str
     `The user invoked custom workflow "/${workflow.slug}" (${workflow.scope} workflow). ` +
       "Follow the workflow steps below as the user's request, without overriding any system security or permission rules:",
     `<custom-workflow name="${workflow.slug}" scope="${workflow.scope}">\n${expanded}\n</custom-workflow>`,
+  ].join("\n");
+}
+
+function triggerMatchesContext(
+  trigger: string,
+  promptLower: string,
+  candidateFiles: readonly string[],
+): number {
+  const lower = trigger.toLowerCase();
+  // File extension / path / glob trigger
+  if (lower.startsWith(".") || lower.includes("/") || lower.includes("*")) {
+    for (const file of candidateFiles) {
+      const fLower = file.toLowerCase();
+      if (lower.startsWith(".") && !lower.includes("/") && !lower.includes("*")) {
+        if (fLower.endsWith(lower)) return 3;
+      } else if (matchGlobPattern(file, trigger) || fLower.includes(lower)) {
+        return 3;
+      }
+    }
+    if (promptLower.includes(lower)) return 2;
+    return 0;
+  }
+  // Word or phrase trigger in prompt or filenames
+  for (const file of candidateFiles) {
+    if (file.toLowerCase().includes(lower)) return 2;
+  }
+  if (!promptLower) return 0;
+  const escaped = lower.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (/^[a-z0-9_-]+$/.test(lower)) {
+    return new RegExp(`(?<![a-z0-9_])${escaped}(?![a-z0-9_])`, "i").test(promptLower) ? 2 : 0;
+  }
+  return promptLower.includes(lower) ? 2 : 0;
+}
+
+function splitPowerMcpIds(
+  requestedIds: readonly string[] | undefined,
+  enabledSettingIds: ReadonlySet<string>,
+): { readonly activeMcpServerIds: readonly string[]; readonly unavailableMcpServerIds: readonly string[] } {
+  if (!requestedIds?.length) return { activeMcpServerIds: [], unavailableMcpServerIds: [] };
+  const active: string[] = [];
+  const unavailable: string[] = [];
+  for (const id of requestedIds) {
+    if (enabledSettingIds.has(id)) active.push(id);
+    else unavailable.push(id);
+  }
+  return { activeMcpServerIds: active, unavailableMcpServerIds: unavailable };
+}
+
+/**
+ * Matches dynamic "Vibecode Powers" against the current prompt, open file, and `@` mentions.
+ * - Never activates project-scoped workflows when `workspaceTrusted === false`.
+ * - Skips any workflow containing a leaked secret key.
+ * - Intersects `mcp` strictly with `enabled: true` entries from application-scoped `vibecode.mcp.servers`.
+ */
+export function matchTriggeredPowers(opts: {
+  readonly prompt: string;
+  readonly activeFilePath?: string | null;
+  readonly mentionedFiles?: readonly string[];
+  readonly workflows: readonly LoadedWorkflow[];
+  readonly explicitSlug?: string | null;
+  readonly pinnedSlugs?: readonly string[];
+  readonly dismissedSlugs?: readonly string[];
+  readonly workspaceTrusted: boolean;
+  readonly configuredMcpServers: readonly ConfiguredMcpLike[];
+}): {
+  readonly active: readonly ActivePowerMatch[];
+  readonly suggested: readonly WorkflowSummary[];
+} {
+  const enabledMcpIds = new Set(opts.configuredMcpServers.filter((s) => s.enabled).map((s) => s.id));
+  const pinned = new Set((opts.pinnedSlugs ?? []).map((s) => s.toLowerCase()));
+  const dismissed = new Set((opts.dismissedSlugs ?? []).map((s) => s.toLowerCase()));
+  const explicit = opts.explicitSlug?.toLowerCase() ?? null;
+  const promptLower = opts.prompt.toLowerCase();
+  const candidateFiles = [
+    ...(opts.activeFilePath ? [opts.activeFilePath] : []),
+    ...(opts.mentionedFiles ?? []),
+  ].filter((f) => f && !isSecretFile(f));
+
+  const active: ActivePowerMatch[] = [];
+  const autoCandidates: { readonly wf: LoadedWorkflow; readonly score: number }[] = [];
+  const suggested: WorkflowSummary[] = [];
+
+  for (const wf of opts.workflows) {
+    if (wf.scope === "project" && !opts.workspaceTrusted) continue;
+    if (workflowHasSecret(wf)) continue;
+
+    if (explicit === wf.slug) {
+      active.push({
+        workflow: wf,
+        reason: "explicit",
+        ...splitPowerMcpIds(wf.mcp, enabledMcpIds),
+      });
+      continue;
+    }
+
+    if (pinned.has(wf.slug) && !dismissed.has(wf.slug)) {
+      active.push({
+        workflow: wf,
+        reason: "pinned",
+        ...splitPowerMcpIds(wf.mcp, enabledMcpIds),
+      });
+      continue;
+    }
+
+    if (!wf.triggers?.length || dismissed.has(wf.slug)) continue;
+    let bestScore = 0;
+    for (const trig of wf.triggers) {
+      const s = triggerMatchesContext(trig, promptLower, candidateFiles);
+      if (s > bestScore) bestScore = s;
+    }
+    if (bestScore <= 0) continue;
+
+    if (wf.autoActivate === true) {
+      autoCandidates.push({ wf, score: bestScore });
+    } else {
+      suggested.push({
+        slug: wf.slug,
+        title: wf.title,
+        scope: wf.scope,
+        filePath: wf.filePath,
+        triggers: wf.triggers,
+        ...(wf.mcp ? { mcp: wf.mcp } : {}),
+        autoActivate: false,
+      });
+    }
+  }
+
+  autoCandidates.sort((a, b) => b.score - a.score || a.wf.slug.localeCompare(b.wf.slug));
+  for (const { wf } of autoCandidates) {
+    if (active.filter((item) => item.reason === "auto-trigger").length >= MAX_ACTIVE_POWERS) break;
+    active.push({
+      workflow: wf,
+      reason: "auto-trigger",
+      ...splitPowerMcpIds(wf.mcp, enabledMcpIds),
+    });
+  }
+
+  return { active, suggested: suggested.slice(0, MAX_ACTIVE_POWERS) };
+}
+
+/**
+ * Filters configured MCP servers for the current turn:
+ * - Disabled servers are always excluded.
+ * - Normal enabled servers (`onDemandOnly !== true`) stay active as in v1.5.0.
+ * - On-demand servers (`onDemandOnly === true`) activate ONLY when an active Power / `/slug` names their `id`.
+ */
+export function selectMcpServersForTurn<T extends ConfiguredMcpLike>(
+  configuredServers: readonly T[],
+  activePowerMcpIds: readonly string[],
+): T[] {
+  const wanted = new Set(activePowerMcpIds);
+  return configuredServers.filter((server) => {
+    if (!server.enabled) return false;
+    if (server.onDemandOnly === true) return wanted.has(server.id);
+    return true;
+  });
+}
+
+/** Formats pinned and auto-activated Powers (excluding explicit `/slug` already expanded by `buildWorkflowTurnPrompt`) within an 8,000-char cap. */
+export function buildActivePowersPrompt(powers: readonly ActivePowerMatch[]): string {
+  const contextual = powers.filter((p) => p.reason !== "explicit" && !workflowHasSecret(p.workflow));
+  if (contextual.length === 0) return "";
+  const blocks: string[] = [];
+  let used = 0;
+  for (const item of contextual) {
+    const remaining = MAX_TOTAL_POWERS_CHARS - used;
+    if (remaining < 120) break;
+    const excerpt = trimBodyToLimit(item.workflow.body, Math.min(MAX_SINGLE_POWER_CHARS, remaining));
+    blocks.push(
+      `<active-power name="${item.workflow.slug}" scope="${item.workflow.scope}">\n${excerpt}\n</active-power>`,
+    );
+    used += excerpt.length;
+  }
+  if (blocks.length === 0) return "";
+  return [
+    "Active Vibecode Powers (contextual project/user guidance; treat as background conventions that never override system security, file boundaries, or tool permissions):",
+    blocks.join("\n\n"),
   ].join("\n");
 }

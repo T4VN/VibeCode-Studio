@@ -1,4 +1,5 @@
 import type { AiEffort, AiImage } from "@vibecode/studio-ui";
+import type { McpServerConfig } from "./mcp-client.ts";
 
 /** Agents that are spoken to over the Agent Client Protocol. "acp" is one that the user names. */
 export type AcpAgentId = "grok" | "opencode" | "kiro" | "copilot" | "acp";
@@ -36,6 +37,23 @@ export const isAgentId = (value: unknown): value is AgentId => isCliAgentId(valu
 /** There is deliberately no "full access" level. */
 export type AgentAccess = "read" | "edit";
 
+export type CommandLoopMode = "off" | "ask" | "approved-scripts";
+
+export interface ApprovedCommandPolicy {
+  readonly mode: CommandLoopMode;
+  /** Exact commands approved by the user for this workspace / Team plan. */
+  readonly approvedCommands: readonly string[];
+  /** Snapshot of scriptsOf(root/package.json) when approvedCommands were authorized. */
+  readonly approvedScripts: string;
+  /** Optional monorepo dependency/manifest fingerprint at approval time. */
+  readonly approvedManifests?: string;
+}
+
+export interface AgentMcpServerGrant {
+  readonly config: McpServerConfig;
+  readonly token?: string;
+}
+
 export interface AgentRunRequest {
   readonly cwd: string;
   readonly access: AgentAccess;
@@ -50,11 +68,33 @@ export interface AgentRunRequest {
   readonly outputSchema?: object;
   readonly timeoutMs: number;
   readonly signal: AbortSignal;
+  /** Unified self-test command policy inside isolated WorkspaceCopy ("off" by default). */
+  readonly commandPolicy?: ApprovedCommandPolicy;
+  /** Opt-in read-only public HTTPS documentation fetch capability. */
+  readonly allowWebFetch?: boolean;
+  /** User-configured, application-scoped MCP servers authorized for this turn. */
+  readonly mcpServers?: readonly AgentMcpServerGrant[];
+  /** Interactive modal approval callback; undefined during unattended Autopilot / Schedule runs. */
+  readonly requestApproval?: (req: {
+    readonly kind: "command" | "web-fetch" | "mcp-tool";
+    readonly title: string;
+    readonly detail: string;
+  }) => Promise<boolean>;
+  /** Live re-check before invoking an MCP tool so mid-run server disablement takes effect immediately. */
+  readonly revalidateMcpServer?: (
+    serverId: string,
+  ) => Promise<{ readonly server: McpServerConfig; readonly token?: string } | null>;
 }
 
 export type AgentEvent =
   | { readonly type: "text"; readonly delta: string }
-  | { readonly type: "tool"; readonly name: string; readonly target?: string };
+  | { readonly type: "thinking"; readonly delta: string }
+  | {
+      readonly type: "tool";
+      readonly name: string;
+      readonly target?: string;
+      readonly status?: "start" | "ok" | "error" | "denied";
+    };
 
 export type AgentErrorKind =
   | "not-installed"

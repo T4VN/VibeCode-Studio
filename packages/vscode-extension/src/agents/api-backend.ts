@@ -22,7 +22,15 @@ import {
   type HarnessToolTraceSpan,
 } from "./harness-tools.ts";
 import { listMcpTools, type McpServerConfig, type McpToolInfo } from "./mcp-client.ts";
-import { API_AGENT_LABELS, type AgentBackend, type AgentErrorKind, type AgentResult, type AgentUsage } from "./types.ts";
+import {
+  API_AGENT_LABELS,
+  type AgentBackend,
+  type AgentErrorKind,
+  type AgentMcpServerGrant,
+  type AgentResult,
+  type AgentUsage,
+  type ApprovedCommandPolicy,
+} from "./types.ts";
 import { addAgentUsage, estimateApiCostUsd } from "./usage.ts";
 import { decodeText, isSecretFile, listProjectFiles } from "./workspace-copy.ts";
 
@@ -38,10 +46,12 @@ export interface ApiBackendOptions {
   readonly fetchImpl?: typeof fetch;
   /** Enables native function-calling tools (read_file, edit_file, grep_search, MCP, etc.). */
   readonly nativeTools?: boolean;
+  /** Optional command-loop policy inside WorkspaceCopy; request-level commandPolicy takes precedence. */
+  readonly commandPolicy?: ApprovedCommandPolicy;
   /** Allows opt-in read-only public HTTPS fetch via fetch_docs (still approval-gated). */
   readonly allowWebFetch?: boolean;
   /** Enabled MCP servers and their origin-bound tokens. */
-  readonly mcpServers?: readonly { readonly config: McpServerConfig; readonly token?: string }[];
+  readonly mcpServers?: readonly AgentMcpServerGrant[];
   /** Optional live check before each MCP tool call so disabling a server mid-run takes effect immediately. */
   readonly revalidateMcpServer?: HarnessToolExecutionContext["revalidateMcpServer"];
   /** Optional check called right before the first workspace mutation to record whether prior edits already existed. */
@@ -283,12 +293,12 @@ async function assertOllamaContext(
 /** Directories inside a workspace copy skipped during atomic checkpoint capture/restore. */
 const CHECKPOINT_SKIP_DIRS = new Set([".git", ".hg", ".svn", "node_modules"]);
 
-interface SavedSymlink {
+export interface SavedSymlink {
   readonly target: string;
   readonly isDirTarget: boolean;
 }
 
-interface CopyCheckpoint {
+export interface CopyCheckpoint {
   readonly dirs: ReadonlySet<string>;
   readonly files: ReadonlyMap<string, Buffer>;
   readonly links: ReadonlyMap<string, SavedSymlink>;
@@ -344,7 +354,7 @@ function walkCopyEntries(
   visit("");
 }
 
-function captureCopyCheckpoint(cwd: string): CopyCheckpoint {
+export function captureCopyCheckpoint(cwd: string): CopyCheckpoint {
   const root = fs.realpathSync(cwd);
   const dirs = new Set<string>();
   const files = new Map<string, Buffer>();
@@ -397,7 +407,7 @@ function recreateSymlink(full: string, saved: SavedSymlink): void {
   }
 }
 
-function restoreCopyCheckpoint(cwd: string, cp: CopyCheckpoint): boolean {
+export function restoreCopyCheckpoint(cwd: string, cp: CopyCheckpoint): boolean {
   let root: string;
   try {
     root = fs.realpathSync(cwd);
@@ -574,8 +584,14 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
         }
 
         if (opts.nativeTools) {
+          const effectiveMcpGrants = req.mcpServers ?? opts.mcpServers ?? [];
+          const effectiveAllowWebFetch = req.allowWebFetch ?? opts.allowWebFetch;
+          const effectiveRequestApproval = req.requestApproval ?? opts.requestApproval;
+          const effectiveRevalidateMcp = req.revalidateMcpServer ?? opts.revalidateMcpServer;
+          const effectiveCommandPolicy = req.commandPolicy ?? opts.commandPolicy;
+
           const mcpTools: Array<{ tool: McpToolInfo; server: McpServerConfig; token?: string }> = [];
-          for (const srv of opts.mcpServers ?? []) {
+          for (const srv of effectiveMcpGrants) {
             if (!srv.config.enabled) continue;
             if (req.access === "read" && srv.config.access !== "read") continue;
             try {
@@ -588,11 +604,16 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
             }
           }
 
-          const allowCommand = req.access === "edit" && Boolean(opts.requestApproval);
+          const allowCommand =
+            req.access === "edit" &&
+            (effectiveCommandPolicy !== undefined
+              ? effectiveCommandPolicy.mode !== "off" &&
+                (effectiveCommandPolicy.mode === "approved-scripts" || Boolean(effectiveRequestApproval))
+              : Boolean(effectiveRequestApproval));
           const toolDefs = buildHarnessToolDefinitions({
             access: req.access,
             allowCommand,
-            allowWebFetch: Boolean(opts.allowWebFetch),
+            allowWebFetch: Boolean(effectiveAllowWebFetch),
             mcpTools,
           });
           const projectFilesSet = await listAllProjectFilesNonSecret(req.cwd);
@@ -609,11 +630,12 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
             cwd: req.cwd,
             access: req.access,
             signal,
-            allowWebFetch: opts.allowWebFetch,
-            requestApproval: opts.requestApproval,
+            commandPolicy: effectiveCommandPolicy,
+            allowWebFetch: effectiveAllowWebFetch,
+            requestApproval: effectiveRequestApproval,
             fetchImpl,
             mcpTools,
-            revalidateMcpServer: opts.revalidateMcpServer,
+            revalidateMcpServer: effectiveRevalidateMcp,
             onBeforeMutate: ensureCheckpoint,
             onBeforeCommand: () => {
               ranCheckCommand = true;
@@ -653,6 +675,9 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
                   messages,
                   tools: toolDefs,
                   effort: req.effort,
+                  onThinking: (delta) => {
+                    if (delta) onEvent({ type: "thinking", delta });
+                  },
                   fetchImpl,
                   signal,
                 });
@@ -790,6 +815,7 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
             fetchImpl,
             signal,
             onToken: (delta) => onEvent({ type: "text", delta }),
+            onThinking: (delta) => onEvent({ type: "thinking", delta }),
             onUsage: (u) => {
               totalUsage = addAgentUsage(totalUsage, u);
             },

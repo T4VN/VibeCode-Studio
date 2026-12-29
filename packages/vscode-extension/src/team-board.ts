@@ -26,6 +26,29 @@ import {
 import { currentUiLanguage, type UiLanguage } from "./i18n.ts";
 import { escapeHtml, pageColorsCss, svgIcon } from "./webview-ui-kit.ts";
 
+export type LiveFeedStageId =
+  | "meeting"
+  | "decision-gate"
+  | "before-plan"
+  | "planner"
+  | "coder"
+  | "merge"
+  | "after-code"
+  | "checks"
+  | "reviewer"
+  | "done";
+
+export type TeamBoardViewMode = "board" | "flow";
+
+export const TEAM_BOARD_VIEW_MODE_KEY = "vibecode.teamBoard.viewMode";
+
+export interface TeamBoardLiveStatus {
+  readonly activeStage: LiveFeedStageId;
+  readonly activeLanes?: readonly ("lane-1" | "lane-2")[];
+  readonly paused?: boolean;
+  readonly stageStates?: Readonly<Partial<Record<LiveFeedStageId, "done" | "running" | "warning">>>;
+}
+
 export interface TeamBoardViewState {
   readonly provider: AiProviderId;
   readonly model: string;
@@ -35,6 +58,10 @@ export interface TeamBoardViewState {
   readonly agentModels: Readonly<Partial<Record<AgentId, readonly AgentModel[]>>>;
   /** True once the Meeting mode is enabled on the Specs tab (PR 8+). Defaults to true so parallel role hints show. */
   readonly showMeetingLabels?: boolean;
+  /** "board" (4-column default) or "flow" (Level-1 n8n-style SVG pipeline). */
+  readonly viewMode?: TeamBoardViewMode;
+  /** Live active-stage status while an AI Team or Spec Meeting run is executing. */
+  readonly liveRun?: TeamBoardLiveStatus | null;
 }
 
 export type TeamBoardSlotId = "planner" | "coder" | "secondaryCoder" | "reviewer";
@@ -350,6 +377,8 @@ function scriptJson(value: unknown): string {
 function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "vi"): string {
   const en = lang === "en";
   const title = teamBoardPanelTitle(lang);
+  const viewMode: TeamBoardViewMode = state.viewMode === "flow" ? "flow" : "board";
+  const liveRun = state.liveRun ?? null;
   const showMeeting = state.showMeetingLabels !== false;
   const {
     engine,
@@ -543,14 +572,411 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
 
   const availableForFallback = connectedIds.filter((id) => !fallback.includes(id));
 
+  const describeSeatShort = (
+    slot: TeamBoardSlotId,
+    agent: AgentId | "",
+    pinnedModel: string | undefined,
+    fallbackText: string,
+  ): string => {
+    const fallbackAgent = slot === "secondaryCoder" ? roles.coder || engineAgent : engineAgent;
+    const resolved = agent || (pinnedModel ? fallbackAgent : null);
+    if (!resolved) return fallbackText;
+    const modelLabel = pinnedModel
+      ? (state.agentModels[resolved]?.find((m) => m.id === pinnedModel)?.name ?? pinnedModel)
+      : isCliAgentId(resolved)
+        ? (state.agentSettings.models[resolved] ?? "")
+        : modelOfApi(resolved, state);
+    return [agentName(resolved), modelLabel].filter(Boolean).join(" · ");
+  };
+
+  const liveStageName = (stage: LiveFeedStageId): string => {
+    const mapVi: Record<LiveFeedStageId, string> = {
+      meeting: "Họp đặc tả",
+      "decision-gate": "Cổng quyết định",
+      "before-plan": "Trước kế hoạch",
+      planner: "Lập kế hoạch",
+      coder: "Viết code",
+      merge: "Gộp 3 chiều",
+      "after-code": "Sau viết code",
+      checks: "Chạy kiểm tra",
+      reviewer: "Rà soát",
+      done: "Xem Diff & Áp dụng",
+    };
+    const mapEn: Record<LiveFeedStageId, string> = {
+      meeting: "Spec Meeting",
+      "decision-gate": "Decision Gate",
+      "before-plan": "Before Planning",
+      planner: "Planner",
+      coder: "Coding",
+      merge: "3-Way Merge",
+      "after-code": "After Coding",
+      checks: "Checks",
+      reviewer: "Reviewer",
+      done: "Review Diff & Apply",
+    };
+    return en ? mapEn[stage] : mapVi[stage];
+  };
+
+  type FlowNodeKey =
+    | "meeting"
+    | "decision-gate"
+    | "planner"
+    | "coder"
+    | "secondaryCoder"
+    | "after-code"
+    | "checks"
+    | "reviewer"
+    | "done";
+
+  const flowNodeLiveClass = (key: FlowNodeKey): string => {
+    if (!liveRun) return "";
+    const active = liveRun.activeStage;
+    const states = liveRun.stageStates ?? {};
+    const matchesActive =
+      (key === "meeting" && active === "meeting") ||
+      (key === "decision-gate" && (active === "decision-gate" || active === "before-plan")) ||
+      (key === "planner" && active === "planner") ||
+      (key === "coder" &&
+        active === "coder" &&
+        (!liveRun.activeLanes?.length || liveRun.activeLanes.includes("lane-1"))) ||
+      (key === "secondaryCoder" &&
+        active === "coder" &&
+        (liveRun.activeLanes?.includes("lane-2") ?? parallelCoders)) ||
+      (key === "after-code" && (active === "merge" || active === "after-code")) ||
+      (key === "checks" && active === "checks") ||
+      (key === "reviewer" && active === "reviewer") ||
+      (key === "done" && active === "done");
+    if (matchesActive) return liveRun.paused ? " is-live-paused" : " is-live-running";
+    const mappedState =
+      key === "decision-gate"
+        ? (states["decision-gate"] ?? states["before-plan"])
+        : key === "after-code"
+          ? (states["after-code"] ?? states.merge)
+          : key === "secondaryCoder"
+            ? states.coder
+            : states[key as LiveFeedStageId];
+    if (mappedState === "warning") return " is-live-warn";
+    if (mappedState === "done") return " is-live-done";
+    return "";
+  };
+
+  const wireClass = (toKey: FlowNodeKey, dashed = false): string => {
+    const cls = ["tb-flow-wire"];
+    if (dashed) cls.push("is-dashed");
+    const nodeCls = flowNodeLiveClass(toKey);
+    if (nodeCls.includes("is-live-running")) cls.push("is-live-wire");
+    else if (nodeCls.includes("is-live-done")) cls.push("is-done-wire");
+    return cls.join(" ");
+  };
+
+  const bezierPath = (x1: number, y1: number, x2: number, y2: number): string => {
+    const dx = Math.max(28, Math.round(Math.abs(x2 - x1) * 0.45));
+    return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+  };
+
+  const renderFlowSpecialists = (stage: CustomRoleStage, x: number, y: number, w: number): string => {
+    const list = customRoles.filter((r) => r.stage === stage);
+    const pills = list
+      .map((r) => {
+        const readOnly = r.stage !== "after-code" || r.access !== "edit";
+        const badgeText = readOnly
+          ? en
+            ? "Read-only"
+            : "Chỉ đọc"
+          : en
+            ? "Can edit files"
+            : "Được sửa tệp";
+        return `<button type="button" class="tb-subnode tb-subnode-role${r.enabled ? "" : " is-off"}" data-edit-role="${escapeHtml(r.id)}" data-role-card="${escapeHtml(r.id)}" data-role-stage="${r.stage}" data-role-index="${list.indexOf(r)}" title="${escapeHtml(r.instructions || r.name)}">
+          ${readOnly ? `<span class="tb-shield" aria-hidden="true">${svgIcon("shield", 11)}</span>` : svgIcon("code", 11)}
+          <span class="tb-subnode-name">${escapeHtml(r.name)}</span>
+          <span class="tb-subnode-tag">${escapeHtml(badgeText)}</span>
+        </button>`;
+      })
+      .join("");
+    return `<div class="tb-subnode-stack" data-stage-drop="${stage}" style="left:${x}px;top:${y}px;width:${w}px;" aria-label="${escapeHtml(stageLabel(stage))}">
+      ${pills}
+      <button type="button" class="tb-subnode tb-subnode-add" data-flow-add-role="${stage}">${svgIcon("plus", 11)}<span>${en ? "Add specialist" : "Thêm chuyên gia"}</span></button>
+    </div>`;
+  };
+
+  const renderFlowSection = (): string => {
+    const c1Y = parallelCoders ? 44 : 110;
+    const c1CenterY = c1Y + 46;
+    const c2Y = parallelCoders ? 196 : 236;
+    const c2CenterY = c2Y + 42;
+    const mainY = 110;
+    const mainCenterY = mainY + 46;
+
+    const wires: string[] = [
+      // Main horizontal Cubic Bezier pipeline
+      `<path class="${wireClass("decision-gate")}" d="${bezierPath(172, mainCenterY, 208, mainCenterY)}" />`,
+      `<path class="${wireClass("planner")}" d="${bezierPath(380, mainCenterY, 416, mainCenterY)}" />`,
+      `<path class="${wireClass("coder")}" d="${bezierPath(584, mainCenterY, 624, c1CenterY)}" />`,
+      `<path class="${wireClass("secondaryCoder", !parallelCoders)}" d="${bezierPath(584, mainCenterY, 624, c2CenterY)}" />`,
+      `<path class="${wireClass("after-code")}" d="${bezierPath(804, c1CenterY, 844, mainCenterY)}" />`,
+      ...(parallelCoders
+        ? [`<path class="${wireClass("after-code")}" d="${bezierPath(804, c2CenterY, 844, mainCenterY)}" />`]
+        : []),
+      `<path class="${wireClass("checks")}" d="${bezierPath(1020, mainCenterY, 1056, mainCenterY)}" />`,
+      `<path class="${wireClass("reviewer")}" d="${bezierPath(1208, mainCenterY, 1244, mainCenterY)}" />`,
+      `<path class="${wireClass("done")}" d="${bezierPath(1416, mainCenterY, 1452, mainCenterY)}" />`,
+      // Dashed fix-loop feedback arc Reviewer -> Coder 1
+      `<path class="tb-flow-wire is-dashed is-feedback" d="M 1330 ${mainY} C 1330 12, 714 12, 714 ${c1Y}" />`,
+      // Dashed vertical satellite sub-node tethers
+      `<line class="tb-flow-tether" x1="294" y1="${mainY + 92}" x2="294" y2="250" />`,
+      `<line class="tb-flow-tether" x1="500" y1="${mainY + 92}" x2="500" y2="250" />`,
+      `<line class="tb-flow-tether" x1="714" y1="${c1Y + 92}" x2="714" y2="${c1Y + 108}" />`,
+      ...(parallelCoders
+        ? [`<line class="tb-flow-tether" x1="714" y1="${c2Y + 92}" x2="714" y2="${c2Y + 108}" />`]
+        : []),
+      `<line class="tb-flow-tether" x1="932" y1="${mainY + 92}" x2="932" y2="250" />`,
+      `<line class="tb-flow-tether" x1="1330" y1="${mainY + 92}" x2="1330" y2="250" />`,
+    ];
+
+    const plannerShort = describeSeatShort(
+      "planner",
+      roles.planner,
+      roleModels.planner,
+      en ? "Same as chat AI" : "Giống AI trả lời",
+    );
+    const coder1Short = describeSeatShort(
+      "coder",
+      roles.coder,
+      roleModels.coder,
+      en ? "Same as chat AI" : "Giống AI trả lời",
+    );
+    const coder2Short = describeSeatShort(
+      "secondaryCoder",
+      secondaryCoder,
+      roleModels.secondaryCoder,
+      en ? "Same as primary coder" : "Giống người viết code chính",
+    );
+    const reviewerShort = describeSeatShort(
+      "reviewer",
+      roles.reviewer,
+      roleModels.reviewer,
+      en ? "Same as chat AI" : "Giống AI trả lời",
+    );
+
+    const fallbackChainHtml = fallback.length
+      ? fallback
+          .map(
+            (id, idx) =>
+              `<span class="tb-flow-fb-node"><b>${idx + 1}.</b> ${escapeHtml(agentName(id))}</span><span class="tb-flow-fb-arrow" aria-hidden="true">${svgIcon("arrowRight", 12)}</span>`,
+          )
+          .join("") + `<span class="tb-flow-fb-ask">${en ? "Ask you" : "Hỏi bạn"}</span>`
+      : `<span class="tb-muted">${en ? "Direct: Ask you on quota exhaustion" : "Trực tiếp: Hỏi bạn ngay khi hết lượt"}</span>`;
+
+    return `<div class="tb-flow-layout">
+      <div class="tb-flow-main">
+        <div class="tb-flow-bar">
+          <div class="tb-flow-hint">${svgIcon("git", 13)}<span>${en ? "Click any stage to configure in the right Inspector, drag AIs onto nodes, or drag background to pan." : "Bấm vào chặng bất kỳ để chỉnh ở ngăn bên phải, kéo AI thả vào nút, hoặc kéo nền để dịch chuyển."}</span></div>
+          <div class="tb-flow-zoom" role="group" aria-label="${en ? "Diagram zoom" : "Thu phóng sơ đồ"}">
+            <button type="button" class="tb-btn-xs" data-flow-zoom="0.75">75%</button>
+            <button type="button" class="tb-btn-xs is-zoom-on" data-flow-zoom="1">100%</button>
+            <button type="button" class="tb-btn-xs" data-flow-zoom="fit">${en ? "Fit" : "Vừa khung"}</button>
+          </div>
+        </div>
+
+        <div class="tb-flow-viewport" id="vb-flow-viewport" tabindex="0" aria-label="${en ? "AI team pipeline flow diagram" : "Sơ đồ luồng đường ống đội AI"}">
+          <div class="tb-flow-canvas" id="vb-flow-canvas">
+            <svg class="tb-flow-wires" viewBox="0 0 1580 410" preserveAspectRatio="xMinYMin meet" aria-hidden="true">
+              ${wires.join("")}
+            </svg>
+
+            <button type="button" class="tb-flow-node${flowNodeLiveClass("meeting")}" data-flow-inspect="meeting" style="left:20px;top:${mainY}px;width:152px;">
+              <span class="tb-flow-node-top"><span class="tb-flow-icon">${svgIcon("shield", 13)}</span><span class="tb-flow-step">${en ? "Spec" : "Đặc tả"}</span></span>
+              <strong class="tb-flow-title">${en ? "Spec Meeting" : "Họp đặc tả"}</strong>
+              <span class="tb-flow-meta">${en ? "3 read-only seats" : "3 vai chỉ đọc"}</span>
+            </button>
+
+            <button type="button" class="tb-flow-node${flowNodeLiveClass("decision-gate")}" data-flow-inspect="decision-gate" data-stage-drop="before-plan" style="left:208px;top:${mainY}px;width:172px;">
+              <span class="tb-flow-node-top"><span class="tb-flow-icon">${svgIcon("shield", 13)}</span><span class="tb-flow-pill">${decisionGate ? (en ? "Gate: On" : "Cổng: Bật") : en ? "Gate: Off" : "Cổng: Tắt"}</span></span>
+              <strong class="tb-flow-title">${en ? "Decision Gate" : "Cổng quyết định"}</strong>
+              <span class="tb-flow-meta">${en ? "Conflicts & reuse check" : "Kiểm tra xung đột & tái sử dụng"}</span>
+            </button>
+            ${renderFlowSpecialists("before-plan", 200, 250, 188)}
+
+            <button type="button" class="tb-flow-node${flowNodeLiveClass("planner")}" data-flow-inspect="planner" data-slot-drop="planner" style="left:416px;top:${mainY}px;width:168px;">
+              <span class="tb-flow-node-top"><span class="tb-flow-icon">${svgIcon("layers", 13)}</span>${showMeeting ? `<span class="tb-flow-pill">${en ? "Meeting: Product" : "Họp: Sản phẩm"}</span>` : ""}</span>
+              <strong class="tb-flow-title">${en ? "Planner" : "Lập kế hoạch"}</strong>
+              <span class="tb-flow-meta">${escapeHtml(plannerShort)}</span>
+            </button>
+            <button type="button" class="tb-subnode tb-subnode-model" data-flow-inspect="planner" data-slot-drop="planner" style="left:416px;top:250px;width:168px;" title="${escapeHtml(plannerShort)}">
+              ${svgIcon("sparkle", 11)}<span class="tb-subnode-name">${escapeHtml(plannerShort)}</span>
+            </button>
+
+            <button type="button" class="tb-flow-node${flowNodeLiveClass("coder")}" data-flow-inspect="coder" data-slot-drop="coder" style="left:624px;top:${c1Y}px;width:180px;">
+              <span class="tb-flow-node-top"><span class="tb-flow-icon">${svgIcon("code", 13)}</span>${showMeeting ? `<span class="tb-flow-pill">${en ? "Meeting: Engineering" : "Họp: Kỹ thuật"}</span>` : ""}</span>
+              <strong class="tb-flow-title">${en ? "Coder 1 (Primary)" : "Viết code 1 (Chính)"}</strong>
+              <span class="tb-flow-meta">${escapeHtml(coder1Short)}</span>
+            </button>
+            <button type="button" class="tb-subnode tb-subnode-model" data-flow-inspect="coder" data-slot-drop="coder" style="left:624px;top:${c1Y + 104}px;width:180px;" title="${escapeHtml(coder1Short)}">
+              ${svgIcon("sparkle", 11)}<span class="tb-subnode-name">${escapeHtml(coder1Short)}</span>
+            </button>
+
+            ${
+              parallelCoders
+                ? `<button type="button" class="tb-flow-node${flowNodeLiveClass("secondaryCoder")}" data-flow-inspect="secondaryCoder" data-slot-drop="secondaryCoder" style="left:624px;top:${c2Y}px;width:180px;">
+                    <span class="tb-flow-node-top"><span class="tb-flow-icon">${svgIcon("code", 13)}</span><span class="tb-flow-pill">${en ? "Parallel fork" : "Nhánh song song"}</span></span>
+                    <strong class="tb-flow-title">${en ? "Coder 2 (Parallel)" : "Viết code 2 (Song song)"}</strong>
+                    <span class="tb-flow-meta">${escapeHtml(coder2Short)}</span>
+                  </button>
+                  <button type="button" class="tb-subnode tb-subnode-model" data-flow-inspect="secondaryCoder" data-slot-drop="secondaryCoder" style="left:624px;top:${c2Y + 104}px;width:180px;" title="${escapeHtml(coder2Short)}">
+                    ${svgIcon("sparkle", 11)}<span class="tb-subnode-name">${escapeHtml(coder2Short)}</span>
+                  </button>`
+                : `<button type="button" class="tb-flow-node is-ghost-branch" data-flow-enable-parallel="true" style="left:624px;top:${c2Y}px;width:180px;">
+                    <span class="tb-flow-node-top"><span class="tb-flow-icon">${svgIcon("plus", 13)}</span><span class="tb-flow-step">${en ? "Lane 2" : "Làn 2"}</span></span>
+                    <strong class="tb-flow-title">${en ? "Enable 2 parallel coders" : "Bật 2 AI viết song song"}</strong>
+                    <span class="tb-flow-meta">${en ? "Click to split parallel fork" : "Bấm để mở nhánh viết song song"}</span>
+                  </button>`
+            }
+
+            <button type="button" class="tb-flow-node${flowNodeLiveClass("after-code")}" data-flow-inspect="after-code" data-stage-drop="after-code" style="left:844px;top:${mainY}px;width:176px;">
+              <span class="tb-flow-node-top"><span class="tb-flow-icon">${svgIcon("git", 13)}</span><span class="tb-flow-step">${en ? "3-way merge" : "Gộp 3 chiều"}</span></span>
+              <strong class="tb-flow-title">${en ? "Merge & After-Code" : "Gộp & Sau viết code"}</strong>
+              <span class="tb-flow-meta">${en ? "Patience merge + specialists" : "Gộp cấu trúc + vai chuyên gia"}</span>
+            </button>
+            ${renderFlowSpecialists("after-code", 838, 250, 188)}
+
+            <button type="button" class="tb-flow-node${flowNodeLiveClass("checks")}" data-flow-inspect="checks" style="left:1056px;top:${mainY}px;width:152px;">
+              <span class="tb-flow-node-top"><span class="tb-flow-icon">${svgIcon("play", 13)}</span><span class="tb-flow-pill">${uiCheck ? "UI Check: On" : "UI Check: Off"}</span></span>
+              <strong class="tb-flow-title">${en ? "Checks" : "Chạy kiểm tra"}</strong>
+              <span class="tb-flow-meta">${en ? "Approved scripts & UI" : "Lệnh đã duyệt & giao diện"}</span>
+            </button>
+
+            <button type="button" class="tb-flow-node${flowNodeLiveClass("reviewer")}" data-flow-inspect="reviewer" data-slot-drop="reviewer" data-stage-drop="review" style="left:1244px;top:${mainY}px;width:172px;">
+              <span class="tb-flow-node-top"><span class="tb-flow-icon">${svgIcon("shield", 13)}</span>${showMeeting ? `<span class="tb-flow-pill">${en ? "Meeting: Risk" : "Họp: Rủi ro"}</span>` : ""}</span>
+              <strong class="tb-flow-title">${en ? "Reviewer" : "Kiểm tra & Rà soát"}</strong>
+              <span class="tb-flow-meta">${escapeHtml(reviewerShort)}</span>
+            </button>
+            ${renderFlowSpecialists("review", 1236, 250, 188)}
+
+            <button type="button" class="tb-flow-node${flowNodeLiveClass("done")}" data-flow-inspect="done" style="left:1452px;top:${mainY}px;width:112px;">
+              <span class="tb-flow-node-top"><span class="tb-flow-icon">${svgIcon("check", 13)}</span></span>
+              <strong class="tb-flow-title">${en ? "Diff & Apply" : "Xem Diff & Áp dụng"}</strong>
+              <span class="tb-flow-meta">${en ? "Secret scan + Undo" : "Quét khóa + Hoàn tác"}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="tb-flow-fb-chain">
+          <span class="tb-tray-label">${en ? "Fallback chain:" : "Chuỗi dự phòng:"}</span>
+          ${fallbackChainHtml}
+        </div>
+      </div>
+
+      <aside id="vb-flow-inspector" class="tb-inspector" aria-label="${en ? "Stage Inspector" : "Ngăn chỉnh sửa chặng"}" hidden>
+        <div class="tb-inspector-head">
+          <strong id="vb-inspector-title" class="tb-col-title">${en ? "Stage Settings" : "Cài đặt chặng"}</strong>
+          <button type="button" class="tb-btn-xs" id="vb-inspector-close" aria-label="${en ? "Close inspector" : "Đóng ngăn chỉnh sửa"}">${svgIcon("close", 12)}</button>
+        </div>
+
+        <div class="tb-inspector-section" data-inspector-panel="meeting" hidden>
+          <div class="tb-muted">${en ? "Spec Meeting runs 3 read-only viewpoints (Product, Engineering, Risk) using your Planner, Primary Coder, and Reviewer seats." : "Họp đặc tả chạy 3 góc nhìn chỉ-đọc (Sản phẩm, Kỹ thuật, Rủi ro) theo đúng 3 ghế Lập kế hoạch, Viết code 1 và Rà soát."}</div>
+          <div class="tb-inspector-links">
+            <button type="button" class="tb-btn" data-flow-jump="planner">${en ? "Configure Product (Planner)" : "Chỉnh ghế Sản phẩm (Lập kế hoạch)"}</button>
+            <button type="button" class="tb-btn" data-flow-jump="coder">${en ? "Configure Engineering (Coder 1)" : "Chỉnh ghế Kỹ thuật (Viết code 1)"}</button>
+            <button type="button" class="tb-btn" data-flow-jump="reviewer">${en ? "Configure Risk (Reviewer)" : "Chỉnh ghế Rủi ro (Rà soát)"}</button>
+          </div>
+        </div>
+
+        <div class="tb-inspector-section" data-inspector-panel="decision-gate" hidden>
+          <label class="tb-toggle">
+            <input type="checkbox" id="vb-decision-gate" data-toggle-key="decisionGate" ${decisionGate ? "checked" : ""} />
+            <span>${en ? "Check conflicts & reuse existing code" : "Kiểm tra xung đột và dùng lại code"}</span>
+          </label>
+          ${renderStageDropzone("before-plan", en ? "Read-only" : "Chỉ đọc")}
+        </div>
+
+        <div class="tb-inspector-section" data-inspector-panel="planner" hidden>
+          <div class="tb-seat" data-slot-drop="planner">
+            <div class="tb-seat-head">
+              <label id="lbl-vb-role-planner" for="vb-role-planner" class="tb-seat-label">${en ? "Planner" : "Lập kế hoạch"}</label>
+              ${showMeeting ? `<span class="tb-meeting-tag">${en ? "Meeting: Product" : "Họp: Sản phẩm"}</span>` : ""}
+            </div>
+            ${renderSeatSelect("vb-role-planner", "planner", roles.planner, roleModels.planner, en ? "Same as chat AI" : "Giống AI trả lời", "lbl-vb-role-planner")}
+          </div>
+        </div>
+
+        <div class="tb-inspector-section" data-inspector-panel="coder" hidden>
+          <div class="tb-seat" data-slot-drop="coder">
+            <div class="tb-seat-head">
+              <label id="lbl-vb-role-coder" for="vb-role-coder" class="tb-seat-label">${en ? "Lane 1 (Primary Coder)" : "Làn 1 (Viết code chính)"}</label>
+              ${showMeeting ? `<span class="tb-meeting-tag">${en ? "Meeting: Engineering" : "Họp: Kỹ thuật"}</span>` : ""}
+            </div>
+            ${renderSeatSelect("vb-role-coder", "coder", roles.coder, roleModels.coder, en ? "Same as chat AI" : "Giống AI trả lời", "lbl-vb-role-coder")}
+          </div>
+          <label class="tb-toggle">
+            <input type="checkbox" id="vb-parallel" data-toggle-key="parallelCoders" ${parallelCoders ? "checked" : ""} />
+            <span>${en ? "Allow 2 parallel coders" : "Cho hai người viết code cùng lúc"}</span>
+          </label>
+        </div>
+
+        <div class="tb-inspector-section" data-inspector-panel="secondaryCoder" hidden>
+          <div class="tb-seat" data-slot-drop="secondaryCoder">
+            <div class="tb-seat-head">
+              <label id="lbl-vb-role-secondary-coder" for="vb-role-secondary-coder" class="tb-seat-label">${en ? "Lane 2 (Secondary Coder)" : "Làn 2 (Người viết thứ hai)"}</label>
+            </div>
+            ${renderSeatSelect("vb-role-secondary-coder", "secondaryCoder", secondaryCoder, roleModels.secondaryCoder, en ? "Same as primary coder" : "Giống người viết code chính", "lbl-vb-role-secondary-coder")}
+          </div>
+        </div>
+
+        <div class="tb-inspector-section" data-inspector-panel="after-code" hidden>
+          <div class="tb-muted">${en ? "Specialists here may be Read-only or Can edit files inside the isolated workspace copy." : "Chuyên gia ở chặng này có thể Chỉ đọc hoặc Được sửa tệp bên trong bản sao cô lập."}</div>
+          ${renderStageDropzone("after-code", en ? "Read or Edit" : "Chỉ đọc / Sửa tệp")}
+        </div>
+
+        <div class="tb-inspector-section" data-inspector-panel="checks" hidden>
+          <label class="tb-toggle">
+            <input type="checkbox" id="vb-ui-check" data-toggle-key="uiCheck" ${uiCheck ? "checked" : ""} />
+            <span>${en ? "UI Check in headless browser (reports only to you)" : "UI Check bằng trình duyệt ẩn (chỉ báo cho bạn)"}</span>
+          </label>
+        </div>
+
+        <div class="tb-inspector-section" data-inspector-panel="reviewer" hidden>
+          <label class="tb-toggle">
+            <input type="checkbox" id="vb-cross-audit" data-toggle-key="crossAudit" ${crossAudit ? "checked" : ""} />
+            <span>${en ? "Peer cross-audit" : "Hai người viết kiểm tra chéo"}</span>
+          </label>
+          <div class="tb-seat" data-slot-drop="reviewer">
+            <div class="tb-seat-head">
+              <label id="lbl-vb-role-reviewer" for="vb-role-reviewer" class="tb-seat-label">${en ? "Reviewer" : "Rà soát"}</label>
+              ${showMeeting ? `<span class="tb-meeting-tag">${en ? "Meeting: Risk" : "Họp: Rủi ro"}</span>` : ""}
+            </div>
+            ${renderSeatSelect("vb-role-reviewer", "reviewer", roles.reviewer, roleModels.reviewer, en ? "Same as chat AI" : "Giống AI trả lời", "lbl-vb-role-reviewer")}
+          </div>
+          ${renderStageDropzone("review", en ? "Read-only" : "Chỉ đọc")}
+        </div>
+
+        <div class="tb-inspector-section" data-inspector-panel="done" hidden>
+          <div class="tb-muted">${en ? "Every proposed change is scanned for leaked secrets and reviewed in VS Code Diff before touching your real workspace, with full Undo support." : "Mọi thay đổi đề xuất đều được quét khóa bí mật và mở VS Code Diff để bạn duyệt trước khi chạm vào dự án thật, kèm hỗ trợ Hoàn tác đầy đủ."}</div>
+        </div>
+      </aside>
+    </div>`;
+  };
+
+  const liveBannerHtml = liveRun
+    ? `<section class="tb-live-banner" role="status" aria-live="polite">
+        <span class="tb-live-dot${liveRun.paused ? " is-paused" : ""}" aria-hidden="true"></span>
+        <span><strong>${liveRun.paused ? (en ? "Paused:" : "Đang tạm dừng:") : en ? "Active stage:" : "Chặng đang chạy:"}</strong> ${escapeHtml(liveStageName(liveRun.activeStage))}</span>
+        <button type="button" class="tb-btn-xs tb-live-link" data-action="openLiveFeed">${en ? "View thinking stream in AI Live Feed" : "Xem dòng suy nghĩ ở Bảng trực tiếp"}${svgIcon("arrowRight", 12)}</button>
+      </section>`
+    : "";
+
   return `<main class="board-backdrop">
-    <div class="board-shell">
+    <div class="board-shell" data-view-mode="${viewMode}">
       <header class="tb-header">
         <div class="tb-title-group">
           <h1 class="tb-title">${escapeHtml(title)}</h1>
           <div class="tb-sub">${en ? "Drag an AI into a seat below, or click a seat to choose." : "Kéo AI vào ghế bên dưới, hoặc bấm thẳng vào ghế để chọn."}</div>
         </div>
         <div class="tb-head-actions">
+          <div class="tb-mode-switch" role="group" aria-label="${en ? "Board view mode" : "Chế độ hiển thị bàn phân vai"}">
+            <button type="button" class="tb-seg-btn${viewMode === "board" ? " is-on" : ""}" data-view-mode="board" aria-pressed="${viewMode === "board"}">${svgIcon("layers", 13)}<span>${en ? "Column Board" : "Bảng cột"}</span></button>
+            <button type="button" class="tb-seg-btn${viewMode === "flow" ? " is-on" : ""}" data-view-mode="flow" aria-pressed="${viewMode === "flow"}">${svgIcon("git", 13)}<span>${en ? "Flow Diagram" : "Sơ đồ luồng"}</span></button>
+          </div>
+          <button type="button" class="tb-btn${liveRun ? " is-live-btn" : ""}" data-action="openLiveFeed">${svgIcon("activity", 13)}<span>${en ? "AI Live Feed" : "Bảng trực tiếp AI"}</span></button>
           <span id="vb-board-status" class="tb-status" role="status" aria-live="polite" hidden>${svgIcon("check", 12)}<span>${en ? "Saved" : "Đã lưu"}</span></span>
           <button type="button" class="tb-btn" id="vb-board-reset">${en ? "Reset defaults" : "Đặt lại mặc định"}</button>
           <button type="button" class="vb-btn-primary" id="vb-board-done">${en ? "Done" : "Xong"}</button>
@@ -558,6 +984,7 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
       </header>
 
       <div id="vb-board-error" class="tb-error" role="alert" hidden></div>
+      ${liveBannerHtml}
 
       <section class="tb-toolbar" aria-label="${en ? "Team presets and focus" : "Đội mẫu và kiểu công việc"}">
         <div class="tb-toolbar-group">
@@ -583,7 +1010,10 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
         </div>
       </section>
 
-      <section class="tb-grid" aria-label="${en ? "Workflow stages" : "Các chặng công việc"}">
+      ${
+        viewMode === "flow"
+          ? renderFlowSection()
+          : `<section class="tb-grid" aria-label="${en ? "Workflow stages" : "Các chặng công việc"}">
         <article class="tb-col">
           <div class="tb-col-title">${en ? "1. Before Planning" : "1. Trước kế hoạch"}</div>
           <label class="tb-toggle">
@@ -645,7 +1075,8 @@ function renderTeamBoardRootHtml(state: TeamBoardViewState, lang: UiLanguage = "
           </div>
           ${renderStageDropzone("review", en ? "Read-only" : "Chỉ đọc")}
         </article>
-      </section>
+      </section>`
+      }
 
       <section class="tb-fallback-bar" data-fallback-drop="true" aria-label="${en ? "Fallback AIs on quota limit" : "AI dự phòng khi hết lượt"}">
         <div class="tb-zone-label">
@@ -729,9 +1160,9 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src data:;" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src data:;" />
 <title>${escapeHtml(title)}</title>
-<style nonce="${nonce}">${pageColorsCss()}
+<style>${pageColorsCss()}
   *, *::before, *::after { box-sizing: border-box; }
   html, body {
     margin: 0;
@@ -1129,6 +1560,310 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
   dialog.tb-dialog::backdrop { background: var(--vb-backdrop); }
   .tb-dialog-form { display: flex; flex-direction: column; gap: 10px; }
   .tb-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+  .tb-mode-switch {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border-radius: 8px;
+    border: 1px solid var(--vb-border-strong);
+    background: var(--vb-surface-soft);
+    gap: 2px;
+  }
+  .tb-seg-btn {
+    min-height: 26px;
+    padding: 4px 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--vb-muted);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .tb-seg-btn:hover { color: var(--vb-bright); background: var(--vb-hover); }
+  .tb-seg-btn.is-on {
+    background: var(--vb-accent-soft);
+    color: var(--vb-accent-text);
+    box-shadow: inset 0 0 0 1px var(--vb-accent-border);
+  }
+  .tb-btn.is-live-btn {
+    border-color: var(--vb-accent-border);
+    background: var(--vb-accent-soft);
+    color: var(--vb-accent-text);
+  }
+  .tb-live-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: 9px;
+    border: 1px solid var(--vb-accent-border);
+    background: var(--vb-accent-soft);
+    color: var(--vb-bright);
+    font-size: 12.5px;
+  }
+  .tb-live-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--vb-accent);
+    animation: vbFlowPulse 1.6s ease-in-out infinite;
+  }
+  .tb-live-dot.is-paused { background: var(--vb-warn); animation: none; }
+  .tb-live-link { margin-left: auto; }
+  .tb-flow-layout {
+    display: flex;
+    align-items: stretch;
+    gap: 12px;
+    min-height: 440px;
+    flex: 1;
+  }
+  .tb-flow-main {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .tb-flow-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: 9px;
+    background: var(--vb-surface-soft);
+    border: 1px solid var(--vb-border);
+  }
+  .tb-flow-hint { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--vb-muted); }
+  .tb-flow-zoom { display: inline-flex; align-items: center; gap: 4px; }
+  .tb-btn-xs.is-zoom-on {
+    border-color: var(--vb-accent-border);
+    background: var(--vb-accent-soft);
+    color: var(--vb-accent-text);
+    font-weight: 600;
+  }
+  .tb-flow-viewport {
+    position: relative;
+    flex: 1;
+    min-height: 390px;
+    overflow: auto;
+    border-radius: 11px;
+    border: 1px solid var(--vb-border);
+    background: var(--vb-surface-soft);
+    cursor: grab;
+  }
+  .tb-flow-viewport.is-panning { cursor: grabbing; user-select: none; }
+  .tb-flow-canvas {
+    position: relative;
+    width: 1580px;
+    height: 410px;
+    transform-origin: 0 0;
+  }
+  .tb-flow-wires {
+    position: absolute;
+    inset: 0;
+    width: 1580px;
+    height: 410px;
+    pointer-events: none;
+  }
+  .tb-flow-wire {
+    fill: none;
+    stroke: var(--vb-border-strong);
+    stroke-width: 2;
+  }
+  .tb-flow-wire.is-dashed { stroke-dasharray: 6 5; }
+  .tb-flow-wire.is-feedback { stroke: var(--vb-muted); opacity: 0.65; }
+  .tb-flow-wire.is-done-wire { stroke: var(--vb-ok); }
+  .tb-flow-wire.is-live-wire {
+    stroke: var(--vb-accent);
+    stroke-width: 2.6;
+    stroke-dasharray: 8 5;
+    animation: vbWireFlow 1.2s linear infinite;
+  }
+  .tb-flow-tether {
+    stroke: var(--vb-border-strong);
+    stroke-width: 1.4;
+    stroke-dasharray: 3 4;
+  }
+  .tb-flow-node {
+    position: absolute;
+    min-height: 92px;
+    padding: 9px 10px;
+    border-radius: 11px;
+    border: 1px solid var(--vb-border-strong);
+    background: var(--vb-surface);
+    color: var(--vb-bright);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 4px;
+    box-shadow: 0 4px 14px var(--vb-shadow);
+  }
+  .tb-flow-node:hover, .tb-flow-node.is-selected {
+    border-color: var(--vb-accent-border);
+    background: var(--vb-hover);
+  }
+  .tb-flow-node.is-selected {
+    box-shadow: 0 0 0 2px var(--vb-accent-border), 0 6px 18px var(--vb-shadow);
+  }
+  .tb-flow-node.is-drop-target, .tb-subnode.is-drop-target, .tb-subnode-stack.is-drop-target {
+    border-style: solid;
+    border-color: var(--vb-accent);
+    background: var(--vb-accent-soft);
+  }
+  .tb-flow-node.is-ghost-branch {
+    min-height: 84px;
+    border-style: dashed;
+    background: var(--vb-surface-soft);
+    opacity: 0.78;
+  }
+  .tb-flow-node.is-live-running {
+    border: 2px solid var(--vb-accent);
+    background: var(--vb-accent-soft);
+    animation: vbFlowPulse 1.8s ease-in-out infinite;
+  }
+  .tb-flow-node.is-live-paused {
+    border: 2px solid var(--vb-warn);
+  }
+  .tb-flow-node.is-live-done {
+    border-color: var(--vb-ok);
+  }
+  .tb-flow-node.is-live-warn {
+    border-color: var(--vb-warn);
+  }
+  .tb-flow-node-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    width: 100%;
+  }
+  .tb-flow-icon { color: var(--vb-accent-text); display: inline-flex; align-items: center; }
+  .tb-flow-step { font-size: 10.5px; color: var(--vb-muted); font-weight: 600; }
+  .tb-flow-pill {
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--vb-accent-soft);
+    color: var(--vb-accent-text);
+    font-weight: 600;
+    max-width: 124px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tb-flow-title { font-size: 12.5px; font-weight: 700; color: var(--vb-bright); line-height: 1.25; }
+  .tb-flow-meta {
+    font-size: 11px;
+    color: var(--vb-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    width: 100%;
+  }
+  .tb-subnode-stack {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 4px;
+    border-radius: 9px;
+  }
+  .tb-subnode {
+    min-height: 26px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px dashed var(--vb-border-strong);
+    background: var(--vb-surface);
+    color: var(--vb-text);
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+  }
+  .tb-subnode:hover { border-color: var(--vb-accent-border); color: var(--vb-bright); }
+  .tb-subnode.tb-subnode-model { position: absolute; }
+  .tb-subnode.is-off { opacity: 0.58; }
+  .tb-subnode-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+  .tb-subnode-tag { font-size: 10px; color: var(--vb-accent-text); font-weight: 600; flex: none; }
+  .tb-shield { color: var(--vb-accent-text); display: inline-flex; align-items: center; flex: none; }
+  .tb-flow-fb-chain {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 10px;
+    border-radius: 9px;
+    background: var(--vb-surface-soft);
+    border: 1px dashed var(--vb-border-strong);
+    font-size: 12px;
+  }
+  .tb-flow-fb-node {
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--vb-border-strong);
+    background: var(--vb-surface);
+    color: var(--vb-bright);
+  }
+  .tb-flow-fb-arrow { color: var(--vb-muted); display: inline-flex; align-items: center; }
+  .tb-flow-fb-ask {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--vb-accent-soft);
+    color: var(--vb-accent-text);
+    font-weight: 600;
+  }
+  .tb-inspector {
+    width: 320px;
+    flex: none;
+    padding: 12px;
+    border-radius: 11px;
+    border: 1px solid var(--vb-border-strong);
+    background: var(--vb-surface);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    box-shadow: -6px 0 20px var(--vb-shadow);
+  }
+  .tb-inspector[hidden], .tb-inspector-section[hidden] { display: none; }
+  .tb-inspector-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--vb-border);
+  }
+  .tb-inspector-section { display: flex; flex-direction: column; gap: 10px; }
+  .tb-inspector-links { display: flex; flex-direction: column; gap: 6px; }
+  :focus-visible { outline: 2px solid var(--vb-accent); outline-offset: 2px; }
+  @keyframes vbFlowPulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.78; }
+  }
+  @keyframes vbWireFlow {
+    from { stroke-dashoffset: 26; }
+    to { stroke-dashoffset: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tb-live-dot, .tb-flow-node.is-live-running, .tb-flow-wire.is-live-wire {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
 </style>
 </head>
 <body>
@@ -1147,6 +1882,34 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
       let pendingUpdate = null;
       let activeComboPop = null;
       let statusTimer = 0;
+      let activeInspectorStage = null;
+      let lastInspectorTriggerKey = null;
+      let flowZoomMode = "1";
+      const INSPECTOR_TITLES = ${scriptJson(
+        en
+          ? {
+              meeting: "Spec Meeting",
+              "decision-gate": "Decision Gate & Before Plan",
+              planner: "Planner Seat",
+              coder: "Coder 1 (Primary)",
+              secondaryCoder: "Coder 2 (Parallel)",
+              "after-code": "3-Way Merge & After-Code",
+              checks: "Automated Checks",
+              reviewer: "Cross-Audit & Reviewer",
+              done: "Review Diff & Apply",
+            }
+          : {
+              meeting: "Họp đặc tả",
+              "decision-gate": "Cổng quyết định & Trước kế hoạch",
+              planner: "Ghế Lập kế hoạch",
+              coder: "Viết code 1 (Chính)",
+              secondaryCoder: "Viết code 2 (Song song)",
+              "after-code": "Gộp 3 chiều & Sau viết code",
+              checks: "Chạy kiểm tra",
+              reviewer: "Kiểm tra chéo & Rà soát",
+              done: "Xem Diff & Áp dụng",
+            },
+      )};
       const scrollComboOptIntoView = (listEl, optEl) => {
         if (!listEl || !optEl || optEl.hidden) return;
         const top = optEl.offsetParent === listEl ? optEl.offsetTop : optEl.offsetTop - listEl.offsetTop;
@@ -1394,6 +2157,145 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
 
         document.getElementById("vb-board-done")?.addEventListener("click", () => post({ type: "close" }));
         document.getElementById("vb-board-reset")?.addEventListener("click", () => post({ type: "resetDefaults" }));
+        document.querySelectorAll("[data-view-mode]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const mode = btn.dataset.viewMode;
+            if (mode === "board" || mode === "flow") {
+              if (mode === "board") activeInspectorStage = null;
+              post({ type: "setViewMode", viewMode: mode });
+            }
+          });
+        });
+        document.querySelectorAll('[data-action="openLiveFeed"]').forEach((btn) => {
+          btn.addEventListener("click", () => post({ type: "openLiveFeed" }));
+        });
+        document.querySelectorAll("[data-flow-enable-parallel]").forEach((btn) => {
+          btn.addEventListener("click", () => post({ type: "setToggle", key: "parallelCoders", value: true }));
+        });
+        document.querySelectorAll("[data-flow-add-role]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            openRoleDialog({ stage: btn.dataset.flowAddRole || "review", access: "read" });
+          });
+        });
+
+        const inspectorEl = document.getElementById("vb-flow-inspector");
+        const inspectorTitleEl = document.getElementById("vb-inspector-title");
+        const applyInspectorState = (focusPanel) => {
+          if (!inspectorEl) return;
+          if (!activeInspectorStage) {
+            inspectorEl.hidden = true;
+            document.querySelectorAll(".tb-flow-node.is-selected").forEach((n) => n.classList.remove("is-selected"));
+            return;
+          }
+          inspectorEl.hidden = false;
+          if (inspectorTitleEl && INSPECTOR_TITLES[activeInspectorStage]) {
+            inspectorTitleEl.textContent = INSPECTOR_TITLES[activeInspectorStage];
+          }
+          inspectorEl.querySelectorAll("[data-inspector-panel]").forEach((sec) => {
+            sec.hidden = sec.dataset.inspectorPanel !== activeInspectorStage;
+          });
+          document.querySelectorAll(".tb-flow-node").forEach((n) => {
+            n.classList.toggle("is-selected", n.dataset.flowInspect === activeInspectorStage);
+          });
+          if (focusPanel) {
+            const visibleSec = inspectorEl.querySelector(
+              '[data-inspector-panel="' + activeInspectorStage + '"]',
+            );
+            const focusTarget =
+              visibleSec?.querySelector("button, input, select, textarea") ||
+              document.getElementById("vb-inspector-close");
+            focusTarget?.focus({ preventScroll: true });
+          }
+        };
+        const closeFlowInspector = (restoreFocus) => {
+          if (!activeInspectorStage) return false;
+          const prevKey = lastInspectorTriggerKey || activeInspectorStage;
+          activeInspectorStage = null;
+          applyInspectorState(false);
+          if (restoreFocus && prevKey) {
+            const trigger = document.querySelector('.tb-flow-node[data-flow-inspect="' + prevKey + '"]');
+            trigger?.focus({ preventScroll: true });
+          }
+          return true;
+        };
+        window.__vbCloseFlowInspector = closeFlowInspector;
+
+        document.querySelectorAll("[data-flow-inspect]").forEach((nodeBtn) => {
+          nodeBtn.addEventListener("click", () => {
+            const key = nodeBtn.dataset.flowInspect;
+            if (!key) return;
+            lastInspectorTriggerKey = key;
+            activeInspectorStage = key;
+            applyInspectorState(true);
+          });
+        });
+        document.querySelectorAll("[data-flow-jump]").forEach((jumpBtn) => {
+          jumpBtn.addEventListener("click", () => {
+            const key = jumpBtn.dataset.flowJump;
+            if (!key) return;
+            activeInspectorStage = key;
+            applyInspectorState(true);
+          });
+        });
+        document.getElementById("vb-inspector-close")?.addEventListener("click", () => closeFlowInspector(true));
+        applyInspectorState(false);
+
+        const flowViewport = document.getElementById("vb-flow-viewport");
+        const flowCanvas = document.getElementById("vb-flow-canvas");
+        const applyFlowZoom = (mode) => {
+          flowZoomMode = mode;
+          if (!flowViewport || !flowCanvas) return;
+          let scale = 1;
+          if (mode === "0.75") scale = 0.75;
+          else if (mode === "fit") {
+            const avail = Math.max(320, flowViewport.clientWidth - 16);
+            scale = Math.max(0.5, Math.min(1, avail / 1580));
+          }
+          flowCanvas.style.transform = "scale(" + scale.toFixed(3) + ")";
+          document.querySelectorAll("[data-flow-zoom]").forEach((b) => {
+            b.classList.toggle("is-zoom-on", b.dataset.flowZoom === mode);
+          });
+        };
+        document.querySelectorAll("[data-flow-zoom]").forEach((btn) => {
+          btn.addEventListener("click", () => applyFlowZoom(btn.dataset.flowZoom || "1"));
+        });
+        if (flowViewport && flowCanvas) {
+          applyFlowZoom(flowZoomMode);
+          const flowNodes = () => [...flowCanvas.querySelectorAll(".tb-flow-node")];
+          flowCanvas.addEventListener("keydown", (ev) => {
+            if (ev.altKey || (ev.key !== "ArrowRight" && ev.key !== "ArrowLeft")) return;
+            const nodes = flowNodes();
+            const cur = ev.target instanceof Element ? ev.target.closest(".tb-flow-node") : null;
+            const idx = cur ? nodes.indexOf(cur) : -1;
+            if (idx < 0) return;
+            ev.preventDefault();
+            const next = ev.key === "ArrowRight" ? Math.min(nodes.length - 1, idx + 1) : Math.max(0, idx - 1);
+            nodes[next]?.focus();
+          });
+          flowViewport.addEventListener("pointerdown", (ev) => {
+            if (ev.button !== 0) return;
+            if (ev.target instanceof Element && ev.target.closest("button, a, input, select")) return;
+            const startX = ev.clientX;
+            const startY = ev.clientY;
+            const initLeft = flowViewport.scrollLeft;
+            const initTop = flowViewport.scrollTop;
+            flowViewport.classList.add("is-panning");
+            flowViewport.setPointerCapture(ev.pointerId);
+            const onPanMove = (mv) => {
+              flowViewport.scrollLeft = initLeft - (mv.clientX - startX);
+              flowViewport.scrollTop = initTop - (mv.clientY - startY);
+            };
+            const onPanEnd = () => {
+              flowViewport.classList.remove("is-panning");
+              flowViewport.removeEventListener("pointermove", onPanMove);
+              flowViewport.removeEventListener("pointerup", onPanEnd);
+              flowViewport.removeEventListener("pointercancel", onPanEnd);
+            };
+            flowViewport.addEventListener("pointermove", onPanMove);
+            flowViewport.addEventListener("pointerup", onPanEnd);
+            flowViewport.addEventListener("pointercancel", onPanEnd);
+          });
+        }
 
         const normText = (s) =>
           String(s || "")
@@ -1694,6 +2596,9 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
       document.addEventListener("keydown", (e) => {
         if (e.key === "Escape" && !dialog?.open && !activeComboPop) {
           e.preventDefault();
+          if (typeof window.__vbCloseFlowInspector === "function" && window.__vbCloseFlowInspector(true)) {
+            return;
+          }
           post({ type: "close" });
         }
       });
@@ -1730,6 +2635,8 @@ export class TeamBoardPanel implements vscode.Disposable {
   readonly #onPatch: (patch: TeamBoardPatch) => Promise<void>;
   #panel: vscode.WebviewPanel | null = null;
   #lang: UiLanguage = "vi";
+  #viewModeOverride: TeamBoardViewMode | null = null;
+  #liveRun: TeamBoardLiveStatus | null = null;
 
   constructor(
     context: vscode.ExtensionContext,
@@ -1745,6 +2652,27 @@ export class TeamBoardPanel implements vscode.Disposable {
     return this.#panel !== null;
   }
 
+  get viewMode(): TeamBoardViewMode {
+    if (this.#viewModeOverride) return this.#viewModeOverride;
+    const saved = this.#context.globalState?.get<string>(TEAM_BOARD_VIEW_MODE_KEY);
+    return saved === "flow" ? "flow" : "board";
+  }
+
+  /** Updates live pipeline execution highlighting in real time while a Team or Meeting run executes. */
+  setLiveStatus(liveRun: TeamBoardLiveStatus | null): void {
+    this.#liveRun = liveRun;
+    if (this.#panel) this.refresh(false);
+  }
+
+  #effectiveState(): TeamBoardViewState {
+    const raw = this.#getState();
+    return {
+      ...raw,
+      viewMode: raw.viewMode ?? this.viewMode,
+      liveRun: raw.liveRun !== undefined ? raw.liveRun : this.#liveRun,
+    };
+  }
+
   open(): void {
     const lang = currentUiLanguage();
     const title = teamBoardPanelTitle(lang);
@@ -1752,7 +2680,7 @@ export class TeamBoardPanel implements vscode.Disposable {
       this.#lang = lang;
       this.#panel.title = title;
       this.#panel.reveal(vscode.ViewColumn.One);
-      this.#panel.webview.html = buildTeamBoardHtml(this.#getState(), lang);
+      this.#panel.webview.html = buildTeamBoardHtml(this.#effectiveState(), lang);
       return;
     }
     const panel = vscode.window.createWebviewPanel(TEAM_BOARD_VIEW_TYPE, title, vscode.ViewColumn.One, {
@@ -1776,6 +2704,18 @@ export class TeamBoardPanel implements vscode.Disposable {
     }
     panel.webview.onDidReceiveMessage((msg: unknown) => {
       if (!msg || typeof msg !== "object") return;
+      const rec = msg as { type?: unknown; viewMode?: unknown };
+      if (rec.type === "setViewMode") {
+        const nextMode: TeamBoardViewMode = rec.viewMode === "flow" ? "flow" : "board";
+        this.#viewModeOverride = nextMode;
+        void this.#context.globalState?.update(TEAM_BOARD_VIEW_MODE_KEY, nextMode);
+        this.refresh(false);
+        return;
+      }
+      if (rec.type === "openLiveFeed") {
+        void vscode.commands?.executeCommand?.("vibecode.openLiveFeed");
+        return;
+      }
       const patch = msg as TeamBoardPatch;
       if (patch.type === "close") {
         panel.dispose();
@@ -1783,7 +2723,7 @@ export class TeamBoardPanel implements vscode.Disposable {
       }
       void this.#onPatch(patch);
     });
-    panel.webview.html = buildTeamBoardHtml(this.#getState(), lang);
+    panel.webview.html = buildTeamBoardHtml(this.#effectiveState(), lang);
   }
 
   /** Updates the board in place when idle, or rebuilds full HTML when the language changed. */
@@ -1791,7 +2731,7 @@ export class TeamBoardPanel implements vscode.Disposable {
     if (!this.#panel) return;
     const lang = currentUiLanguage();
     const title = teamBoardPanelTitle(lang);
-    const state = this.#getState();
+    const state = this.#effectiveState();
     if (lang !== this.#lang || this.#panel.title !== title) {
       this.#lang = lang;
       this.#panel.title = title;

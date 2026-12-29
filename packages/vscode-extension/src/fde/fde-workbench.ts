@@ -15,6 +15,7 @@ import {
   type McpServerConfig,
 } from "../agents/mcp-client.ts";
 import { RunTraceCollector, RunTraceStore, type RunTraceRecord } from "../agents/run-trace.ts";
+import type { CommandLoopMode } from "../agents/types.ts";
 import { isSecretFile } from "../agents/workspace-copy.ts";
 import {
   EvalHistoryStore,
@@ -35,6 +36,7 @@ import { generateHandoverRunbook } from "./handover.ts";
 export interface FdeWorkbenchState {
   readonly nativeTools: boolean;
   readonly allowWebFetch: boolean;
+  readonly commandLoopMode?: CommandLoopMode;
   readonly mcpServers: readonly McpServerConfig[];
   readonly invalidMcpCount?: number;
   readonly mcpHasToken: Readonly<Record<string, boolean>>;
@@ -70,22 +72,36 @@ export function buildFdeWorkbenchHtml(state: FdeWorkbenchState, lang: UiLanguage
         )}</div>`
       : "";
 
+  const commandLoopMode: CommandLoopMode =
+    state.commandLoopMode === "ask" || state.commandLoopMode === "approved-scripts"
+      ? state.commandLoopMode
+      : "off";
+
   const mcpRows = validMcpServers.length
     ? validMcpServers
         .map((s) => {
           const hasTok = Boolean(state.mcpHasToken?.[s.id]);
           const accessLabel = s.access === "read" ? (en ? "Read-only auto" : "Chỉ đọc tự động") : (en ? "Ask every call" : "Hỏi mỗi lần");
+          const demandLabel = s.onDemandOnly
+            ? en
+              ? "Power on-demand"
+              : "Chỉ nạp theo Power"
+            : en
+              ? "Always on"
+              : "Luôn nạp";
           return `<div class="wb-row">
             <div class="wb-row-main">
               <strong>${escapeHtml(s.name)}</strong>
               <span class="wb-pill">${s.enabled ? (en ? "On" : "Bật") : (en ? "Off" : "Tắt")}</span>
               <span class="wb-pill">${accessLabel}</span>
+              <span class="wb-pill">${demandLabel}</span>
               ${hasTok ? `<span class="wb-pill">${en ? "Token saved" : "Đã có token"}</span>` : ""}
               <div class="wb-muted">${escapeHtml(s.url)}</div>
             </div>
             <div class="wb-actions">
               <button type="button" class="wb-btn" data-action="toggleMcpEnabled" data-id="${escapeHtml(s.id)}">${s.enabled ? (en ? "Disable" : "Tắt") : (en ? "Enable" : "Bật")}</button>
               <button type="button" class="wb-btn" data-action="toggleMcpAccess" data-id="${escapeHtml(s.id)}">${en ? "Mode" : "Quyền"}</button>
+              <button type="button" class="wb-btn" data-action="toggleMcpOnDemand" data-id="${escapeHtml(s.id)}" aria-pressed="${Boolean(s.onDemandOnly)}">${s.onDemandOnly ? (en ? "Always Load" : "Luôn nạp") : (en ? "On-Demand" : "Theo Power")}</button>
               <button type="button" class="wb-btn" data-action="setMcpToken" data-id="${escapeHtml(s.id)}">${en ? "Token" : "Đặt token"}</button>
               <button type="button" class="wb-btn" data-action="testMcp" data-id="${escapeHtml(s.id)}">${en ? "Test" : "Kiểm tra"}</button>
               <button type="button" class="wb-btn" data-action="removeMcp" data-id="${escapeHtml(s.id)}">${en ? "Remove" : "Xóa"}</button>
@@ -176,10 +192,13 @@ export function buildFdeWorkbenchHtml(state: FdeWorkbenchState, lang: UiLanguage
   .wb-actions { display: flex; gap: 6px; flex-wrap: wrap; }
   .wb-btn { border: 1px solid var(--vb-border); background: transparent; color: var(--vb-bright); padding: 6px 10px; border-radius: 7px; cursor: pointer; font: inherit; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
   .wb-btn:hover { border-color: var(--vb-accent); }
-  .wb-btn:focus-visible, .wb-toggles input:focus-visible { outline: 2px solid var(--vb-accent); outline-offset: 2px; }
+  .wb-btn:focus-visible, .wb-toggles input:focus-visible, .wb-select:focus-visible { outline: 2px solid var(--vb-accent); outline-offset: 2px; }
   .wb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent); color: var(--vb-on-accent); font-weight: 600; }
   .wb-toggles { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; }
   .wb-toggles label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .wb-field-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 12.5px; }
+  .wb-select { border: 1px solid var(--vb-border); background: var(--vb-field); color: var(--vb-bright); padding: 5px 8px; border-radius: 7px; font: inherit; font-size: 12px; min-width: 210px; }
+  .wb-subhead { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--vb-bright); padding-top: 4px; border-top: 1px dashed var(--vb-border); }
 </style>
 </head>
 <body>
@@ -201,6 +220,14 @@ export function buildFdeWorkbenchHtml(state: FdeWorkbenchState, lang: UiLanguage
         <div class="wb-toggles">
           <label><input type="checkbox" id="toggle-native" ${state.nativeTools ? "checked" : ""} /> ${en ? "Native Tool-Use Loop" : "Vòng lặp Native Tool-Use"}</label>
           <label><input type="checkbox" id="toggle-webfetch" ${state.allowWebFetch ? "checked" : ""} /> ${en ? "Read-only public HTTPS fetch (asks first)" : "Đọc docs HTTPS công khai (luôn hỏi duyệt)"}</label>
+        </div>
+        <div class="wb-field-row">
+          <label for="select-command-loop">${en ? "Check commands inside temp copy:" : "Chạy lệnh kiểm tra trong bản sao:"}</label>
+          <select id="select-command-loop" class="wb-select">
+            <option value="off" ${commandLoopMode === "off" ? "selected" : ""}>${en ? "Off (no mid-turn shell)" : "Tắt (không chạy lệnh giữa lượt)"}</option>
+            <option value="ask" ${commandLoopMode === "ask" ? "selected" : ""}>${en ? "Ask every command" : "Hỏi duyệt từng lệnh"}</option>
+            <option value="approved-scripts" ${commandLoopMode === "approved-scripts" ? "selected" : ""}>${en ? "Approved scripts (package.json checked)" : "Lệnh đã duyệt (khớp package.json)"}</option>
+          </select>
         </div>
         ${invalidMcpNotice}
         ${mcpRows}
@@ -227,12 +254,18 @@ export function buildFdeWorkbenchHtml(state: FdeWorkbenchState, lang: UiLanguage
       </section>
 
       <section class="wb-card">
-        <h2>${svgIcon("layers", 15)} ${en ? "FDE Starter Packs" : "Mẫu khởi tạo FDE"}</h2>
+        <h2>${svgIcon("layers", 15)} ${en ? "FDE Starter Packs & Team Spaces" : "Mẫu khởi tạo FDE & Không gian nhóm"}</h2>
         <div class="wb-muted">${en ? "Create a ready-to-run FDE project with Golden Datasets and workflows." : "Tạo nhanh dự án mẫu FDE kèm sẵn Golden Dataset và quy trình tự động."}</div>
         <div class="wb-actions">
           <button type="button" class="wb-btn" data-action="starter" data-id="fde-rag-chatbot">${en ? "RAG Chatbot" : "RAG Chatbot nội bộ"}</button>
           <button type="button" class="wb-btn" data-action="starter" data-id="fde-automation-hybrid">${en ? "Hybrid Automation" : "Tự động hóa Hybrid"}</button>
           <button type="button" class="wb-btn" data-action="starter" data-id="fde-ops-portal">${en ? "Ops Portal" : "Cổng vận hành (Ops)"}</button>
+        </div>
+        <div class="wb-subhead">${svgIcon("globe", 13)}<span>${en ? "Self-Hosted Team Spaces (Cloudflare Workers + D1 + n8n)" : "Không gian nhóm tự chủ (Cloudflare Workers + D1 + n8n)"}</span></div>
+        <div class="wb-actions">
+          <button type="button" class="wb-btn" data-action="starter" data-id="team-content-planner">${en ? "Team Content & Task Space" : "Lịch nội dung & phân công nhóm"}</button>
+          <button type="button" class="wb-btn" data-action="starter" data-id="team-mood-board">${en ? "Team Design & Review Board" : "Bảng chốt thiết kế & phương án"}</button>
+          <button type="button" class="wb-btn" data-action="starter" data-id="team-event-hub">${en ? "Event & Live Q&A Hub" : "Trang sự kiện & gom câu hỏi Q&A"}</button>
         </div>
       </section>
     </div>
@@ -245,6 +278,9 @@ export function buildFdeWorkbenchHtml(state: FdeWorkbenchState, lang: UiLanguage
     });
     document.getElementById("toggle-webfetch")?.addEventListener("change", (e) => {
       vscode.postMessage({ type: "setSetting", key: "agents.allowWebFetch", value: Boolean(e.target.checked) });
+    });
+    document.getElementById("select-command-loop")?.addEventListener("change", (e) => {
+      vscode.postMessage({ type: "setSetting", key: "agents.commandLoopMode", value: e.target.value });
     });
     document.addEventListener("click", (e) => {
       const btn = e.target.closest("[data-action]");
@@ -328,9 +364,13 @@ export class FdeWorkbenchPanel implements vscode.Disposable {
         }
       }
     }
+    const rawLoop = cfg.get<string>("agents.commandLoopMode", "off");
+    const commandLoopMode: CommandLoopMode =
+      rawLoop === "ask" || rawLoop === "approved-scripts" ? rawLoop : "off";
     return {
       nativeTools: cfg.get<boolean>("agents.nativeTools", true),
       allowWebFetch: cfg.get<boolean>("agents.allowWebFetch", false),
+      commandLoopMode,
       mcpServers,
       invalidMcpCount,
       mcpHasToken,
@@ -360,6 +400,12 @@ export class FdeWorkbenchPanel implements vscode.Disposable {
       case "setSetting":
         if (msg.key === "agents.nativeTools" || msg.key === "agents.allowWebFetch") {
           await cfg.update(msg.key, Boolean(msg.value), vscode.ConfigurationTarget.Global);
+          await this.refresh();
+        } else if (
+          msg.key === "agents.commandLoopMode" &&
+          (msg.value === "off" || msg.value === "ask" || msg.value === "approved-scripts")
+        ) {
+          await cfg.update("agents.commandLoopMode", msg.value, vscode.ConfigurationTarget.Global);
           await this.refresh();
         }
         return;
@@ -421,6 +467,17 @@ export class FdeWorkbenchPanel implements vscode.Disposable {
       case "toggleMcpAccess":
         await this.#saveMcpServers(
           servers.map((s) => (s.id === msg.id ? { ...s, access: s.access === "read" ? "ask" : "read" } : s)),
+        );
+        return;
+      case "toggleMcpOnDemand":
+        await this.#saveMcpServers(
+          servers.map((s) =>
+            s.id === msg.id
+              ? s.onDemandOnly
+                ? (({ onDemandOnly: _drop, ...rest }) => rest)(s)
+                : { ...s, onDemandOnly: true }
+              : s,
+          ),
         );
         return;
       case "setMcpToken": {

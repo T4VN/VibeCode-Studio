@@ -30,6 +30,7 @@ import {
   listWorkflows,
   matchWorkflowCommand,
   normalizeWorkflowSlug,
+  parseWorkflowFrontmatter,
   resolveSafeWorkflowFile,
   slugifyWorkflowName,
 } from "../packages/vscode-extension/src/workflows.ts";
@@ -46,7 +47,17 @@ test("workflows: slugifyWorkflowName, normalizeWorkflowSlug, and RESERVED_WORKFL
   assert.equal(normalizeWorkflowSlug("bad--slug"), null);
   assert.equal(normalizeWorkflowSlug("-bad"), null);
 
-  for (const reserved of ["remember", "commit", "deploy", "settings", "workflow-new", "workflow-manage", "meeting"]) {
+  for (const reserved of [
+    "remember",
+    "commit",
+    "deploy",
+    "settings",
+    "workflow-new",
+    "workflow-manage",
+    "meeting",
+    "compact",
+    "live-feed",
+  ]) {
     assert.ok(RESERVED_WORKFLOW_SLUGS.has(reserved), `Expected ${reserved} to be reserved`);
     assert.equal(normalizeWorkflowSlug(reserved), null);
   }
@@ -353,4 +364,48 @@ test("workflows: 50 project workflows do not crowd out user workflows", (t) => {
   fs.writeFileSync(path.join(userDir, "my-global.md"), "# Global\nGlobal body");
   const loaded = listWorkflows({ projectRoot, projectTrusted: true, userDir });
   assert.ok(loaded.some((w) => w.slug === "my-global" && w.scope === "user"));
+});
+
+test("workflows: YAML frontmatter metadata is stripped from prompt body while rawContent is still secret-scanned", (t) => {
+  const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), "vb-wf-fm-"));
+  t.after(() => fs.rmSync(projectRoot, { recursive: true, force: true }));
+  const projWfDir = path.join(projectRoot, PROJECT_WORKFLOWS_DIR);
+  fs.mkdirSync(projWfDir, { recursive: true });
+
+  fs.writeFileSync(
+    path.join(projWfDir, "cf-guard.md"),
+    [
+      "---",
+      'title: "Cloudflare Worker Guard"',
+      'triggers: ["cloudflare.config.ts", "d1"]',
+      "mcp:",
+      "  - docs-cf",
+      "autoActivate: true",
+      "---",
+      "# Worker Rules",
+      "Always use cf dev / cf deploy.",
+    ].join("\n"),
+  );
+
+  const fakePat = ["github", "pat", "11ABCDEF0123456789_xyz"].join("_");
+  fs.writeFileSync(
+    path.join(projWfDir, "leaked-header.md"),
+    `---\ntitle: "${fakePat}"\n---\n# Clean Body\nSafe instructions.`,
+  );
+
+  const loaded = listWorkflows({ projectRoot, projectTrusted: true });
+  const cfGuard = loaded.find((w) => w.slug === "cf-guard");
+  assert.ok(cfGuard);
+  assert.equal(cfGuard.title, "Cloudflare Worker Guard");
+  assert.deepEqual(cfGuard.triggers, ["cloudflare.config.ts", "d1"]);
+  assert.deepEqual(cfGuard.mcp, ["docs-cf"]);
+  assert.equal(cfGuard.autoActivate, true);
+  assert.doesNotMatch(cfGuard.body, /autoActivate:/);
+  assert.match(buildWorkflowTurnPrompt(cfGuard, ""), /Always use cf dev/);
+  assert.doesNotMatch(buildWorkflowTurnPrompt(cfGuard, ""), /triggers:/);
+
+  const leakedHeader = loaded.find((w) => w.slug === "leaked-header");
+  assert.ok(leakedHeader);
+  assert.throws(() => buildWorkflowTurnPrompt(leakedHeader, ""), /khóa bí mật/);
+  assert.equal(parseWorkflowFrontmatter("Plain markdown").frontmatter.autoActivate, false);
 });

@@ -5,6 +5,7 @@ import {
   DEFAULT_AI_MODELS,
   DEFAULT_CUSTOM_AI_URL,
   isLocalAiEndpoint,
+  splitLeadingThinkBlock,
   type AiEffort,
   type AiFinishReason,
   type AiImage,
@@ -38,12 +39,15 @@ export interface ToolAiRequest {
   readonly messages: readonly AiToolMessage[];
   readonly tools: readonly AiToolDefinition[];
   readonly effort?: AiEffort;
+  /** Optional callback fired when reasoning / thought text is returned on a tool turn. */
+  readonly onThinking?: (chunk: string) => void;
   readonly fetchImpl?: typeof fetch;
   readonly signal?: AbortSignal;
 }
 
 export interface ToolAiResponse {
   readonly text: string;
+  readonly thinking?: string;
   readonly toolCalls: readonly AiToolCall[];
   readonly finishReason: AiFinishReason;
   readonly usage?: AiUsage;
@@ -223,6 +227,8 @@ export async function callAiWithTools(req: ToolAiRequest): Promise<ToolAiRespons
     const promptFeedback = data.promptFeedback as { blockReason?: string } | undefined;
     const usageMeta = data.usageMetadata as Record<string, unknown> | undefined;
     const parts = candidates?.[0]?.content?.parts ?? [];
+    const thinking = parts.map((p) => (p.thought ? (p.text ?? "") : "")).join("");
+    if (thinking) req.onThinking?.(thinking);
     const text = parts.map((p) => (p.thought ? "" : (p.text ?? ""))).join("");
     const toolCalls: AiToolCall[] = [];
     let callIndex = 0;
@@ -250,7 +256,13 @@ export async function callAiWithTools(req: ToolAiRequest): Promise<ToolAiRespons
             ...(cached !== undefined ? { cachedInputTokens: cached } : {}),
           }
         : undefined;
-    return { text, toolCalls, finishReason, usage };
+    return {
+      text,
+      ...(thinking ? { thinking } : {}),
+      toolCalls,
+      finishReason,
+      usage,
+    };
   }
 
   if (req.provider === "claude") {
@@ -321,8 +333,20 @@ export async function callAiWithTools(req: ToolAiRequest): Promise<ToolAiRespons
     );
     const data = await readJsonOrThrow(res, "Anthropic");
     const content = Array.isArray(data.content)
-      ? (data.content as Array<{ type?: string; text?: string; id?: string; name?: string; input?: unknown }>)
+      ? (data.content as Array<{
+          type?: string;
+          text?: string;
+          thinking?: string;
+          id?: string;
+          name?: string;
+          input?: unknown;
+        }>)
       : [];
+    const thinking = content
+      .filter((b) => b.type === "thinking" && typeof b.thinking === "string")
+      .map((b) => b.thinking!)
+      .join("");
+    if (thinking) req.onThinking?.(thinking);
     const text = content
       .filter((b) => b.type === "text" && typeof b.text === "string")
       .map((b) => b.text!)
@@ -346,7 +370,13 @@ export async function callAiWithTools(req: ToolAiRequest): Promise<ToolAiRespons
             ...(cached !== undefined ? { cachedInputTokens: cached } : {}),
           }
         : undefined;
-    return { text, toolCalls, finishReason, usage };
+    return {
+      text,
+      ...(thinking ? { thinking } : {}),
+      toolCalls,
+      finishReason,
+      usage,
+    };
   }
 
   // OpenAI & Custom OpenAI-compatible (Ollama, OpenRouter, LM Studio, ZCode...)
@@ -421,12 +451,24 @@ export async function callAiWithTools(req: ToolAiRequest): Promise<ToolAiRespons
     ? (data.choices[0] as {
         message?: {
           content?: string | null;
+          reasoning_content?: string | null;
+          reasoning?: string | null;
           tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: unknown } }>;
         };
         finish_reason?: string | null;
       })
     : undefined;
-  const text = typeof choice?.message?.content === "string" ? choice.message.content : "";
+  const rawContent = typeof choice?.message?.content === "string" ? choice.message.content : "";
+  const explicitReasoning =
+    typeof choice?.message?.reasoning_content === "string"
+      ? choice.message.reasoning_content
+      : typeof choice?.message?.reasoning === "string"
+        ? choice.message.reasoning
+        : "";
+  const split = splitLeadingThinkBlock(rawContent);
+  const thinking = [explicitReasoning, split.thinking].filter(Boolean).join("\n");
+  if (thinking) req.onThinking?.(thinking);
+  const text = split.text;
   const rawToolCalls = choice?.message?.tool_calls ?? [];
   const toolCalls: AiToolCall[] = rawToolCalls
     .filter((tc) => typeof tc.function?.name === "string" && tc.function.name)
@@ -453,5 +495,11 @@ export async function callAiWithTools(req: ToolAiRequest): Promise<ToolAiRespons
       : local
         ? { inputTokens: 0, outputTokens: 0, local: true }
         : undefined;
-  return { text, toolCalls, finishReason, usage };
+  return {
+    text,
+    ...(thinking ? { thinking } : {}),
+    toolCalls,
+    finishReason,
+    usage,
+  };
 }

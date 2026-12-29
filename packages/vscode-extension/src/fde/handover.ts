@@ -3,12 +3,22 @@ import path from "node:path";
 import { hideSecrets, scanFilesForLeakedSecrets } from "@vibecode/deployers";
 import { isSecretFile } from "../agents/workspace-copy.ts";
 import { discoverEvalSuites } from "../evals/eval-runner.ts";
+import { LEGACY_SPEC_SLUG, listSpecs, type SpecSummary } from "../specs.ts";
 
 export interface HandoverRunbookResult {
   readonly relPath: "docs/HANDOVER.md";
   readonly content: string;
   readonly warnings: readonly string[];
 }
+
+export interface CronHandoverEntry {
+  readonly provider: "cloudflare" | "vercel" | "netlify" | "github-actions";
+  readonly file: string;
+  readonly schedule: string;
+  readonly target: string;
+}
+
+const MAX_CRON_ENTRIES = 40;
 
 function readSafeText(fullPath: string): string | null {
   try {
@@ -17,6 +27,15 @@ function readSafeText(fullPath: string): string | null {
     return fs.readFileSync(fullPath, "utf8");
   } catch {
     return null;
+  }
+}
+
+function isPlainDir(dirPath: string): boolean {
+  try {
+    const stat = fs.lstatSync(dirPath, { throwIfNoEntry: false });
+    return Boolean(stat && !stat.isSymbolicLink() && stat.isDirectory());
+  } catch {
+    return false;
   }
 }
 
@@ -65,8 +84,8 @@ function listWorkflowSummaries(root: string): { file: string; name: string; node
   const wfDir = path.join(root, "workflows");
   const out: { file: string; name: string; nodes: number }[] = [];
   try {
-    if (!fs.lstatSync(wfDir).isDirectory()) return out;
-    for (const name of fs.readdirSync(wfDir)) {
+    if (!isPlainDir(wfDir)) return out;
+    for (const name of fs.readdirSync(wfDir).sort()) {
       if (!name.toLowerCase().endsWith(".n8n.json")) continue;
       const raw = readSafeText(path.join(wfDir, name));
       if (!raw) continue;
@@ -85,6 +104,161 @@ function listWorkflowSummaries(root: string): { file: string; name: string; node
     // No workflows directory.
   }
   return out;
+}
+
+function extractCloudflareCronsFromText(text: string, relFile: string, out: CronHandoverEntry[]): void {
+  const nameMatch = /\bname\s*:\s*["'`]([^"'`\r\n]{1,80})["'`]/.exec(text);
+  const target = nameMatch?.[1] ?? relFile;
+  for (const block of text.matchAll(/\bcrons\s*:\s*\[([^\]]{1,600})\]/g)) {
+    for (const str of block[1].matchAll(/["'`]([^"'`\r\n]{3,120})["'`]/g)) {
+      const schedule = str[1].trim();
+      if (!schedule) continue;
+      out.push({ provider: "cloudflare", file: relFile, schedule, target });
+      if (out.length >= MAX_CRON_ENTRIES) return;
+    }
+  }
+}
+
+/**
+ * Pure static extractor for scheduled cron jobs across Cloudflare (`cloudflare.config.ts`, `workers/*`),
+ * Vercel (`vercel.json`, `vercel.cron.*.json`), Netlify (`netlify/functions/*`), and GitHub Actions (`.github/workflows/*`).
+ * Never imports or executes repository code, and never follows symlinks.
+ */
+export function extractCrons(root: string): CronHandoverEntry[] {
+  const out: CronHandoverEntry[] = [];
+  if (!isPlainDir(root)) return out;
+
+  // 1. Root cloudflare.config.ts + workers/*/cloudflare.config.ts
+  const rootCf = readSafeText(path.join(root, "cloudflare.config.ts"));
+  if (rootCf) extractCloudflareCronsFromText(rootCf, "cloudflare.config.ts", out);
+
+  const workersDir = path.join(root, "workers");
+  if (out.length < MAX_CRON_ENTRIES && isPlainDir(workersDir)) {
+    let workerEntries: fs.Dirent[] = [];
+    try {
+      workerEntries = fs.readdirSync(workersDir, { withFileTypes: true });
+    } catch {
+      workerEntries = [];
+    }
+    for (const entry of workerEntries) {
+      if (out.length >= MAX_CRON_ENTRIES) break;
+      if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
+      const subDir = path.join(workersDir, entry.name);
+      if (!isPlainDir(subDir)) continue;
+      const relFile = `workers/${entry.name}/cloudflare.config.ts`;
+      const text = readSafeText(path.join(subDir, "cloudflare.config.ts"));
+      if (text) extractCloudflareCronsFromText(text, relFile, out);
+    }
+  }
+
+  // 2. Vercel: vercel.json and vercel.cron.*.json at root
+  let rootEntries: string[] = [];
+  try {
+    rootEntries = fs.readdirSync(root).sort();
+  } catch {
+    rootEntries = [];
+  }
+  for (const name of rootEntries) {
+    if (out.length >= MAX_CRON_ENTRIES) break;
+    if (name !== "vercel.json" && !/^vercel\.cron\.[a-z0-9_-]+\.json$/i.test(name)) continue;
+    const raw = readSafeText(path.join(root, name));
+    if (!raw) continue;
+    try {
+      const parsed = JSON.parse(raw) as { crons?: unknown };
+      if (!Array.isArray(parsed.crons)) continue;
+      for (const item of parsed.crons) {
+        if (out.length >= MAX_CRON_ENTRIES) break;
+        if (!item || typeof item !== "object") continue;
+        const rec = item as { path?: unknown; schedule?: unknown };
+        const schedule = typeof rec.schedule === "string" ? rec.schedule.trim() : "";
+        const target = typeof rec.path === "string" ? rec.path.trim() : "";
+        if (schedule && target) {
+          out.push({ provider: "vercel", file: name, schedule, target });
+        }
+      }
+    } catch {
+      // Ignore malformed JSON.
+    }
+  }
+
+  // 3. Netlify scheduled functions: netlify/functions/*.{ts,js,mjs}
+  const netlifyParent = path.join(root, "netlify");
+  const netlifyFnDir = path.join(netlifyParent, "functions");
+  if (out.length < MAX_CRON_ENTRIES && isPlainDir(netlifyParent) && isPlainDir(netlifyFnDir)) {
+    let fnNames: string[] = [];
+    try {
+      fnNames = fs.readdirSync(netlifyFnDir).sort();
+    } catch {
+      fnNames = [];
+    }
+    for (const name of fnNames) {
+      if (out.length >= MAX_CRON_ENTRIES) break;
+      if (!/\.(?:ts|js|mjs)$/i.test(name)) continue;
+      const relFile = `netlify/functions/${name}`;
+      if (isSecretFile(relFile)) continue;
+      const text = readSafeText(path.join(netlifyFnDir, name));
+      if (!text) continue;
+      const configMatch = /\bschedule\s*:\s*["'`]([^"'`\r\n]{3,120})["'`]/.exec(text);
+      const callMatch = /\bschedule\s*\(\s*["'`]([^"'`\r\n]{3,120})["'`]/.exec(text);
+      const schedule = (configMatch?.[1] ?? callMatch?.[1] ?? "").trim();
+      if (schedule) {
+        out.push({
+          provider: "netlify",
+          file: relFile,
+          schedule,
+          target: name.replace(/\.(?:ts|js|mjs)$/i, ""),
+        });
+      }
+    }
+  }
+
+  // 4. GitHub Actions: .github/workflows/*.{yml,yaml}
+  const ghDir = path.join(root, ".github");
+  const ghWfDir = path.join(ghDir, "workflows");
+  if (out.length < MAX_CRON_ENTRIES && isPlainDir(ghDir) && isPlainDir(ghWfDir)) {
+    let wfNames: string[] = [];
+    try {
+      wfNames = fs.readdirSync(ghWfDir).sort();
+    } catch {
+      wfNames = [];
+    }
+    for (const name of wfNames) {
+      if (out.length >= MAX_CRON_ENTRIES) break;
+      if (!/\.(?:yml|yaml)$/i.test(name)) continue;
+      const relFile = `.github/workflows/${name}`;
+      const text = readSafeText(path.join(ghWfDir, name));
+      if (!text) continue;
+      const wfTitle = /^\s*name\s*:\s*["']?([^"'#\r\n]{1,80})["']?\s*$/m.exec(text)?.[1]?.trim() || name;
+      for (const m of text.matchAll(/^\s*-\s*cron\s*:\s*["']([^"'\r\n]{3,120})["']/gm)) {
+        const schedule = m[1].trim();
+        if (!schedule) continue;
+        out.push({ provider: "github-actions", file: relFile, schedule, target: wfTitle });
+        if (out.length >= MAX_CRON_ENTRIES) break;
+      }
+    }
+  }
+
+  return out;
+}
+
+function extractDiscoveryBullets(root: string, specs: readonly SpecSummary[]): string[] {
+  const bullets: string[] = [];
+  for (const spec of specs) {
+    if (bullets.length >= 5) break;
+    const reqPath = path.join(root, ...spec.dir.split("/"), "requirements.md");
+    const text = readSafeText(reqPath);
+    if (!text) continue;
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      const heading = /^##\s+(R\d+[^#\r\n]*)$/.exec(line);
+      if (heading?.[1] && !heading[1].includes("[")) {
+        const prefix = spec.slug === LEGACY_SPEC_SLUG ? "" : `[${spec.slug}] `;
+        bullets.push(`${prefix}${heading[1].trim().slice(0, 140)}`);
+        if (bullets.length >= 5) break;
+      }
+    }
+  }
+  return bullets;
 }
 
 /**
@@ -108,10 +282,10 @@ export function generateHandoverRunbook(root: string, lang: "vi" | "en"): Handov
     }
   }
 
-  const specs = ["requirements.md", "design.md", "tasks.md"].filter((f) =>
-    Boolean(readSafeText(path.join(root, ".vibecode", "specs", f))),
-  );
+  const allSpecs = listSpecs(root);
+  const discoveryBullets = extractDiscoveryBullets(root, allSpecs);
   const hasMemory = Boolean(readSafeText(path.join(root, ".vibecode", "memory.md")));
+  const crons = extractCrons(root);
   const workflows = listWorkflowSummaries(root);
   const evals = discoverEvalSuites(root);
   const envNames = collectEnvVarNames(root);
@@ -124,8 +298,31 @@ export function generateHandoverRunbook(root: string, lang: "vi" | "en"): Handov
       ? `> Generated locally by Vibecode Studio (${new Date().toISOString().slice(0, 10)}). Secret values are never included.`
       : `> Tạo tự động trên máy bởi Vibecode Studio (${new Date().toISOString().slice(0, 10)}). Tuyệt đối không chứa giá trị khóa bí mật.`,
   );
+
   lines.push("");
-  lines.push(en ? "## 1. Commands & Scripts" : "## 1. Lệnh chạy & kiểm tra");
+  lines.push(en ? "## 1. Business Discovery & Scope" : "## 1. Khám phá nghiệp vụ & Phạm vi");
+  if (discoveryBullets.length > 0) {
+    for (const item of discoveryBullets) lines.push(`- ${item}`);
+  } else {
+    lines.push(
+      en
+        ? "- [ ] Business objective & target operator workflow confirmed"
+        : "- [ ] Xác nhận mục tiêu nghiệp vụ & quy trình vận hành thực tế",
+    );
+    lines.push(
+      en
+        ? "- [ ] Data sources, PII boundaries & secret ownership documented"
+        : "- [ ] Xác nhận nguồn dữ liệu, ranh giới dữ liệu cá nhân & bên giữ khóa bí mật",
+    );
+    lines.push(
+      en
+        ? "- [ ] Fallback & incident rollback contact agreed"
+        : "- [ ] Thống nhất phương án dự phòng & đầu mối xử lý sự cố",
+    );
+  }
+
+  lines.push("");
+  lines.push(en ? "## 2. Commands & Scripts" : "## 2. Lệnh chạy & kiểm tra");
   if (scripts.length > 0) {
     for (const s of scripts) lines.push(`- \`npm run ${s}\``);
   } else {
@@ -133,7 +330,7 @@ export function generateHandoverRunbook(root: string, lang: "vi" | "en"): Handov
   }
 
   lines.push("");
-  lines.push(en ? "## 2. Required Environment Variable Names" : "## 2. Tên biến môi trường cần cấu hình");
+  lines.push(en ? "## 3. Required Environment Variable Names" : "## 3. Tên biến môi trường cần cấu hình");
   if (envNames.length > 0) {
     for (const name of envNames) lines.push(`- \`${name}\``);
   } else {
@@ -141,16 +338,40 @@ export function generateHandoverRunbook(root: string, lang: "vi" | "en"): Handov
   }
 
   lines.push("");
-  lines.push(en ? "## 3. Specs & Project Memory" : "## 3. Đặc tả & Bộ nhớ dự án");
-  if (specs.length > 0) {
-    for (const s of specs) lines.push(`- \`.vibecode/specs/${s}\``);
+  lines.push(en ? "## 4. Specs & Project Memory" : "## 4. Đặc tả & Bộ nhớ dự án");
+  if (allSpecs.length > 0) {
+    for (const sp of allSpecs) {
+      const filesText = sp.parts.map((p) => `\`${sp.dir}/${p}.md\``).join(", ");
+      const progressText =
+        sp.totalTasks > 0
+          ? en
+            ? ` (${sp.doneTasks}/${sp.totalTasks} tasks done)`
+            : ` (xong ${sp.doneTasks}/${sp.totalTasks} việc)`
+          : "";
+      const label = sp.slug === LEGACY_SPEC_SLUG ? "default" : sp.slug;
+      lines.push(`- **${label}** [${sp.kind}]${progressText}: ${filesText}`);
+    }
   } else {
     lines.push(en ? "- No `.vibecode/specs/` files yet." : "- Chưa có tệp đặc tả trong `.vibecode/specs/`.");
   }
   if (hasMemory) lines.push("- `.vibecode/memory.md`");
 
   lines.push("");
-  lines.push(en ? "## 4. n8n Automation Workflows" : "## 4. Quy trình tự động hóa n8n");
+  lines.push(en ? "## 5. Scheduled Cron Jobs" : "## 5. Lịch chạy tự động (Cron Jobs)");
+  if (crons.length > 0) {
+    for (const c of crons) {
+      lines.push(`- **${c.provider}** (\`${c.file}\`): \`${c.schedule}\` → ${c.target}`);
+    }
+  } else {
+    lines.push(
+      en
+        ? "- No Cloudflare, Vercel, Netlify, or GitHub Actions cron schedules detected."
+        : "- Chưa phát hiện lịch chạy Cron trên Cloudflare, Vercel, Netlify hoặc GitHub Actions.",
+    );
+  }
+
+  lines.push("");
+  lines.push(en ? "## 6. n8n Automation Workflows" : "## 6. Quy trình tự động hóa n8n");
   if (workflows.length > 0) {
     for (const w of workflows) lines.push(`- \`${w.file}\` — ${w.name} (${w.nodes} nodes)`);
   } else {
@@ -158,7 +379,7 @@ export function generateHandoverRunbook(root: string, lang: "vi" | "en"): Handov
   }
 
   lines.push("");
-  lines.push(en ? "## 5. AI Eval & Golden Datasets" : "## 5. Bộ kiểm thử AI Eval (Golden Datasets)");
+  lines.push(en ? "## 7. AI Eval & Golden Datasets" : "## 7. Bộ kiểm thử AI Eval (Golden Datasets)");
   if (evals.length > 0) {
     for (const e of evals) lines.push(`- \`${e}\``);
   } else {
@@ -166,7 +387,7 @@ export function generateHandoverRunbook(root: string, lang: "vi" | "en"): Handov
   }
 
   lines.push("");
-  lines.push(en ? "## 6. Pre-Handover Checklist" : "## 6. Danh sách kiểm tra trước khi bàn giao");
+  lines.push(en ? "## 8. Pre-Handover Checklist" : "## 8. Danh sách kiểm tra trước khi bàn giao");
   lines.push(en ? "- [ ] Run Secret Scan before deploying" : "- [ ] Chạy quét khóa bí mật trước khi deploy");
   lines.push(en ? "- [ ] Verify all AI Eval suites pass with 0 regressions" : "- [ ] Kiểm tra các bộ AI Eval đạt yêu cầu, không hồi quy");
   lines.push(en ? "- [ ] Configure production environment variables on target host" : "- [ ] Điền giá trị biến môi trường thật trên hạ tầng đích");

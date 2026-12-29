@@ -1,5 +1,34 @@
 import { tr } from "@vibecode/studio-ui";
-import { hideSecrets, toSlug } from "@vibecode/deployers";
+import { hideSecrets, scanFilesForLeakedSecrets, toSlug } from "@vibecode/deployers";
+
+export interface N8nNodeCredentialRef {
+  readonly credType: string;
+  readonly credId?: string;
+  readonly credName?: string;
+}
+
+export interface N8nRemoteCredentialMeta {
+  readonly id: string;
+  readonly name: string;
+  readonly type: string;
+}
+
+export interface N8nCredentialListOutcome {
+  /** False when the n8n server (certain Community builds or key scopes) returns 403/404/405 on GET /api/v1/credentials. */
+  readonly supported: boolean;
+  readonly items: readonly N8nRemoteCredentialMeta[];
+}
+
+export interface N8nCredentialAudit {
+  readonly checkedRemote: boolean;
+  readonly readyTypes: readonly string[];
+  readonly missingTypes: readonly string[];
+  readonly mismatchedNodes: readonly {
+    readonly nodeName: string;
+    readonly credType: string;
+    readonly expectedName?: string;
+  }[];
+}
 
 export interface N8nWorkflowLink {
   readonly id: string;
@@ -192,6 +221,94 @@ export async function listN8nWorkflows(
         ? data
         : [];
   return items.map(toWorkflowSummary).filter((w): w is N8nWorkflowSummary => w !== null);
+}
+
+function toCredentialMeta(item: unknown): N8nRemoteCredentialMeta | null {
+  if (typeof item !== "object" || item === null || Array.isArray(item)) return null;
+  const rec = item as Record<string, unknown>;
+  const id = typeof rec.id === "string" ? rec.id.trim() : typeof rec.id === "number" ? String(rec.id) : "";
+  const type = typeof rec.type === "string" ? rec.type.trim() : "";
+  if (!id || !type) return null;
+  const name = typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : type;
+  // Whitelist strictly { id, name, type } so any unexpected payload field is discarded immediately.
+  return { id, name, type };
+}
+
+export async function listN8nCredentialMetadata(
+  baseUrl: string,
+  apiKey: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<N8nCredentialListOutcome> {
+  try {
+    const data = await n8nFetch(`${baseUrl}/api/v1/credentials?limit=100`, apiKey, { method: "GET" }, fetchImpl);
+    const rawItems =
+      typeof data === "object" && data !== null && Array.isArray((data as Record<string, unknown>).data)
+        ? ((data as Record<string, unknown>).data as unknown[])
+        : Array.isArray(data)
+          ? data
+          : [];
+    return {
+      supported: true,
+      items: rawItems.map(toCredentialMeta).filter((c): c is N8nRemoteCredentialMeta => c !== null),
+    };
+  } catch (err) {
+    if (err instanceof N8nHttpError && (err.status === 403 || err.status === 404 || err.status === 405)) {
+      return { supported: false, items: [] };
+    }
+    throw err;
+  }
+}
+
+export function auditWorkflowCredentials(
+  nodes: readonly { readonly name: string; readonly credentialRefs: readonly N8nNodeCredentialRef[] }[],
+  remote: N8nCredentialListOutcome | null | undefined,
+): N8nCredentialAudit {
+  if (!remote || !remote.supported) {
+    return { checkedRemote: false, readyTypes: [], missingTypes: [], mismatchedNodes: [] };
+  }
+  const readySet = new Set<string>();
+  const missingSet = new Set<string>();
+  const mismatchedNodes: Array<{ nodeName: string; credType: string; expectedName?: string }> = [];
+
+  for (const node of nodes) {
+    for (const ref of node.credentialRefs) {
+      const sameType = remote.items.filter((item) => item.type === ref.credType);
+      if (sameType.length === 0) {
+        missingSet.add(ref.credType);
+        continue;
+      }
+      if (ref.credId && !sameType.some((item) => item.id === ref.credId)) {
+        mismatchedNodes.push({
+          nodeName: node.name,
+          credType: ref.credType,
+          ...(ref.credName ? { expectedName: ref.credName } : {}),
+        });
+        continue;
+      }
+      readySet.add(ref.credType);
+    }
+  }
+  for (const missing of missingSet) readySet.delete(missing);
+  return {
+    checkedRemote: true,
+    readyTypes: [...readySet],
+    missingTypes: [...missingSet],
+    mismatchedNodes,
+  };
+}
+
+export function validateLocalWorkflowBeforePush(
+  relPath: string,
+  rawText: string,
+): { ok: true; payload: N8nWorkflowPayload } | { ok: false; error: string } {
+  const findings = scanFilesForLeakedSecrets([{ path: relPath, content: rawText }]);
+  if (findings.length > 0) {
+    return {
+      ok: false,
+      error: tr`Không đưa quy trình lên n8n vì phát hiện khóa bí mật trong tệp: ${findings[0]}. Hãy chuyển khóa vào mục Credentials của n8n.`,
+    };
+  }
+  return validateN8nWorkflowJson(rawText);
 }
 
 export async function pushN8nWorkflow(

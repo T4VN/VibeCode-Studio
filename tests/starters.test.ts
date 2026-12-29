@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { registerHooks } from "node:module";
+import { registerHooks, stripTypeScriptTypes } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
+import { pathToFileURL } from "node:url";
 import vm from "node:vm";
 import { buildStarterFiles, listStarters, scanFilesForLeakedSecrets } from "@vibecode/deployers";
-import { checkSite } from "@vibecode/studio-ui";
+import { checkSite, runLocalStrixSastScan } from "@vibecode/studio-ui";
 
 const uri = (fsPath: string) => ({ scheme: "file", fsPath, path: fsPath.replaceAll("\\", "/"), toString: () => fsPath });
 const state = {
@@ -63,6 +65,8 @@ const SRC = "../packages/vscode-extension/src";
 const { isEmptyFolder, ProjectStarters } = await import(`${SRC}/project-starters.ts`);
 const { checkMachine, nodeState } = await import(`${SRC}/machine-check.ts`);
 const { locateNodeBinary } = await import(`${SRC}/automation/n8n-runtime.ts`);
+const { parseN8nWorkflowGraph } = await import(`${SRC}/automation/n8n-preview-graph.ts`);
+const { resolveSafeN8nWorkspaceFile } = await import(`${SRC}/automation/n8n-preview.ts`);
 const { isShortRequest } = await import(`${SRC}/clarify.ts`);
 
 const VIETNAMESE = /[ăâđêôơưàáảãạèéẻẽẹìíỉĩịòóỏõọùúủũụỳýỷỹỵ]/i;
@@ -80,6 +84,11 @@ test("Starters: every template is complete in both languages, and invents nothin
       const names = new Set(files.map((f) => f.path));
       for (const [, link] of all.matchAll(/(?:href|src)="([\w./-]+)"/g)) assert.ok(names.has(link.replace(/^\//, "")), `${id}: ${link}`);
       if (id !== "react-vite") assert.match(all, /<mark>\[/);
+      assert.deepEqual(runLocalStrixSastScan(files).findings, [], `Strix SAST clean for ${id} (${lang})`);
+      for (const wf of files.filter((f) => f.path.endsWith(".n8n.json"))) {
+        const parsed = parseN8nWorkflowGraph(wf.content);
+        assert.equal(parsed.ok, true, `${id} ${wf.path}`);
+      }
     }
   }
   const shop = buildStarterFiles("online-shop", "Shop", "en");
@@ -173,4 +182,179 @@ test("Computer check: versions, and a cf of the project", async (t) => {
   assert.equal(tools[0].found, inUse, "the one on PATH, which can be another than the one of this test");
   assert.equal(tools[3].state, "missing");
   assert.deepEqual(fs.readdirSync(dir), []);
+});
+
+function createMemoryD1() {
+  const db = new DatabaseSync(":memory:");
+  return {
+    prepare(sql: string) {
+      let bound: any[] = [];
+      const stmt = {
+        bind(...values: any[]) {
+          bound = values;
+          return stmt;
+        },
+        async run() {
+          const info = db.prepare(sql).run(...bound);
+          return { meta: { changes: Number(info.changes) } };
+        },
+        async all() {
+          return { results: db.prepare(sql).all(...bound) };
+        },
+      };
+      return stmt;
+    },
+  };
+}
+
+async function importStarterWorker(
+  t: TestContext,
+  starterId: "team-content-planner" | "team-mood-board" | "team-event-hub",
+  workerPath: string,
+): Promise<{ default: { fetch(req: Request, env: Record<string, unknown>): Promise<Response> } }> {
+  const files = buildStarterFiles(starterId, "Team Space", "en");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `vb-${starterId}-`));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const workerFile = files.find((f) => f.path === workerPath)!;
+  fs.writeFileSync(path.join(dir, "package.json"), '{"type":"module"}');
+  fs.writeFileSync(path.join(dir, "worker.mjs"), stripTypeScriptTypes(workerFile.content));
+  return import(pathToFileURL(path.join(dir, "worker.mjs")).href);
+}
+
+test("Self-Hosted Team Space starters: zero-config memory fallback, D1 SQL persistence, TEAM_PASSCODE guard & n8n webhook", async (t) => {
+  // 1. team-content-planner
+  const boardMod = await importStarterWorker(t, "team-content-planner", "worker/board.ts");
+  const memGet = await boardMod.default.fetch(new Request("http://local/api/items"), {});
+  assert.equal(memGet.status, 200);
+  const memData = (await memGet.json()) as { storage: string; items: unknown[] };
+  assert.equal(memData.storage, "memory");
+  assert.ok(memData.items.length >= 2);
+
+  const d1Board = createMemoryD1();
+  const denied = await boardMod.default.fetch(
+    new Request("http://local/api/items", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Team-Passcode": "wrong" },
+      body: JSON.stringify({ title: "Week 1 Plan", owner: "Alex", dueDate: "2027-02-01" }),
+    }),
+    { DB: d1Board, TEAM_PASSCODE: "team-2027" },
+  );
+  assert.equal(denied.status, 401);
+
+  const created = await boardMod.default.fetch(
+    new Request("http://local/api/items", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Team-Passcode": "team-2027" },
+      body: JSON.stringify({ title: "Week 1 Plan", owner: "Alex", dueDate: "2027-02-01" }),
+    }),
+    { DB: d1Board, TEAM_PASSCODE: "team-2027" },
+  );
+  assert.equal(created.status, 200);
+  const { id: itemId } = (await created.json()) as { id: string };
+
+  let webhookEvents = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    webhookEvents++;
+    return new Response("ok", { status: 200 });
+  });
+  const published = await boardMod.default.fetch(
+    new Request("http://local/api/items/status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Team-Passcode": "team-2027" },
+      body: JSON.stringify({ id: itemId, stage: "published" }),
+    }),
+    { DB: d1Board, TEAM_PASSCODE: "team-2027", N8N_WEBHOOK_URL: "http://127.0.0.1:5678/webhook/content" },
+  );
+  assert.equal(published.status, 200);
+  assert.equal(webhookEvents, 1);
+
+  const d1List = (await (await boardMod.default.fetch(new Request("http://local/api/items"), { DB: d1Board })).json()) as {
+    storage: string;
+    items: Array<{ id: string; stage: string }>;
+  };
+  assert.equal(d1List.storage, "d1");
+  assert.equal(d1List.items[0].stage, "published");
+
+  // 2. team-mood-board
+  const cardsMod = await importStarterWorker(t, "team-mood-board", "worker/cards.ts");
+  const d1Cards = createMemoryD1();
+  const cardRes = await cardsMod.default.fetch(
+    new Request("http://local/api/cards", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Emerald Hero", note: "Clean split layout", swatch: "#1d7d4f" }),
+    }),
+    { DB: d1Cards },
+  );
+  assert.equal(cardRes.status, 200);
+  const { id: cardId } = (await cardRes.json()) as { id: string };
+  await cardsMod.default.fetch(
+    new Request("http://local/api/cards/vote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: cardId }),
+    }),
+    { DB: d1Cards },
+  );
+  const lockUnauth = await cardsMod.default.fetch(
+    new Request("http://local/api/cards/lock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: cardId, status: "approved" }),
+    }),
+    { DB: d1Cards, TEAM_PASSCODE: "lead-pin" },
+  );
+  assert.equal(lockUnauth.status, 401);
+
+  // 3. team-event-hub
+  const hubMod = await importStarterWorker(t, "team-event-hub", "worker/hub.ts");
+  const d1Hub = createMemoryD1();
+  const qaRes = await hubMod.default.fetch(
+    new Request("http://local/api/questions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ author: "Linh", question: "Can we export Q&A to Sheets?" }),
+    }),
+    { DB: d1Hub },
+  );
+  assert.equal(qaRes.status, 200);
+  const { id: qaId } = (await qaRes.json()) as { id: string };
+  const ansOk = await hubMod.default.fetch(
+    new Request("http://local/api/questions/answer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Team-Passcode": "mod-pin" },
+      body: JSON.stringify({ id: qaId, answer: "Yes, via the bundled n8n workflow." }),
+    }),
+    { DB: d1Hub, TEAM_PASSCODE: "mod-pin" },
+  );
+  assert.equal(ansOk.status, 200);
+});
+
+test("resolveSafeN8nWorkspaceFile blocks untrusted workspaces, outside paths, secret files, and symlinks", (t) => {
+  const { dir } = setup(t);
+  const wfDir = path.join(dir, "workflows");
+  fs.mkdirSync(wfDir, { recursive: true });
+  const wfPath = path.join(wfDir, "order.n8n.json");
+  fs.writeFileSync(wfPath, "{}");
+
+  assert.equal(resolveSafeN8nWorkspaceFile(wfPath, [dir], false).ok, false, "untrusted workspace blocked");
+  const ok = resolveSafeN8nWorkspaceFile(wfPath, [dir], true);
+  assert.deepEqual(ok, { ok: true, relPath: "workflows/order.n8n.json" });
+
+  const outside = path.join(os.tmpdir(), `outside-${Date.now()}.n8n.json`);
+  fs.writeFileSync(outside, "{}");
+  t.after(() => fs.rmSync(outside, { force: true }));
+  assert.equal(resolveSafeN8nWorkspaceFile(outside, [dir], true).ok, false, "outside workspace blocked");
+
+  const nonN8n = path.join(wfDir, "plain.json");
+  fs.writeFileSync(nonN8n, "{}");
+  assert.equal(resolveSafeN8nWorkspaceFile(nonN8n, [dir], true).ok, false, "non-.n8n.json blocked");
+
+  const linkPath = path.join(wfDir, "linked.n8n.json");
+  try {
+    fs.symlinkSync(wfPath, linkPath);
+    assert.equal(resolveSafeN8nWorkspaceFile(linkPath, [dir], true).ok, false, "symlink blocked");
+  } catch {
+    // Windows without Developer Mode symlink privilege skips file symlink creation cleanly.
+  }
 });
