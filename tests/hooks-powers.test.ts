@@ -21,8 +21,10 @@ import {
   buildActivePowersPrompt,
   listWorkflows,
   matchTriggeredPowers,
+  normalizeWorkflowSlug,
   parseWorkflowFrontmatter,
   selectMcpServersForTurn,
+  slugifyWorkflowName,
 } from "../packages/vscode-extension/src/workflows.ts";
 
 const FAKE_SECRET = ["sk", "ant", "api03", "m1N2o3P4q5R6s7T8u9V0".repeat(4)].join("-");
@@ -71,6 +73,45 @@ test("Powers: parseWorkflowFrontmatter rejects YAML anchors/aliases/tags and URL
   const huge = parseWorkflowFrontmatter(hugeLines);
   assert.deepEqual(huge.frontmatter.triggers, []);
   assert.match(huge.body, /Real body/);
+
+  // Trailing spaces/tabs on CRLF YAML fence lines ("---   \r\n" / "\r\n---  \r\n") parse cleanly without leaking YAML
+  const spacedFences = "---   \r\ntitle: \"Spaced Fence\"\r\ntriggers: [\".ts\"]\r\n--- \t \r\n# Clean Body\r\nDo work.";
+  const parsedSpaced = parseWorkflowFrontmatter(spacedFences);
+  assert.equal(parsedSpaced.frontmatter.title, "Spaced Fence");
+  assert.deepEqual(parsedSpaced.frontmatter.triggers, [".ts"]);
+  assert.equal(parsedSpaced.body, "# Clean Body\nDo work.");
+
+  // Windows reserved DOS device names are rejected as workflow slugs
+  for (const dos of ["con", "PRN", "aux", "NUL", "com1", "lpt9"]) {
+    assert.equal(normalizeWorkflowSlug(dos), null);
+    assert.equal(slugifyWorkflowName(dos), "");
+  }
+
+  // (#15) Quoted glob strings starting with *, !, &, << in inline YAML lists are preserved while unquoted YAML aliases/anchors/tags are rejected
+  const inlineGlobs = parseWorkflowFrontmatter(
+    [
+      "---",
+      'triggers: ["**/*.ts", \'!generated/**\', "*important*", *alias, &anchor, !!js/function, <<merge]',
+      "autoActivate: true",
+      "---",
+      "Use strict TS rules.",
+    ].join("\n"),
+  );
+  const blockGlobs = parseWorkflowFrontmatter(
+    [
+      "---",
+      "triggers:",
+      '  - "**/*.ts"',
+      "  - '!generated/**'",
+      '  - "*important*"',
+      "  - *alias",
+      "autoActivate: true",
+      "---",
+      "Use strict TS rules.",
+    ].join("\n"),
+  );
+  assert.deepEqual(inlineGlobs.frontmatter.triggers, ["**/*.ts", "!generated/**", "*important*"]);
+  assert.deepEqual(inlineGlobs.frontmatter.triggers, blockGlobs.frontmatter.triggers);
 });
 
 test("Powers: matchTriggeredPowers trust gate, MCP intersection, dismissed/pinned/suggested caps & selectMcpServersForTurn", (t) => {
@@ -415,4 +456,316 @@ test("Hooks: HookManager trust/opt-in/unattended gates, debounce, suppressSavesF
   assert.equal(promptCalls[1].permission, "ask");
   assert.equal(promptCalls[1].commandLoopMode, "off");
   assert.ok(notices.length >= 3);
+});
+
+test("Hooks Round-1 hardening: beginSaveSuppression, multi-hook onSave (#9), post-approval gate (#10), cancel non-pass (#11), prompt secret block (#31), pre-commit retry (#32), and script TOCTOU guards (#33/#34/#35)", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-hook-hardening-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, ".vibecode"), { recursive: true });
+
+  const writeScripts = (scripts: Record<string, string>) =>
+    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "hardening-demo", scripts }));
+  const liveSnap = () => scriptsOf(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+
+  writeScripts({ test: "node --test", lint: "eslint ." });
+
+  // 1. beginSaveSuppression (#6 contract) + multi-hook onSave (#9):
+  fs.writeFileSync(
+    path.join(root, ".vibecode", "hooks.json"),
+    JSON.stringify({
+      hooks: [
+        {
+          id: "save-test",
+          name: "Save Test",
+          event: "onSave",
+          glob: "src/**/*.ts",
+          debounceMs: 500,
+          cooldownMs: 2_000,
+          action: { kind: "check", commands: ["npm test"] },
+        },
+        {
+          id: "save-lint",
+          name: "Save Lint",
+          event: "onSave",
+          glob: "src/**/*.ts",
+          debounceMs: 500,
+          cooldownMs: 2_000,
+          action: { kind: "check", commands: ["npm run lint"] },
+        },
+      ],
+    }),
+  );
+
+  let enabled = true;
+  let trusted = true;
+  let unattended = false;
+  let clock = 500_000;
+  let hookApproved: ApprovedHookCommandsRecord | null = {
+    commands: ["npm test", "npm run lint"],
+    approvedScripts: liveSnap(),
+  };
+  const executed: string[] = [];
+
+  const multiMgr = new HookManager({
+    isHooksEnabled: () => enabled,
+    isWorkspaceTrusted: () => trusted,
+    isUnattendedActive: () => unattended,
+    now: () => clock,
+    getHookApproved: () => hookApproved,
+    saveHookApproved: (rec) => {
+      hookApproved = rec;
+    },
+    runShellCommand: async (_cwd, cmd, signal) => {
+      await new Promise((r) => setTimeout(r, 30));
+      if (signal.aborted) return { exitCode: null, timedOut: false, cancelled: true, output: "" };
+      executed.push(cmd);
+      return { exitCode: 0, timedOut: false, cancelled: false, output: "ok" };
+    },
+  });
+  t.after(() => multiMgr.dispose());
+
+  // Hold save suppression open across a simulated 30s modal delay -> 0 saves leak through
+  const releaseSave = multiMgr.beginSaveSuppression(200);
+  clock += 30_000;
+  multiMgr.handleFileSaved(root, "src/app.ts");
+  await new Promise((r) => setTimeout(r, 560));
+  assert.deepEqual(executed, []);
+  releaseSave();
+  releaseSave(); // idempotent double release
+  clock += 100; // inside 200ms trailing suppression window
+  multiMgr.handleFileSaved(root, "src/app.ts");
+  await new Promise((r) => setTimeout(r, 560));
+  assert.deepEqual(executed, []);
+
+  // (#9) Once released and past trailing window, BOTH matching onSave rules run to completion without cancelling each other
+  clock += 500;
+  multiMgr.handleFileSaved(root, "src/app.ts");
+  await new Promise((r) => setTimeout(r, 700));
+  assert.deepEqual(executed, ["npm test", "npm run lint"]);
+
+  // 2. (#31) Secret-bearing hook prompt text is blocked before UI prompt-ready exposure or runSafePrompt
+  fs.writeFileSync(
+    path.join(root, ".vibecode", "hooks.json"),
+    JSON.stringify({
+      hooks: [
+        {
+          id: "secret-save-prompt",
+          name: "Secret Save Prompt",
+          event: "onSave",
+          glob: "docs/**/*.md",
+          debounceMs: 500,
+          action: { kind: "prompt", prompt: `Check with key ${FAKE_SECRET}` },
+        },
+        {
+          id: "secret-task-prompt",
+          name: "Secret Task Prompt",
+          event: "onTaskDone",
+          action: { kind: "prompt", prompt: "Authorization: Bearer superSecretBearerToken987654321" },
+        },
+      ],
+    }),
+  );
+  let safePromptCalls = 0;
+  const secretMgr = new HookManager({
+    isHooksEnabled: () => true,
+    isWorkspaceTrusted: () => true,
+    now: () => clock,
+    runSafePrompt: async () => {
+      safePromptCalls += 1;
+    },
+  });
+  t.after(() => secretMgr.dispose());
+
+  const taskSecretOut = await secretMgr.handleTaskDone(root);
+  assert.deepEqual(taskSecretOut, { ran: true, passed: false });
+  assert.equal(safePromptCalls, 0);
+  assert.equal(secretMgr.notice?.status, "failed");
+  assert.equal(JSON.stringify(secretMgr.notice).includes("superSecretBearerToken987654321"), false);
+
+  clock += 20_000;
+  secretMgr.handleFileSaved(root, "docs/readme.md");
+  await new Promise((r) => setTimeout(r, 580));
+  assert.equal(secretMgr.notice?.status, "failed");
+  assert.equal(JSON.stringify(secretMgr.notice).includes(FAKE_SECRET), false);
+  assert.equal(await secretMgr.triggerPendingPrompt(), false);
+  assert.equal(safePromptCalls, 0);
+
+  // 3. (#32) Explicit onBeforeCommit checks never return passed: true on immediate retry after a failure
+  writeScripts({ test: "node --test" });
+  fs.writeFileSync(
+    path.join(root, ".vibecode", "hooks.json"),
+    JSON.stringify({
+      hooks: [
+        {
+          id: "commit-gate",
+          name: "Commit Gate",
+          event: "onBeforeCommit",
+          cooldownMs: 60_000,
+          action: { kind: "check", commands: ["npm test"] },
+        },
+      ],
+    }),
+  );
+  let exitCode = 1;
+  let commitRuns = 0;
+  const commitMgr = new HookManager({
+    isHooksEnabled: () => true,
+    isWorkspaceTrusted: () => true,
+    now: () => clock,
+    getHookApproved: () => ({ commands: ["npm test"], approvedScripts: liveSnap() }),
+    runShellCommand: async () => {
+      commitRuns += 1;
+      return { exitCode, timedOut: false, cancelled: false, output: exitCode === 0 ? "ok" : "test failed" };
+    },
+  });
+  t.after(() => commitMgr.dispose());
+
+  const firstCommit = await commitMgr.handleBeforeCommit(root);
+  assert.equal(firstCommit.passed, false);
+  // Immediate retry 0ms later (well inside 60,000ms cooldown) still runs and reports failure
+  const retryFailCommit = await commitMgr.handleBeforeCommit(root);
+  assert.equal(retryFailCommit.ran, true);
+  assert.equal(retryFailCommit.passed, false);
+  assert.equal(commitRuns, 2);
+  exitCode = 0;
+  const retryPassCommit = await commitMgr.handleBeforeCommit(root);
+  assert.deepEqual(retryPassCommit, { ran: true, passed: true });
+  assert.equal(commitRuns, 3);
+
+  // 4. (#11) Cancelling an in-flight check via dispose() resolves with passed: false (never passed: true)
+  const cancelMgr = new HookManager({
+    isHooksEnabled: () => true,
+    isWorkspaceTrusted: () => true,
+    now: () => clock,
+    getHookApproved: () => ({ commands: ["npm test"], approvedScripts: liveSnap() }),
+    runShellCommand: async (_cwd, _cmd, signal) =>
+      await new Promise((resolve) => {
+        signal.addEventListener(
+          "abort",
+          () => resolve({ exitCode: null, timedOut: false, cancelled: true, output: "" }),
+          { once: true },
+        );
+      }),
+  });
+  const pendingCommit = cancelMgr.handleBeforeCommit(root);
+  await new Promise((r) => setTimeout(r, 25));
+  cancelMgr.dispose();
+  assert.deepEqual(await pendingCommit, { ran: true, passed: false });
+
+  // 5. (#10, #33, #34, #35) Post-approval gate recheck, approval TOCTOU re-prompt, stale-snapshot pruning, and mid-batch drift halt
+  writeScripts({ test: "echo safe-v1", lint: "eslint ." });
+  const snapA = liveSnap();
+  let storedApproved: ApprovedHookCommandsRecord | null = { commands: ["npm test"], approvedScripts: snapA };
+  let hooksStillOn = true;
+  const ranCmds: string[] = [];
+  let modalCalls = 0;
+
+  // (#10) Hooks disabled while approval dialog is open -> command must NOT execute even when dialog returns "allow"
+  fs.writeFileSync(
+    path.join(root, ".vibecode", "hooks.json"),
+    JSON.stringify({
+      hooks: [{ id: "lint-gate", event: "onBeforeCommit", action: { kind: "check", commands: ["npm run lint"] } }],
+    }),
+  );
+  const gateMgr = new HookManager({
+    isHooksEnabled: () => hooksStillOn,
+    isWorkspaceTrusted: () => true,
+    getHookApproved: () => storedApproved,
+    saveHookApproved: (rec) => {
+      storedApproved = rec;
+    },
+    requestCommandApproval: async () => {
+      hooksStillOn = false;
+      return "allow";
+    },
+    runShellCommand: async (_cwd, cmd) => {
+      ranCmds.push(cmd);
+      return { exitCode: 0, timedOut: false, cancelled: false, output: "ok" };
+    },
+  });
+  t.after(() => gateMgr.dispose());
+  const disabledMidModal = await gateMgr.handleBeforeCommit(root);
+  assert.deepEqual(disabledMidModal, { ran: false, passed: false });
+  assert.deepEqual(ranCmds, []);
+
+  // (#33 & #34) Scripts drift to snapB -> approving "npm run lint" while package.json mutates mid-modal re-prompts on snapC,
+  // AND drops "npm test" that was only approved under snapA!
+  hooksStillOn = true;
+  writeScripts({ test: "echo mutated-v2", lint: "eslint ." });
+  modalCalls = 0;
+  const seenPrompts: HookApprovalPrompt[] = [];
+  const toctouMgr = new HookManager({
+    isHooksEnabled: () => true,
+    isWorkspaceTrusted: () => true,
+    getHookApproved: () => storedApproved,
+    saveHookApproved: (rec) => {
+      storedApproved = rec;
+    },
+    requestCommandApproval: async (p) => {
+      modalCalls += 1;
+      seenPrompts.push(p);
+      if (modalCalls === 1) {
+        // Mutate package.json while the first approval modal is still waiting!
+        writeScripts({ test: "echo mutated-v3", lint: "eslint --max-warnings=0 ." });
+      }
+      return "allow";
+    },
+    runShellCommand: async (_cwd, cmd) => {
+      ranCmds.push(cmd);
+      return { exitCode: 0, timedOut: false, cancelled: false, output: "ok" };
+    },
+  });
+  t.after(() => toctouMgr.dispose());
+  const toctouRes = await toctouMgr.handleBeforeCommit(root);
+  assert.deepEqual(toctouRes, { ran: true, passed: true });
+  assert.equal(modalCalls, 2, "Must re-prompt when package.json scripts change while modal was open");
+  assert.equal(seenPrompts[1].scriptsDrifted, true);
+  assert.deepEqual(
+    storedApproved?.commands,
+    ["npm run lint"],
+    "(#34) Stored commands from older snapA ('npm test') must not carry over to snapC",
+  );
+
+  // (#35) Multi-command batch where command #1 mutates package.json scripts -> halts before command #2 unless re-approved
+  writeScripts({ step1: "node step1.js", step2: "node step2.js" });
+  const batchSnap = liveSnap();
+  storedApproved = { commands: ["npm run step1", "npm run step2"], approvedScripts: batchSnap };
+  fs.writeFileSync(
+    path.join(root, ".vibecode", "hooks.json"),
+    JSON.stringify({
+      hooks: [
+        {
+          id: "two-step",
+          event: "onBeforeCommit",
+          action: { kind: "check", commands: ["npm run step1", "npm run step2"] },
+        },
+      ],
+    }),
+  );
+  const batchExecuted: string[] = [];
+  let reapprovalPrompted = false;
+  const batchMgr = new HookManager({
+    isHooksEnabled: () => true,
+    isWorkspaceTrusted: () => true,
+    getHookApproved: () => storedApproved,
+    saveHookApproved: (rec) => {
+      storedApproved = rec;
+    },
+    requestCommandApproval: async (p) => {
+      reapprovalPrompted = p.scriptsDrifted;
+      return "cancel";
+    },
+    runShellCommand: async (_cwd, cmd) => {
+      batchExecuted.push(cmd);
+      if (cmd === "npm run step1") {
+        writeScripts({ step1: "node step1.js", step2: "node injected.js" });
+      }
+      return { exitCode: 0, timedOut: false, cancelled: false, output: "ok" };
+    },
+  });
+  t.after(() => batchMgr.dispose());
+  const batchOut = await batchMgr.handleBeforeCommit(root);
+  assert.equal(reapprovalPrompted, true);
+  assert.deepEqual(batchExecuted, ["npm run step1"], "(#35) Drifted second command must never execute without re-approval");
+  assert.deepEqual(batchOut, { ran: true, passed: false });
 });

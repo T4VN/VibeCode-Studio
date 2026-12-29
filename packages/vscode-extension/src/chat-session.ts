@@ -11,6 +11,7 @@ import { parseMessageUsage, serializeMessageUsage } from "./agents/usage.ts";
 import type { ClarifyQuestion } from "./clarify.ts";
 import { isSecretFile, type FileChange, type ProposedFileBase } from "./agents/workspace-copy.ts";
 import { parsePostApplyReport, serializePostApplyReport } from "./post-apply-check.ts";
+import type { SpecKind } from "./specs.ts";
 import type { RunMode, SidebarChatMessage } from "./sidebar-webview.ts";
 
 /** The chat on screen. It was the only one before 1.2.0, so its place and form stay the same. */
@@ -35,6 +36,8 @@ export interface QueuedMessage {
   readonly mode: RunMode;
   readonly spec: boolean;
   readonly specMode?: SpecRunMode;
+  readonly specSlug?: string;
+  readonly specKind?: SpecKind;
 }
 
 /** What a chat is doing, for the list of chats. */

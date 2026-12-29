@@ -753,6 +753,9 @@ export default {
     } catch {
       return Response.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
     }
+    if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
+      return Response.json({ ok: false, error: "Invalid JSON object" }, { status: 400 });
+    }
     if (env.N8N_WEBHOOK_URL) {
       const upstream = await fetch(env.N8N_WEBHOOK_URL, {
         method: "POST",
@@ -856,6 +859,16 @@ const TEAM_SPACE_PASSCODE_HELPER_TS = `export function verifyTeamPasscode(reques
     diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
   }
   return diff === 0;
+}
+
+export async function readJsonObject(request: Request): Promise<Record<string, unknown> | null> {
+  try {
+    const raw: unknown = await request.json();
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+    return raw as Record<string, unknown>;
+  } catch {
+    return null;
+  }
 }
 `;
 
@@ -1129,14 +1142,15 @@ async function advanceStage(id, stage) {
       if (statusEl) statusEl.textContent = ${JSON.stringify(t("Sai mã nhóm (TEAM_PASSCODE).", "Invalid team passcode."))};
       return;
     }
-    if (res.ok) {
-      await loadItems();
-      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Đã cập nhật trạng thái.", "Stage updated."))};
+    if (!res.ok) {
+      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa cập nhật được trạng thái (mã ", "Could not update stage (status "))} + res.status + ").";
       return;
     }
-  } catch {}
-  items = items.map((it) => (it.id === id ? { ...it, stage } : it));
-  renderBoard();
+    await loadItems();
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Đã cập nhật trạng thái.", "Stage updated."))};
+  } catch {
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa kết nối được máy chủ. Vui lòng thử lại.", "Could not reach server. Please try again."))};
+  }
 }
 
 filterEl?.addEventListener("change", renderBoard);
@@ -1163,16 +1177,16 @@ document.getElementById("add-item")?.addEventListener("submit", async (event) =>
       if (statusEl) statusEl.textContent = ${JSON.stringify(t("Sai mã nhóm (TEAM_PASSCODE).", "Invalid team passcode."))};
       return;
     }
-    if (res.ok) {
-      form.reset();
-      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Đã thêm vào lịch nội dung.", "Added to content board."))};
-      await loadItems();
+    if (!res.ok) {
+      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa lưu được đầu việc (mã ", "Could not save item (status "))} + res.status + ").";
       return;
     }
-  } catch {}
-  items = [{ id: "local-" + Date.now(), ...payload, stage: "idea" }, ...items];
-  form.reset();
-  renderBoard();
+    form.reset();
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Đã thêm vào lịch nội dung.", "Added to content board."))};
+    await loadItems();
+  } catch {
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa kết nối được máy chủ. Nội dung bạn nhập vẫn được giữ lại.", "Could not reach server. Your draft was preserved."))};
+  }
 });
 
 loadItems();
@@ -1235,11 +1249,9 @@ export default {
       if (!verifyTeamPasscode(request, env.TEAM_PASSCODE)) {
         return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
       }
-      let body: Record<string, unknown>;
-      try {
-        body = (await request.json()) as Record<string, unknown>;
-      } catch {
-        return Response.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
+      const body = await readJsonObject(request);
+      if (!body) {
+        return Response.json({ ok: false, error: "Invalid JSON object" }, { status: 400 });
       }
 
       if (url.pathname === "/api/items") {
@@ -1271,10 +1283,17 @@ export default {
       }
       if (env.DB) {
         await ensureTable(env.DB);
+        const existing = await env.DB.prepare("SELECT id FROM content_items WHERE id = ? LIMIT 1").bind(id).all();
+        if (!existing.results?.length) {
+          return Response.json({ ok: false, error: "Item not found" }, { status: 404 });
+        }
         await env.DB.prepare("UPDATE content_items SET stage = ? WHERE id = ?").bind(stage, id).run();
       } else {
         const found = memoryItems.find((it) => it.id === id);
-        if (found) found.stage = stage;
+        if (!found) {
+          return Response.json({ ok: false, error: "Item not found" }, { status: 404 });
+        }
+        found.stage = stage;
       }
       if (stage === "published" && env.N8N_WEBHOOK_URL) {
         const upstream = await fetch(env.N8N_WEBHOOK_URL, {
@@ -1328,7 +1347,7 @@ export default {
               type: "n8n-nodes-base.telegram",
               position: [600, 140],
               credentials: { telegramApi: { id: "", name: "Telegram Bot" } },
-              parameters: { text: "=[{{$node.Settings.json.channelLabel}}] Published item {{$json.id}}" },
+              parameters: { text: '=[{{$node["Settings"].json.channelLabel}}] Published item {{$node["Webhook"].json.body.id}}' },
             },
           ],
           connections: {
@@ -1515,13 +1534,14 @@ async function voteCard(id) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id }),
     });
-    if (res.ok) {
-      await loadCards();
+    if (!res.ok) {
+      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa ghi nhận được lượt bình chọn (mã ", "Could not record vote (status "))} + res.status + ").";
       return;
     }
-  } catch {}
-  cards = cards.map((c) => (c.id === id ? { ...c, votes: Number(c.votes || 0) + 1 } : c));
-  renderCards();
+    await loadCards();
+  } catch {
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa kết nối được máy chủ. Vui lòng thử lại.", "Could not reach server. Please try again."))};
+  }
 }
 
 async function lockCard(id, status) {
@@ -1537,14 +1557,15 @@ async function lockCard(id, status) {
       if (statusEl) statusEl.textContent = ${JSON.stringify(t("Cần nhập đúng mã TEAM_PASSCODE để chốt phương án.", "Valid TEAM_PASSCODE required to approve options."))};
       return;
     }
-    if (res.ok) {
-      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Đã cập nhật quyết định.", "Decision updated."))};
-      await loadCards();
+    if (!res.ok) {
+      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa cập nhật được quyết định (mã ", "Could not update decision (status "))} + res.status + ").";
       return;
     }
-  } catch {}
-  cards = cards.map((c) => (c.id === id ? { ...c, status } : c));
-  renderCards();
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Đã cập nhật quyết định.", "Decision updated."))};
+    await loadCards();
+  } catch {
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa kết nối được máy chủ. Vui lòng thử lại.", "Could not reach server. Please try again."))};
+  }
 }
 
 document.getElementById("add-card")?.addEventListener("submit", async (event) => {
@@ -1569,15 +1590,16 @@ document.getElementById("add-card")?.addEventListener("submit", async (event) =>
       if (statusEl) statusEl.textContent = ${JSON.stringify(t("Sai mã TEAM_PASSCODE.", "Invalid TEAM_PASSCODE."))};
       return;
     }
-    if (res.ok) {
-      form.reset();
-      await loadCards();
+    if (!res.ok) {
+      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa lưu được phương án (mã ", "Could not save option (status "))} + res.status + ").";
       return;
     }
-  } catch {}
-  cards = [{ id: "local-" + Date.now(), ...payload, votes: 0, status: "proposed" }, ...cards];
-  form.reset();
-  renderCards();
+    form.reset();
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Đã thêm phương án mới.", "Option added."))};
+    await loadCards();
+  } catch {
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa kết nối được máy chủ. Nội dung bạn nhập vẫn được giữ lại.", "Could not reach server. Your draft was preserved."))};
+  }
 });
 
 loadCards();
@@ -1638,20 +1660,25 @@ export default {
     }
 
     if (request.method === "POST" && url.pathname === "/api/cards/vote") {
-      let body: Record<string, unknown>;
-      try {
-        body = (await request.json()) as Record<string, unknown>;
-      } catch {
-        return Response.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
+      const body = await readJsonObject(request);
+      if (!body) {
+        return Response.json({ ok: false, error: "Invalid JSON object" }, { status: 400 });
       }
       const id = String(body.id ?? "").trim();
       if (!id) return Response.json({ ok: false, error: "Missing id" }, { status: 400 });
       if (env.DB) {
         await ensureTable(env.DB);
+        const existing = await env.DB.prepare("SELECT id FROM design_cards WHERE id = ? LIMIT 1").bind(id).all();
+        if (!existing.results?.length) {
+          return Response.json({ ok: false, error: "Card not found" }, { status: 404 });
+        }
         await env.DB.prepare("UPDATE design_cards SET votes = votes + 1 WHERE id = ?").bind(id).run();
       } else {
         const found = memoryCards.find((c) => c.id === id);
-        if (found) found.votes += 1;
+        if (!found) {
+          return Response.json({ ok: false, error: "Card not found" }, { status: 404 });
+        }
+        found.votes += 1;
       }
       return Response.json({ ok: true, id });
     }
@@ -1660,11 +1687,9 @@ export default {
       if (!verifyTeamPasscode(request, env.TEAM_PASSCODE)) {
         return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
       }
-      let body: Record<string, unknown>;
-      try {
-        body = (await request.json()) as Record<string, unknown>;
-      } catch {
-        return Response.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
+      const body = await readJsonObject(request);
+      if (!body) {
+        return Response.json({ ok: false, error: "Invalid JSON object" }, { status: 400 });
       }
 
       if (url.pathname === "/api/cards") {
@@ -1697,10 +1722,17 @@ export default {
       }
       if (env.DB) {
         await ensureTable(env.DB);
+        const existing = await env.DB.prepare("SELECT id FROM design_cards WHERE id = ? LIMIT 1").bind(id).all();
+        if (!existing.results?.length) {
+          return Response.json({ ok: false, error: "Card not found" }, { status: 404 });
+        }
         await env.DB.prepare("UPDATE design_cards SET status = ? WHERE id = ?").bind(status, id).run();
       } else {
         const found = memoryCards.find((c) => c.id === id);
-        if (found) found.status = status;
+        if (!found) {
+          return Response.json({ ok: false, error: "Card not found" }, { status: 404 });
+        }
+        found.status = status;
       }
       return Response.json({ ok: true, id, status });
     }
@@ -1812,6 +1844,7 @@ function teamEventHub(name: string, slug: string, lang: StarterLanguage): Deploy
     {
       path: "app.js",
       content: `let questions = [];
+let pendingRsvpId = "";
 const listEl = document.getElementById("qa-list");
 const statusEl = document.getElementById("status");
 const passEl = document.getElementById("passcode");
@@ -1838,14 +1871,29 @@ function renderQuestions() {
     }
     const row = document.createElement("div");
     row.style.display = "flex";
+    row.style.flexWrap = "wrap";
     row.style.gap = "8px";
     row.style.marginTop = "10px";
+    row.style.alignItems = "center";
     const upBtn = document.createElement("button");
     upBtn.type = "button";
     upBtn.className = "quiet";
     upBtn.textContent = "+1";
     upBtn.addEventListener("click", () => upvoteQuestion(q.id));
-    row.appendChild(upBtn);
+    const ansInput = document.createElement("input");
+    ansInput.type = "text";
+    ansInput.value = String(q.answer || "");
+    ansInput.placeholder = ${JSON.stringify(t("Nhập câu trả lời điều phối viên...", "Moderator answer..."))};
+    ansInput.setAttribute("aria-label", ${JSON.stringify(t("Câu trả lời điều phối viên", "Moderator answer"))});
+    ansInput.style.flex = "1";
+    ansInput.style.minWidth = "160px";
+    ansInput.style.padding = "6px 8px";
+    const ansBtn = document.createElement("button");
+    ansBtn.type = "button";
+    ansBtn.className = "quiet";
+    ansBtn.textContent = ${JSON.stringify(t("Trả lời", "Answer"))};
+    ansBtn.addEventListener("click", () => answerQuestion(q.id, ansInput.value));
+    row.append(upBtn, ansInput, ansBtn);
     card.appendChild(row);
     return card;
   });
@@ -1876,24 +1924,56 @@ async function upvoteQuestion(id) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id }),
     });
-    if (res.ok) {
-      await loadQuestions();
+    if (!res.ok) {
+      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa bình chọn được câu hỏi (mã ", "Could not upvote question (status "))} + res.status + ").";
       return;
     }
-  } catch {}
-  questions = questions.map((q) => (q.id === id ? { ...q, upvotes: Number(q.upvotes || 0) + 1 } : q));
-  renderQuestions();
+    await loadQuestions();
+  } catch {
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa kết nối được máy chủ. Vui lòng thử lại.", "Could not reach server. Please try again."))};
+  }
 }
 
-document.getElementById("rsvp-form")?.addEventListener("submit", async (event) => {
+async function answerQuestion(id, rawAnswer) {
+  const headers = { "Content-Type": "application/json" };
+  if (passEl && passEl.value.trim()) headers["X-Team-Passcode"] = passEl.value.trim();
+  try {
+    const res = await fetch("/api/questions/answer", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ id, answer: String(rawAnswer || "").trim() }),
+    });
+    if (res.status === 401) {
+      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Cần nhập đúng mã TEAM_PASSCODE để trả lời câu hỏi.", "Valid TEAM_PASSCODE required to answer questions."))};
+      return;
+    }
+    if (!res.ok) {
+      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa lưu được câu trả lời (mã ", "Could not save answer (status "))} + res.status + ").";
+      return;
+    }
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Đã cập nhật câu trả lời.", "Answer saved."))};
+    await loadQuestions();
+  } catch {
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa kết nối được máy chủ. Vui lòng thử lại.", "Could not reach server. Please try again."))};
+  }
+}
+
+const rsvpFormEl = document.getElementById("rsvp-form");
+rsvpFormEl?.addEventListener("input", () => {
+  pendingRsvpId = "";
+});
+rsvpFormEl?.addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
   const fd = new FormData(form);
-  const payload = {
-    attendee: String(fd.get("attendee") || "").trim(),
-    org: String(fd.get("org") || "").trim(),
-  };
-  if (!payload.attendee) return;
+  const attendee = String(fd.get("attendee") || "").trim();
+  const org = String(fd.get("org") || "").trim();
+  if (!attendee) return;
+  if (!pendingRsvpId) {
+    const rand = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID().slice(0, 8) : Date.now().toString(36);
+    pendingRsvpId = "rsvp-" + rand;
+  }
+  const payload = { id: pendingRsvpId, attendee, org };
   try {
     const res = await fetch("/api/rsvp", {
       method: "POST",
@@ -1904,9 +1984,12 @@ document.getElementById("rsvp-form")?.addEventListener("submit", async (event) =
       if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa gửi được đăng ký (mã ", "RSVP failed (status "))} + res.status + ").";
       return;
     }
-  } catch {}
-  form.reset();
-  if (statusEl) statusEl.textContent = ${JSON.stringify(t("Đã ghi nhận đăng ký tham dự.", "RSVP confirmed."))};
+    pendingRsvpId = "";
+    form.reset();
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Đã ghi nhận đăng ký tham dự.", "RSVP confirmed."))};
+  } catch {
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa kết nối được máy chủ để gửi đăng ký. Vui lòng thử lại.", "Network error while sending RSVP. Please try again."))};
+  }
 });
 
 document.getElementById("qa-form")?.addEventListener("submit", async (event) => {
@@ -1924,16 +2007,16 @@ document.getElementById("qa-form")?.addEventListener("submit", async (event) => 
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    if (res.ok) {
-      form.reset();
-      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Đã gửi câu hỏi.", "Question submitted."))};
-      await loadQuestions();
+    if (!res.ok) {
+      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa gửi được câu hỏi (mã ", "Could not submit question (status "))} + res.status + ").";
       return;
     }
-  } catch {}
-  questions = [{ id: "local-" + Date.now(), ...payload, upvotes: 0, answer: "" }, ...questions];
-  form.reset();
-  renderQuestions();
+    form.reset();
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Đã gửi câu hỏi.", "Question submitted."))};
+    await loadQuestions();
+  } catch {
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa kết nối được máy chủ. Câu hỏi bạn nhập vẫn được giữ lại.", "Could not reach server. Your draft question was preserved."))};
+  }
 });
 
 loadQuestions();
@@ -1965,7 +2048,16 @@ interface QaItem {
   answer: string;
 }
 
+interface RsvpItem {
+  id: string;
+  attendee: string;
+  org: string;
+  createdAt: string;
+}
+
+const RSVP_ID_RE = /^rsvp-[a-zA-Z0-9_-]{4,36}$/;
 const memoryQuestions: QaItem[] = ${JSON.stringify(seedQuestions, null, 2)};
+const memoryRsvps: RsvpItem[] = [];
 
 ${TEAM_SPACE_PASSCODE_HELPER_TS}
 
@@ -1994,43 +2086,65 @@ export default {
       return Response.json({ ok: true, storage: "memory", questions: memoryQuestions });
     }
 
+    if (request.method === "GET" && url.pathname === "/api/rsvps") {
+      if (env.DB) {
+        await ensureTables(env.DB);
+        const out = await env.DB.prepare(
+          "SELECT id, attendee, org, created_at AS createdAt FROM event_rsvps ORDER BY created_at DESC LIMIT 100",
+        ).all();
+        return Response.json({ ok: true, storage: "d1", rsvps: out.results ?? [] });
+      }
+      return Response.json({ ok: true, storage: "memory", rsvps: memoryRsvps });
+    }
+
     if (request.method === "POST" && url.pathname === "/api/rsvp") {
-      let body: Record<string, unknown>;
-      try {
-        body = (await request.json()) as Record<string, unknown>;
-      } catch {
-        return Response.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
+      const body = await readJsonObject(request);
+      if (!body) {
+        return Response.json({ ok: false, error: "Invalid JSON object" }, { status: 400 });
       }
       const attendee = String(body.attendee ?? "").trim().slice(0, 120);
       const org = String(body.org ?? "").trim().slice(0, 120);
       if (!attendee) return Response.json({ ok: false, error: "Missing attendee" }, { status: 400 });
-      const id = "rsvp-" + crypto.randomUUID().slice(0, 8);
+      const rawClientId = typeof body.id === "string" ? body.id.trim() : "";
+      const id = RSVP_ID_RE.test(rawClientId) ? rawClientId : "rsvp-" + crypto.randomUUID().slice(0, 8);
       const now = new Date().toISOString();
       if (env.DB) {
         await ensureTables(env.DB);
-        await env.DB.prepare("INSERT INTO event_rsvps (id, attendee, org, created_at) VALUES (?, ?, ?, ?)")
+        await env.DB.prepare(
+          "INSERT INTO event_rsvps (id, attendee, org, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET attendee = excluded.attendee, org = excluded.org",
+        )
           .bind(id, attendee, org, now)
           .run();
-      }
-      if (env.N8N_WEBHOOK_URL) {
-        const upstream = await fetch(env.N8N_WEBHOOK_URL, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ event: "event.rsvp", id, attendee, org, receivedAt: now }),
-        });
-        if (!upstream.ok) {
-          return Response.json({ ok: false, status: upstream.status }, { status: 502 });
+      } else {
+        const existingIdx = memoryRsvps.findIndex((r) => r.id === id);
+        if (existingIdx >= 0) {
+          memoryRsvps[existingIdx] = { id, attendee, org, createdAt: memoryRsvps[existingIdx].createdAt };
+        } else {
+          memoryRsvps.unshift({ id, attendee, org, createdAt: now });
         }
       }
-      return Response.json({ ok: true, id });
+      if (env.N8N_WEBHOOK_URL) {
+        let upstream: Response;
+        try {
+          upstream = await fetch(env.N8N_WEBHOOK_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ event: "event.rsvp", id, attendee, org, receivedAt: now }),
+          });
+        } catch {
+          return Response.json({ ok: false, error: "Webhook unreachable", id }, { status: 502 });
+        }
+        if (!upstream.ok) {
+          return Response.json({ ok: false, status: upstream.status, id }, { status: 502 });
+        }
+      }
+      return Response.json({ ok: true, id, storage: env.DB ? "d1" : "memory" });
     }
 
     if (request.method === "POST" && url.pathname === "/api/questions") {
-      let body: Record<string, unknown>;
-      try {
-        body = (await request.json()) as Record<string, unknown>;
-      } catch {
-        return Response.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
+      const body = await readJsonObject(request);
+      if (!body) {
+        return Response.json({ ok: false, error: "Invalid JSON object" }, { status: 400 });
       }
       const author = String(body.author ?? "").trim().slice(0, 80);
       const question = String(body.question ?? "").trim().slice(0, 320);
@@ -2053,20 +2167,25 @@ export default {
     }
 
     if (request.method === "POST" && url.pathname === "/api/questions/upvote") {
-      let body: Record<string, unknown>;
-      try {
-        body = (await request.json()) as Record<string, unknown>;
-      } catch {
-        return Response.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
+      const body = await readJsonObject(request);
+      if (!body) {
+        return Response.json({ ok: false, error: "Invalid JSON object" }, { status: 400 });
       }
       const id = String(body.id ?? "").trim();
       if (!id) return Response.json({ ok: false, error: "Missing id" }, { status: 400 });
       if (env.DB) {
         await ensureTables(env.DB);
+        const existing = await env.DB.prepare("SELECT id FROM event_questions WHERE id = ? LIMIT 1").bind(id).all();
+        if (!existing.results?.length) {
+          return Response.json({ ok: false, error: "Question not found" }, { status: 404 });
+        }
         await env.DB.prepare("UPDATE event_questions SET upvotes = upvotes + 1 WHERE id = ?").bind(id).run();
       } else {
         const found = memoryQuestions.find((q) => q.id === id);
-        if (found) found.upvotes += 1;
+        if (!found) {
+          return Response.json({ ok: false, error: "Question not found" }, { status: 404 });
+        }
+        found.upvotes += 1;
       }
       return Response.json({ ok: true, id });
     }
@@ -2075,21 +2194,26 @@ export default {
       if (!verifyTeamPasscode(request, env.TEAM_PASSCODE)) {
         return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
       }
-      let body: Record<string, unknown>;
-      try {
-        body = (await request.json()) as Record<string, unknown>;
-      } catch {
-        return Response.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
+      const body = await readJsonObject(request);
+      if (!body) {
+        return Response.json({ ok: false, error: "Invalid JSON object" }, { status: 400 });
       }
       const id = String(body.id ?? "").trim();
       const answer = String(body.answer ?? "").trim().slice(0, 500);
       if (!id) return Response.json({ ok: false, error: "Missing id" }, { status: 400 });
       if (env.DB) {
         await ensureTables(env.DB);
+        const existing = await env.DB.prepare("SELECT id FROM event_questions WHERE id = ? LIMIT 1").bind(id).all();
+        if (!existing.results?.length) {
+          return Response.json({ ok: false, error: "Question not found" }, { status: 404 });
+        }
         await env.DB.prepare("UPDATE event_questions SET answer = ? WHERE id = ?").bind(answer, id).run();
       } else {
         const found = memoryQuestions.find((q) => q.id === id);
-        if (found) found.answer = answer;
+        if (!found) {
+          return Response.json({ ok: false, error: "Question not found" }, { status: 404 });
+        }
+        found.answer = answer;
       }
       return Response.json({ ok: true, id, answer });
     }
@@ -2133,7 +2257,7 @@ export default {
               type: "n8n-nodes-base.telegram",
               position: [600, 160],
               credentials: { telegramApi: { id: "", name: "Telegram Bot" } },
-              parameters: { text: "=[{{$node.Settings.json.eventTitle}}] New RSVP: {{$json.attendee}}" },
+              parameters: { text: '=[{{$node["Settings"].json.eventTitle}}] New RSVP: {{$node["RSVP Webhook"].json.body.attendee}}' },
             },
           ],
           connections: {

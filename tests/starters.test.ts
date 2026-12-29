@@ -209,7 +209,7 @@ function createMemoryD1() {
 
 async function importStarterWorker(
   t: TestContext,
-  starterId: "team-content-planner" | "team-mood-board" | "team-event-hub",
+  starterId: "team-content-planner" | "team-mood-board" | "team-event-hub" | "fde-automation-hybrid",
   workerPath: string,
 ): Promise<{ default: { fetch(req: Request, env: Record<string, unknown>): Promise<Response> } }> {
   const files = buildStarterFiles(starterId, "Team Space", "en");
@@ -351,10 +351,178 @@ test("resolveSafeN8nWorkspaceFile blocks untrusted workspaces, outside paths, se
   assert.equal(resolveSafeN8nWorkspaceFile(nonN8n, [dir], true).ok, false, "non-.n8n.json blocked");
 
   const linkPath = path.join(wfDir, "linked.n8n.json");
+  let createdSymlink = false;
   try {
     fs.symlinkSync(wfPath, linkPath);
-    assert.equal(resolveSafeN8nWorkspaceFile(linkPath, [dir], true).ok, false, "symlink blocked");
+    createdSymlink = true;
   } catch {
     // Windows without Developer Mode symlink privilege skips file symlink creation cleanly.
+  }
+  if (createdSymlink) {
+    assert.equal(resolveSafeN8nWorkspaceFile(linkPath, [dir], true).ok, false, "symlink blocked");
+  }
+});
+
+test("Team Space & Hybrid starters Round-1 regressions: non-object JSON 400, missing-ID 404, n8n expressions, moderator UI, RSVP retry upsert & 0 SAST findings", async (t) => {
+  const intakeMod = await importStarterWorker(t, "fde-automation-hybrid", "worker/intake.ts");
+  const boardMod = await importStarterWorker(t, "team-content-planner", "worker/board.ts");
+  const cardsMod = await importStarterWorker(t, "team-mood-board", "worker/cards.ts");
+  const hubMod = await importStarterWorker(t, "team-event-hub", "worker/hub.ts");
+
+  // 1. #47: Non-object JSON bodies (null, array, primitive) return HTTP 400 without throwing
+  for (const badBody of ["null", "[]", '"hello"', "42"]) {
+    for (const [mod, endpoint] of [
+      [intakeMod, "http://local/api/intake"],
+      [boardMod, "http://local/api/items"],
+      [cardsMod, "http://local/api/cards/vote"],
+      [hubMod, "http://local/api/rsvp"],
+    ] as const) {
+      const res = await mod.default.fetch(
+        new Request(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: badBody }),
+        {},
+      );
+      assert.equal(res.status, 400, `${endpoint} rejected ${badBody}`);
+    }
+  }
+
+  // 2. #48: Missing target IDs return HTTP 404 (both memory and D1) and never fire N8N_WEBHOOK_URL
+  let webhookCalls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    webhookCalls++;
+    return new Response("ok", { status: 200 });
+  });
+  const d1 = createMemoryD1();
+  for (const env of [{}, { DB: d1, N8N_WEBHOOK_URL: "http://127.0.0.1:5678/webhook/test" }]) {
+    const missStage = await boardMod.default.fetch(
+      new Request("http://local/api/items/status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "item-does-not-exist", stage: "published" }),
+      }),
+      env,
+    );
+    assert.equal(missStage.status, 404);
+
+    const missVote = await cardsMod.default.fetch(
+      new Request("http://local/api/cards/vote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "card-does-not-exist" }),
+      }),
+      env,
+    );
+    assert.equal(missVote.status, 404);
+
+    const missLock = await cardsMod.default.fetch(
+      new Request("http://local/api/cards/lock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "card-does-not-exist", status: "approved" }),
+      }),
+      env,
+    );
+    assert.equal(missLock.status, 404);
+
+    const missUpvote = await hubMod.default.fetch(
+      new Request("http://local/api/questions/upvote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "qa-does-not-exist" }),
+      }),
+      env,
+    );
+    assert.equal(missUpvote.status, 404);
+
+    const missAns = await hubMod.default.fetch(
+      new Request("http://local/api/questions/answer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "qa-does-not-exist", answer: "hi" }),
+      }),
+      env,
+    );
+    assert.equal(missAns.status, 404);
+  }
+  assert.equal(webhookCalls, 0, "no webhook fired when item ID does not exist");
+
+  // 3. #52 & #53: RSVP memory persistence when !DB && !N8N_WEBHOOK_URL, plus duplicate-safe client retry ID upsert on 502
+  const memRsvp = await hubMod.default.fetch(
+    new Request("http://local/api/rsvp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: "rsvp-mem0001", attendee: "Minh", org: "Design" }),
+    }),
+    {},
+  );
+  assert.equal(memRsvp.status, 200);
+  const memRsvpList = (await (await hubMod.default.fetch(new Request("http://local/api/rsvps"), {})).json()) as {
+    storage: string;
+    rsvps: Array<{ id: string; attendee: string }>;
+  };
+  assert.equal(memRsvpList.storage, "memory");
+  assert.equal(memRsvpList.rsvps.length, 1);
+  assert.equal(memRsvpList.rsvps[0].attendee, "Minh");
+
+  let failOnce = true;
+  t.mock.method(globalThis, "fetch", async () => {
+    if (failOnce) {
+      failOnce = false;
+      return new Response("bad gateway", { status: 500 });
+    }
+    return new Response("ok", { status: 200 });
+  });
+  const d1Hub = createMemoryD1();
+  const attempt1 = await hubMod.default.fetch(
+    new Request("http://local/api/rsvp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: "rsvp-retry123", attendee: "Lan", org: "Ops" }),
+    }),
+    { DB: d1Hub, N8N_WEBHOOK_URL: "http://127.0.0.1:5678/webhook/rsvp" },
+  );
+  assert.equal(attempt1.status, 502);
+
+  const attempt2 = await hubMod.default.fetch(
+    new Request("http://local/api/rsvp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: "rsvp-retry123", attendee: "Lan", org: "Ops Team" }),
+    }),
+    { DB: d1Hub, N8N_WEBHOOK_URL: "http://127.0.0.1:5678/webhook/rsvp" },
+  );
+  assert.equal(attempt2.status, 200);
+
+  const d1RsvpList = (await (await hubMod.default.fetch(new Request("http://local/api/rsvps"), { DB: d1Hub })).json()) as {
+    storage: string;
+    rsvps: Array<{ id: string; org: string }>;
+  };
+  assert.equal(d1RsvpList.storage, "d1");
+  assert.equal(d1RsvpList.rsvps.length, 1, "retry with same client id updates row without duplicating");
+  assert.equal(d1RsvpList.rsvps[0].org, "Ops Team");
+
+  // 4. #49, #50, #46/#51 & Strix SAST dogfood scan across all 3 Team Space starters
+  const plannerFiles = buildStarterFiles("team-content-planner", "Content Team", "en");
+  const plannerWf = plannerFiles.find((f) => f.path === "workflows/content-publish-notify.n8n.json")!;
+  assert.match(plannerWf.content, /\$node\[\\"Settings\\"\]\.json\.channelLabel/);
+  assert.match(plannerWf.content, /\$node\[\\"Webhook\\"\]\.json\.body\.id/);
+
+  const hubFiles = buildStarterFiles("team-event-hub", "Event Hub", "en");
+  const hubWf = hubFiles.find((f) => f.path === "workflows/event-rsvp-sync.n8n.json")!;
+  assert.match(hubWf.content, /\$node\[\\"Settings\\"\]\.json\.eventTitle/);
+  assert.match(hubWf.content, /\$node\[\\"RSVP Webhook\\"\]\.json\.body\.attendee/);
+
+  const hubAppJs = hubFiles.find((f) => f.path === "app.js")!;
+  assert.doesNotThrow(() => new vm.Script(hubAppJs.content));
+  assert.match(hubAppJs.content, /\/api\/questions\/answer/, "moderator answer endpoint wired in app.js");
+  assert.match(hubAppJs.content, /pendingRsvpId/, "client retry id wired in app.js");
+  assert.doesNotMatch(hubAppJs.content, /local-/, "no fake ephemeral local-* rows on failed POST");
+
+  for (const id of ["team-content-planner", "team-mood-board", "team-event-hub"] as const) {
+    const files = buildStarterFiles(id, "Team App", "vi");
+    const appJs = files.find((f) => f.path === "app.js")!;
+    assert.doesNotThrow(() => new vm.Script(appJs.content));
+    assert.doesNotMatch(appJs.content, /local-/);
+    assert.deepEqual(scanFilesForLeakedSecrets(files), []);
+    assert.deepEqual(runLocalStrixSastScan(files).findings, []);
   }
 });

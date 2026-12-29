@@ -899,7 +899,7 @@ test("Phase B: runEvalSuiteFromWorkspace judgeFn + traceStore + path safety, Pos
   }
 });
 
-test("Handover Runbook v2: extractCrons across 4 providers, Multi-Spec progress rollup, Business Discovery & 0 secret leaks", () => {
+test("Handover Runbook v2: extractCrons across 4 providers, Multi-Spec progress rollup, Business Discovery & 0 secret leaks", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-handover-v2-"));
   const fakeKey = ["sk", "ant", "api03", "z9Y8x7W6v5U4t3S2r1Q0".repeat(4)].join("-");
   try {
@@ -932,7 +932,14 @@ test("Handover Runbook v2: extractCrons across 4 providers, Multi-Spec progress 
     fs.mkdirSync(path.join(dir, ".github", "workflows"), { recursive: true });
     fs.writeFileSync(
       path.join(dir, ".github", "workflows", "cron-ping.yml"),
-      'name: "Nightly Health Ping"\non:\n  schedule:\n    - cron: "15 1 * * *"\n',
+      [
+        'name: "Nightly Health Ping"',
+        "on:",
+        "  schedule:",
+        '    - cron: "15 1 * * *"',
+        "    - cron: '30 2 * * *' # daily quoted comment",
+        "    - cron: 0 4 * * 0 # weekly unquoted",
+      ].join("\r\n"),
     );
 
     const crons = extractCrons(dir);
@@ -944,6 +951,8 @@ test("Handover Runbook v2: extractCrons across 4 providers, Multi-Spec progress 
         ["vercel", "vercel.cron.sync.json", "30 2 * * *", "/api/cron/sync"],
         ["netlify", "netlify/functions/cron-clean.ts", "0 4 * * 0", "cron-clean"],
         ["github-actions", ".github/workflows/cron-ping.yml", "15 1 * * *", "Nightly Health Ping"],
+        ["github-actions", ".github/workflows/cron-ping.yml", "30 2 * * *", "Nightly Health Ping"],
+        ["github-actions", ".github/workflows/cron-ping.yml", "0 4 * * 0", "Nightly Health Ping"],
       ],
     );
 
@@ -982,6 +991,63 @@ test("Handover Runbook v2: extractCrons across 4 providers, Multi-Spec progress 
     assert.match(viRunbook.content, /xong 1\/2 việc/);
     assert.match(viRunbook.content, /Lịch chạy tự động \(Cron Jobs\)/);
     assert.ok(!viRunbook.content.includes(fakeKey));
+
+    // 3. (#59a & #59b) Generated buildCronWorkerFiles triggers.scheduled({ schedule: "..." }) is extracted,
+    // while commented-out Cloudflare and Netlify schedules are excluded
+    const { buildCronWorkerFiles } = await import("@vibecode/deployers");
+    const genFiles = buildCronWorkerFiles({
+      folder: "workers/gen-cron",
+      name: "gen-cron",
+      schedule: "5 3 * * *",
+      code: "export default {};\n",
+    });
+    for (const gf of genFiles) {
+      const dest = path.join(dir, gf.path);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, gf.content, "utf8");
+    }
+    fs.writeFileSync(
+      path.join(dir, "cloudflare.config.ts"),
+      [
+        '// triggers: { crons: ["0 0 * * *"] }',
+        '/* triggers: [triggers.scheduled({ schedule: "1 1 * * *" })] */',
+        'export default { name: "omni-main", triggers: { crons: ["0 * * * *"] } };',
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(dir, "netlify", "functions", "cron-commented.ts"),
+      [
+        '// export const config = { schedule: "17 1 * * *" };',
+        '/* export default schedule("20 2 * * *", async () => new Response("no")); */',
+        'export default async () => new Response("disabled");',
+      ].join("\n"),
+    );
+    const updatedCrons = extractCrons(dir);
+    assert.equal(
+      updatedCrons.some((c) => c.target === "gen-cron" && c.schedule === "5 3 * * *"),
+      true,
+      "Generated triggers.scheduled({ schedule }) worker must appear in extractCrons",
+    );
+    assert.equal(
+      updatedCrons.some((c) => ["0 0 * * *", "1 1 * * *", "17 1 * * *", "20 2 * * *"].includes(c.schedule)),
+      false,
+      "Commented-out Cloudflare and Netlify cron schedules must be excluded",
+    );
+    const genRunbook = generateHandoverRunbook(dir, "en");
+    assert.match(genRunbook.content, /\*\*cloudflare\*\* \(`workers\/gen-cron\/cloudflare\.config\.ts`\): `5 3 \* \* \*` → gen-cron/);
+    assert.doesNotMatch(genRunbook.content, /cron-commented\.ts/);
+
+    // 4. (#13) Workspace where .vibecode is a regular file still generates docs/HANDOVER.md without throwing ENOTDIR
+    const fileVibeDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-handover-filevibe-"));
+    try {
+      fs.writeFileSync(path.join(fileVibeDir, ".vibecode"), "plain file\n");
+      fs.writeFileSync(path.join(fileVibeDir, "package.json"), JSON.stringify({ name: "file-vibe-proj" }));
+      const safeRb = generateHandoverRunbook(fileVibeDir, "en");
+      assert.equal(safeRb.relPath, "docs/HANDOVER.md");
+      assert.match(safeRb.content, /No `\.vibecode\/specs\/` files yet\./);
+    } finally {
+      fs.rmSync(fileVibeDir, { recursive: true, force: true });
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

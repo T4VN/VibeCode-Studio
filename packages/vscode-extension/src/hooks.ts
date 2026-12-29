@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import { scanFilesForLeakedSecrets } from "@vibecode/deployers";
 import { runProcess } from "./agents/cli-process.ts";
 import { scriptsOf } from "./agents/orchestrator.ts";
+import { noteHoldsSecret } from "./agents/project-memory.ts";
 import { decodeText, isSecretFile, matchGlobPattern, normalizeRelPath } from "./agents/workspace-copy.ts";
 import { normalizeWorkflowSlug } from "./workflows.ts";
 import { MAX_RAW_CHARS, sanitizeTerminalFailure, type TerminalFailure } from "./terminal-failure.ts";
@@ -20,6 +22,17 @@ const MIN_CHECK_COOLDOWN_MS = 2_000;
 const DEFAULT_CHECK_COOLDOWN_MS = 5_000;
 const MIN_PROMPT_COOLDOWN_MS = 15_000;
 const DEFAULT_HOOK_TIMEOUT_MS = 5 * 60_000;
+const MAX_APPROVAL_ATTEMPTS = 3;
+
+function hookPromptHoldsSecret(promptText: string | undefined): boolean {
+  if (!promptText) return false;
+  const trimmed = promptText.trim();
+  if (!trimmed) return false;
+  if (scanFilesForLeakedSecrets([{ path: HOOKS_FILE_PATH, content: trimmed }]).length > 0) {
+    return true;
+  }
+  return noteHoldsSecret(trimmed);
+}
 
 export type HookEventType = "onSave" | "onTaskDone" | "onBeforeCommit";
 
@@ -369,8 +382,9 @@ export class HookManager {
   readonly #deps: HookManagerDeps;
   readonly #debounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
   readonly #lastFiredAt = new Map<string, number>();
+  readonly #activeCheckAborts = new Map<string, AbortController>();
   #suppressOnSaveUntil = 0;
-  #activeCheckAbort: AbortController | null = null;
+  #activeSaveSuppressions = 0;
   #runningChain: Promise<void> = Promise.resolve();
   #notice: HookNoticeState | null = null;
 
@@ -388,6 +402,22 @@ export class HookManager {
     this.#suppressOnSaveUntil = Math.max(this.#suppressOnSaveUntil, now + Math.max(0, durationMs));
   }
 
+  /**
+   * Holds `onSave` suppression active across an operation that may wait on confirmation dialogs before saving,
+   * then applies a short trailing suppression window when released.
+   */
+  beginSaveSuppression(trailingMs = 250): () => void {
+    this.#activeSaveSuppressions += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.#activeSaveSuppressions = Math.max(0, this.#activeSaveSuppressions - 1);
+      const now = this.#now();
+      this.#suppressOnSaveUntil = Math.max(this.#suppressOnSaveUntil, now + Math.max(0, trailingMs));
+    };
+  }
+
   dismissNotice(): void {
     this.#setNotice(null);
   }
@@ -395,14 +425,24 @@ export class HookManager {
   dispose(): void {
     for (const timer of this.#debounceTimers.values()) clearTimeout(timer);
     this.#debounceTimers.clear();
-    this.#activeCheckAbort?.abort();
-    this.#activeCheckAbort = null;
+    for (const ctrl of this.#activeCheckAborts.values()) ctrl.abort();
+    this.#activeCheckAborts.clear();
+    this.#activeSaveSuppressions = 0;
   }
 
   /** Runs a pending 1-click `prompt-ready` notice when the user explicitly clicks "Run review". */
   async triggerPendingPrompt(): Promise<boolean> {
     const pending = this.#notice?.status === "prompt-ready" ? this.#notice : null;
     if (!pending?.pendingPrompt || !this.#canRunHooks()) return false;
+    if (hookPromptHoldsSecret(pending.pendingPrompt.text)) {
+      this.#setNotice({
+        hookId: pending.hookId,
+        hookName: pending.hookName,
+        event: pending.event,
+        status: "failed",
+      });
+      return false;
+    }
     this.#setNotice(null);
     await this.#deps.runSafePrompt?.({
       hookId: pending.hookId,
@@ -418,7 +458,7 @@ export class HookManager {
 
   handleFileSaved(root: string, relPath: string): void {
     if (!this.#canRunHooks()) return;
-    if (this.#now() < this.#suppressOnSaveUntil) return;
+    if (this.#activeSaveSuppressions > 0 || this.#now() < this.#suppressOnSaveUntil) return;
     const { hooks } = readWorkspaceHooks(root);
     for (const hook of hooks) {
       if (!hook.enabled || hook.event !== "onSave") continue;
@@ -467,20 +507,33 @@ export class HookManager {
       if (!hook.enabled || hook.event !== event) continue;
       const out = await this.#executeHook(root, hook);
       if (out.ran) ran = true;
-      if (!out.passed) return { ran: true, passed: false, failure: out.failure };
+      if (!out.passed) {
+        return { ran: ran || out.ran, passed: false, ...(out.failure ? { failure: out.failure } : {}) };
+      }
     }
     return { ran, passed: true };
   }
 
   async #executeHook(root: string, hook: LocalHookRule, filePath?: string): Promise<HookCheckOutcome> {
     if (!this.#canRunHooks()) return { ran: false, passed: true };
-    const cooldownKey = `${root}::${hook.id}`;
+    const hookKey = `${root}::${hook.id}`;
     const now = this.#now();
-    const last = this.#lastFiredAt.get(cooldownKey) ?? -Infinity;
-    if (now - last < hook.cooldownMs) return { ran: false, passed: true };
-    this.#lastFiredAt.set(cooldownKey, now);
+    if (hook.event !== "onBeforeCommit") {
+      const last = this.#lastFiredAt.get(hookKey) ?? -Infinity;
+      if (now - last < hook.cooldownMs) return { ran: false, passed: true };
+      this.#lastFiredAt.set(hookKey, now);
+    }
 
     if (hook.action.kind === "prompt") {
+      if (hookPromptHoldsSecret(hook.action.prompt)) {
+        this.#setNotice({
+          hookId: hook.id,
+          hookName: hook.name,
+          event: hook.event,
+          status: "failed",
+        });
+        return { ran: true, passed: false };
+      }
       if (hook.event === "onSave") {
         // 0 AI tokens on automatic Ctrl+S: surface a 1-click opt-in card instead of calling paid models silently.
         this.#setNotice({
@@ -508,47 +561,131 @@ export class HookManager {
       return { ran: true, passed: true };
     }
 
-    // Single-flight check execution: abort any stale in-flight check on save storms.
-    this.#activeCheckAbort?.abort();
+    // Per-hook check cancellation: cancel only a stale check for the same workspace root + hook ID.
+    this.#activeCheckAborts.get(hookKey)?.abort();
     const abort = new AbortController();
-    this.#activeCheckAbort = abort;
+    this.#activeCheckAborts.set(hookKey, abort);
 
-    let outcome: HookCheckOutcome = { ran: false, passed: true };
+    const clearRunningNoticeForThisHook = (): void => {
+      if (this.#notice?.hookId === hook.id && this.#notice?.status === "running") {
+        this.#setNotice(null);
+      }
+    };
+
+    const promptAndApproveScripts = async (
+      commands: readonly string[],
+      initialScripts: string,
+      initialDrifted: boolean,
+      ranSoFar: boolean,
+    ): Promise<string | null> => {
+      if (!this.#deps.requestCommandApproval) {
+        outcome = { ran: ranSoFar, passed: false };
+        return null;
+      }
+      let candidateScripts = initialScripts;
+      let drifted = initialDrifted;
+      for (let attempt = 0; attempt < MAX_APPROVAL_ATTEMPTS; attempt++) {
+        const choice = await this.#deps.requestCommandApproval({
+          hookId: hook.id,
+          hookName: hook.name,
+          commands,
+          currentScripts: candidateScripts,
+          scriptsDrifted: drifted,
+        });
+        if (abort.signal.aborted) {
+          outcome = { ran: true, passed: false };
+          return null;
+        }
+        if (choice === "disable") {
+          await this.#deps.disableHooksSetting?.();
+          outcome = { ran: ranSoFar, passed: false };
+          return null;
+        }
+        if (choice !== "allow" || !this.#canRunHooks()) {
+          outcome = { ran: ranSoFar, passed: false };
+          return null;
+        }
+        const latestScripts = readLiveScriptsSnapshot(root);
+        if (latestScripts !== candidateScripts) {
+          // package.json scripts changed while the approval prompt was open: never save or run unreviewed scripts.
+          candidateScripts = latestScripts;
+          drifted = true;
+          continue;
+        }
+        const existingRecord = this.#deps.getHookApproved?.();
+        const existingCommands =
+          existingRecord && existingRecord.approvedScripts === latestScripts ? existingRecord.commands : [];
+        const merged = Array.from(new Set([...existingCommands, ...commands]));
+        await this.#deps.saveHookApproved?.({ commands: merged, approvedScripts: latestScripts });
+        return latestScripts;
+      }
+      outcome = { ran: ranSoFar, passed: false };
+      return null;
+    };
+
+    let outcome: HookCheckOutcome = { ran: false, passed: false };
     const runTask = async (): Promise<void> => {
-      if (abort.signal.aborted || !this.#canRunHooks()) return;
+      if (abort.signal.aborted) {
+        outcome = { ran: true, passed: false };
+        return;
+      }
+      if (!this.#canRunHooks()) {
+        outcome = { ran: false, passed: false };
+        return;
+      }
       const commands = hook.action.kind === "check" ? hook.action.commands : [];
-      const currentScripts = readLiveScriptsSnapshot(root);
-      const checkApproval = isHookCommandBatchApproved(commands, currentScripts, [
+      let approvedScriptsSnapshot = readLiveScriptsSnapshot(root);
+      const checkApproval = isHookCommandBatchApproved(commands, approvedScriptsSnapshot, [
         this.#deps.getPostApplyApproved?.(),
         this.#deps.getHookApproved?.(),
       ]);
 
       if (!checkApproval.approved) {
-        if (!this.#deps.requestCommandApproval) return;
-        const choice = await this.#deps.requestCommandApproval({
-          hookId: hook.id,
-          hookName: hook.name,
+        const approvedSnap = await promptAndApproveScripts(
           commands,
-          currentScripts,
-          scriptsDrifted: checkApproval.scriptsDrifted,
-        });
-        if (choice === "disable") {
-          await this.#deps.disableHooksSetting?.();
-          return;
-        }
-        if (choice !== "allow" || abort.signal.aborted) return;
-        const latestScripts = readLiveScriptsSnapshot(root);
-        const existing = this.#deps.getHookApproved?.()?.commands ?? [];
-        const merged = Array.from(new Set([...(latestScripts === currentScripts ? existing : []), ...commands]));
-        await this.#deps.saveHookApproved?.({ commands: merged, approvedScripts: latestScripts });
+          approvedScriptsSnapshot,
+          checkApproval.scriptsDrifted,
+          false,
+        );
+        if (approvedSnap === null) return;
+        approvedScriptsSnapshot = approvedSnap;
       }
 
       const runner = this.#deps.runShellCommand ?? defaultRunShellCommand;
-      outcome = { ran: true, passed: true };
+      outcome = { ran: true, passed: false };
       for (const cmd of commands) {
-        if (abort.signal.aborted) {
-          outcome = { ran: true, passed: true };
+        if (abort.signal.aborted || !this.#canRunHooks()) {
+          outcome = { ran: true, passed: false };
+          clearRunningNoticeForThisHook();
           return;
+        }
+        const liveScripts = readLiveScriptsSnapshot(root);
+        if (liveScripts !== approvedScriptsSnapshot) {
+          clearRunningNoticeForThisHook();
+          if (!this.#deps.requestCommandApproval) {
+            const driftFailure =
+              sanitizeTerminalFailure({
+                command: cmd,
+                exitCode: 1,
+                output: `Hook "${hook.name}" stopped before ${cmd}: package.json scripts changed during execution.`,
+              }) ?? undefined;
+            outcome = { ran: true, passed: false, ...(driftFailure ? { failure: driftFailure } : {}) };
+            this.#setNotice({
+              hookId: hook.id,
+              hookName: hook.name,
+              event: hook.event,
+              status: "failed",
+              activeCommand: cmd,
+              ...(driftFailure ? { failure: driftFailure } : {}),
+            });
+            return;
+          }
+          const reapprovedSnap = await promptAndApproveScripts(commands, liveScripts, true, true);
+          if (reapprovedSnap === null) {
+            clearRunningNoticeForThisHook();
+            return;
+          }
+          approvedScriptsSnapshot = reapprovedSnap;
         }
         this.#setNotice({
           hookId: hook.id,
@@ -559,7 +696,8 @@ export class HookManager {
         });
         const res = await runner(root, cmd, abort.signal);
         if (res.cancelled || abort.signal.aborted) {
-          if (this.#activeCheckAbort === abort) this.#setNotice(null);
+          outcome = { ran: true, passed: false };
+          clearRunningNoticeForThisHook();
           return;
         }
         if (res.timedOut || res.exitCode !== 0) {
@@ -582,6 +720,7 @@ export class HookManager {
         }
       }
 
+      outcome = { ran: true, passed: true };
       this.#setNotice({
         hookId: hook.id,
         hookName: hook.name,
@@ -593,8 +732,8 @@ export class HookManager {
     const next = this.#runningChain.then(runTask, runTask);
     this.#runningChain = next;
     await next;
-    if (this.#activeCheckAbort === abort) {
-      this.#activeCheckAbort = null;
+    if (this.#activeCheckAborts.get(hookKey) === abort) {
+      this.#activeCheckAborts.delete(hookKey);
     }
     return outcome;
   }

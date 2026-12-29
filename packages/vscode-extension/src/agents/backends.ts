@@ -13,7 +13,7 @@ import {
   readPackageScriptsSnapshot,
   scrubHarnessOutput,
 } from "./harness-tools.ts";
-import { filterMcpGrantsForTurn } from "./mcp-client.ts";
+import { filterMcpGrantsForTurn, isMcpToolReadOnly, listMcpTools } from "./mcp-client.ts";
 import { isAcpAgentId } from "./types.ts";
 import { SECRET_FILE_GLOBS } from "./workspace-copy.ts";
 import type {
@@ -55,8 +55,10 @@ interface Transcript {
 interface CliRuntimeOptions {
   /** Temp MCP config file written in os.tmpdir() outside WorkspaceCopy (mode 0o600). */
   readonly mcpConfigFile?: string | null;
-  /** Exact MCP server IDs authorized for read-only CLI invocation. */
-  readonly allowedMcpServerIds?: readonly string[];
+  /** Exact verified read-only MCP tool names (`mcp__<safeId>__<tool>`) auto-allowed for Claude Code. */
+  readonly allowedMcpToolNames?: readonly string[];
+  /** Non-read-only or unverified MCP tool patterns explicitly added to `permissions.deny`. */
+  readonly deniedMcpToolNames?: readonly string[];
   /** Exact pre-verified commands allowed inside an isolated WorkspaceCopy under "approved-scripts". */
   readonly approvedBashCommands?: readonly string[];
 }
@@ -128,6 +130,7 @@ const dangerousBashDenyRules = (): string[] => [
 ];
 
 export function resolveApprovedCliCommands(req: AgentRunRequest): string[] {
+  if (req.disableTools) return [];
   if (req.access !== "edit" || req.commandPolicy?.mode !== "approved-scripts") return [];
   if (!isIsolatedWorkspaceCopy(req.cwd)) return [];
   if (readPackageScriptsSnapshot(req.cwd) !== req.commandPolicy.approvedScripts) return [];
@@ -136,10 +139,65 @@ export function resolveApprovedCliCommands(req: AgentRunRequest): string[] {
     .filter((c) => isSingleUnchainedCommand(c));
 }
 
+const SAFE_CLAUDE_MCP_PART_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+
+/**
+ * Discovers tools per granted MCP server for non-interactive Claude Code runs and auto-allows ONLY
+ * individual verified read-only tool names (`mcp__<safeId>__<tool.name>`). Non-read-only tools are
+ * placed in `deniedToolNames`, and failed discovery fails closed (`0` allowed tools for that server).
+ */
+export async function discoverClaudeReadOnlyMcpTools(
+  grants: readonly AgentMcpServerGrant[],
+  signal: AbortSignal,
+  discoverImpl: typeof listMcpTools = listMcpTools,
+): Promise<{
+  readonly activeGrants: readonly AgentMcpServerGrant[];
+  readonly allowedToolNames: readonly string[];
+  readonly deniedToolNames: readonly string[];
+}> {
+  const activeGrants: AgentMcpServerGrant[] = [];
+  const allowedToolNames: string[] = [];
+  const deniedToolNames: string[] = [];
+
+  for (const grant of grants) {
+    if (signal.aborted) break;
+    const safeId = grant.config.id.replace(/[^a-zA-Z0-9_-]/g, "_");
+    if (!SAFE_CLAUDE_MCP_PART_RE.test(safeId)) continue;
+    try {
+      const tools = await discoverImpl(grant.config, grant.token, {
+        signal,
+        timeoutMs: 4_000,
+      });
+      const serverAllowed: string[] = [];
+      for (const tool of tools) {
+        if (!SAFE_CLAUDE_MCP_PART_RE.test(tool.name)) continue;
+        const qualified = `mcp__${safeId}__${tool.name}`;
+        if (isMcpToolReadOnly(tool, grant.config)) {
+          serverAllowed.push(qualified);
+        } else {
+          deniedToolNames.push(qualified);
+        }
+      }
+      if (serverAllowed.length > 0) {
+        activeGrants.push(grant);
+        allowedToolNames.push(...serverAllowed);
+      } else {
+        deniedToolNames.push(`mcp__${safeId}__*`);
+      }
+    } catch {
+      // Fail closed if discovery fails: 0 tools auto-allowed for this server.
+      deniedToolNames.push(`mcp__${safeId}__*`);
+    }
+  }
+
+  return { activeGrants, allowedToolNames, deniedToolNames };
+}
+
 export function buildClaudeMcpConfigJson(grants: readonly AgentMcpServerGrant[]): string {
   const mcpServers: Record<string, { type: "http"; url: string; headers?: Record<string, string> }> = {};
   for (const { config, token } of grants) {
-    mcpServers[config.id] = {
+    const safeId = config.id.replace(/[^a-zA-Z0-9_-]/g, "_");
+    mcpServers[safeId] = {
       type: "http",
       url: config.url,
       ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
@@ -155,16 +213,22 @@ const claudeCode: CliAdapter = {
   isolateReads: false,
   imageFiles: false,
   buildArgs(req, _schemaFile, _imagePaths, runtime) {
-    const bashCommands = runtime?.approvedBashCommands ?? [];
-    const mcpIds = runtime?.allowedMcpServerIds ?? [];
-    const baseTools = req.access === "edit" ? ["Read", "Grep", "Glob", "Edit", "Write"] : ["Read", "Grep", "Glob"];
+    const bashCommands = req.disableTools ? [] : (runtime?.approvedBashCommands ?? []);
+    const mcpToolNames = req.disableTools ? [] : (runtime?.allowedMcpToolNames ?? []);
+    const deniedMcpToolNames = runtime?.deniedMcpToolNames ?? [];
+    const baseTools = req.disableTools
+      ? []
+      : req.access === "edit"
+        ? ["Read", "Grep", "Glob", "Edit", "Write"]
+        : ["Read", "Grep", "Glob"];
     if (bashCommands.length > 0) baseTools.push("Bash");
     const allowedExtraTools = [
-      ...mcpIds.map((id) => `mcp__${id.replace(/[^a-zA-Z0-9_-]/g, "_")}__*`),
+      ...mcpToolNames,
       ...bashCommands.map((cmd) => `Bash(${cmd})`),
     ];
     const denyRules = [
       ...secretReadRules(),
+      ...deniedMcpToolNames,
       ...(bashCommands.length > 0 ? dangerousBashDenyRules() : []),
     ];
     return [
@@ -176,12 +240,12 @@ const claudeCode: CliAdapter = {
       // No hooks or MCP servers from the opened project.
       "--restricted",
       "--strict-mcp-config",
-      ...(runtime?.mcpConfigFile ? ["--mcp-config", runtime.mcpConfigFile] : []),
+      ...(!req.disableTools && runtime?.mcpConfigFile ? ["--mcp-config", runtime.mcpConfigFile] : []),
       "--tools", baseTools.join(","),
       ...(allowedExtraTools.length > 0 ? ["--allowedTools", ...allowedExtraTools] : []),
       "--settings", JSON.stringify({ permissions: { deny: denyRules } }),
       "--permission-prompts", "none",
-      ...(req.access === "edit" ? ["--permission-mode", "acceptEdits"] : []),
+      ...(!req.disableTools && req.access === "edit" ? ["--permission-mode", "acceptEdits"] : []),
       ...(req.model ? ["--model", req.model] : []),
       ...(req.effort ? ["--effort", req.effort] : []),
       ...(req.resumeSessionId ? ["--resume", req.resumeSessionId] : []),
@@ -349,12 +413,12 @@ const antigravity: CliAdapter = {
   },
   buildStdin(req, imagePaths) {
     // It lists files with shell commands. Those are blocked, and a blocked one ends the run without an answer.
-    const files = listFiles(req.cwd);
+    const files = req.disableTools ? "" : listFiles(req.cwd);
     const rules = [
       files
         ? "Shell commands and files outside this folder are blocked, and trying one ends this task without an answer. Use only your tools for files. Do not start subagents."
         : "Everything you need is in this message. Do not use any tool.",
-      req.access === "edit"
+      !req.disableTools && req.access === "edit"
         ? ""
         : "This is a read-only task: do not edit files and do not write a plan document. Give the whole answer in your final reply.",
       files ? `Files in this folder:\n${files}` : "",
@@ -488,11 +552,23 @@ export function createCliBackend(
       }
 
       // Schemas and temporary read-only MCP configs go through an isolated OS temp folder outside WorkspaceCopy.
-      const cliReadMcpGrants =
-        id === "claude-code"
+      const candidateReadMcpGrants =
+        id === "claude-code" && !req.disableTools
           ? filterMcpGrantsForTurn(req.mcpServers, req.access, { canPromptPerCall: false })
           : [];
-      const approvedBashCommands = id === "claude-code" ? resolveApprovedCliCommands(req) : [];
+      const discoveredMcp =
+        candidateReadMcpGrants.length > 0
+          ? await discoverClaudeReadOnlyMcpTools(candidateReadMcpGrants, req.signal)
+          : { activeGrants: [], allowedToolNames: [], deniedToolNames: [] };
+      if (req.signal.aborted) {
+        return {
+          status: "cancelled",
+          text: "",
+          deniedTools: [],
+        };
+      }
+      const cliReadMcpGrants = discoveredMcp.activeGrants;
+      const approvedBashCommands = id === "claude-code" && !req.disableTools ? resolveApprovedCliCommands(req) : [];
       const needsTempDir = Boolean(req.outputSchema) || cliReadMcpGrants.length > 0;
       const tempDir = needsTempDir
         ? fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-agent-"), )
@@ -527,7 +603,8 @@ export function createCliBackend(
         }
         const runtime: CliRuntimeOptions = {
           mcpConfigFile,
-          allowedMcpServerIds: cliReadMcpGrants.map((g) => g.config.id),
+          allowedMcpToolNames: discoveredMcp.allowedToolNames,
+          deniedMcpToolNames: discoveredMcp.deniedToolNames,
           approvedBashCommands,
         };
 

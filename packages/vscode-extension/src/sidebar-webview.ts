@@ -3744,10 +3744,16 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           const r = btn.getBoundingClientRect();
           pop.style.width = Math.max(Math.min(320, innerWidth - 16), Math.round(r.width)) + "px";
           const left = Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8));
-          const below = innerHeight - r.bottom - 10;
-          const above = r.top - 10;
-          const popH = Math.min(340, pop.scrollHeight || 280);
-          const top = below >= Math.min(popH, 160) || below >= above ? Math.min(r.bottom + 4, innerHeight - Math.min(popH, below) - 8) : Math.max(8, r.top - Math.min(popH, above) - 4);
+          const below = Math.max(0, innerHeight - r.bottom - 12);
+          const above = Math.max(0, r.top - 12);
+          const naturalH = Math.min(340, pop.scrollHeight || 280);
+          const openBelow = below >= Math.min(naturalH, 160) || below >= above;
+          const maxH = Math.max(96, Math.min(340, openBelow ? below : above));
+          pop.style.maxHeight = Math.round(maxH) + "px";
+          const usedH = Math.min(naturalH, maxH);
+          const top = openBelow
+            ? Math.max(8, Math.min(r.bottom + 4, innerHeight - usedH - 8))
+            : Math.max(8, r.top - usedH - 4);
           pop.style.left = Math.round(left) + "px";
           pop.style.top = Math.round(top) + "px";
           search.focus({ preventScroll: true });
@@ -3913,7 +3919,10 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       });
 
       document.querySelectorAll(".vb-menu:not(.vb-submenu)").forEach((menu) => {
-        const itemsOf = (panel) => [...panel.querySelectorAll(".vb-menu-item")].filter((item) => item.closest(".vb-menu") === panel);
+        const itemsOf = (panel) =>
+          [...panel.querySelectorAll(".vb-menu-item:not([hidden])")].filter(
+            (item) => !item.hidden && item.closest(".vb-menu") === panel && !item.closest("[hidden]"),
+          );
         const focusIn = (panel) => {
           const shown = itemsOf(panel);
           (shown.find((item) => item.matches('[role="menuitemradio"][aria-checked="true"], [aria-current]')) || shown[0])?.focus({ preventScroll: true });
@@ -4003,10 +4012,12 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           menuSearch.addEventListener("keydown", (e) => {
             if (e.key === "ArrowDown" && menuResults && !menuResults.hidden) {
               e.preventDefault();
-              menuResults.querySelector(".vb-menu-item")?.focus();
+              e.stopPropagation();
+              menuResults.querySelector(".vb-menu-item:not([hidden])")?.focus();
             } else if (e.key === "Enter" && menuResults && !menuResults.hidden) {
               e.preventDefault();
-              menuResults.querySelector(".vb-menu-item")?.click();
+              e.stopPropagation();
+              menuResults.querySelector(".vb-menu-item:not([hidden])")?.click();
             }
           });
         }
@@ -4030,15 +4041,17 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           specSearch.addEventListener("input", () => filterSpecSearch(specSearch.value));
           specSearch.addEventListener("keydown", (e) => {
             if (e.key === "ArrowDown") {
-              const first = specOpts.find((o) => !o.hidden);
+              const first = specOpts.find((o) => !o.hidden) || itemsOf(menu)[0];
               if (first) {
                 e.preventDefault();
+                e.stopPropagation();
                 first.focus();
               }
             } else if (e.key === "Enter") {
               const first = specOpts.find((o) => !o.hidden);
               if (first) {
                 e.preventDefault();
+                e.stopPropagation();
                 first.click();
               }
             }

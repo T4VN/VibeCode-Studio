@@ -84,6 +84,8 @@ export interface AgentRunRequest {
   readonly revalidateMcpServer?: (
     serverId: string,
   ) => Promise<{ readonly server: McpServerConfig; readonly token?: string } | null>;
+  /** Strictly disables all file, search, shell, web, and MCP tools for zero-tool passes (e.g., Semantic Merge Arbiter). */
+  readonly disableTools?: boolean;
 }
 
 export type AgentEvent =

@@ -185,6 +185,12 @@ test("Multi-Spec v1.6.0: legacy default + named feature/bugfix/quick subfolders,
   assert.equal(normalizeSpecSlug("../escape"), null);
   assert.equal(normalizeSpecSlug("sub/nested"), null);
   assert.equal(normalizeSpecSlug("bad--slug"), null);
+  for (const dos of ["con", "PRN", "aux", "NUL", "com1", "lpt9"]) {
+    assert.equal(normalizeSpecSlug(dos), null, `Windows DOS device slug "${dos}" must be rejected`);
+    assert.equal(slugifySpecName(dos), "");
+  }
+  assert.equal(slugifySpecName("feat/CON"), "");
+  assert.equal(suggestSpecSlugFromBranch("feat/nul"), "branch-spec");
   assert.equal(slugifySpecName("feat/Đặt bàn v2!"), "dat-ban-v2");
   assert.equal(suggestSpecSlugFromBranch("refs/heads/fix/hmac-timeout"), "hmac-timeout");
   assert.equal(suggestSpecSlugFromBranch("default"), "branch-spec");
@@ -302,4 +308,40 @@ test("Multi-Spec v1.6.0: legacy default + named feature/bugfix/quick subfolders,
   assert.equal(alwaysAsks(".vibecode/specs/checkout-v2/tasks.md"), true);
   assert.equal(alwaysAsks(".vibecode/specs/checkout-v2/spec.json.."), true);
   assert.equal(alwaysAsks(".vibecode/spec-templates/bugfix/design.md"), true);
+
+  // 9. (#13) When .vibecode is a regular file, listSpecs / readSpec / resolveActiveSpecSlug never throw ENOTDIR
+  const { utimesSync } = await import("node:fs");
+  const fileVibeRoot = project(t, { ".vibecode": "not-a-directory\n" });
+  assert.deepEqual(listSpecs(fileVibeRoot), []);
+  assert.equal(readSpec(fileVibeRoot), null);
+  assert.equal(readSpec(fileVibeRoot, "checkout-v2"), null);
+  assert.equal(resolveActiveSpecSlug(fileVibeRoot, "checkout-v2"), LEGACY_SPEC_SLUG);
+  assert.throws(() => resolveSafeSpecDir(fileVibeRoot, "checkout-v2"), /Unsafe spec directory/);
+
+  // 10. (#14) With > 60 valid named specs, resolveActiveSpecSlug validates savedSlug directly and listSpecs keeps it in the selector
+  const manyRoot = project(t);
+  const baseSec = 1_700_000_000;
+  for (let i = 0; i <= 60; i++) {
+    const slug = `spec-${String(i).padStart(2, "0")}`;
+    for (const f of newSpecFiles(manyRoot, { slug, kind: i === 0 ? "bugfix" : "feature", title: `Spec ${i}` })) {
+      put(manyRoot, f.path, f.content);
+      const tSec = baseSec + i * 10;
+      utimesSync(path.join(manyRoot, f.path), tSec, tSec);
+    }
+  }
+  assert.ok(readSpec(manyRoot, "spec-00"));
+  assert.equal(listSpecs(manyRoot).length, 60);
+  assert.equal(
+    listSpecs(manyRoot, "spec-00").some((s) => s.slug === "spec-00"),
+    true,
+    "Explicit activeSlug outside top-60 must remain in listSpecs",
+  );
+  assert.equal(resolveActiveSpecSlug(manyRoot, "spec-00"), "spec-00");
+  const afterResolve = listSpecs(manyRoot);
+  assert.equal(afterResolve.length, 60);
+  assert.equal(
+    afterResolve.find((s) => s.slug === "spec-00")?.kind,
+    "bugfix",
+    "Active spec outside top-60 remains available to #activeSpecMeta / switchOrCreateSpec",
+  );
 });

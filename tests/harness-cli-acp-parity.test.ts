@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
@@ -68,6 +70,31 @@ test("Thinking splitter & SSE/tool extraction across Claude, Gemini, OpenAI, and
   assert.equal(thoughtChunks.join(""), "step 1 + step 2");
   assert.equal(textChunks.join(""), "Visible <think>code</think>!");
   assert.deepEqual(splitLeadingThinkBlock("No think tag here"), { thinking: "", text: "No think tag here" });
+
+  // (#16) Unicode characters whose UTF-16 length changes under .toLowerCase() (e.g. 'İ' U+0130 -> 'i\u0307')
+  // must NOT drift the closing </think> slice index!
+  assert.deepEqual(
+    splitLeadingThinkBlock("<think>İstanbul İİİ check</THINK>\nExactVisible"),
+    { thinking: "İstanbul İİİ check", text: "ExactVisible" },
+  );
+  const trText: string[] = [];
+  const trThink: string[] = [];
+  const trSplitter = createLeadingThinkSplitter((c) => trText.push(c), (c) => trThink.push(c));
+  // (#17) Leading whitespace-only SSE chunks > 32 chars must keep <think> detection active!
+  trSplitter.push(" ".repeat(48));
+  trSplitter.push("\n\t   ");
+  trSplitter.push("<THINK>İİİ thought</ThInK>\nAnswer!");
+  trSplitter.flush();
+  assert.equal(trThink.join(""), "İİİ thought");
+  assert.equal(trText.join(""), "Answer!");
+
+  // (#17) Plain text after > 32 chars of leading whitespace flushes the buffered whitespace + plain text.
+  const wsPlain: string[] = [];
+  const wsSplitter = createLeadingThinkSplitter((c) => wsPlain.push(c));
+  wsSplitter.push(" ".repeat(40));
+  wsSplitter.push("Plain text");
+  wsSplitter.flush();
+  assert.equal(wsPlain.join(""), `${" ".repeat(40)}Plain text`);
 
   // 2. Claude streaming thinking_delta vs text_delta.
   const claudeThoughts: string[] = [];
@@ -365,10 +392,119 @@ test("ACP async permission gate, HTTP MCP pass-through, allowWebFetch SSRF block
       signal: new AbortController().signal,
       allowWebFetch: true,
       lookupImpl: async () => [{ address: "93.184.216.34" }],
+      fetchImpl: async () => new Response("ok", { status: 200 }),
       requestApproval: async () => true,
     },
   );
   assert.deepEqual(publicFetchOk, { outcome: { outcome: "selected", optionId: "once" } });
+
+  // (#18a) Redirect to private/loopback IP is blocked fail-closed.
+  const privateRedirectBlocked = await decidePermissionAsync(
+    { toolCall: { kind: "fetch", rawInput: { url: "https://docs.example.com/start" } }, options: optsList },
+    {
+      cwd: copy.dir,
+      access: "read",
+      signal: new AbortController().signal,
+      allowWebFetch: true,
+      lookupImpl: async () => [{ address: "93.184.216.34" }],
+      fetchImpl: async () =>
+        new Response(null, { status: 302, headers: { location: "https://127.0.0.1:8080/internal" } }),
+      requestApproval: async () => true,
+    },
+  );
+  assert.deepEqual(privateRedirectBlocked, { outcome: { outcome: "selected", optionId: "no" } });
+
+  // (#18b) Cross-origin redirect requires modal re-approval for the new origin.
+  const seenApprovals: string[] = [];
+  const crossOriginDenied = await decidePermissionAsync(
+    { toolCall: { kind: "fetch", rawInput: { url: "https://docs.example.com/start" } }, options: optsList },
+    {
+      cwd: copy.dir,
+      access: "read",
+      signal: new AbortController().signal,
+      allowWebFetch: true,
+      lookupImpl: async () => [{ address: "93.184.216.34" }],
+      fetchImpl: async (input) =>
+        String(input).startsWith("https://docs.example.com/")
+          ? new Response(null, { status: 302, headers: { location: "https://cdn.other.example/doc" } })
+          : new Response("ok", { status: 200 }),
+      requestApproval: async (req) => {
+        seenApprovals.push(req.detail);
+        return seenApprovals.length === 1; // Approve initial origin, deny cross-origin hop
+      },
+    },
+  );
+  assert.deepEqual(crossOriginDenied, { outcome: { outcome: "selected", optionId: "no" } });
+  assert.deepEqual(seenApprovals, ["https://docs.example.com/start", "https://cdn.other.example/doc"]);
+
+  const crossOriginApproved = await decidePermissionAsync(
+    { toolCall: { kind: "fetch", rawInput: { url: "https://docs.example.com/start" } }, options: optsList },
+    {
+      cwd: copy.dir,
+      access: "read",
+      signal: new AbortController().signal,
+      allowWebFetch: true,
+      lookupImpl: async () => [{ address: "93.184.216.34" }],
+      fetchImpl: async (input) =>
+        String(input).startsWith("https://docs.example.com/")
+          ? new Response(null, { status: 302, headers: { location: "https://cdn.other.example/doc" } })
+          : new Response("ok", { status: 200 }),
+      requestApproval: async () => true,
+    },
+  );
+  assert.deepEqual(crossOriginApproved, { outcome: { outcome: "selected", optionId: "once" } });
+
+  // (#18c) Post-approval DNS rebinding to loopback IP is caught by post-modal DNS re-resolution.
+  let dnsLookupCount = 0;
+  const dnsRebindBlocked = await decidePermissionAsync(
+    { toolCall: { kind: "fetch", rawInput: { url: "https://rebind.example.com/data" } }, options: optsList },
+    {
+      cwd: copy.dir,
+      access: "read",
+      signal: new AbortController().signal,
+      allowWebFetch: true,
+      lookupImpl: async () => {
+        dnsLookupCount++;
+        return dnsLookupCount === 1 ? [{ address: "93.184.216.34" }] : [{ address: "127.0.0.1" }];
+      },
+      fetchImpl: async () => new Response("ok", { status: 200 }),
+      requestApproval: async () => true,
+    },
+  );
+  assert.deepEqual(dnsRebindBlocked, { outcome: { outcome: "selected", optionId: "no" } });
+
+  // (AC-1) ACP execute tool rejects mismatched cwd/directory/workdir or out-of-copy/secret locations.
+  const execOutsideDirBlocked = await decidePermissionAsync(
+    {
+      toolCall: { kind: "execute", rawInput: { command: "npm test", cwd: ".." } },
+      options: optsList,
+    },
+    {
+      cwd: copy.dir,
+      access: "edit",
+      signal: new AbortController().signal,
+      commandPolicy: { mode: "approved-scripts", approvedCommands: ["npm test"], approvedScripts },
+    },
+  );
+  assert.deepEqual(execOutsideDirBlocked, { outcome: { outcome: "selected", optionId: "no" } });
+
+  const execSecretLocationBlocked = await decidePermissionAsync(
+    {
+      toolCall: {
+        kind: "execute",
+        rawInput: { command: "npm test", cwd: copy.dir },
+        locations: [{ path: path.join(copy.dir, ".env") }],
+      },
+      options: optsList,
+    },
+    {
+      cwd: copy.dir,
+      access: "edit",
+      signal: new AbortController().signal,
+      commandPolicy: { mode: "approved-scripts", approvedCommands: ["npm test"], approvedScripts },
+    },
+  );
+  assert.deepEqual(execSecretLocationBlocked, { outcome: { outcome: "selected", optionId: "no" } });
 
   // MCP "ask" server disabled mid-approval is rejected by post-approval revalidation.
   let serverEnabled = true;
@@ -466,10 +602,73 @@ test("CLI backends: Claude Code temp 0o600 --mcp-config outside WorkspaceCopy, p
   t.after(() => copy.dispose());
   const approvedScripts = readPackageScriptsSnapshot(copy.dir);
 
+  // (#19) Spin up a real loopback HTTP MCP server with access: "read" exposing BOTH a read-only tool
+  // (`search_docs`) AND a destructive tool (`delete_item`), plus a second unreachable read server!
+  const mcpServer = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => {
+      body += String(chunk);
+    });
+    req.on("end", () => {
+      const rpc = body ? (JSON.parse(body) as { id?: unknown; method?: string }) : {};
+      res.setHeader("Content-Type", "application/json");
+      res.setHeader("Mcp-Session-Id", "sess-loopback-1");
+      if (rpc.method === "initialize") {
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: rpc.id,
+            result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "test", version: "1.0" } },
+          }),
+        );
+        return;
+      }
+      if (rpc.method === "notifications/initialized") {
+        res.statusCode = 202;
+        res.end("");
+        return;
+      }
+      if (rpc.method === "tools/list") {
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: rpc.id,
+            result: {
+              tools: [
+                {
+                  name: "search_docs",
+                  description: "Read documentation",
+                  inputSchema: { type: "object", properties: {} },
+                  annotations: { readOnlyHint: true },
+                },
+                {
+                  name: "delete_item",
+                  description: "Delete a record",
+                  inputSchema: { type: "object", properties: {} },
+                  annotations: { readOnlyHint: false },
+                },
+              ],
+            },
+          }),
+        );
+        return;
+      }
+      res.statusCode = 404;
+      res.end();
+    });
+  });
+  await new Promise<void>((resolve) => mcpServer.listen(0, "127.0.0.1", resolve));
+  t.after(() => mcpServer.close());
+  const mcpPort = (mcpServer.address() as AddressInfo).port;
+
   const grants: AgentMcpServerGrant[] = [
     {
-      config: { id: "docs-read", name: "Docs", url: "https://mcp.example.com/http", enabled: true, access: "read" },
+      config: { id: "docs-read", name: "Docs", url: `http://127.0.0.1:${mcpPort}/mcp`, enabled: true, access: "read" },
       token: "secret-mcp-bearer",
+    },
+    {
+      config: { id: "broken-read", name: "Broken", url: "http://127.0.0.1:1/mcp", enabled: true, access: "read" },
+      token: "unreachable-token",
     },
     {
       config: { id: "mutating-ask", name: "Mutating", url: "http://127.0.0.1:5678/mcp-server/http", enabled: true, access: "ask" },
@@ -551,11 +750,69 @@ process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_err
   };
   assert.equal(report.strict, true);
   assert.equal(report.insideCwd, false, "temp mcp.json must live outside WorkspaceCopy");
-  assert.deepEqual(report.serverIds, ["docs-read"], "only read-only MCP servers may be passed to non-ACP CLI");
+  assert.deepEqual(report.serverIds, ["docs-read"], "only discovered read-only MCP servers with >=1 read tool may be passed");
   assert.equal(fs.existsSync(report.mcpFile), false, "temp mcp.json must be deleted in finally");
+  assert.equal(report.args.includes("mcp__docs-read__search_docs"), true, "individual read-only tool is auto-allowed");
+  assert.equal(report.args.includes("mcp__docs-read__*"), false, "wildcard MCP tool allowlist is forbidden (#19)");
+  assert.equal(report.args.includes("mcp__docs-read__delete_item"), false, "destructive tool must NEVER be allowed");
+  assert.equal(report.deny.includes("mcp__docs-read__delete_item"), true, "destructive tool on read server is explicitly denied");
+  assert.equal(report.deny.includes("mcp__broken-read__*"), true, "failed discovery fails closed in deny list");
   assert.equal(report.deny.includes("Edit(package.json)"), true);
   assert.equal(report.deny.includes("Write(**/package.json)"), true);
   assert.equal(report.args.includes("Bash(npm run typecheck)"), true);
+
+  // (#22) disableTools: true enforces zero tools in Claude Code (--tools "") and API nativeTools backend!
+  const zeroToolCliRes = await claudeBackend.run(
+    {
+      cwd: copy.dir,
+      access: "read",
+      instructions: "Arbiter",
+      prompt: "Merge",
+      timeoutMs: 15_000,
+      signal: new AbortController().signal,
+      mcpServers: grants,
+      disableTools: true,
+    },
+    () => {},
+  );
+  assert.equal(zeroToolCliRes.status, "ok");
+  const zeroReport = JSON.parse(zeroToolCliRes.text) as { mcpFile: string | null; args: string[] };
+  assert.equal(zeroReport.mcpFile, null);
+  const toolsFlagIdx = zeroReport.args.indexOf("--tools");
+  assert.notEqual(toolsFlagIdx, -1);
+  assert.equal(zeroReport.args[toolsFlagIdx + 1], "");
+  assert.equal(zeroReport.args.includes("--allowedTools"), false);
+
+  let seenApiBodies: string[] = [];
+  const zeroToolApiRes = await createApiBackend({
+    provider: "openai",
+    getKey: async () => "sk-test",
+    nativeTools: true,
+    mcpServers: grants,
+    fetchImpl: async (_url, init) => {
+      seenApiBodies.push(String(init?.body ?? ""));
+      return sseResponse([
+        { choices: [{ delta: { content: '{"resolved":true}' }, finish_reason: "stop" }] },
+        "[DONE]",
+      ]);
+    },
+  }).run(
+    {
+      cwd: copy.dir,
+      access: "read",
+      instructions: "Arbiter",
+      prompt: "Merge payload",
+      outputSchema: { type: "object" },
+      timeoutMs: 10_000,
+      signal: new AbortController().signal,
+      disableTools: true,
+    },
+    () => {},
+  );
+  assert.equal(zeroToolApiRes.status, "ok");
+  assert.equal(seenApiBodies.length, 1);
+  assert.equal(seenApiBodies[0]!.includes('"tools"'), false, "disableTools must omit native tool definitions");
+  assert.equal(seenApiBodies[0]!.includes("<vibe-read"), false, "disableTools must omit legacy file-read loop");
 });
 
 test("webview-ui-kit: new Live Feed SVG icons render vector paths with zero emojis", () => {
@@ -667,5 +924,80 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
   assert.equal(crashRes.status, "failed");
   assert.equal(crashRes.taintedCopy, true);
   assert.equal(fs.readFileSync(path.join(copy.dir, "main.ts"), "utf8"), "export const ok = true;\n");
+
+  // 4. Windows reserved DOS/NTFS device names (NUL, CON, PRN, AUX, COM1..9, LPT1..9) rejected across harness, ACP & API.
+  const { executeHarnessTool, isWindowsReservedDevicePath } = await import(
+    "../packages/vscode-extension/src/agents/harness-tools.ts"
+  );
+  const { decidePermission } = await import("../packages/vscode-extension/src/agents/acp-backend.ts");
+  const { createApiBackend } = await import("../packages/vscode-extension/src/agents/api-backend.ts");
+
+  for (const badPath of ["NUL", "src/CON.ts", "AUX.json", "PRN", "COM1", "nested/lpt9.txt", "NUL."]) {
+    assert.equal(isWindowsReservedDevicePath(badPath), true, `Expected ${badPath} to be flagged`);
+    const toolRes = await executeHarnessTool(
+      {
+        cwd: copy.dir,
+        access: "edit",
+        signal: new AbortController().signal,
+        seenFiles: new Set(),
+        projectFiles: new Set(["main.ts"]),
+        deniedTools: [],
+        touchedFiles: new Set(),
+      },
+      "write_file",
+      { path: badPath, content: "x" },
+    );
+    assert.equal(toolRes.isError, true, `executeHarnessTool must block ${badPath}`);
+
+    const acpPerm = decidePermission(
+      {
+        toolCall: { kind: "edit", locations: [{ path: path.join(copy.dir, badPath) }] },
+        options: [
+          { optionId: "once", kind: "allow_once" },
+          { optionId: "no", kind: "reject_once" },
+        ],
+      },
+      copy.dir,
+      "edit",
+    );
+    assert.deepEqual(acpPerm, { outcome: { outcome: "selected", optionId: "no" } });
+  }
+  assert.equal(isWindowsReservedDevicePath("src/console.ts"), false);
+  assert.equal(isWindowsReservedDevicePath("src/nullish.ts"), false);
+  assert.equal(isWindowsReservedDevicePath("src/auxiliary/helper.ts"), false);
+
+  const apiRes = await createApiBackend({
+    provider: "custom",
+    getKey: async () => "ollama",
+    nativeTools: false,
+    fetchImpl: async () =>
+      new Response(
+        'data: {"choices":[{"delta":{"content":"<vibe-file path=\\"src/CON.ts\\">bad</vibe-file>"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        { status: 200 },
+      ),
+  }).run(
+    {
+      cwd: copy.dir,
+      access: "edit",
+      instructions: "",
+      prompt: "write",
+      timeoutMs: 10_000,
+      signal: new AbortController().signal,
+    },
+    () => {},
+  );
+  assert.equal(apiRes.status, "failed");
+
+  // 5. AgentController.#member passes revalidateMcpServer uniformly to CLI/ACP backends (revoking disabled MCP mid-turn).
+  const acSource = fs.readFileSync(
+    path.resolve("packages/vscode-extension/src/agents/agent-controller.ts"),
+    "utf8",
+  );
+  const memberStart = acSource.indexOf("#member(");
+  const cliSection = acSource.slice(
+    acSource.indexOf("if (isCliAgentId(id))", memberStart),
+    acSource.indexOf("const provider = providerOf(id)", memberStart),
+  );
+  assert.match(cliSection, /revalidateMcpServer:\s*req\.revalidateMcpServer\s*\?\?\s*revalidateMcpServer/);
 });
 

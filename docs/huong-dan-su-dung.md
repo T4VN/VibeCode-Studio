@@ -225,7 +225,7 @@ Dùng Chat để hỏi, giải thích hoặc sửa việc nhỏ.
 
 ![Bản so sánh thay đổi mở trong vùng soạn thảo](images/huong-dan/xem-diff.png)
 
-5. Bấm **Áp dụng** cho từng file, hoặc **Áp dụng tất cả** nếu có nhiều file. App lưu file ngay và ghi **Đã áp dụng** trên khung. Với tệp văn bản không chứa khóa bí mật từ `512 KB` trở xuống (trong hạn mức bản gốc của lượt hỏi), nếu một tab Chat khác vừa sửa một vùng khác trên cùng tệp đó thì app tự gộp an toàn cả hai thay đổi (3-way merge) và báo rõ số tệp đã tự gộp; nếu hai bên sửa đụng cùng một chỗ, hoặc tệp lớn hơn hạn mức chỉ lưu mã kiểm tra, app giữ nguyên tệp thật để bạn mở **Xem khác biệt** tự gộp (nếu bạn bật tùy chọn `vibecode.agents.semanticMergeArbiter`, AI chỉ-đọc có thể gợi ý sẵn bản gộp hợp nhất kèm huy hiệu **Đã gộp bằng AI — hãy xem Diff**, và luôn chờ bạn xem lại rồi tự tay bấm **Áp dụng**). Muốn quay lại thì bấm **Hoàn tác** trên khung. Nút này vẫn dùng được sau khi đóng rồi mở lại app, trừ tệp chứa khóa bí mật và tệp lớn hơn 5 MB: app không lưu bản cũ của chúng, và sẽ nêu tên trước khi khôi phục phần còn lại. App giữ bản cũ của 40 lần áp dụng gần nhất, tối đa 50 MB mỗi dự án. Lần áp dụng có hàng trăm tệp chỉ hoàn tác được tới khi bạn đóng app.
+5. Bấm **Áp dụng** cho từng file, hoặc **Áp dụng tất cả** nếu có nhiều file. App lưu file ngay và ghi **Đã áp dụng** trên khung. Với tệp văn bản không chứa khóa bí mật từ `512 KB` trở xuống (trong hạn mức bản gốc của lượt hỏi), nếu một tab Chat khác vừa sửa một vùng khác trên cùng tệp đó thì app tự gộp an toàn cả hai thay đổi (3-way merge) và báo rõ số tệp đã tự gộp; nếu hai bên sửa đụng cùng một chỗ, hoặc tệp lớn hơn hạn mức chỉ lưu mã kiểm tra, app giữ nguyên tệp thật để bạn mở **Xem khác biệt** tự gộp. Muốn quay lại thì bấm **Hoàn tác** trên khung. Nút này vẫn dùng được sau khi đóng rồi mở lại app, trừ tệp chứa khóa bí mật và tệp lớn hơn 5 MB: app không lưu bản cũ của chúng, và sẽ nêu tên trước khi khôi phục phần còn lại. App giữ bản cũ của 40 lần áp dụng gần nhất, tối đa 50 MB mỗi dự án. Lần áp dụng có hàng trăm tệp chỉ hoàn tác được tới khi bạn đóng app.
 
 Khi AI đang làm, nút gửi đổi thành nút **Dừng** (hình vuông). Bấm vào đó để dừng giữa chừng.
 
@@ -364,7 +364,7 @@ Mọi thay đổi trên **Bàn phân vai AI** tự lưu ngay và báo **Đã lư
 
 ![Kết quả chờ áp dụng](images/huong-dan/team-ket-qua.png)
 
-**Bước 6.** Xem **Xem khác biệt**, rồi bấm **Áp dụng** hoặc **Áp dụng tất cả**.
+**Bước 6.** Xem **Xem khác biệt**, rồi bấm **Áp dụng** hoặc **Áp dụng tất cả**. Khi bạn bật hai người viết code song song (`Coder 1` và `Coder 2`) kèm tùy chọn `vibecode.agents.semanticMergeArbiter`, nếu hai làn sửa đụng cùng một đoạn trên tệp văn bản không chứa khóa bí mật từ `128 KB` trở xuống, AI trọng tài chỉ-đọc có thể gộp ngữ nghĩa hai làn (giữ nguyên mọi vùng không xung đột), gắn huy hiệu **Đã gộp bằng AI — hãy xem Diff** và luôn chờ bạn tự tay xem lại rồi bấm **Áp dụng**.
 
 ![Sau khi áp dụng, nút Hoàn tác hiện ra](images/huong-dan/team-da-apply.png)
 

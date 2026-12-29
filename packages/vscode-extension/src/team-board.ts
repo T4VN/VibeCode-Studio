@@ -2157,7 +2157,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
 
         document.getElementById("vb-board-done")?.addEventListener("click", () => post({ type: "close" }));
         document.getElementById("vb-board-reset")?.addEventListener("click", () => post({ type: "resetDefaults" }));
-        document.querySelectorAll("[data-view-mode]").forEach((btn) => {
+        document.querySelectorAll("button[data-view-mode]").forEach((btn) => {
           btn.addEventListener("click", () => {
             const mode = btn.dataset.viewMode;
             if (mode === "board" || mode === "flow") {
@@ -2309,15 +2309,17 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
           const popW = Math.min(360, window.innerWidth - 24);
           pop.style.width = Math.max(popW, Math.round(r.width)) + "px";
           const left = Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8));
-          const spaceBelow = window.innerHeight - r.bottom - 10;
-          const spaceAbove = r.top - 10;
-          const popH = Math.min(360, pop.scrollHeight || 300);
-          const top =
-            spaceBelow >= Math.min(popH, 180) || spaceBelow >= spaceAbove
-              ? Math.min(r.bottom + 4, window.innerHeight - Math.min(popH, spaceBelow) - 8)
-              : Math.max(8, r.top - Math.min(popH, spaceAbove) - 4);
+          const spaceBelow = Math.max(0, window.innerHeight - r.bottom - 12);
+          const spaceAbove = Math.max(0, r.top - 12);
+          const openBelow = spaceBelow >= 180 || spaceBelow >= spaceAbove;
+          const availH = openBelow ? spaceBelow : spaceAbove;
+          const maxH = Math.max(96, Math.min(360, Math.floor(availH), Math.max(96, window.innerHeight - 16)));
+          pop.style.maxHeight = maxH + "px";
+          const actualH = Math.min(maxH, pop.offsetHeight || pop.scrollHeight || maxH);
+          const rawTop = openBelow ? r.bottom + 4 : r.top - actualH - 4;
+          const top = Math.max(8, Math.min(Math.round(rawTop), Math.max(8, window.innerHeight - actualH - 8)));
           pop.style.left = Math.round(left) + "px";
-          pop.style.top = Math.round(top) + "px";
+          pop.style.top = top + "px";
         };
 
         document.querySelectorAll("[data-combo-for]").forEach((wrap) => {
@@ -2445,8 +2447,15 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
             } else if (e.key === "Escape") {
               e.preventDefault();
               e.stopPropagation();
-              try { pop.hidePopover(); } catch {}
+              btn.setAttribute("aria-expanded", "false");
+              if (activeComboPop === pop) activeComboPop = null;
+              try {
+                pop.hidePopover();
+              } catch {
+                pop.removeAttribute("open");
+              }
               btn.focus();
+              applyPendingUpdate();
             }
           });
 
@@ -2594,7 +2603,14 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
       window.addEventListener("blur", closeOpenPopovers);
 
       document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape" && !dialog?.open && !activeComboPop) {
+        if (e.key === "Escape" && !dialog?.open) {
+          if (activeComboPop) {
+            e.preventDefault();
+            const prevBtn = document.querySelector('[aria-controls="' + activeComboPop.id + '"]');
+            closeOpenPopovers();
+            prevBtn?.focus();
+            return;
+          }
           e.preventDefault();
           if (typeof window.__vbCloseFlowInspector === "function" && window.__vbCloseFlowInspector(true)) {
             return;

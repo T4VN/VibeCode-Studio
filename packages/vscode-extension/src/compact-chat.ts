@@ -139,7 +139,7 @@ function hasActiveTurnBlock<M extends CompactableMessage>(chat: CompactableChatS
 
 export function planChatCompaction<M extends CompactableMessage>(
   chat: CompactableChatSession<M>,
-  undoStore?: Pick<UndoStore, "save"> | null,
+  undoStore?: Pick<UndoStore, "save" | "load"> | null,
 ): PlanCompactOutcome<M> {
   if (hasActiveTurnBlock(chat)) {
     return {
@@ -181,6 +181,7 @@ export function planChatCompaction<M extends CompactableMessage>(
   }
 
   let mergedInMemoryUndo: UndoEntry[] = [];
+  const lostInitialBaseline = new Set<string>();
   const savedUndoList: SavedUndo[] = [];
   const appliedUnion = new Set<string>();
   let hasUnappliedOlderProposals = false;
@@ -195,11 +196,37 @@ export function planChatCompaction<M extends CompactableMessage>(
     }
 
     const memUndo = chat.undo.get(msg);
+    const diskUndo = chat.savedUndo.get(msg);
     if (memUndo && memUndo.length > 0) {
-      mergedInMemoryUndo = mergeUndo(mergedInMemoryUndo, memUndo);
+      const eligibleMem = memUndo.filter((e) => !lostInitialBaseline.has(e.path));
+      if (eligibleMem.length > 0) {
+        mergedInMemoryUndo = mergeUndo(mergedInMemoryUndo, eligibleMem);
+      }
+      if (!diskUndo && undoStore) {
+        const freshlySaved = undoStore.save(memUndo);
+        if (freshlySaved) savedUndoList.push(freshlySaved);
+      }
+    } else if (diskUndo) {
+      const existingMemPaths = new Set(mergedInMemoryUndo.map((e) => e.path));
+      for (const skippedPath of diskUndo.skipped) {
+        if (!existingMemPaths.has(skippedPath)) lostInitialBaseline.add(skippedPath);
+      }
+      if (undoStore?.load) {
+        const loaded = undoStore.load(diskUndo);
+        for (const lostPath of loaded.lost) {
+          if (!existingMemPaths.has(lostPath)) lostInitialBaseline.add(lostPath);
+        }
+        const eligibleLoaded = loaded.entries.filter((e) => !lostInitialBaseline.has(e.path));
+        if (eligibleLoaded.length > 0) {
+          mergedInMemoryUndo = mergeUndo(mergedInMemoryUndo, eligibleLoaded);
+        }
+      } else {
+        for (const entry of diskUndo.entries) {
+          if (!existingMemPaths.has(entry.path)) lostInitialBaseline.add(entry.path);
+        }
+      }
     }
 
-    const diskUndo = chat.savedUndo.get(msg) ?? msg.savedUndo;
     if (diskUndo) {
       savedUndoList.push(diskUndo);
     }
@@ -208,11 +235,6 @@ export function planChatCompaction<M extends CompactableMessage>(
     if (proposed.some((f) => !appliedForMsg.has(f.path))) {
       hasUnappliedOlderProposals = true;
     }
-  }
-
-  if (undoStore && mergedInMemoryUndo.length > 0) {
-    const freshlySaved = undoStore.save(mergedInMemoryUndo);
-    if (freshlySaved) savedUndoList.push(freshlySaved);
   }
 
   const mergedSavedUndo = mergeSavedUndos(savedUndoList);
@@ -249,10 +271,14 @@ export function buildCompactionSourceDigest<M extends CompactableMessage>(
     const applied = safeNonSecretPaths(msg.applied ?? []);
     const roleTag = msg.role === "user" ? "USER" : msg.role === "system" ? "SUMMARY" : "ASSISTANT";
     const appliedNote = applied.length > 0 ? `\nApplied files: ${applied.join(", ")}` : "";
-    const entry = `[${roleTag}]\n${cleanText || "(no prose)"}${appliedNote}`;
+    let entry = `[${roleTag}]\n${cleanText || "(no prose)"}${appliedNote}`;
+    if (entry.length > MAX_COMPACT_SOURCE_CHARS) {
+      entry = `${entry.slice(0, MAX_COMPACT_SOURCE_CHARS - 16)}\n...(truncated)`;
+    }
 
-    if (usedChars + entry.length > MAX_COMPACT_SOURCE_CHARS && blocks.length > 0) {
-      break;
+    if (usedChars + entry.length > MAX_COMPACT_SOURCE_CHARS) {
+      if (blocks.length > 0) break;
+      entry = entry.slice(0, MAX_COMPACT_SOURCE_CHARS);
     }
     blocks.push(entry);
     usedChars += entry.length + 2;
@@ -375,12 +401,17 @@ export async function compactChatSession<M extends CompactableMessage>(opts: {
     readonly applied?: readonly string[];
     readonly savedUndo?: SavedUndo;
   }) => M;
-  readonly undoStore?: Pick<UndoStore, "save"> | null;
+  readonly undoStore?: Pick<UndoStore, "save" | "load"> | null;
   readonly confirmCloseUnapplied?: () => Promise<boolean>;
   readonly summarizeFn?: (prompt: string, signal?: AbortSignal) => Promise<string>;
   readonly signal?: AbortSignal;
   readonly lang?: "vi" | "en";
 }): Promise<ExecuteCompactOutcome<M>> {
+  const initialMessages = [...opts.chat.messages];
+  const messagesUnchanged = (): boolean =>
+    opts.chat.messages.length === initialMessages.length &&
+    opts.chat.messages.every((m, idx) => m === initialMessages[idx]);
+
   const planned = planChatCompaction(opts.chat, opts.undoStore);
   if (!planned.ok) return planned;
 
@@ -392,13 +423,13 @@ export async function compactChatSession<M extends CompactableMessage>(opts: {
       return { ok: false, reason: "cancelled" };
     }
     const confirmed = await opts.confirmCloseUnapplied();
-    if (!confirmed) {
+    if (!confirmed || opts.signal?.aborted) {
       return { ok: false, reason: "cancelled" };
     }
   }
 
-  // Re-check busy guard in case another action started while the confirmation modal was open.
-  if (hasActiveTurnBlock(opts.chat)) {
+  // Re-check busy and message-list identity in case another action mutated the chat while awaiting confirmation.
+  if (hasActiveTurnBlock(opts.chat) || !messagesUnchanged()) {
     return {
       ok: false,
       reason: "busy",
@@ -413,13 +444,29 @@ export async function compactChatSession<M extends CompactableMessage>(opts: {
       const digest = buildCompactionSourceDigest(plan.toSummarize);
       const prompt = buildCompactionPrompt(digest, activeLang);
       const aiRaw = await opts.summarizeFn(prompt, opts.signal);
+      if (opts.signal?.aborted) {
+        return { ok: false, reason: "cancelled" };
+      }
       if (aiRaw && aiRaw.trim()) {
         summaryText = finalizeSummaryOutput(aiRaw, plan, activeLang);
         usedFallback = false;
       }
     } catch {
+      if (opts.signal?.aborted) {
+        return { ok: false, reason: "cancelled" };
+      }
       usedFallback = true;
     }
+  }
+  if (opts.signal?.aborted) {
+    return { ok: false, reason: "cancelled" };
+  }
+  if (hasActiveTurnBlock(opts.chat) || !messagesUnchanged()) {
+    return {
+      ok: false,
+      reason: "busy",
+      message: tr("Hãy đợi lượt trả lời hiện tại xong rồi mới nén cuộc trò chuyện."),
+    };
   }
   if (!summaryText) {
     summaryText = buildDeterministicFallbackSummary(plan, activeLang);

@@ -811,3 +811,167 @@ test("n8n proactive credential metadata check: whitelists {id,name,type}, degrad
   const primaryMatches = readyHtml.match(/class="[^"]*\bvb-btn-primary\b[^"]*"/g) ?? [];
   assert.equal(primaryMatches.length, 1, "at most 1 primary button on preview page");
 });
+
+test("n8n Round-1 regressions: cursor pagination & truncated suppression, queued negative-origin moves, and read-only expression/object Settings fields", async () => {
+  // 1. #55: nextCursor pagination across pages + truncated flag suppresses false missing warnings
+  const seenUrls: string[] = [];
+  const pagedCreds = await listN8nCredentialMetadata(
+    "http://localhost:5678",
+    "k1",
+    (async (url) => {
+      const u = String(url);
+      seenUrls.push(u);
+      if (!u.includes("cursor=")) {
+        return Response.json({
+          data: [{ id: "c1", name: "Bot 1", type: "telegramApi" }],
+          nextCursor: "cur-page-2",
+        });
+      }
+      return Response.json({
+        data: [{ id: "c2", name: "Sheets Prod", type: "googleSheetsOAuth2Api" }],
+      });
+    }) as typeof fetch,
+  );
+  assert.deepEqual(seenUrls, [
+    "http://localhost:5678/api/v1/credentials?limit=100",
+    "http://localhost:5678/api/v1/credentials?limit=100&cursor=cur-page-2",
+  ]);
+  assert.equal(pagedCreds.items.length, 2);
+  assert.equal(pagedCreds.truncated, undefined);
+
+  // When truncated after page cap, missing types/IDs on unindexed pages must not raise false alarms
+  const cappedCreds = await listN8nCredentialMetadata(
+    "http://localhost:5678",
+    "k1",
+    (async (_url) =>
+      Response.json({
+        data: [{ id: "c1", name: "Bot 1", type: "telegramApi" }],
+        nextCursor: `cursor-${Math.random()}`,
+      })) as typeof fetch,
+  );
+  assert.equal(cappedCreds.truncated, true);
+  const parsedTrunc = parseN8nWorkflowGraph(
+    JSON.stringify({
+      name: "Trunc Flow",
+      nodes: [
+        {
+          id: "1",
+          name: "Sheets",
+          type: "n8n-nodes-base.googleSheets",
+          position: [80, 80],
+          credentials: { googleSheetsOAuth2Api: { id: "c-page-25", name: "Sheets Page 25" } },
+        },
+      ],
+      connections: {},
+    }),
+  );
+  assert.equal(parsedTrunc.ok, true);
+  if (!parsedTrunc.ok) return;
+  const truncAudit = auditWorkflowCredentials(parsedTrunc.graph.nodes, cappedCreds);
+  assert.deepEqual(truncAudit.missingTypes, []);
+  assert.deepEqual(truncAudit.mismatchedNodes, []);
+
+  // 2. #56: Back-to-back queued moves where move 1 shifts minRawX/minRawY must preserve move 2's raw coordinates
+  const twoNegFlow = JSON.stringify({
+    name: "Queued Drag",
+    nodes: [
+      { id: "n1", name: "Leftmost", type: "n8n-nodes-base.webhook", position: [-400, 100], parameters: {} },
+      { id: "n2", name: "Second", type: "n8n-nodes-base.set", position: [0, 100], parameters: {} },
+    ],
+    connections: {},
+  });
+  const initialGraph = parseN8nWorkflowGraph(twoNegFlow);
+  assert.equal(initialGraph.ok, true);
+  if (!initialGraph.ok) return;
+  const originOffset = initialGraph.graph.originOffset;
+
+  // Move 1 drags leftmost node n1 rightwards to rawX = -100 (changing minRawX from -400 to -100!)
+  const move1 = applyN8nQuickEditPatch(twoNegFlow, {
+    kind: "moveNode",
+    nodeId: "n1",
+    stageX: -100 + originOffset.x,
+    stageY: 100 + originOffset.y,
+    rawX: -100,
+    rawY: 100,
+    originOffset,
+  });
+  assert.equal(move1.ok, true);
+  if (!move1.ok) return;
+
+  // Move 2 was queued from the pre-rehydrate webview using the original originOffset & rawX = 120
+  const move2 = applyN8nQuickEditPatch(move1.nextText, {
+    kind: "moveNode",
+    nodeId: "n2",
+    stageX: 120 + originOffset.x,
+    stageY: 140 + originOffset.y,
+    rawX: 120,
+    rawY: 140,
+    originOffset,
+  });
+  assert.equal(move2.ok, true);
+  if (!move2.ok) return;
+  const afterBoth = JSON.parse(move2.nextText);
+  assert.deepEqual(afterBoth.nodes[0].position, [-100, 100]);
+  assert.deepEqual(afterBoth.nodes[1].position, [120, 140], "second queued drag lands on exact raw coordinates without double-shift");
+
+  // 3. #57: Expressions (=...) and object/array values in Settings are readOnly and untouched by sibling saves
+  const exprSettingsFlow = JSON.stringify({
+    name: "Settings With Expression",
+    nodes: [
+      {
+        id: "s1",
+        name: "Settings",
+        type: "n8n-nodes-base.set",
+        position: [100, 100],
+        parameters: {
+          assignments: {
+            assignments: [
+              { id: "1", name: "channelLabel", value: "ops", type: "string" },
+              { id: "2", name: "dynamicTitle", value: "={{ $json.body.title }}", type: "string" },
+              { id: "3", name: "metaObj", value: { nested: true }, type: "object" },
+            ],
+          },
+        },
+      },
+    ],
+    connections: {},
+  });
+  const parsedExpr = parseN8nWorkflowGraph(exprSettingsFlow);
+  assert.equal(parsedExpr.ok, true);
+  if (!parsedExpr.ok) return;
+  const fields = parsedExpr.graph.nodes[0].editableSettings;
+  assert.equal(fields.find((f) => f.key === "channelLabel")?.readOnly, undefined);
+  assert.equal(fields.find((f) => f.key === "dynamicTitle")?.readOnly, true);
+  assert.equal(fields.find((f) => f.key === "metaObj")?.readOnly, true);
+
+  // Saving only dirty literal field preserves expression and object siblings verbatim
+  const savedSibling = applyN8nQuickEditPatch(exprSettingsFlow, {
+    kind: "updateSettingsParams",
+    nodeId: "s1",
+    updates: [{ key: "channelLabel", value: "engineering" }],
+  });
+  assert.equal(savedSibling.ok, true);
+  if (!savedSibling.ok) return;
+  const nextAssigns = JSON.parse(savedSibling.nextText).nodes[0].parameters.assignments.assignments;
+  assert.equal(nextAssigns[0].value, "engineering");
+  assert.equal(nextAssigns[1].value, "={{ $json.body.title }}");
+  assert.deepEqual(nextAssigns[2].value, { nested: true });
+
+  // Attempting to overwrite a read-only expression or object field via Quick-Edit is rejected
+  assert.equal(
+    applyN8nQuickEditPatch(exprSettingsFlow, {
+      kind: "updateSettingsParams",
+      nodeId: "s1",
+      updates: [{ key: "dynamicTitle", value: "literal-overwrite" }],
+    }).ok,
+    false,
+  );
+  assert.equal(
+    applyN8nQuickEditPatch(exprSettingsFlow, {
+      kind: "updateSettingsParams",
+      nodeId: "s1",
+      updates: [{ key: "metaObj", value: "[object Object]" }],
+    }).ok,
+    false,
+  );
+});

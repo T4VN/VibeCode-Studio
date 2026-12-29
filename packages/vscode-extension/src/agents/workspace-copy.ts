@@ -684,6 +684,35 @@ export class WorkspaceCopy {
   }
 
   /**
+   * Returns the exact common baseline text at the moment `fork` was branched from `this` copy
+   * (matching the 3-way merge baseline used by `this.merge(fork)` so pre-fork edits in `this` copy
+   * are preserved), or `null` when unavailable.
+   */
+  preForkBaselineText(
+    fork: WorkspaceCopy,
+    relPath: string,
+    oursChange?: FileChange,
+    theirsChange?: FileChange,
+  ): string | null {
+    const forkBase = fork.#readForkBaseText(relPath);
+    if (typeof forkBase === "string") return forkBase;
+    if (fork.#existedAtFork !== null) {
+      if (!fork.#existedAtFork.has(relPath)) {
+        return (!oursChange || oursChange.kind === "added") && (!theirsChange || theirsChange.kind === "added")
+          ? ""
+          : null;
+      }
+      const preForkHash = fork.#forkPreHashes?.get(relPath) ?? null;
+      if (preForkHash !== null && (!oursChange || preForkHash === oursChange.baseHash)) {
+        return this.#readBaseText(relPath, preForkHash);
+      }
+      return null;
+    }
+    if (oursChange?.kind === "added" && theirsChange?.kind === "added") return "";
+    return oursChange ? this.#readBaseText(relPath, oursChange.baseHash) : null;
+  }
+
+  /**
    * Brings the changes of a fork into this copy, performing a strict 3-way merge when both edited
    * non-overlapping regions of the same text file. When a real conflict exists, nothing is merged
    * and the clashing paths are returned. Throws rather than write through a link.

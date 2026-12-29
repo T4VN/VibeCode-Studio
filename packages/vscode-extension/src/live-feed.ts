@@ -1,306 +1,48 @@
 import { randomUUID } from "node:crypto";
-import { hideSecrets, scanFilesForLeakedSecrets } from "@vibecode/deployers";
+import { scanFilesForLeakedSecrets } from "@vibecode/deployers";
 import { tr, uiLanguage } from "@vibecode/studio-ui";
 import * as vscode from "vscode";
-import { scrubHarnessOutput } from "./agents/harness-tools.ts";
-import { noteHoldsSecret } from "./agents/project-memory.ts";
-import type { AgentEvent } from "./agents/types.ts";
 import { isSecretFile, normalizeRelPath } from "./agents/workspace-copy.ts";
 import type { UiLanguage } from "./i18n.ts";
+import {
+  estimateItemBytes,
+  FEED_BATCH_FLUSH_MS,
+  hasSecretInTargetPath,
+  LiveFeedStreamFilter,
+  MAX_FEED_BYTES_PER_CHAT,
+  MAX_FEED_ITEMS_PER_CHAT,
+  MAX_SINGLE_ITEM_CHARS,
+  PROTECTED_ITEM_KINDS,
+  scrubFeedText,
+  VIBECODE_COPY_PREVIEW_SCHEME,
+  type LiveFeedItem,
+  type LiveFeedItemKind,
+  type LiveFeedItemStatus,
+  type LiveFeedLane,
+  type LiveFeedStageId,
+  type LiveFeedStreamFilterOptions,
+  type LiveFeedSummary,
+} from "./live-feed-filter.ts";
 import { escapeHtml, pageColorsCss, svgIcon, type UiIconName } from "./webview-ui-kit.ts";
 
-export type LiveFeedLane = "shared" | "lane-1" | "lane-2";
-
-export type LiveFeedStageId =
-  | "meeting"
-  | "decision-gate"
-  | "before-plan"
-  | "planner"
-  | "coder"
-  | "merge"
-  | "after-code"
-  | "checks"
-  | "reviewer"
-  | "done";
-
-export type LiveFeedItemKind =
-  | "stage-start"
-  | "thinking"
-  | "text"
-  | "tool"
-  | "file-touch"
-  | "check"
-  | "stand-in"
-  | "steer"
-  | "roundtable"
-  | "warning";
-
-export type LiveFeedItemStatus = "running" | "ok" | "error" | "denied" | "paused";
-
-export interface LiveFeedItem {
-  readonly id: string;
-  readonly at: number;
-  readonly stage: LiveFeedStageId;
-  readonly lane: LiveFeedLane;
-  readonly roleLabel: string;
-  readonly backendLabel: string;
-  readonly model?: string;
-  readonly kind: LiveFeedItemKind;
-  readonly text: string;
-  readonly targetPath?: string;
-  readonly status?: LiveFeedItemStatus;
-}
-
-export interface LiveFeedSummary {
-  readonly stageLabel: string;
-  readonly activeCount: number;
-  readonly paused: boolean;
-}
-
-export const MAX_FEED_ITEMS_PER_CHAT = 200;
-export const MAX_FEED_BYTES_PER_CHAT = 256 * 1024;
-export const FEED_BATCH_FLUSH_MS = 100;
-export const VIBECODE_COPY_PREVIEW_SCHEME = "vibecode-copy-preview";
+export {
+  FEED_BATCH_FLUSH_MS,
+  LiveFeedStreamFilter,
+  MAX_FEED_BYTES_PER_CHAT,
+  MAX_FEED_ITEMS_PER_CHAT,
+  scrubFeedText,
+  VIBECODE_COPY_PREVIEW_SCHEME,
+  type LiveFeedItem,
+  type LiveFeedItemKind,
+  type LiveFeedItemStatus,
+  type LiveFeedLane,
+  type LiveFeedStageId,
+  type LiveFeedStreamFilterOptions,
+  type LiveFeedSummary,
+};
 
 const MAX_COPY_PREVIEW_BYTES = 512 * 1024;
 const MAX_COPY_PREVIEW_ENTRIES = 32;
-const MAX_SINGLE_ITEM_CHARS = 12_000;
-
-const PROTECTED_ITEM_KINDS: ReadonlySet<LiveFeedItemKind> = new Set([
-  "stage-start",
-  "stand-in",
-  "steer",
-  "roundtable",
-]);
-
-/**
- * Multi-layer O(N) secret scrubber applied to all thinking, prose, tool targets,
- * steering notes, and roundtable replies before entering the Live Feed buffer.
- */
-export function scrubFeedText(rawText: string): string {
-  if (!rawText) return "";
-  const pass1 = hideSecrets(scrubHarnessOutput(rawText));
-  const lines = pass1.split("\n");
-  let redactedAny = false;
-  const cleanedLines = lines.map((line) => {
-    if (!line.trim()) return line;
-    if (noteHoldsSecret(line)) {
-      redactedAny = true;
-      return "[secret hidden]";
-    }
-    return line;
-  });
-  return redactedAny ? cleanedLines.join("\n") : pass1;
-}
-
-function estimateItemBytes(item: LiveFeedItem): number {
-  return (
-    96 +
-    Buffer.byteLength(item.roleLabel, "utf8") +
-    Buffer.byteLength(item.backendLabel, "utf8") +
-    Buffer.byteLength(item.text, "utf8") +
-    (item.targetPath ? Buffer.byteLength(item.targetPath, "utf8") : 0) +
-    (item.model ? Buffer.byteLength(item.model, "utf8") : 0)
-  );
-}
-
-export interface LiveFeedStreamFilterOptions {
-  readonly stage: LiveFeedStageId;
-  readonly lane: LiveFeedLane;
-  readonly roleLabel: string;
-  readonly backendLabel: string;
-  readonly model?: string;
-  /** When true, raw event.type === "text" JSON chunks are suppressed from the feed. */
-  readonly hasOutputSchema?: boolean;
-}
-
-const VIBE_OPEN_PREFIX = "<vibe-file";
-const VIBE_CLOSE_TAG = "</vibe-file>";
-
-/**
- * Stateful per-turn stream filter that separates thinking, tool events, and explanation prose
- * while stripping `<vibe-file>` code payloads (turning them into compact `file-touch` chips)
- * and suppressing raw `outputSchema` JSON dumps.
- */
-export class LiveFeedStreamFilter {
-  readonly #opts: LiveFeedStreamFilterOptions;
-  #inVibeFile = false;
-  #readingOpenTag = false;
-  #carry = "";
-  readonly #seenPaths = new Set<string>();
-
-  constructor(opts: LiveFeedStreamFilterOptions) {
-    this.#opts = opts;
-  }
-
-  #makeItem(
-    kind: LiveFeedItemKind,
-    text: string,
-    extra: { targetPath?: string; status?: LiveFeedItemStatus } = {},
-  ): LiveFeedItem {
-    return {
-      id: randomUUID(),
-      at: Date.now(),
-      stage: this.#opts.stage,
-      lane: this.#opts.lane,
-      roleLabel: this.#opts.roleLabel,
-      backendLabel: this.#opts.backendLabel,
-      ...(this.#opts.model ? { model: this.#opts.model } : {}),
-      kind,
-      text: scrubFeedText(text).slice(0, MAX_SINGLE_ITEM_CHARS),
-      ...(extra.targetPath ? { targetPath: extra.targetPath } : {}),
-      ...(extra.status ? { status: extra.status } : {}),
-    };
-  }
-
-  pushEvent(event: AgentEvent): LiveFeedItem[] {
-    if (event.type === "thinking") {
-      if (!event.delta) return [];
-      return [this.#makeItem("thinking", event.delta, { status: "running" })];
-    }
-
-    if (event.type === "tool") {
-      const rawTarget = event.target?.trim() ?? "";
-      const normPath = rawTarget ? normalizeRelPath(rawTarget) : "";
-      const blockedSecret = Boolean(normPath && (isSecretFile(rawTarget) || isSecretFile(normPath)));
-      const safeTarget = blockedSecret ? undefined : rawTarget ? scrubFeedText(rawTarget) : undefined;
-      const status: LiveFeedItemStatus =
-        event.status === "error"
-          ? "error"
-          : event.status === "denied" || blockedSecret
-            ? "denied"
-            : event.status === "ok"
-              ? "ok"
-              : "running";
-      const label = blockedSecret
-        ? `${event.name}: [secret file blocked]`
-        : safeTarget
-          ? `${event.name}: ${safeTarget}`
-          : event.name;
-      return [
-        this.#makeItem("tool", label, {
-          ...(safeTarget && !safeTarget.includes(" ") ? { targetPath: normPath || safeTarget } : {}),
-          status,
-        }),
-      ];
-    }
-
-    // event.type === "text"
-    if (this.#opts.hasOutputSchema) {
-      return [];
-    }
-    if (!event.delta) return [];
-    return this.#consumeTextChunk(event.delta, false);
-  }
-
-  flush(): LiveFeedItem[] {
-    if (this.#opts.hasOutputSchema) {
-      this.#carry = "";
-      return [];
-    }
-    return this.#consumeTextChunk("", true);
-  }
-
-  #consumeTextChunk(chunk: string, isFinal: boolean): LiveFeedItem[] {
-    this.#carry += chunk;
-    const out: LiveFeedItem[] = [];
-
-    while (this.#carry.length > 0) {
-      if (this.#readingOpenTag) {
-        const gtIdx = this.#carry.indexOf(">");
-        if (gtIdx < 0) {
-          if (isFinal) {
-            // Malformed unclosed <vibe-file tag at EOF: drop safely rather than dumping partial code.
-            this.#carry = "";
-            this.#readingOpenTag = false;
-          }
-          break;
-        }
-        const openTag = this.#carry.slice(0, gtIdx + 1);
-        this.#carry = this.#carry.slice(gtIdx + 1);
-        this.#readingOpenTag = false;
-        this.#inVibeFile = true;
-
-        const pathMatch = /\bpath\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(openTag);
-        const rawPath = (pathMatch?.[1] ?? pathMatch?.[2] ?? "").trim();
-        const norm = normalizeRelPath(rawPath);
-        if (norm && !norm.startsWith("..") && !isSecretFile(rawPath) && !isSecretFile(norm)) {
-          if (!this.#seenPaths.has(norm)) {
-            this.#seenPaths.add(norm);
-            out.push(this.#makeItem("file-touch", norm, { targetPath: norm, status: "running" }));
-          }
-        }
-        continue;
-      }
-
-      if (this.#inVibeFile) {
-        const closeIdx = this.#carry.toLowerCase().indexOf(VIBE_CLOSE_TAG);
-        if (closeIdx < 0) {
-          if (isFinal) {
-            this.#carry = "";
-            this.#inVibeFile = false;
-          } else {
-            // Retain only enough tail bytes to match a split `</vibe-file>` tag across chunks.
-            const keep = VIBE_CLOSE_TAG.length - 1;
-            if (this.#carry.length > keep) {
-              this.#carry = this.#carry.slice(-keep);
-            }
-          }
-          break;
-        }
-        this.#carry = this.#carry.slice(closeIdx + VIBE_CLOSE_TAG.length);
-        this.#inVibeFile = false;
-        continue;
-      }
-
-      // Normal explanation prose outside <vibe-file>
-      const lower = this.#carry.toLowerCase();
-      const openIdx = lower.indexOf(VIBE_OPEN_PREFIX);
-      if (openIdx >= 0) {
-        const before = this.#carry.slice(0, openIdx);
-        if (before) {
-          out.push(this.#makeItem("text", before, { status: "running" }));
-        }
-        this.#carry = this.#carry.slice(openIdx);
-        this.#readingOpenTag = true;
-        continue;
-      }
-
-      if (isFinal) {
-        out.push(this.#makeItem("text", this.#carry, { status: "ok" }));
-        this.#carry = "";
-        break;
-      }
-
-      // Hold back any trailing `<...` suffix that could be a partial `<vibe-file` prefix.
-      let holdFrom = -1;
-      const maxCheck = Math.min(this.#carry.length, VIBE_OPEN_PREFIX.length - 1);
-      for (let len = maxCheck; len >= 1; len--) {
-        const suffix = lower.slice(-len);
-        if (VIBE_OPEN_PREFIX.startsWith(suffix)) {
-          holdFrom = this.#carry.length - len;
-          break;
-        }
-      }
-
-      if (holdFrom === 0) {
-        break;
-      }
-      if (holdFrom > 0) {
-        const safePrefix = this.#carry.slice(0, holdFrom);
-        this.#carry = this.#carry.slice(holdFrom);
-        out.push(this.#makeItem("text", safePrefix, { status: "running" }));
-        break;
-      }
-
-      out.push(this.#makeItem("text", this.#carry, { status: "running" }));
-      this.#carry = "";
-      break;
-    }
-
-    return out.filter((item) => item.text.length > 0 || item.kind === "file-touch");
-  }
-}
 
 export function stageDisplayLabel(stage: LiveFeedStageId, lang: UiLanguage = "vi"): string {
   const en = lang === "en";
@@ -379,15 +121,15 @@ export class LiveFeedSessionBuffer {
     this.stage = input.stage;
     if (input.targetPath) {
       const cleanTarget = normalizeRelPath(input.targetPath);
-      if (!cleanTarget || isSecretFile(input.targetPath) || isSecretFile(cleanTarget)) {
+      if (hasSecretInTargetPath(input.targetPath, cleanTarget)) {
         input = { ...input, targetPath: undefined, text: "[secret file blocked]", status: "denied" };
       } else {
         input = { ...input, targetPath: cleanTarget };
       }
     }
 
-    // Coalesce consecutive streaming `thinking` or `text` deltas on the same role & lane.
-    if (input.kind === "thinking" || input.kind === "text") {
+    // Coalesce consecutive streaming `thinking`, `text`, or `roundtable` deltas on the same role & lane.
+    if (input.kind === "thinking" || input.kind === "text" || input.kind === "roundtable") {
       const lastIdx = this.#items.length - 1;
       const prev = lastIdx >= 0 ? this.#items[lastIdx] : undefined;
       if (
@@ -481,14 +223,20 @@ export class LiveFeedSessionBuffer {
 
   buildSummary(lang: UiLanguage = "vi"): LiveFeedSummary | null {
     if (!this.running && !this.paused && this.#items.length === 0) return null;
-    const activeRoles = new Set(
-      this.#items
-        .filter((it) => it.status === "running")
-        .map((it) => `${it.lane}::${it.roleLabel}`),
-    );
+    const isRunningActive = this.running && this.stage !== "done";
+    const activeRoles = isRunningActive
+      ? Math.max(
+          1,
+          new Set(
+            this.#items
+              .filter((it) => it.status === "running")
+              .map((it) => `${it.lane}::${it.roleLabel}`),
+          ).size,
+        )
+      : 0;
     return {
       stageLabel: stageDisplayLabel(this.stage, lang),
-      activeCount: Math.max(this.running ? 1 : 0, activeRoles.size),
+      activeCount: activeRoles,
       paused: this.paused,
     };
   }
@@ -505,7 +253,7 @@ export class VibecodeCopyPreviewProvider implements vscode.TextDocumentContentPr
 
   setSnapshot(chatId: string, relPath: string, content: string): vscode.Uri | null {
     const cleanPath = normalizeRelPath(relPath);
-    if (!cleanPath || cleanPath.startsWith("..") || isSecretFile(relPath) || isSecretFile(cleanPath)) {
+    if (hasSecretInTargetPath(relPath, cleanPath)) {
       return null;
     }
     if (Buffer.byteLength(content, "utf8") > MAX_COPY_PREVIEW_BYTES) {
@@ -532,16 +280,15 @@ export class VibecodeCopyPreviewProvider implements vscode.TextDocumentContentPr
 
   setEmptyBaseline(relPath: string): vscode.Uri | null {
     const cleanPath = normalizeRelPath(relPath);
-    if (!cleanPath || cleanPath.startsWith("..") || isSecretFile(cleanPath)) return null;
-    const uri = vscode.Uri.from({
+    if (hasSecretInTargetPath(relPath, cleanPath)) return null;
+    return vscode.Uri.from({
       scheme: VIBECODE_COPY_PREVIEW_SCHEME,
-      path: `/__empty__/${cleanPath}`,
+      path: "/__empty__",
     });
-    this.#snapshots.set(uri.toString(), "");
-    return uri;
   }
 
   provideTextDocumentContent(uri: vscode.Uri): string {
+    if (uri.path === "/__empty__" || uri.path.startsWith("/__empty__/")) return "";
     return this.#snapshots.get(uri.toString()) ?? "";
   }
 
@@ -707,19 +454,17 @@ export function buildLiveFeedHtml(
   const nonce = randomUUID().replaceAll("-", "");
   const activeStep = normalizedPipelineStage(state.stage);
 
-  const chatTabsHtml =
-    state.chats.length > 1
-      ? `<div class="lf-chats" role="tablist" aria-label="${en ? "Active chats" : tr("Các phiên chat")}">${state.chats
-          .map(
-            (c) =>
-              `<button type="button" role="tab" aria-selected="${c.id === state.activeChatId}" class="lf-btn-sm${c.id === state.activeChatId ? " is-active" : ""}" data-action="selectChat" data-chat-id="${escapeHtml(c.id)}">${c.running ? '<span class="vb-live-dot" aria-hidden="true"></span>' : ""}<span>${escapeHtml(c.title || "Chat")}</span></button>`,
-          )
-          .join("")}</div>`
-      : "";
+  const chatTabsInner = state.chats
+    .map(
+      (c) =>
+        `<button type="button" role="tab" aria-selected="${c.id === state.activeChatId}" class="lf-btn-sm${c.id === state.activeChatId ? " is-active" : ""}" data-action="selectChat" data-chat-id="${escapeHtml(c.id)}">${c.running ? '<span class="vb-live-dot" aria-hidden="true"></span>' : ""}<span>${escapeHtml(c.title || "Chat")}</span></button>`,
+    )
+    .join("");
+  const chatTabsHtml = `<div class="lf-chats" id="lf-chats" role="tablist" aria-label="${en ? "Active chats" : tr("Các phiên chat")}"${state.chats.length > 1 ? "" : " hidden"}>${chatTabsInner}</div>`;
 
   const pipelineHtml = PIPELINE_STEPS.map(
     (step) =>
-      `<span class="lf-step${step.id === activeStep ? " is-current" : ""}">${escapeHtml(en ? step.en : tr(step.vi))}</span>`,
+      `<span class="lf-step${step.id === activeStep ? " is-current" : ""}" data-step-id="${step.id}">${escapeHtml(en ? step.en : tr(step.vi))}</span>`,
   ).join('<span class="lf-step-sep" aria-hidden="true"></span>');
 
   const lane1Items = state.items.filter((it) => it.lane === "lane-1");
@@ -848,13 +593,13 @@ export function buildLiveFeedHtml(
         <div class="lf-brand">
           ${svgIcon("activity", 16)}
           <span>${en ? "AI Live Feed" : tr("Bảng trực tiếp Đội AI")}</span>
-          ${state.running || state.paused ? `<span class="vb-live-dot${state.paused ? " is-paused" : ""}" aria-hidden="true"></span>` : ""}
+          <span id="lf-brand-dot" class="vb-live-dot${state.paused ? " is-paused" : ""}" aria-hidden="true"${state.running || state.paused ? "" : " hidden"}></span>
         </div>
         <div class="lf-meta">
-          ${state.roundInfo ? `<span class="lf-pill">${escapeHtml(state.roundInfo)}</span>` : ""}
-          ${typeof state.calls === "number" && state.calls > 0 ? `<span class="lf-pill">${escapeHtml(en ? `${state.calls} calls` : tr`${state.calls} lượt gọi`)}</span>` : ""}
+          <span id="lf-round-pill" class="lf-pill"${state.roundInfo ? "" : " hidden"}>${state.roundInfo ? escapeHtml(state.roundInfo) : ""}</span>
+          <span id="lf-calls-pill" class="lf-pill"${typeof state.calls === "number" && state.calls > 0 ? "" : " hidden"}>${typeof state.calls === "number" && state.calls > 0 ? escapeHtml(en ? `${state.calls} calls` : tr`${state.calls} lượt gọi`) : ""}</span>
           <button type="button" class="lf-btn-sm" data-action="openTeamBoard">${svgIcon("layers", 13)}<span>${en ? "AI Role Board" : tr("Bàn phân vai AI")}</span></button>
-          ${state.running ? `<button type="button" class="lf-btn-sm" data-action="stopRun">${svgIcon("stop", 12)}<span>${en ? "Stop" : tr("Dừng")}</span></button>` : ""}
+          <button type="button" id="lf-stop-btn" class="lf-btn-sm" data-action="stopRun"${state.running ? "" : " hidden"}>${svgIcon("stop", 12)}<span>${en ? "Stop" : tr("Dừng")}</span></button>
         </div>
       </div>
       ${chatTabsHtml}
@@ -876,16 +621,8 @@ export function buildLiveFeedHtml(
             : tr("Hỏi bàn tròn @all (chỉ đọc) hoặc gửi chỉ dẫn cho bước tới (Enter để gửi)…"),
         )}"></textarea>
         <div class="lf-composer-btns">
-          ${
-            state.running || state.paused
-              ? `<button type="button" class="lf-btn-sm" data-action="togglePause">${svgIcon(state.paused ? "play" : "pause", 13)}<span>${escapeHtml(pauseLabel)}</span></button>`
-              : ""
-          }
-          ${
-            state.running
-              ? `<button type="button" class="lf-btn-sm" id="lf-interrupt-btn" title="${escapeHtml(en ? "Interrupt selected role, roll back its step checkpoint, and re-run with your note" : tr("Ngắt vai đang chọn, khôi phục bản sao của bước đó và chạy lại theo chỉ dẫn mới"))}">${svgIcon("bolt", 13)}<span>${en ? "Interrupt & Steer" : tr("Ngắt & Đổi hướng")}</span></button>`
-              : ""
-          }
+          <button type="button" id="lf-pause-btn" class="lf-btn-sm" data-action="togglePause"${state.running || state.paused ? "" : " hidden"}>${svgIcon(state.paused ? "play" : "pause", 13)}<span id="lf-pause-label">${escapeHtml(pauseLabel)}</span></button>
+          <button type="button" class="lf-btn-sm" id="lf-interrupt-btn"${state.running ? "" : " hidden"} title="${escapeHtml(en ? "Interrupt selected role, roll back its step checkpoint, and re-run with your note" : tr("Ngắt vai đang chọn, khôi phục bản sao của bước đó và chạy lại theo chỉ dẫn mới"))}">${svgIcon("bolt", 13)}<span>${en ? "Interrupt & Steer" : tr("Ngắt & Đổi hướng")}</span></button>
           <button type="button" class="lf-btn-sm vb-btn-primary" id="lf-send-btn">${svgIcon("arrowUp", 13)}<span>${en ? "Send" : tr("Gửi")}</span></button>
         </div>
       </div>
@@ -1030,7 +767,66 @@ export function buildLiveFeedHtml(
 
       window.addEventListener("message", (event) => {
         const msg = event.data;
-        if (!msg || msg.type !== "feedPatch" || !Array.isArray(msg.items)) return;
+        if (!msg || typeof msg.type !== "string") return;
+        if (msg.type === "chatsPatch" && Array.isArray(msg.chats)) {
+          const chatsEl = document.getElementById("lf-chats");
+          if (!chatsEl) return;
+          chatsEl.hidden = msg.chats.length <= 1;
+          const btns = msg.chats.map((c) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.setAttribute("role", "tab");
+            const isAct = c.id === msg.activeChatId;
+            btn.setAttribute("aria-selected", String(isAct));
+            btn.className = "lf-btn-sm" + (isAct ? " is-active" : "");
+            btn.dataset.action = "selectChat";
+            btn.dataset.chatId = c.id || "";
+            if (c.running) {
+              const dot = document.createElement("span");
+              dot.className = "vb-live-dot";
+              dot.setAttribute("aria-hidden", "true");
+              btn.appendChild(dot);
+            }
+            const lbl = document.createElement("span");
+            lbl.textContent = c.title || "Chat";
+            btn.appendChild(lbl);
+            return btn;
+          });
+          chatsEl.replaceChildren(...btns);
+          return;
+        }
+        if (msg.type === "metaPatch") {
+          const dotEl = document.getElementById("lf-brand-dot");
+          if (dotEl) {
+            dotEl.hidden = !(msg.running || msg.paused);
+            dotEl.classList.toggle("is-paused", Boolean(msg.paused));
+          }
+          const roundEl = document.getElementById("lf-round-pill");
+          if (roundEl) {
+            roundEl.hidden = !msg.roundInfo;
+            roundEl.textContent = msg.roundInfo || "";
+          }
+          const callsEl = document.getElementById("lf-calls-pill");
+          if (callsEl) {
+            callsEl.hidden = !msg.callsText;
+            callsEl.textContent = msg.callsText || "";
+          }
+          const stopEl = document.getElementById("lf-stop-btn");
+          if (stopEl) stopEl.hidden = !msg.running;
+          const pauseEl = document.getElementById("lf-pause-btn");
+          if (pauseEl) pauseEl.hidden = !(msg.running || msg.paused);
+          const pauseLbl = document.getElementById("lf-pause-label");
+          if (pauseLbl && typeof msg.pauseLabel === "string") pauseLbl.textContent = msg.pauseLabel;
+          const intEl = document.getElementById("lf-interrupt-btn");
+          if (intEl) intEl.hidden = !msg.running;
+          if (msg.activeStep) {
+            document.querySelectorAll(".lf-step[data-step-id]").forEach((s) => {
+              s.classList.toggle("is-current", s.dataset.stepId === msg.activeStep);
+            });
+          }
+          return;
+        }
+        if (msg.type !== "feedPatch" || !Array.isArray(msg.items)) return;
         const stick = isNearBottom();
         if (msg.replaceAll) {
           lane1List?.replaceChildren();
@@ -1101,10 +897,11 @@ export class LiveFeedPanel implements vscode.Disposable {
 
   recordItem(chatId: string, item: LiveFeedNewItemInput, chatTitle = ""): LiveFeedItem {
     const buf = this.bufferFor(chatId, chatTitle);
+    const prevHidden = buf.hiddenCount;
     const stored = buf.append(item);
     if (this.#panel && chatId === this.#activeChatId) {
       this.#pendingDeltas.set(stored.id, stored);
-      this.#scheduleFlush(buf.hiddenCount > 0 && buf.items.length >= MAX_FEED_ITEMS_PER_CHAT);
+      this.#scheduleFlush(buf.hiddenCount > prevHidden);
     }
     return stored;
   }
@@ -1120,14 +917,26 @@ export class LiveFeedPanel implements vscode.Disposable {
       readonly calls?: number;
     },
   ): void {
+    const existed = this.#buffers.has(chatId);
     const buf = this.bufferFor(chatId, meta.title ?? "");
+    const prevRunning = buf.running;
+    const prevPaused = buf.paused;
+    const prevTitle = buf.title;
     if (meta.stage !== undefined) buf.stage = meta.stage;
     if (meta.running !== undefined) buf.running = meta.running;
     if (meta.paused !== undefined) buf.paused = meta.paused;
     if (meta.roundInfo !== undefined) buf.roundInfo = meta.roundInfo;
     if (meta.calls !== undefined) buf.calls = meta.calls;
-    if (this.#panel && chatId === this.#activeChatId) {
-      this.renderFull();
+    if (this.#panel) {
+      if (!existed || buf.running !== prevRunning || buf.paused !== prevPaused || buf.title !== prevTitle) {
+        this.#chatsDirty = true;
+      }
+      if (chatId === this.#activeChatId) {
+        this.#metaDirty = true;
+      }
+      if (this.#chatsDirty || this.#metaDirty) {
+        this.#scheduleFlush(false);
+      }
     }
   }
 
@@ -1181,17 +990,24 @@ export class LiveFeedPanel implements vscode.Disposable {
     this.renderFull();
   }
 
-  renderFull(lang?: UiLanguage): void {
-    if (!this.#panel) return;
-    this.#clearFlushTimer();
-    this.#pendingDeltas.clear();
-    const buf = this.bufferFor(this.#activeChatId);
-    const chats: LiveFeedChatOption[] = [...this.#buffers.values()].map((b) => ({
+  #listChatOptions(): LiveFeedChatOption[] {
+    return [...this.#buffers.values()].map((b) => ({
       id: b.chatId,
       title: b.title || "Chat",
       running: b.running,
       paused: b.paused,
     }));
+  }
+
+  renderFull(lang?: UiLanguage): void {
+    if (!this.#panel) return;
+    this.#clearFlushTimer();
+    this.#pendingDeltas.clear();
+    this.#replaceOnNextFlush = false;
+    this.#metaDirty = false;
+    this.#chatsDirty = false;
+    const buf = this.bufferFor(this.#activeChatId);
+    const chats = this.#listChatOptions();
     this.#panel.title = tr("Bảng trực tiếp Đội AI");
     this.#panel.webview.html = buildLiveFeedHtml(
       {
@@ -1210,6 +1026,8 @@ export class LiveFeedPanel implements vscode.Disposable {
   }
 
   #replaceOnNextFlush = false;
+  #metaDirty = false;
+  #chatsDirty = false;
 
   #scheduleFlush(replaceAll = false): void {
     if (replaceAll) this.#replaceOnNextFlush = true;
@@ -1227,9 +1045,41 @@ export class LiveFeedPanel implements vscode.Disposable {
     if (!this.#panel) {
       this.#pendingDeltas.clear();
       this.#replaceOnNextFlush = false;
+      this.#metaDirty = false;
+      this.#chatsDirty = false;
       return;
     }
     const buf = this.#buffers.get(this.#activeChatId);
+    if (this.#chatsDirty) {
+      this.#chatsDirty = false;
+      void this.#panel.webview.postMessage({
+        type: "chatsPatch",
+        activeChatId: this.#activeChatId,
+        chats: this.#listChatOptions(),
+      });
+    }
+    if (this.#metaDirty && buf) {
+      this.#metaDirty = false;
+      const en = uiLanguage() === "en";
+      const callsText =
+        buf.calls > 0 ? (en ? `${buf.calls} calls` : tr`${buf.calls} lượt gọi`) : "";
+      const pauseLabel = buf.paused
+        ? en
+          ? "Resume"
+          : tr("Tiếp tục")
+        : en
+          ? "Pause after step"
+          : tr("Tạm dừng sau bước này");
+      void this.#panel.webview.postMessage({
+        type: "metaPatch",
+        activeStep: normalizedPipelineStage(buf.stage),
+        running: buf.running,
+        paused: buf.paused,
+        roundInfo: buf.roundInfo || "",
+        callsText,
+        pauseLabel,
+      });
+    }
     const replaceAll = this.#replaceOnNextFlush;
     this.#replaceOnNextFlush = false;
     const items = replaceAll ? [...(buf?.items ?? [])] : [...this.#pendingDeltas.values()];

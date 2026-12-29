@@ -9,8 +9,10 @@ import type { UndoEntry } from "../packages/vscode-extension/src/agents/change-a
 import { UndoStore, type SavedUndo } from "../packages/vscode-extension/src/agents/undo-store.ts";
 import { hashContent } from "../packages/vscode-extension/src/agents/workspace-copy.ts";
 import {
+  buildCompactionSourceDigest,
   compactChatSession,
   KEEP_RECENT_TAIL_MESSAGES,
+  MAX_COMPACT_SOURCE_CHARS,
   planChatCompaction,
   type CompactableChatSession,
   type CompactableMessage,
@@ -248,4 +250,97 @@ test("/compact enforces busy/short/unapplied guards and 2-way secret scrubbing",
     runLocalStrixSastScan([{ path: "packages/vscode-extension/src/compact-chat.ts", content: fs.readFileSync(srcPath, "utf8") }]).findings,
     [],
   );
+});
+
+test("/compact chronological disk+RAM Undo merge (#27), forgotten savedUndo authority (#28), 48k single-entry cap (#29), and mid-summarizer mutation guard (#30)", async (t: TestContext) => {
+  const storageDir = fs.mkdtempSync(path.join(os.tmpdir(), "vb-compact-r1-"));
+  t.after(() => fs.rmSync(storageDir, { recursive: true, force: true }));
+  const undoStore = new UndoStore(storageDir);
+
+  // (#27) Turn 2 has disk-only Undo (simulated post-restart: chat.undo has NO entry for msgs[1]),
+  // while Turn 4 has in-memory Undo in chat.undo for the same file src/a.ts + new src/c.ts!
+  const v0 = Buffer.from("export const a = 'disk-v0';\n", "utf8");
+  const v1 = Buffer.from("export const a = 'after-disk-turn2';\n", "utf8");
+  const v2 = Buffer.from("export const a = 'after-ram-turn4';\n", "utf8");
+  const vc = Buffer.from("export const c = 1;\n", "utf8");
+  const diskSavedTurn2 = undoStore.save([{ path: "src/a.ts", before: v0, afterHash: hashContent(v1) }])!;
+  const forgottenDiskUndo = undoStore.save([{ path: "src/forgotten.ts", before: Buffer.from("old"), afterHash: "h" }])!;
+
+  const msgs: TestMsg[] = [
+    { id: "1", role: "user", text: "Turn 1" },
+    { id: "2", role: "assistant", text: "Turn 2 (disk only)", applied: ["src/a.ts"], savedUndo: diskSavedTurn2 },
+    // (#28) Message 3 carries stale msg.savedUndo property, but chat.savedUndo.delete(msg3) already forgot it!
+    { id: "3", role: "assistant", text: "Turn 3 (forgotten undo)", savedUndo: forgottenDiskUndo },
+    { id: "4", role: "assistant", text: "Turn 4 (in-memory only)", applied: ["src/a.ts", "src/c.ts"] },
+    { id: "5", role: "user", text: "Tail 1" },
+    { id: "6", role: "assistant", text: "Tail 2" },
+    { id: "7", role: "user", text: "Tail 3" },
+    { id: "8", role: "assistant", text: "Tail 4" },
+  ];
+  const chat = createFakeChat(msgs);
+  // Simulate forgetUndo() having deleted msgs[2] from chat.savedUndo while msg.savedUndo property remained
+  chat.savedUndo.delete(msgs[2]!);
+  // Simulate post-restart Turn 2 (no RAM entry for msgs[1]) + current-session Turn 4 (RAM entry only for msgs[3])
+  chat.undo.set(msgs[3]!, [
+    { path: "src/a.ts", before: v1, afterHash: hashContent(v2) },
+    { path: "src/c.ts", before: null, afterHash: hashContent(vc) },
+  ]);
+
+  const out = await compactChatSession({
+    chat,
+    undoStore,
+    createSummaryMessage: ({ text, compactedCount, applied, savedUndo }) => ({
+      id: "sum-r1",
+      role: "system",
+      text,
+      compactedCount,
+      ...(applied ? { applied } : {}),
+      ...(savedUndo ? { savedUndo } : {}),
+    }),
+  });
+  assert.equal(out.ok, true);
+  if (!out.ok) return;
+
+  const memMerged = chat.undo.get(out.summaryMessage) ?? [];
+  const memA = memMerged.find((e) => e.path === "src/a.ts");
+  const memC = memMerged.find((e) => e.path === "src/c.ts");
+  assert.ok(memA?.before);
+  assert.equal(Buffer.from(memA.before).toString("utf8"), "export const a = 'disk-v0';\n", "must retain older disk-only before state in RAM");
+  assert.equal(memA.afterHash, hashContent(v2), "must retain latest RAM afterHash");
+  assert.ok(memC && memC.before === null);
+
+  const diskMerged = chat.savedUndo.get(out.summaryMessage);
+  assert.ok(diskMerged);
+  assert.equal(
+    diskMerged.entries.some((e) => e.path === "src/forgotten.ts"),
+    false,
+    "forgotten msg.savedUndo must NOT be revived (#28)",
+  );
+
+  // (#29) Single message with massive applied-files list never exceeds MAX_COMPACT_SOURCE_CHARS (48,000)
+  const hugeApplied = Array.from({ length: 4_000 }, (_, idx) => `packages/module-${idx}/src/deeply/nested/component-${idx}.tsx`);
+  const digest = buildCompactionSourceDigest([
+    { id: "huge", role: "assistant", text: "Applied many files", applied: hugeApplied },
+  ]);
+  assert.ok(digest.length <= MAX_COMPACT_SOURCE_CHARS, `Expected <= ${MAX_COMPACT_SOURCE_CHARS}, got ${digest.length}`);
+
+  // (#30) Intervening chat mutation while summarizeFn awaits aborts compaction cleanly without clobbering new messages
+  const raceMsgs: TestMsg[] = Array.from({ length: 8 }, (_, idx) => ({
+    id: `r-${idx}`,
+    role: idx % 2 === 0 ? "user" : "assistant",
+    text: `Msg ${idx}`,
+  }));
+  const raceChat = createFakeChat(raceMsgs);
+  const raceOut = await compactChatSession({
+    chat: raceChat,
+    createSummaryMessage: ({ text, compactedCount }) => ({ id: "race-sum", role: "system", text, compactedCount }),
+    summarizeFn: async () => {
+      raceChat.messages.push({ id: "intervening-user", role: "user", text: "New message mid-compact!" });
+      return "Stale summary";
+    },
+  });
+  assert.equal(raceOut.ok, false);
+  if (!raceOut.ok) assert.equal(raceOut.reason, "busy");
+  assert.equal(raceChat.messages.at(-1)?.id, "intervening-user");
+  assert.equal(raceChat.messages.length, 9);
 });

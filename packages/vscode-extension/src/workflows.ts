@@ -66,6 +66,7 @@ const MAX_TOTAL_POWERS_CHARS = 8_000;
 const MAX_WORKFLOWS = 50;
 const MAX_TITLE_CHARS = 80;
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const DOS_DEVICE_SLUG_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 const SAFE_MCP_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 
 export const RESERVED_WORKFLOW_SLUGS: ReadonlySet<string> = new Set([
@@ -82,7 +83,7 @@ export const RESERVED_WORKFLOW_SLUGS: ReadonlySet<string> = new Set([
 export function normalizeWorkflowSlug(raw: string): string | null {
   const clean = raw.trim().replace(/^\/+/, "").toLowerCase();
   if (clean.length < 2 || clean.length > 40 || !SLUG_RE.test(clean)) return null;
-  if (RESERVED_WORKFLOW_SLUGS.has(clean)) return null;
+  if (RESERVED_WORKFLOW_SLUGS.has(clean) || DOS_DEVICE_SLUG_RE.test(clean)) return null;
   return clean;
 }
 
@@ -112,14 +113,30 @@ function parseInlineYamlList(raw: string): string[] {
   if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) return [];
   const inner = trimmed.slice(1, -1).trim();
   if (!inner) return [];
-  const items: string[] = [];
+  const entries: { value: string; quoted: boolean }[] = [];
   let current = "";
   let quote: '"' | "'" | null = null;
+  let itemQuoted = false;
+  let sawUnquotedNonSpace = false;
+
+  const flush = (): void => {
+    const value = current.trim();
+    if (value || itemQuoted) {
+      entries.push({ value, quoted: itemQuoted && !sawUnquotedNonSpace });
+    }
+    current = "";
+    itemQuoted = false;
+    sawUnquotedNonSpace = false;
+  };
+
   for (let i = 0; i < inner.length; i++) {
     const ch = inner[i];
     if (quote) {
-      if (ch === "\\" && i + 1 < inner.length) {
+      if (ch === "\\" && quote === '"' && i + 1 < inner.length) {
         current += inner[i + 1];
+        i += 1;
+      } else if (ch === "'" && quote === "'" && inner[i + 1] === "'") {
+        current += "'";
         i += 1;
       } else if (ch === quote) {
         quote = null;
@@ -128,16 +145,23 @@ function parseInlineYamlList(raw: string): string[] {
       }
     } else if (ch === '"' || ch === "'") {
       quote = ch;
+      itemQuoted = true;
     } else if (ch === ",") {
-      items.push(current.trim());
-      current = "";
+      flush();
     } else {
+      if (ch !== " " && ch !== "\t") {
+        sawUnquotedNonSpace = true;
+      }
       current += ch;
     }
   }
   if (quote !== null) return [];
-  if (current.trim()) items.push(current.trim());
-  return items.filter((item) => !hasUnsafeYamlTokens(item)).map(unquoteYamlScalar).filter(Boolean);
+  flush();
+
+  return entries
+    .filter((entry) => entry.quoted || !hasUnsafeYamlTokens(entry.value))
+    .map((entry) => (entry.quoted ? entry.value.trim() : unquoteYamlScalar(entry.value)))
+    .filter(Boolean);
 }
 
 function sanitizeTriggerList(items: readonly string[]): string[] {
@@ -179,24 +203,27 @@ export function parseWorkflowFrontmatter(raw: string): {
 } {
   const normalized = raw.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
   const empty: WorkflowFrontmatter = { triggers: [], mcp: [], autoActivate: false };
-  if (!normalized.startsWith("---\n")) {
+  const openMatch = /^---[ \t]*\n/.exec(normalized);
+  if (!openMatch) {
     return { frontmatter: empty, body: normalized.trim() };
   }
-  const searchWindow = normalized.slice(4, 4 + MAX_FRONTMATTER_BYTES);
-  const endRel = searchWindow.indexOf("\n---\n");
-  const endAtEof = endRel < 0 && searchWindow.endsWith("\n---") ? searchWindow.length - 3 : -1;
-  const closeIdx = endRel >= 0 ? endRel : endAtEof;
-  if (closeIdx < 0) {
+  const openLen = openMatch[0].length;
+  const searchWindow = normalized.slice(openLen, openLen + MAX_FRONTMATTER_BYTES);
+  const closeMatch = /\n---[ \t]*(?:\n|$)/.exec(searchWindow);
+  if (
+    !closeMatch ||
+    (!closeMatch[0].endsWith("\n") && openLen + closeMatch.index + closeMatch[0].length < normalized.length)
+  ) {
     return { frontmatter: empty, body: normalized.trim() };
   }
 
-  const headerBlock = searchWindow.slice(0, closeIdx);
+  const headerBlock = searchWindow.slice(0, closeMatch.index);
   const lines = headerBlock.split("\n");
   if (lines.length > MAX_FRONTMATTER_LINES) {
     return { frontmatter: empty, body: normalized.trim() };
   }
 
-  const afterFenceOffset = 4 + closeIdx + (endRel >= 0 ? 5 : 4);
+  const afterFenceOffset = openLen + closeMatch.index + closeMatch[0].length;
   const body = normalized.slice(afterFenceOffset).trim();
 
   let title: string | undefined;
@@ -317,7 +344,7 @@ export function resolveSafeWorkflowFile(roots: WorkflowRoots, scope: WorkflowSco
 
 /** Converts an arbitrary Vietnamese or English title into a suggested workflow slug. */
 export function slugifyWorkflowName(raw: string): string {
-  return raw
+  const slug = raw
     .trim()
     .replace(/^\/+/, "")
     .normalize("NFD")
@@ -329,6 +356,8 @@ export function slugifyWorkflowName(raw: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 40)
     .replace(/-+$/g, "");
+  if (slug.length < 2 || RESERVED_WORKFLOW_SLUGS.has(slug) || DOS_DEVICE_SLUG_RE.test(slug)) return "";
+  return slug;
 }
 
 function isPlainDirectory(dirPath: string): boolean {

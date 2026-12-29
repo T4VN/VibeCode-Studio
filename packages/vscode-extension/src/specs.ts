@@ -22,8 +22,29 @@ const MAX_TASK_CHARS = 300;
 const MAX_TITLE_CHARS = 80;
 const MAX_SPECS = 60;
 const SPEC_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const DOS_DEVICE_SLUG_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 const RESERVED_SPEC_SLUGS: ReadonlySet<string> = new Set([LEGACY_SPEC_SLUG]);
 const TASK_LINE = /^(\s*)[-*+]\s+\[([ xX])\]\s+(.*\S)\s*$/;
+const lastActiveSlugByRoot = new Map<string, string>();
+
+function safeLstat(targetPath: string): fs.Stats | null {
+  try {
+    return fs.lstatSync(targetPath, { throwIfNoEntry: false }) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function rememberActiveSlug(root: string, slug: string): void {
+  const key = path.resolve(root);
+  lastActiveSlugByRoot.delete(key);
+  lastActiveSlugByRoot.set(key, slug);
+  while (lastActiveSlugByRoot.size > 32) {
+    const oldest = lastActiveSlugByRoot.keys().next().value;
+    if (oldest === undefined) break;
+    lastActiveSlugByRoot.delete(oldest);
+  }
+}
 
 export interface SpecTask {
   /** Line in tasks.md, from 0. */
@@ -59,7 +80,7 @@ export const isSpecKind = (value: unknown): value is SpecKind => SPEC_KINDS.some
 export function normalizeSpecSlug(raw: string): string | null {
   const clean = raw.trim().replace(/^\/+|\/+$/g, "").toLowerCase();
   if (clean.length < 2 || clean.length > 48 || !SPEC_SLUG_RE.test(clean)) return null;
-  if (RESERVED_SPEC_SLUGS.has(clean)) return null;
+  if (RESERVED_SPEC_SLUGS.has(clean) || DOS_DEVICE_SLUG_RE.test(clean)) return null;
   return clean;
 }
 
@@ -78,7 +99,7 @@ export function slugifySpecName(raw: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 48)
     .replace(/-+$/g, "");
-  if (slug.length < 2 || RESERVED_SPEC_SLUGS.has(slug)) return "";
+  if (slug.length < 2 || RESERVED_SPEC_SLUGS.has(slug) || DOS_DEVICE_SLUG_RE.test(slug)) return "";
   return slug;
 }
 
@@ -101,7 +122,7 @@ export function allowedSpecPathsFor(slug = LEGACY_SPEC_SLUG): ReadonlySet<string
 /** Verifies every existing ancestor of `relDir` is a real directory inside `root` without symlinks or junctions. */
 export function resolveSafeSpecDir(root: string, slug = LEGACY_SPEC_SLUG): string {
   const relDir = specDirOf(slug);
-  const rootStat = fs.lstatSync(root, { throwIfNoEntry: false });
+  const rootStat = safeLstat(root);
   if (!rootStat) {
     return relDir;
   }
@@ -112,7 +133,7 @@ export function resolveSafeSpecDir(root: string, slug = LEGACY_SPEC_SLUG): strin
   let cur = root;
   for (const seg of relDir.split("/")) {
     cur = path.join(cur, seg);
-    const st = fs.lstatSync(cur, { throwIfNoEntry: false });
+    const st = safeLstat(cur);
     if (st) {
       if (st.isSymbolicLink() || !st.isDirectory()) {
         throw new Error(`Unsafe spec directory path: ${relDir}`);
@@ -129,12 +150,14 @@ export function resolveSafeSpecDir(root: string, slug = LEGACY_SPEC_SLUG): strin
 
 /** Null when there is no such file. A link is not followed: it could lead out of the project. */
 function readPlainFile(root: string, relPath: string, maxBytes = MAX_FILE_BYTES): { data: Buffer; mtimeMs: number } | null {
+  const rootStat = safeLstat(root);
+  if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) return null;
   let at = root;
   const names = relPath.split("/");
   let lastMtime = 0;
   for (const [i, name] of names.entries()) {
     at = path.join(at, name);
-    const stat = fs.lstatSync(at, { throwIfNoEntry: false });
+    const stat = safeLstat(at);
     if (!stat || stat.isSymbolicLink()) return null;
     if (i === names.length - 1) {
       if (!stat.isFile() || stat.size > maxBytes) return null;
@@ -353,30 +376,30 @@ function summarizeOneSpec(root: string, slug: string): SpecSummary | null {
   };
 }
 
-/** Lists all valid specs in `.vibecode/specs/` (legacy `"default"` flat files + `<slug>/` subfolders, capped at 60). */
-export function listSpecs(root: string): SpecSummary[] {
+/** Lists all valid specs in `.vibecode/specs/` (legacy `"default"` flat files + `<slug>/` subfolders, capped at 60 while retaining the active spec). */
+export function listSpecs(root: string, activeSlug?: string | null): SpecSummary[] {
+  const rootStat = safeLstat(root);
+  if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) return [];
+
   const results: SpecSummary[] = [];
+  const vibeStat = safeLstat(path.join(root, ".vibecode"));
+  if (!vibeStat || vibeStat.isSymbolicLink() || !vibeStat.isDirectory()) {
+    return results;
+  }
+
   const legacy = summarizeOneSpec(root, LEGACY_SPEC_SLUG);
   if (legacy) results.push(legacy);
 
-  const vibeStat = fs.lstatSync(path.join(root, ".vibecode"), { throwIfNoEntry: false });
   const specsDirPath = path.join(root, SPEC_DIR);
-  const specsStat = fs.lstatSync(specsDirPath, { throwIfNoEntry: false });
-  if (
-    vibeStat &&
-    !vibeStat.isSymbolicLink() &&
-    vibeStat.isDirectory() &&
-    specsStat &&
-    !specsStat.isSymbolicLink() &&
-    specsStat.isDirectory()
-  ) {
+  const specsStat = safeLstat(specsDirPath);
+  const subSummaries: SpecSummary[] = [];
+  if (specsStat && !specsStat.isSymbolicLink() && specsStat.isDirectory()) {
     let entries: fs.Dirent[] = [];
     try {
       entries = fs.readdirSync(specsDirPath, { withFileTypes: true });
     } catch {
       entries = [];
     }
-    const subSummaries: SpecSummary[] = [];
     for (const entry of entries) {
       if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
       if (entry.name !== entry.name.toLowerCase()) continue;
@@ -391,19 +414,44 @@ export function listSpecs(root: string): SpecSummary[] {
       results.push(item);
     }
   }
+
+  const rawPinned =
+    activeSlug !== undefined ? activeSlug : (lastActiveSlugByRoot.get(path.resolve(root)) ?? null);
+  const pinnedSlug =
+    rawPinned === LEGACY_SPEC_SLUG ? LEGACY_SPEC_SLUG : rawPinned ? normalizeSpecSlug(rawPinned) : null;
+  if (pinnedSlug && !results.some((s) => s.slug === pinnedSlug)) {
+    const pinnedSummary =
+      subSummaries.find((s) => s.slug === pinnedSlug) ??
+      (pinnedSlug === LEGACY_SPEC_SLUG ? legacy : summarizeOneSpec(root, pinnedSlug));
+    if (pinnedSummary) {
+      if (results.length >= MAX_SPECS) {
+        results[results.length - 1] = pinnedSummary;
+      } else {
+        results.push(pinnedSummary);
+      }
+    }
+  }
   return results;
 }
 
-/** Picks the active spec slug: prefers `savedSlug` when it exists on disk, else most recently updated spec, else `"default"`. */
+/** Picks the active spec slug: validates `savedSlug` directly on disk (independent of the 60-item list cap), else most recently updated spec, else `"default"`. */
 export function resolveActiveSpecSlug(root: string, savedSlug?: string | null): string {
-  const all = listSpecs(root);
   if (savedSlug) {
     const candidate = savedSlug === LEGACY_SPEC_SLUG ? LEGACY_SPEC_SLUG : normalizeSpecSlug(savedSlug);
-    if (candidate && all.some((s) => s.slug === candidate)) return candidate;
+    if (candidate && readSpec(root, candidate) !== null) {
+      rememberActiveSlug(root, candidate);
+      return candidate;
+    }
   }
-  if (all.length === 0) return LEGACY_SPEC_SLUG;
+  const all = listSpecs(root, null);
+  if (all.length === 0) {
+    rememberActiveSlug(root, LEGACY_SPEC_SLUG);
+    return LEGACY_SPEC_SLUG;
+  }
   const newestFolder = all.filter((s) => s.slug !== LEGACY_SPEC_SLUG).sort((a, b) => b.updatedAtMs - a.updatedAtMs)[0];
-  return newestFolder?.slug ?? all[0].slug;
+  const chosen = newestFolder?.slug ?? all[0].slug;
+  rememberActiveSlug(root, chosen);
+  return chosen;
 }
 
 /** Names a task for the page. The line alone could be another task by the time of the click. */

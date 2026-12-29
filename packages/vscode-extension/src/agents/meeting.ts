@@ -10,6 +10,7 @@ import {
   SPEC_PARTS,
   specDirOf,
 } from "../specs.ts";
+import { LiveFeedStreamFilter } from "../live-feed-filter.ts";
 import { parseStructured } from "./backends.ts";
 import { scrubHarnessOutput } from "./harness-tools.ts";
 import type { TeamMember, TeamRole } from "./orchestrator.ts";
@@ -1240,6 +1241,17 @@ export async function runRoundtableTurn(req: RoundtableTurnRequest): Promise<Rou
       .filter(Boolean)
       .join("\n\n");
 
+    const feedFilter = req.onFeedEvent
+      ? new LiveFeedStreamFilter({
+          stage: "meeting",
+          lane: "shared",
+          roleLabel,
+          backendLabel: member.backend.label,
+          ...(member.model ? { model: member.model } : {}),
+          textKind: "roundtable",
+        })
+      : null;
+
     const res = await member.backend.run(
       {
         cwd: req.copy.dir,
@@ -1256,23 +1268,18 @@ export async function runRoundtableTurn(req: RoundtableTurnRequest): Promise<Rou
       },
       (ev) => {
         req.onEvent?.(role, member.backend.label, ev);
-        if (!req.onFeedEvent) return;
-        if (ev.type === "thinking" || ev.type === "text") {
-          req.onFeedEvent({
-            id: randomUUID(),
-            at: Date.now(),
-            stage: "meeting",
-            lane: "shared",
-            roleLabel,
-            backendLabel: member.backend.label,
-            model: member.model,
-            kind: ev.type === "thinking" ? "thinking" : "roundtable",
-            status: "running",
-            text: scrubHarnessOutput(ev.delta),
-          });
+        if (!req.onFeedEvent || !feedFilter) return;
+        for (const item of feedFilter.pushEvent(ev)) {
+          req.onFeedEvent(item);
         }
       },
     );
+
+    if (req.onFeedEvent && feedFilter) {
+      for (const item of feedFilter.flush()) {
+        req.onFeedEvent(item);
+      }
+    }
 
     if (!res.usage?.local) sawNonLocal = true;
     if (res.usage) totalUsage = addAgentUsage(totalUsage, res.usage);

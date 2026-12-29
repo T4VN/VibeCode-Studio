@@ -20,6 +20,8 @@ export interface N8nEditableSettingField {
   /** Masked to empty string when lockedSecret is true. */
   readonly value: string | number | boolean;
   readonly lockedSecret: boolean;
+  /** True when the field holds an n8n expression (`=...`) or complex object/array and is shown read-only. */
+  readonly readOnly?: boolean;
   readonly storage: N8nSettingStorageKind;
 }
 
@@ -72,6 +74,9 @@ export type N8nQuickEditPatch =
       readonly nodeId: string;
       readonly stageX: number;
       readonly stageY: number;
+      readonly rawX?: number;
+      readonly rawY?: number;
+      readonly originOffset?: { readonly x: number; readonly y: number };
     }
   | {
       readonly kind: "toggleNodeDisabled";
@@ -182,6 +187,26 @@ function coerceSettingValue(raw: unknown, valueType: N8nSettingValueType): strin
   return raw === null || raw === undefined ? "" : String(raw);
 }
 
+function isN8nExpressionValue(raw: unknown): boolean {
+  return typeof raw === "string" && raw.trimStart().startsWith("=");
+}
+
+function isNonPrimitiveSettingValue(raw: unknown, rawType?: string): boolean {
+  if (rawType && rawType !== "string" && rawType !== "number" && rawType !== "boolean") {
+    return true;
+  }
+  return typeof raw === "object" && raw !== null;
+}
+
+function formatReadOnlySettingPreview(raw: unknown): string {
+  if (typeof raw === "string") return raw;
+  try {
+    return JSON.stringify(raw);
+  } catch {
+    return String(raw);
+  }
+}
+
 function extractEditableSettings(
   name: string,
   shortType: string,
@@ -209,11 +234,18 @@ function extractEditableSettings(
         const valueType: N8nSettingValueType =
           rawType === "number" ? "number" : rawType === "boolean" ? "boolean" : "string";
         const lockedSecret = SECRET_PARAM_RE.test(key);
+        const readOnly =
+          !lockedSecret && (isN8nExpressionValue(entry.value) || isNonPrimitiveSettingValue(entry.value, rawType));
         fields.push({
           key,
-          valueType,
-          value: lockedSecret ? "" : coerceSettingValue(entry.value, valueType),
+          valueType: readOnly ? "string" : valueType,
+          value: lockedSecret
+            ? ""
+            : readOnly
+              ? formatReadOnlySettingPreview(entry.value)
+              : coerceSettingValue(entry.value, valueType),
           lockedSecret,
+          ...(readOnly ? { readOnly: true } : {}),
           storage: "assignments-v3",
         });
       }
@@ -234,31 +266,42 @@ function extractEditableSettings(
         if (!key || seenKeys.has(key)) continue;
         seenKeys.add(key);
         const lockedSecret = SECRET_PARAM_RE.test(key);
+        const readOnly =
+          !lockedSecret && (isN8nExpressionValue(entry.value) || isNonPrimitiveSettingValue(entry.value));
         fields.push({
           key,
-          valueType: bucket,
-          value: lockedSecret ? "" : coerceSettingValue(entry.value, bucket),
+          valueType: readOnly ? "string" : bucket,
+          value: lockedSecret
+            ? ""
+            : readOnly
+              ? formatReadOnlySettingPreview(entry.value)
+              : coerceSettingValue(entry.value, bucket),
           lockedSecret,
+          ...(readOnly ? { readOnly: true } : {}),
           storage: "values-v1",
         });
       }
     }
   }
 
-  // Format C: flat primitive parameters on Settings / Set node
+  // Format C: flat parameters on Settings / Set node
   for (const [rawKey, rawVal] of Object.entries(rec)) {
     const key = rawKey.trim();
     if (!key || SET_SYSTEM_PARAM_KEYS.has(key) || seenKeys.has(key)) continue;
-    if (typeof rawVal !== "string" && typeof rawVal !== "number" && typeof rawVal !== "boolean") continue;
+    const isPrim = typeof rawVal === "string" || typeof rawVal === "number" || typeof rawVal === "boolean";
+    const isComplex = typeof rawVal === "object" && rawVal !== null;
+    if (!isPrim && !isComplex) continue;
     seenKeys.add(key);
     const valueType: N8nSettingValueType =
       typeof rawVal === "number" ? "number" : typeof rawVal === "boolean" ? "boolean" : "string";
     const lockedSecret = SECRET_PARAM_RE.test(key);
+    const readOnly = !lockedSecret && (isComplex || isN8nExpressionValue(rawVal));
     fields.push({
       key,
-      valueType,
-      value: lockedSecret ? "" : rawVal,
+      valueType: readOnly ? "string" : valueType,
+      value: lockedSecret ? "" : readOnly ? formatReadOnlySettingPreview(rawVal) : (rawVal as string | number | boolean),
       lockedSecret,
+      ...(readOnly ? { readOnly: true } : {}),
       storage: "flat-param",
     });
   }
@@ -575,6 +618,9 @@ function applySingleSettingUpdate(
         const entry = item as Record<string, unknown>;
         if (typeof entry.name === "string" && entry.name.trim() === key) {
           const rawType = typeof entry.type === "string" ? entry.type.trim().toLowerCase() : "string";
+          if (isN8nExpressionValue(entry.value) || isNonPrimitiveSettingValue(entry.value, rawType)) {
+            return false;
+          }
           const vt: N8nSettingValueType =
             rawType === "number" ? "number" : rawType === "boolean" ? "boolean" : "string";
           entry.value = coerceSettingValue(rawVal, vt);
@@ -595,6 +641,9 @@ function applySingleSettingUpdate(
         if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
         const entry = item as Record<string, unknown>;
         if (typeof entry.name === "string" && entry.name.trim() === key) {
+          if (isN8nExpressionValue(entry.value) || isNonPrimitiveSettingValue(entry.value)) {
+            return false;
+          }
           entry.value = coerceSettingValue(rawVal, bucket);
           return true;
         }
@@ -605,6 +654,9 @@ function applySingleSettingUpdate(
   // 3. Format C: flat primitive parameter
   if (Object.prototype.hasOwnProperty.call(rawParams, key) && !SET_SYSTEM_PARAM_KEYS.has(key)) {
     const existing = rawParams[key];
+    if (isN8nExpressionValue(existing) || isNonPrimitiveSettingValue(existing)) {
+      return false;
+    }
     const vt: N8nSettingValueType =
       typeof existing === "number" ? "number" : typeof existing === "boolean" ? "boolean" : "string";
     rawParams[key] = coerceSettingValue(rawVal, vt);
@@ -653,8 +705,10 @@ export function applyN8nQuickEditPatch(
       return { ok: false, error: tr("Tọa độ bước không hợp lệ.") };
     }
     if (graph.usedRawPositions) {
-      const nextRawX = clampCoord(sx + graph.originOffset.x);
-      const nextRawY = clampCoord(sy + graph.originOffset.y);
+      const hasExplicitRaw = typeof patch.rawX === "number" && typeof patch.rawY === "number";
+      const frameOffset = patch.originOffset ?? graph.originOffset;
+      const nextRawX = hasExplicitRaw ? clampCoord(patch.rawX!) : clampCoord(sx + frameOffset.x);
+      const nextRawY = hasExplicitRaw ? clampCoord(patch.rawY!) : clampCoord(sy + frameOffset.y);
       if (nextRawX === null || nextRawY === null) {
         return { ok: false, error: tr("Tọa độ bước không hợp lệ.") };
       }
@@ -680,6 +734,9 @@ export function applyN8nQuickEditPatch(
   } else if (patch.kind === "updateSettingsParams") {
     if (!isEditableSettingsNode(graphNode.name, graphNode.shortType)) {
       return { ok: false, error: tr("Chỉ hỗ trợ chỉnh nhanh tham số trên bước Settings / Set.") };
+    }
+    if (patch.updates.length === 0) {
+      return { ok: true, nextText: rawText, changed: false };
     }
     if (typeof targetNode.parameters !== "object" || targetNode.parameters === null || Array.isArray(targetNode.parameters)) {
       targetNode.parameters = {};
@@ -780,6 +837,8 @@ export interface N8nPreviewHydrateModel {
   readonly nodesHtml: string;
   readonly width: number;
   readonly height: number;
+  readonly usedRawPositions: boolean;
+  readonly originOffset: { readonly x: number; readonly y: number };
   readonly labels: Record<string, string>;
   readonly nodes: readonly unknown[];
   readonly edges: readonly N8nGraphEdge[];
@@ -938,6 +997,8 @@ export function buildN8nPreviewHydrateModel(
       nodesHtml,
       width: graph.width,
       height: graph.height,
+      usedRawPositions: graph.usedRawPositions,
+      originOffset: graph.originOffset,
       labels,
       nodes,
       edges: graph.edges,
@@ -1343,6 +1404,22 @@ export function buildN8nPreviewHtml(opts: N8nPreviewRenderOptions): string {
           saveBtn.textContent = data.labels.saveSettings;
           saveBtn.disabled = true;
 
+          const readControlValue = (ctrl) =>
+            ctrl.valueType === "boolean"
+              ? Boolean(ctrl.el.checked)
+              : ctrl.valueType === "number"
+                ? Number(ctrl.el.value || 0)
+                : String(ctrl.el.value ?? "");
+
+          const syncDirtyState = () => {
+            let anyDirty = false;
+            for (const ctrl of controls) {
+              ctrl.dirty = readControlValue(ctrl) !== ctrl.initialValue;
+              if (ctrl.dirty) anyDirty = true;
+            }
+            saveBtn.disabled = !anyDirty;
+          };
+
           for (const field of node.editableSettings) {
             const row = document.createElement("div");
             row.className = "ins-kv";
@@ -1362,46 +1439,52 @@ export function buildN8nPreviewHtml(opts: N8nPreviewRenderOptions): string {
               openCred.addEventListener("click", () => post({ type: "openCredentials" }));
               row.appendChild(masked);
               row.appendChild(openCred);
+            } else if (field.readOnly) {
+              const ro = document.createElement("div");
+              ro.className = "ins-v";
+              ro.textContent = String(field.value ?? "");
+              row.appendChild(ro);
             } else if (field.valueType === "boolean") {
               const wrap = document.createElement("label");
               wrap.className = "ins-check-row";
               const cb = document.createElement("input");
               cb.type = "checkbox";
-              cb.checked = Boolean(field.value);
+              const initBool = Boolean(field.value);
+              cb.checked = initBool;
               cb.dataset.settingKey = field.key;
-              cb.addEventListener("change", () => { saveBtn.disabled = false; });
+              cb.addEventListener("change", syncDirtyState);
               const span = document.createElement("span");
               span.textContent = field.key;
               wrap.appendChild(cb);
               wrap.appendChild(span);
               row.appendChild(wrap);
-              controls.push({ key: field.key, valueType: "boolean", el: cb });
+              controls.push({ key: field.key, valueType: "boolean", el: cb, initialValue: initBool, dirty: false });
             } else {
               const inp = document.createElement("input");
               inp.className = "ins-input";
               inp.type = field.valueType === "number" ? "number" : "text";
               if (field.valueType === "number") inp.step = "any";
+              const initVal = field.valueType === "number" ? Number(field.value || 0) : String(field.value ?? "");
               inp.value = String(field.value ?? "");
               inp.dataset.settingKey = field.key;
               inp.setAttribute("aria-label", field.key);
-              inp.addEventListener("input", () => { saveBtn.disabled = false; });
+              inp.addEventListener("input", syncDirtyState);
               row.appendChild(inp);
-              controls.push({ key: field.key, valueType: field.valueType, el: inp });
+              controls.push({ key: field.key, valueType: field.valueType, el: inp, initialValue: initVal, dirty: false });
             }
             editSec.appendChild(row);
           }
 
           if (controls.length > 0) {
             saveBtn.addEventListener("click", () => {
-              const updates = controls.map((ctrl) => ({
-                key: ctrl.key,
-                value:
-                  ctrl.valueType === "boolean"
-                    ? Boolean(ctrl.el.checked)
-                    : ctrl.valueType === "number"
-                      ? Number(ctrl.el.value || 0)
-                      : String(ctrl.el.value ?? ""),
-              }));
+              syncDirtyState();
+              const updates = controls
+                .filter((ctrl) => ctrl.dirty)
+                .map((ctrl) => ({
+                  key: ctrl.key,
+                  value: readControlValue(ctrl),
+                }));
+              if (updates.length === 0) return;
               saveBtn.disabled = true;
               post({
                 type: "quickEditPatch",
@@ -1495,9 +1578,18 @@ export function buildN8nPreviewHtml(opts: N8nPreviewRenderOptions): string {
             if (didMove) {
               const node = nodeMap.get(finishedId);
               if (node && (node.x !== origX || node.y !== origY)) {
+                const origin = data.originOffset || { x: 0, y: 0 };
                 post({
                   type: "quickEditPatch",
-                  patch: { kind: "moveNode", nodeId: finishedId, stageX: node.x, stageY: node.y },
+                  patch: {
+                    kind: "moveNode",
+                    nodeId: finishedId,
+                    stageX: node.x,
+                    stageY: node.y,
+                    ...(data.usedRawPositions
+                      ? { rawX: Math.round(node.x + origin.x), rawY: Math.round(node.y + origin.y), originOffset: origin }
+                      : {}),
+                  },
                 });
               }
               el.dataset.suppressClick = "1";
@@ -1534,9 +1626,18 @@ export function buildN8nPreviewHtml(opts: N8nPreviewRenderOptions): string {
             el.style.left = node.x + "px";
             el.style.top = node.y + "px";
             redrawEdgesForNode(id);
+            const origin = data.originOffset || { x: 0, y: 0 };
             post({
               type: "quickEditPatch",
-              patch: { kind: "moveNode", nodeId: id, stageX: node.x, stageY: node.y },
+              patch: {
+                kind: "moveNode",
+                nodeId: id,
+                stageX: node.x,
+                stageY: node.y,
+                ...(data.usedRawPositions
+                  ? { rawX: Math.round(node.x + origin.x), rawY: Math.round(node.y + origin.y), originOffset: origin }
+                  : {}),
+              },
             });
           });
         });
@@ -1567,6 +1668,8 @@ export function buildN8nPreviewHtml(opts: N8nPreviewRenderOptions): string {
         data = {
           width: m.width,
           height: m.height,
+          usedRawPositions: Boolean(m.usedRawPositions),
+          originOffset: m.originOffset || { x: 0, y: 0 },
           labels: m.labels,
           nodes: m.nodes,
           edges: m.edges,

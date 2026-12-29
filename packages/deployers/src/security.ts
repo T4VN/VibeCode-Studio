@@ -22,7 +22,7 @@ const SECRET_PATTERNS: readonly SecretPattern[] = [
   { name: "GitHub Fine-Grained PAT", regex: /\bgithub_pat_[A-Za-z0-9_]{20,}/g },
   { name: "Slack Token", regex: /\bxox[baprs]-[A-Za-z0-9-]{15,}/g },
   { name: "OpenRouter API Key", regex: /\bsk-or-v1-[A-Za-z0-9]{32,}/g },
-  { name: "Stripe Live Key", regex: /\b(?:sk|rk)_live_[A-Za-z0-9]{16,}/g },
+  { name: "Stripe Live Key", regex: /\b(?:sk|rk)[_-](?:live|test)[_-][A-Za-z0-9]{16,}/g },
   { name: "xAI API Key", regex: /\bxai-[A-Za-z0-9]{32,}/g },
   { name: "Groq API Key", regex: /\bgsk_[A-Za-z0-9]{32,}/g },
   { name: "Hugging Face Token", regex: /\bhf_[A-Za-z0-9]{30,}/g },

@@ -82,6 +82,82 @@ test("computeFailureSignature normalizes ANSI, timestamps, durations, PIDs, port
   assert.equal(sigA, sigB);
   assert.notEqual(sigA, sigDifferentError);
   assert.doesNotMatch(normalizeFailureDiagnostic("C:\\Temp\\p\\a.ts", "C:\\Temp\\p"), /Temp/);
+
+  // Windows JSON-escaped double backslashes and ESM file:/// stack URLs normalize identically to plain paths
+  const winCopy = "C:\\Users\\Admin\\AppData\\Local\\Temp\\vibecode-copy-aaa111\\project";
+  const normPlain = normalizeFailureDiagnostic(`TypeError: boom at ${winCopy}\\src\\auth.ts:12:5`, winCopy);
+  const normJsonEscaped = normalizeFailureDiagnostic(
+    `TypeError: boom at ${winCopy.replaceAll("\\", "\\\\")}\\\\src\\\\auth.ts:12:5`,
+    winCopy,
+  );
+  const normFileUrl = normalizeFailureDiagnostic(
+    `TypeError: boom at file:///${winCopy.replaceAll("\\", "/")}/src/auth.ts:12:5`,
+    winCopy,
+  );
+  const normPosixFileUrl = normalizeFailureDiagnostic(
+    "TypeError: boom at file:///tmp/vibecode-copy-bbb222/project/src/auth.ts:12:5",
+    "/tmp/vibecode-copy-bbb222/project",
+  );
+  assert.equal(normPlain, "TypeError: boom at <workspace>/src/auth.ts:12:5");
+  assert.equal(normJsonEscaped, normPlain);
+  assert.equal(normFileUrl, normPlain);
+  assert.equal(normPosixFileUrl, normPlain);
+
+  // (#25) Distinct assertion mismatches and stack locations in the same test file must NOT collide,
+  // while volatile node:test duration_ms / timestamps on the same assertion DO match!
+  const assertFail1RunA = computeFailureSignature({
+    copyDir: "/tmp/vibecode-copy-r1/project",
+    failedCheck: {
+      command: "npm test",
+      passed: false,
+      output: [
+        "FAIL tests/math.test.ts",
+        "duration_ms: 14.281",
+        "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+        "+ actual - expected",
+        "+ 4",
+        "- 5",
+        "    at TestContext.<anonymous> (/tmp/vibecode-copy-r1/project/tests/math.test.ts:14:12)",
+        "    at Test.runInAsyncScope (node:async_hooks:211:14)",
+      ].join("\n"),
+    },
+  });
+  const assertFail1RunB = computeFailureSignature({
+    copyDir: "/tmp/vibecode-copy-r2/project",
+    failedCheck: {
+      command: "npm test",
+      passed: false,
+      output: [
+        "FAIL tests/math.test.ts",
+        "duration_ms: 89.004",
+        "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+        "+ actual - expected",
+        "+ 4",
+        "- 5",
+        "    at TestContext.<anonymous> (/tmp/vibecode-copy-r2/project/tests/math.test.ts:14:12)",
+        "    at Test.runInAsyncScope (node:async_hooks:211:14)",
+      ].join("\n"),
+    },
+  });
+  const assertFail2DifferentValueAndLine = computeFailureSignature({
+    copyDir: "/tmp/vibecode-copy-r2/project",
+    failedCheck: {
+      command: "npm test",
+      passed: false,
+      output: [
+        "FAIL tests/math.test.ts",
+        "duration_ms: 19.5",
+        "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+        "+ actual - expected",
+        "+ 99",
+        "- 100",
+        "    at TestContext.<anonymous> (/tmp/vibecode-copy-r2/project/tests/math.test.ts:42:12)",
+        "    at Test.runInAsyncScope (node:async_hooks:211:14)",
+      ].join("\n"),
+    },
+  });
+  assert.equal(assertFail1RunA, assertFail1RunB);
+  assert.notEqual(assertFail1RunA, assertFail2DifferentValueAndLine);
 });
 
 test("Circuit-Breaker without secondaryCoder trips early after 2 identical check failures and stops Autopilot", async (t) => {

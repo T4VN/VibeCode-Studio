@@ -106,16 +106,67 @@ function listWorkflowSummaries(root: string): { file: string; name: string; node
   return out;
 }
 
-function extractCloudflareCronsFromText(text: string, relFile: string, out: CronHandoverEntry[]): void {
-  const nameMatch = /\bname\s*:\s*["'`]([^"'`\r\n]{1,80})["'`]/.exec(text);
-  const target = nameMatch?.[1] ?? relFile;
-  for (const block of text.matchAll(/\bcrons\s*:\s*\[([^\]]{1,600})\]/g)) {
-    for (const str of block[1].matchAll(/["'`]([^"'`\r\n]{3,120})["'`]/g)) {
-      const schedule = str[1].trim();
-      if (!schedule) continue;
-      out.push({ provider: "cloudflare", file: relFile, schedule, target });
-      if (out.length >= MAX_CRON_ENTRIES) return;
+function stripJsCommentsPreservingStrings(source: string): string {
+  let out = "";
+  let quote: '"' | "'" | "`" | null = null;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    if (quote) {
+      if (ch === "\\" && i + 1 < source.length) {
+        out += ch + source[i + 1];
+        i += 1;
+      } else if (ch === quote) {
+        out += ch;
+        quote = null;
+      } else {
+        out += ch;
+      }
+      continue;
     }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      out += ch;
+      quote = ch;
+    } else if (ch === "/" && source[i + 1] === "/") {
+      i += 2;
+      while (i < source.length && source[i] !== "\n") i += 1;
+      if (i < source.length) out += "\n";
+    } else if (ch === "/" && source[i + 1] === "*") {
+      i += 2;
+      out += " ";
+      while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) {
+        if (source[i] === "\n") out += "\n";
+        i += 1;
+      }
+      i += 1;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function extractCloudflareCronsFromText(text: string, relFile: string, out: CronHandoverEntry[]): void {
+  const cleaned = stripJsCommentsPreservingStrings(text);
+  const nameMatch = /\bname\s*:\s*["'`]([^"'`\r\n]{1,80})["'`]/.exec(cleaned);
+  const target = nameMatch?.[1] ?? relFile;
+  const seen = new Set<string>();
+  const pushSchedule = (rawSchedule: string): boolean => {
+    const schedule = rawSchedule.trim();
+    if (!schedule || seen.has(schedule)) return out.length >= MAX_CRON_ENTRIES;
+    seen.add(schedule);
+    out.push({ provider: "cloudflare", file: relFile, schedule, target });
+    return out.length >= MAX_CRON_ENTRIES;
+  };
+
+  for (const block of cleaned.matchAll(/\bcrons\s*:\s*\[([^\]]{1,600})\]/g)) {
+    for (const str of block[1].matchAll(/["'`]([^"'`\r\n]{3,120})["'`]/g)) {
+      if (pushSchedule(str[1])) return;
+    }
+  }
+  for (const m of cleaned.matchAll(
+    /\btriggers\.scheduled\s*\(\s*\{[\s\S]{0,240}?\bschedule\s*:\s*["'`]([^"'`\r\n]{3,120})["'`][\s\S]{0,240}?\}\s*\)/g,
+  )) {
+    if (pushSchedule(m[1])) return;
   }
 }
 
@@ -198,8 +249,9 @@ export function extractCrons(root: string): CronHandoverEntry[] {
       if (isSecretFile(relFile)) continue;
       const text = readSafeText(path.join(netlifyFnDir, name));
       if (!text) continue;
-      const configMatch = /\bschedule\s*:\s*["'`]([^"'`\r\n]{3,120})["'`]/.exec(text);
-      const callMatch = /\bschedule\s*\(\s*["'`]([^"'`\r\n]{3,120})["'`]/.exec(text);
+      const cleaned = stripJsCommentsPreservingStrings(text);
+      const configMatch = /\bschedule\s*:\s*["'`]([^"'`\r\n]{3,120})["'`]/.exec(cleaned);
+      const callMatch = /\bschedule\s*\(\s*["'`]([^"'`\r\n]{3,120})["'`]/.exec(cleaned);
       const schedule = (configMatch?.[1] ?? callMatch?.[1] ?? "").trim();
       if (schedule) {
         out.push({
@@ -229,8 +281,10 @@ export function extractCrons(root: string): CronHandoverEntry[] {
       const text = readSafeText(path.join(ghWfDir, name));
       if (!text) continue;
       const wfTitle = /^\s*name\s*:\s*["']?([^"'#\r\n]{1,80})["']?\s*$/m.exec(text)?.[1]?.trim() || name;
-      for (const m of text.matchAll(/^\s*-\s*cron\s*:\s*["']([^"'\r\n]{3,120})["']/gm)) {
-        const schedule = m[1].trim();
+      for (const m of text.matchAll(
+        /^\s*-\s*cron\s*:\s*(?:"([^"\r\n]{3,120})"|'([^'\r\n]{3,120})'|([^#'"\r\n]{3,120}))(?:\s*(?:#.*)?)?$/gm,
+      )) {
+        const schedule = (m[1] ?? m[2] ?? m[3] ?? "").trim();
         if (!schedule) continue;
         out.push({ provider: "github-actions", file: relFile, schedule, target: wfTitle });
         if (out.length >= MAX_CRON_ENTRIES) break;
@@ -282,12 +336,22 @@ export function generateHandoverRunbook(root: string, lang: "vi" | "en"): Handov
     }
   }
 
-  const allSpecs = listSpecs(root);
+  let allSpecs: SpecSummary[] = [];
+  try {
+    allSpecs = listSpecs(root);
+  } catch {
+    allSpecs = [];
+  }
   const discoveryBullets = extractDiscoveryBullets(root, allSpecs);
   const hasMemory = Boolean(readSafeText(path.join(root, ".vibecode", "memory.md")));
   const crons = extractCrons(root);
   const workflows = listWorkflowSummaries(root);
-  const evals = discoverEvalSuites(root);
+  let evals: string[] = [];
+  try {
+    evals = discoverEvalSuites(root);
+  } catch {
+    evals = [];
+  }
   const envNames = collectEnvVarNames(root);
 
   const lines: string[] = [];

@@ -7,6 +7,9 @@ import { JsonLineReader, runProcess, type ProcessInput } from "./cli-process.ts"
 import { CLIENT_INFO } from "./client-info.ts";
 import {
   authorizeHarnessCommand,
+  isWindowsReservedDevicePath,
+  MAX_WEB_REDIRECTS,
+  pinnedHttpsGet,
   resolveSafePublicHttpsTarget,
   scrubHarnessOutput,
   type HarnessApprovalFn,
@@ -129,11 +132,16 @@ function realPlace(target: string): string {
 /** The path inside the folder that an agent may use, or null. */
 function allowedPath(cwd: string, target: string): string | null {
   if (!target) return null;
-  const full = realPlace(path.resolve(cwd, target.replace(/^file:\/\/\/?(?=[a-z]:|\/)/i, "")));
+  const cleanedTarget = target.replace(/^file:\/\/\/?(?=[a-z]:|\/)/i, "");
+  const prelimRel = path.isAbsolute(cleanedTarget) ? path.relative(cwd, cleanedTarget) : cleanedTarget;
+  if (isWindowsReservedDevicePath(prelimRel)) return null;
+  const full = realPlace(path.resolve(cwd, cleanedTarget));
   const inside = path.relative(fs.realpathSync(cwd), full);
   if (inside.startsWith("..") || path.isAbsolute(inside)) return null;
   const rel = inside.replaceAll("\\", "/");
-  return isSecretFile(rel) || /(^|\/)\.git(\/|$)/i.test(rel) ? null : full;
+  return isWindowsReservedDevicePath(rel) || isSecretFile(rel) || /(^|\/)\.git(\/|$)/i.test(rel)
+    ? null
+    : full;
 }
 
 function selectOneTimeOutcome(params: Json, allowed: boolean): Json {
@@ -214,6 +222,8 @@ export interface AcpPermissionContext {
   readonly requestApproval?: HarnessApprovalFn;
   readonly revalidateMcpServer?: AgentRunRequest["revalidateMcpServer"];
   readonly lookupImpl?: (hostname: string) => Promise<readonly { address: string }[]>;
+  readonly fetchImpl?: typeof fetch;
+  readonly disableTools?: boolean;
   readonly onBeforeMutate?: () => void | Promise<void>;
   readonly onBeforeCommand?: () => void | Promise<void>;
 }
@@ -224,6 +234,9 @@ export interface AcpPermissionContext {
  * `allow_once` / `reject_once` semantics.
  */
 export async function decidePermissionAsync(params: Json, ctx: AcpPermissionContext): Promise<Json> {
+  if (ctx.disableTools) {
+    return selectOneTimeOutcome(params, false);
+  }
   const call = obj(params.toolCall);
   const kind = str(call.kind);
 
@@ -244,6 +257,34 @@ export async function decidePermissionAsync(params: Json, ctx: AcpPermissionCont
   }
 
   if (kind === "execute") {
+    const rawInput = obj(call.rawInput);
+    let rootReal: string;
+    try {
+      rootReal = fs.realpathSync(ctx.cwd);
+    } catch {
+      return selectOneTimeOutcome(params, false);
+    }
+    for (const dirCandidate of [rawInput.cwd, rawInput.directory, rawInput.workdir, call.cwd]) {
+      if (dirCandidate === undefined || dirCandidate === null || dirCandidate === "") continue;
+      if (typeof dirCandidate !== "string") {
+        return selectOneTimeOutcome(params, false);
+      }
+      const cleanedDir = dirCandidate.trim().replace(/^file:\/\/\/?(?=[a-z]:|\/)/i, "");
+      if (!cleanedDir || isWindowsReservedDevicePath(cleanedDir)) {
+        return selectOneTimeOutcome(params, false);
+      }
+      try {
+        if (realPlace(path.resolve(ctx.cwd, cleanedDir)) !== rootReal) {
+          return selectOneTimeOutcome(params, false);
+        }
+      } catch {
+        return selectOneTimeOutcome(params, false);
+      }
+    }
+    const execPlaces = list(call.locations).map((l) => str(l.path));
+    if (!execPlaces.every((place) => allowedPath(ctx.cwd, place) !== null)) {
+      return selectOneTimeOutcome(params, false);
+    }
     const command = extractAcpCommand(call);
     const auth = await authorizeHarnessCommand({
       cwd: ctx.cwd,
@@ -267,13 +308,54 @@ export async function decidePermissionAsync(params: Json, ctx: AcpPermissionCont
     const rawUrl = extractAcpFetchUrl(call);
     if (!rawUrl) return selectOneTimeOutcome(params, false);
     try {
-      const target = await resolveSafePublicHttpsTarget(rawUrl, ctx.lookupImpl);
+      let currentTarget = await resolveSafePublicHttpsTarget(rawUrl, ctx.lookupImpl);
       const approved = await ctx.requestApproval({
         kind: "web-fetch",
         title: tr("Cho phép AI đọc trang web công khai?"),
-        detail: target.url.toString(),
+        detail: currentTarget.url.toString(),
       });
-      return selectOneTimeOutcome(params, !ctx.signal.aborted && Boolean(approved));
+      if (!approved || ctx.signal.aborted) {
+        return selectOneTimeOutcome(params, false);
+      }
+      // Re-resolve DNS after modal approval to defeat post-modal DNS rebinding to private/loopback IPs.
+      currentTarget = await resolveSafePublicHttpsTarget(currentTarget.url.toString(), ctx.lookupImpl);
+
+      for (let hop = 0; hop <= MAX_WEB_REDIRECTS; hop++) {
+        const hopSignal = AbortSignal.any([ctx.signal, AbortSignal.timeout(15_000)]);
+        const res = ctx.fetchImpl
+          ? await ctx.fetchImpl(currentTarget.url.toString(), {
+              method: "GET",
+              redirect: "manual",
+              signal: hopSignal,
+            })
+          : await pinnedHttpsGet(currentTarget, hopSignal);
+        await res.body?.cancel().catch(() => {});
+        if (res.status >= 300 && res.status < 400) {
+          const location = res.headers.get("location");
+          if (!location || hop === MAX_WEB_REDIRECTS) {
+            return selectOneTimeOutcome(params, false);
+          }
+          let nextTarget = await resolveSafePublicHttpsTarget(
+            new URL(location, currentTarget.url).toString(),
+            ctx.lookupImpl,
+          );
+          if (nextTarget.url.origin.toLowerCase() !== currentTarget.url.origin.toLowerCase()) {
+            const redirectApproved = await ctx.requestApproval({
+              kind: "web-fetch",
+              title: tr("Cho phép AI đọc trang web công khai?"),
+              detail: nextTarget.url.toString(),
+            });
+            if (!redirectApproved || ctx.signal.aborted) {
+              return selectOneTimeOutcome(params, false);
+            }
+            nextTarget = await resolveSafePublicHttpsTarget(nextTarget.url.toString(), ctx.lookupImpl);
+          }
+          currentTarget = nextTarget;
+          continue;
+        }
+        break;
+      }
+      return selectOneTimeOutcome(params, !ctx.signal.aborted);
     } catch {
       return selectOneTimeOutcome(params, false);
     }
@@ -601,15 +683,18 @@ export function createAcpBackend(
       let usage: AgentResult["usage"];
       const timeout = AbortSignal.timeout(req.timeoutMs);
       const runSignal = AbortSignal.any([req.signal, timeout]);
-      const allowedMcp = filterMcpGrantsForTurn(req.mcpServers, req.access, {
-        canPromptPerCall: Boolean(req.requestApproval),
-      });
+      const allowedMcp = req.disableTools
+        ? []
+        : filterMcpGrantsForTurn(req.mcpServers, req.access, {
+            canPromptPerCall: Boolean(req.requestApproval),
+          });
       const allowCommand =
+        !req.disableTools &&
         req.access === "edit" &&
         req.commandPolicy !== undefined &&
         req.commandPolicy.mode !== "off" &&
         (req.commandPolicy.mode === "approved-scripts" || Boolean(req.requestApproval));
-      const allowWebFetch = Boolean(req.allowWebFetch && req.requestApproval);
+      const allowWebFetch = Boolean(!req.disableTools && req.allowWebFetch && req.requestApproval);
       const capabilities: AcpCapabilityFlags = {
         allowCommand,
         allowMcp: allowedMcp.length > 0,
@@ -661,6 +746,7 @@ export function createAcpBackend(
               mcpServers: allowedMcp,
               requestApproval: req.requestApproval,
               revalidateMcpServer: req.revalidateMcpServer,
+              disableTools: req.disableTools,
               onBeforeMutate: allowCommand ? ensureCheckpoint : undefined,
               onBeforeCommand: () => {
                 ranCheckCommand = true;
@@ -673,6 +759,10 @@ export function createAcpBackend(
             return decision;
           }
           if (method === "fs/read_text_file") {
+            if (req.disableTools) {
+              denied.add("read");
+              throw new Error("Tools are disabled for this run");
+            }
             const file = allowedPath(req.cwd, str(params.path));
             const content = file && fs.existsSync(file) ? decodeText(fs.readFileSync(file)) : null;
             if (content === null) throw new Error("File not available");
@@ -681,7 +771,7 @@ export function createAcpBackend(
             return { content: params.line || params.limit ? lines.slice(from, from + (num(params.limit) || lines.length)).join("\n") : content };
           }
           if (method === "fs/write_text_file") {
-            const file = req.access === "edit" ? allowedPath(req.cwd, str(params.path)) : null;
+            const file = !req.disableTools && req.access === "edit" ? allowedPath(req.cwd, str(params.path)) : null;
             if (!file) {
               denied.add("write");
               throw new Error("Writing is not allowed here");
@@ -718,10 +808,12 @@ export function createAcpBackend(
             dropImages = saved.remove;
             imageNote = `Attached images, open them first: ${saved.paths.map((p) => insideFolder(req.cwd, p)).join(", ")}`;
           }
-          const files = listFiles(req.cwd);
-          const shellRule = allowCommand
-            ? "You have no interactive terminal. You may propose single verification commands inside the current folder when permitted."
-            : "You have no terminal: shell commands are refused. Use only your tools for files, and only inside the current folder.";
+          const files = req.disableTools ? "" : listFiles(req.cwd);
+          const shellRule = req.disableTools
+            ? "Tools and terminal access are strictly disabled for this task. Answer directly from the prompt without calling any tool."
+            : allowCommand
+              ? "You have no interactive terminal. You may propose single verification commands inside the current folder when permitted."
+              : "You have no terminal: shell commands are refused. Use only your tools for files, and only inside the current folder.";
           const text = [
             req.instructions,
             shellRule,

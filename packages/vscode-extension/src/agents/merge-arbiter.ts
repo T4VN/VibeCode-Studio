@@ -39,17 +39,21 @@ export type MergeArbiterFailureReason =
   | "ai-declined"
   | "failed";
 
+export class ArbiterTaintedCopyError extends Error {}
+
 export type MergeArbiterResult =
   | {
       readonly ok: true;
       readonly content: string;
       readonly explanation: string;
+      readonly backendInvoked?: boolean;
       readonly usage?: AgentUsage;
       readonly costUsd?: number;
     }
   | {
       readonly ok: false;
       readonly reason: MergeArbiterFailureReason;
+      readonly backendInvoked?: boolean;
       readonly usage?: AgentUsage;
       readonly costUsd?: number;
     };
@@ -505,7 +509,7 @@ export async function runMergeArbiterForFile(opts: {
   readonly timeoutMs?: number;
 }): Promise<MergeArbiterResult> {
   const blocked = checkMergeArbiterEligibility(opts.input);
-  if (blocked) return { ok: false, reason: blocked };
+  if (blocked) return { ok: false, reason: blocked, backendInvoked: false };
 
   const cleanPath = normalizeRelPath(opts.input.path);
   const prompt = [
@@ -517,25 +521,43 @@ export async function runMergeArbiterForFile(opts: {
     "Return JSON matching { resolved, mergedContent, explanation }.",
   ].join("\n\n");
 
-  const res = await opts.arbiter.backend.run(
-    {
-      cwd: opts.cwd,
-      access: "read",
-      instructions: ARBITER_INSTRUCTIONS,
-      prompt,
-      model: opts.arbiter.model,
-      effort: opts.arbiter.effort,
-      outputSchema: ARBITER_SCHEMA,
-      timeoutMs: opts.timeoutMs ?? DEFAULT_ARBITER_TIMEOUT_MS,
-      signal: opts.signal,
-      commandPolicy: { mode: "off", approvedCommands: [], approvedScripts: "" },
-      allowWebFetch: false,
-      mcpServers: [],
-    },
-    () => {},
-  );
+  const checkpoint = captureCopyCheckpoint(opts.cwd);
+  let res: Awaited<ReturnType<typeof opts.arbiter.backend.run>>;
+  try {
+    res = await opts.arbiter.backend.run(
+      {
+        cwd: opts.cwd,
+        access: "read",
+        instructions: ARBITER_INSTRUCTIONS,
+        prompt,
+        model: opts.arbiter.model,
+        effort: opts.arbiter.effort,
+        outputSchema: ARBITER_SCHEMA,
+        timeoutMs: opts.timeoutMs ?? DEFAULT_ARBITER_TIMEOUT_MS,
+        signal: opts.signal,
+        commandPolicy: { mode: "off", approvedCommands: [], approvedScripts: "" },
+        allowWebFetch: false,
+        mcpServers: [],
+        disableTools: true,
+      },
+      () => {},
+    );
+  } finally {
+    let restored = false;
+    try {
+      restored = restoreCopyCheckpoint(opts.cwd, checkpoint);
+    } catch {
+      restored = false;
+    }
+    if (!restored) {
+      throw new ArbiterTaintedCopyError(
+        tr`${opts.arbiter.backend.label} đã sửa tệp trong khi chỉ được phép đọc. Đã dừng lượt chạy.`,
+      );
+    }
+  }
 
   const meta = {
+    backendInvoked: true as const,
     ...(res.usage ? { usage: res.usage } : {}),
     ...(typeof res.costUsd === "number" && Number.isFinite(res.costUsd) ? { costUsd: res.costUsd } : {}),
   };
@@ -643,11 +665,7 @@ export async function resolveSemanticMergeConflicts(opts: {
   readonly costUsd?: number;
 }> {
   const uniqueClashes = [...new Set(opts.clashes.map(normalizeRelPath).filter(Boolean))];
-  if (
-    uniqueClashes.length === 0 ||
-    uniqueClashes.length > MAX_ARBITER_FILES_PER_RUN ||
-    (opts.maxCalls !== undefined && uniqueClashes.length > opts.maxCalls)
-  ) {
+  if (uniqueClashes.length === 0 || uniqueClashes.length > MAX_ARBITER_FILES_PER_RUN) {
     return { ok: false, mergedPaths: [], callsUsed: 0 };
   }
 
@@ -675,30 +693,37 @@ export async function resolveSemanticMergeConflicts(opts: {
     ) {
       return { ok: false, mergedPaths: [], callsUsed, usage: totalUsage, costUsd: totalCostUsd };
     }
-    const baseContent =
-      oursChange.kind === "added" && theirsChange.kind === "added"
-        ? ""
-        : (oursChange.baseContent ?? theirsChange.baseContent ?? opts.copy.originalText(oursChange));
+    const baseContent = opts.copy.preForkBaselineText(opts.fork, rel, oursChange, theirsChange);
     if (typeof baseContent !== "string") {
       return { ok: false, mergedPaths: [], callsUsed, usage: totalUsage, costUsd: totalCostUsd };
     }
 
-    callsUsed++;
+    const input: MergeArbiterInput = {
+      path: rel,
+      baseContent,
+      oursContent: oursChange.content,
+      theirsContent: theirsChange.content,
+      oursLabel: "Coder 1",
+      theirsLabel: "Coder 2",
+      taskSummary: opts.taskSummary,
+    };
+    if (checkMergeArbiterEligibility(input) !== null) {
+      return { ok: false, mergedPaths: [], callsUsed, usage: totalUsage, costUsd: totalCostUsd };
+    }
+    if (opts.maxCalls !== undefined && callsUsed >= opts.maxCalls) {
+      return { ok: false, mergedPaths: [], callsUsed, usage: totalUsage, costUsd: totalCostUsd };
+    }
+
     const res = await runMergeArbiterForFile({
-      input: {
-        path: rel,
-        baseContent,
-        oursContent: oursChange.content,
-        theirsContent: theirsChange.content,
-        oursLabel: "Coder 1",
-        theirsLabel: "Coder 2",
-        taskSummary: opts.taskSummary,
-      },
+      input,
       arbiter: opts.arbiter,
       cwd: opts.copy.dir,
       signal: opts.signal,
       timeoutMs: opts.timeoutMs,
     });
+    if (res.backendInvoked) {
+      callsUsed++;
+    }
     if (res.usage) totalUsage = addAgentUsage(totalUsage, res.usage);
     if (typeof res.costUsd === "number" && Number.isFinite(res.costUsd)) {
       totalCostUsd = (totalCostUsd ?? 0) + res.costUsd;

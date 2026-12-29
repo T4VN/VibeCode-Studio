@@ -62,7 +62,7 @@ const MAX_READ_CHARS = 24_000;
 const MAX_CMD_OUTPUT_CHARS = 8_000;
 const MAX_WEB_OUTPUT_CHARS = 16_000;
 const MAX_WEB_DOWNLOAD_BYTES = 512 * 1024;
-const MAX_WEB_REDIRECTS = 3;
+export const MAX_WEB_REDIRECTS = 3;
 const MAX_TOOL_NAME_LEN = 64;
 const REGEX_WORKER_TIMEOUT_MS = 250;
 
@@ -321,6 +321,20 @@ export function scrubHarnessOutput(text: string): string {
 
 const cleanPath = (raw: string): string => raw.trim().replaceAll("\\", "/").replace(/^\.\//, "");
 
+const WINDOWS_RESERVED_DEVICE_SEGMENT_RE =
+  /^(?:con|prn|aux|nul|com[1-9\u00b9\u00b2\u00b3]|lpt[1-9\u00b9\u00b2\u00b3])(?:\..*)?$/i;
+
+/** True when any path segment is a Windows reserved DOS/NTFS device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9). */
+export function isWindowsReservedDevicePath(rawPath: string): boolean {
+  const normalized = rawPath.trim().replaceAll("\\", "/");
+  if (!normalized) return false;
+  for (const rawSeg of normalized.split("/")) {
+    const seg = rawSeg.replace(/[. ]+$/, "");
+    if (seg && WINDOWS_RESERVED_DEVICE_SEGMENT_RE.test(seg)) return true;
+  }
+  return false;
+}
+
 function isSameExistingDiskFile(cwd: string, relA: string, relB: string): boolean {
   try {
     const fullA = path.join(cwd, relA);
@@ -357,6 +371,7 @@ function assertSafeProjectPath(cwd: string, rawRel: string): string {
     !rel ||
     path.isAbsolute(rel) ||
     /[<>:"|?*\u0000-\u001f]/.test(rel) ||
+    isWindowsReservedDevicePath(rel) ||
     segments.some((s) => !s || /^\.+$/.test(s) || /[. ]$/.test(s) || /^(\.git|git~\d+|node_modules)$/i.test(s)) ||
     isSecretFile(rel);
   if (unsafe) throw new Error(tr`Đường dẫn không được phép: ${rawRel}`);
@@ -534,7 +549,7 @@ export async function assertSafePublicHttpsUrl(
   return target.url;
 }
 
-function pinnedHttpsGet(target: ValidatedHttpsTarget, signal: AbortSignal): Promise<Response> {
+export function pinnedHttpsGet(target: ValidatedHttpsTarget, signal: AbortSignal): Promise<Response> {
   const host = target.url.hostname.replace(/^\[|\]$/g, "");
   return new Promise<Response>((resolve, reject) => {
     const req = https.request(

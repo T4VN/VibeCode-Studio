@@ -348,8 +348,13 @@ test("Flow Diagram runtime & TeamBoardPanel: viewMode persistence, Inspector cli
     textContent = "";
     innerHTML = "";
     clientWidth = 1200;
+    offsetWidth = 300;
+    offsetHeight = 360;
+    scrollHeight = 360;
     scrollLeft = 0;
     scrollTop = 0;
+    rect = { left: 20, top: 560, bottom: 592, width: 280, height: 32 };
+    attrs = new Map<string, string>();
     style: Record<string, string> = {};
     dataset: Record<string, string> = {};
     focused = false;
@@ -385,11 +390,36 @@ test("Flow Diagram runtime & TeamBoardPanel: viewMode persistence, Inspector cli
     focus() {
       this.focused = true;
     }
+    getBoundingClientRect() {
+      return this.rect;
+    }
+    setAttribute(k: string, v: string) {
+      this.attrs.set(k, v);
+    }
+    getAttribute(k: string) {
+      return this.attrs.get(k) ?? null;
+    }
+    removeAttribute(k: string) {
+      this.attrs.delete(k);
+    }
+    matches() {
+      return false;
+    }
+    showPopover() {
+      this.attrs.set("open", "");
+    }
+    hidePopover() {
+      this.attrs.delete("open");
+    }
     closest(sel: string) {
       if (sel === ".tb-flow-node" && this.#classes.has("tb-flow-node")) return this;
       return null;
     }
     querySelector(sel: string): FakeEl | null {
+      if (sel === "[data-combo-trigger]") return this.children.find((c) => "comboTrigger" in c.dataset) ?? null;
+      if (sel === ".tb-combo-search") return this.children.find((c) => c.classList.contains("tb-combo-search")) ?? null;
+      if (sel === ".tb-combo-list") return this.children.find((c) => c.classList.contains("tb-combo-list")) ?? null;
+      if (sel === ".tb-combo-empty") return this.children.find((c) => c.classList.contains("tb-combo-empty")) ?? null;
       return this.querySelectorAll(sel)[0] ?? null;
     }
     querySelectorAll(sel: string): FakeEl[] {
@@ -404,6 +434,9 @@ test("Flow Diagram runtime & TeamBoardPanel: viewMode persistence, Inspector cli
     }
   }
 
+  const boardShell = new FakeEl({ classes: ["board-shell"], dataset: { viewMode: "board" } });
+  const modeBoardBtn = new FakeEl({ dataset: { viewMode: "board" } });
+  const modeFlowBtn = new FakeEl({ dataset: { viewMode: "flow" } });
   const plannerNode = new FakeEl({ classes: ["tb-flow-node"], dataset: { flowInspect: "planner" } });
   const coderNode = new FakeEl({ classes: ["tb-flow-node"], dataset: { flowInspect: "coder" } });
   const enableParallelBtn = new FakeEl({ classes: ["tb-flow-node"], dataset: { flowEnableParallel: "true" } });
@@ -416,17 +449,27 @@ test("Flow Diagram runtime & TeamBoardPanel: viewMode persistence, Inspector cli
   const inspectorTitle = new FakeEl({ id: "vb-inspector-title" });
   const inspectorEl = new FakeEl({ id: "vb-flow-inspector", hidden: true, children: [plannerSec, coderSec] });
 
+  // Searchable combobox fixture for 360x700 clamping & synchronous <1ms double-Escape test
+  const comboSel = new FakeEl({ id: "vb-role-planner", value: "" });
+  const comboBtn = new FakeEl({ dataset: { comboTrigger: "vb-role-planner" } });
+  const comboSearch = new FakeEl({ classes: ["tb-combo-search"] });
+  const comboList = new FakeEl({ classes: ["tb-combo-list"] });
+  const comboPop = new FakeEl({ id: "vb-role-planner-pop", children: [comboSearch, comboList] });
+  const comboWrap = new FakeEl({ dataset: { comboFor: "vb-role-planner", comboSlot: "planner" }, children: [comboSel, comboBtn, comboPop] });
+
   const byId = new Map<string, FakeEl>([
     ["vb-flow-canvas", flowCanvas],
     ["vb-flow-viewport", flowViewport],
     ["vb-flow-inspector", inspectorEl],
     ["vb-inspector-title", inspectorTitle],
     ["vb-inspector-close", inspectorCloseBtn],
+    ["vb-role-planner", comboSel],
+    ["vb-role-planner-pop", comboPop],
   ]);
 
   const fakeWindow: Record<string, unknown> = {
-    innerWidth: 1280,
-    innerHeight: 800,
+    innerWidth: 360,
+    innerHeight: 700,
     addEventListener: () => {},
   };
   const fakeDocument = {
@@ -434,12 +477,16 @@ test("Flow Diagram runtime & TeamBoardPanel: viewMode persistence, Inspector cli
     querySelector: (sel: string) => {
       if (sel === '.tb-flow-node[data-flow-inspect="planner"]') return plannerNode;
       if (sel === '.tb-flow-node[data-flow-inspect="coder"]') return coderNode;
+      if (sel === '[aria-controls="vb-role-planner-pop"]') return comboBtn;
       return null;
     },
     querySelectorAll: (sel: string) => {
+      if (sel === "[data-view-mode]") return [boardShell, modeBoardBtn, modeFlowBtn];
+      if (sel === "button[data-view-mode]") return [modeBoardBtn, modeFlowBtn];
       if (sel === "[data-flow-inspect]") return [plannerNode, coderNode];
       if (sel === ".tb-flow-node" || sel === ".tb-flow-node.is-selected") return [plannerNode, coderNode];
       if (sel === "[data-flow-enable-parallel]") return [enableParallelBtn];
+      if (sel === "[data-combo-for]") return [comboWrap];
       return [];
     },
     addEventListener: (ev: string, fn: (e: unknown) => void) => {
@@ -457,6 +504,15 @@ test("Flow Diagram runtime & TeamBoardPanel: viewMode persistence, Inspector cli
     acquireVsCodeApi: () => ({ postMessage: (m: unknown) => postedFromScript.push(m) }),
     setTimeout,
     clearTimeout,
+  });
+
+  // 0) (#43) Clicks bubbling to .board-shell[data-view-mode] must NOT post setViewMode; only mode buttons do
+  boardShell.dispatch("click");
+  assert.equal(postedFromScript.length, 0, ".board-shell must not have a mode-switch click listener");
+  modeFlowBtn.dispatch("click");
+  assert.deepEqual(JSON.parse(JSON.stringify(postedFromScript.pop())), {
+    type: "setViewMode",
+    viewMode: "flow",
   });
 
   // 1) Clicking ghost parallel card enables parallelCoders immediately
@@ -481,7 +537,21 @@ test("Flow Diagram runtime & TeamBoardPanel: viewMode persistence, Inspector cli
   assert.equal(inspectorTitle.textContent, "Planner Seat");
   assert.equal(plannerFocusBtn.focused, true);
 
-  // 4) First Escape closes Inspector and restores focus to plannerNode WITHOUT closing TeamBoardPanel
+  // 4) Opening combobox at 360x700 clamps maxHeight + top inside viewport, and synchronous <1ms double-Escape closes popover -> Inspector!
+  comboBtn.dispatch("click");
+  const popTop = Number.parseInt(comboPop.style.top, 10);
+  const popMaxH = Number.parseInt(comboPop.style.maxHeight, 10);
+  assert.ok(popTop >= 8, `Expected popTop >= 8, got ${popTop}`);
+  assert.ok(
+    popTop + Math.min(popMaxH, comboPop.offsetHeight) <= 700 - 8,
+    `Expected combobox bottom <= 692 at 360x700, got top=${popTop} maxH=${popMaxH}`,
+  );
+  // First Escape inside combobox search closes popover synchronously (without firing async toggle event!)
+  comboSearch.dispatch("keydown", { key: "Escape" });
+  assert.equal(comboBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(inspectorEl.hidden, false, "1st Escape on open combobox must keep Inspector open");
+
+  // Immediate (<1ms) second Escape closes Inspector and restores focus to plannerNode WITHOUT closing TeamBoardPanel
   plannerNode.focused = false;
   for (const fn of docListeners.get("keydown") ?? []) {
     fn({ key: "Escape", preventDefault() {} });
@@ -490,7 +560,7 @@ test("Flow Diagram runtime & TeamBoardPanel: viewMode persistence, Inspector cli
   assert.equal(plannerNode.focused, true);
   assert.equal(postedFromScript.some((m) => (m as { type?: string }).type === "close"), false);
 
-  // 5) Second Escape (now that Inspector is closed) posts { type: "close" }
+  // 5) Third Escape (now that Inspector is closed) posts { type: "close" }
   for (const fn of docListeners.get("keydown") ?? []) {
     fn({ key: "Escape", preventDefault() {} });
   }

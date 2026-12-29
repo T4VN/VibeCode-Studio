@@ -30,6 +30,7 @@ import { sanitizeCustomRoles, type CustomRoleConfig } from "./custom-roles.ts";
 import {
   buildMeetingSpecPrompt,
   filterMeetingSpecFiles,
+  parseRoundtableMentions,
   runMeeting,
   runRoundtableTurn,
   type MeetingDecisions,
@@ -725,7 +726,25 @@ export class AgentController {
       } else {
         mcpServers = [];
       }
-      return { liveCfg, fdeEnabled, allowWebFetch, commandPolicy, activePowerMcpIds, mcpServers };
+      const revalidateMcpServer = async (serverId: string) => {
+        const currentCfg = vscode.workspace.getConfiguration("vibecode");
+        if (!currentCfg.get<boolean>("fde.enabled", false)) return null;
+        const allServers = sanitizeMcpServers(currentCfg.get<unknown>("mcp.servers"));
+        const allowed = selectMcpServersForTurn(allServers, activePowerMcpIds);
+        const srv = allowed.find((s) => s.id === serverId);
+        if (!srv) return null;
+        const token = this.#secrets ? await readMcpToken(this.#secrets, srv.id, srv.url) : undefined;
+        return { server: srv, token };
+      };
+      return {
+        liveCfg,
+        fdeEnabled,
+        allowWebFetch,
+        commandPolicy,
+        activePowerMcpIds,
+        mcpServers,
+        revalidateMcpServer,
+      };
     };
     if (isCliAgentId(id)) {
       // Used by Chat (#chatWith), Team, Autopilot, Custom Roles and Fallbacks so every CLI run updates daily usage once.
@@ -733,13 +752,14 @@ export class AgentController {
       const backend: AgentBackend = {
         ...raw,
         run: async (req, onEvent) => {
-          const { fdeEnabled, allowWebFetch, commandPolicy, mcpServers } =
+          const { fdeEnabled, allowWebFetch, commandPolicy, mcpServers, revalidateMcpServer } =
             await resolveGrants(req);
           const enrichedReq: AgentRunRequest = {
             ...req,
             allowWebFetch,
             commandPolicy,
             mcpServers,
+            revalidateMcpServer: req.revalidateMcpServer ?? revalidateMcpServer,
             requestApproval: unattended ? undefined : (req.requestApproval ?? approvalFn),
           };
           const trace =
@@ -795,8 +815,14 @@ export class AgentController {
       label: `${provider} API`,
       isolateReads: false,
       run: async (req, onEvent) => {
-        const { liveCfg, fdeEnabled, allowWebFetch, commandPolicy, activePowerMcpIds, mcpServers } =
-          await resolveGrants(req);
+        const {
+          liveCfg,
+          fdeEnabled,
+          allowWebFetch,
+          commandPolicy,
+          mcpServers,
+          revalidateMcpServer,
+        } = await resolveGrants(req);
         const nativeTools = liveCfg.get<boolean>("agents.nativeTools", true);
         const trace =
           fdeEnabled && traceMode !== "none" && this.#traceStore
@@ -810,16 +836,7 @@ export class AgentController {
           commandPolicy,
           allowWebFetch,
           mcpServers,
-          revalidateMcpServer: async (serverId: string) => {
-            const currentCfg = vscode.workspace.getConfiguration("vibecode");
-            if (!currentCfg.get<boolean>("fde.enabled", false)) return null;
-            const allServers = sanitizeMcpServers(currentCfg.get<unknown>("mcp.servers"));
-            const allowed = selectMcpServersForTurn(allServers, activePowerMcpIds);
-            const srv = allowed.find((s) => s.id === serverId);
-            if (!srv) return null;
-            const token = this.#secrets ? await readMcpToken(this.#secrets, srv.id, srv.url) : undefined;
-            return { server: srv, token };
-          },
+          revalidateMcpServer: req.revalidateMcpServer ?? revalidateMcpServer,
           hasPriorCopyChanges: runOpts?.copy
             ? async (cwd: string) =>
                 path.resolve(cwd) !== path.resolve(runOpts.copy!.dir) ||
@@ -1230,7 +1247,10 @@ export class AgentController {
     return "cancel";
   }
 
-  async #assembleMeetingCrew(chosen: AgentEngine): Promise<Crew | null> {
+  async #assembleMeetingCrew(
+    chosen: AgentEngine,
+    requiredSeats?: ReadonlySet<MeetingSeat>,
+  ): Promise<Crew | null> {
     const { roles } = readAgentSettings();
     const engine: AgentId =
       chosen === "api"
@@ -1241,7 +1261,10 @@ export class AgentController {
       coder: roles.coder || engine,
       reviewer: roles.reviewer || engine,
     };
-    for (const id of new Set<AgentId>(Object.values(ids))) {
+    const seatsToValidate: readonly MeetingSeat[] = requiredSeats
+      ? (["planner", "coder", "reviewer"] as const).filter((seat) => requiredSeats.has(seat))
+      : ["planner", "coder", "reviewer"];
+    for (const id of new Set<AgentId>(seatsToValidate.map((seat) => ids[seat]))) {
       if (!(await this.#ensureReady(id))) return null;
     }
     return {
@@ -1315,7 +1338,14 @@ export class AgentController {
   }
 
   async roundtable(req: RoundtableRunRequest): Promise<RoundtableTurnOutcome | null> {
-    const crew = await this.#assembleMeetingCrew(req.engine);
+    const addressedRoles = parseRoundtableMentions(req.message);
+    const seatOfRole: Readonly<Record<MeetingRoleId, MeetingSeat>> = {
+      product: "planner",
+      tech: "coder",
+      risk: "reviewer",
+    };
+    const requiredSeats = new Set<MeetingSeat>(addressedRoles.map((role) => seatOfRole[role]));
+    const crew = await this.#assembleMeetingCrew(req.engine, requiredSeats);
     if (!crew) return null;
     const { roleModels } = readAgentSettings();
     const rtOpts: MemberRunOptions = {

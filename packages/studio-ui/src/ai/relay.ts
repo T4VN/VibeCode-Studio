@@ -124,6 +124,7 @@ export function parseVibeFilesFromResponse(rawText: string): VirtualFile[] {
 
 const THINK_OPEN = "<think>";
 const THINK_CLOSE = "</think>";
+const MAX_LEADING_THINK_WS = 4_096;
 
 /**
  * Splits an optional leading `<think>...</think>` block (used by DeepSeek-R1, Qwen3, Ollama, vLLM)
@@ -133,12 +134,12 @@ export function splitLeadingThinkBlock(raw: string): { readonly thinking: string
   const openMatch = /^\s*<think>(?:\r?\n)?/i.exec(raw);
   if (!openMatch) return { thinking: "", text: raw };
   const body = raw.slice(openMatch[0].length);
-  const closeIdx = body.toLowerCase().indexOf(THINK_CLOSE);
-  if (closeIdx === -1) {
+  const closeMatch = /<\/think>/i.exec(body);
+  if (!closeMatch) {
     return { thinking: body, text: "" };
   }
-  const thinking = body.slice(0, closeIdx);
-  const after = body.slice(closeIdx + THINK_CLOSE.length).replace(/^\r?\n/, "");
+  const thinking = body.slice(0, closeMatch.index);
+  const after = body.slice(closeMatch.index + closeMatch[0].length).replace(/^\r?\n/, "");
   return { thinking, text: after };
 }
 
@@ -166,11 +167,11 @@ export function createLeadingThinkSplitter(
   const handleThinking = (incoming: string): void => {
     buf += incoming;
     if (!buf) return;
-    const closeIdx = buf.toLowerCase().indexOf(THINK_CLOSE);
-    if (closeIdx !== -1) {
-      const thoughtPart = buf.slice(0, closeIdx);
+    const closeMatch = /<\/think>/i.exec(buf);
+    if (closeMatch) {
+      const thoughtPart = buf.slice(0, closeMatch.index);
       if (thoughtPart) onThinking?.(thoughtPart);
-      const after = buf.slice(closeIdx + THINK_CLOSE.length);
+      const after = buf.slice(closeMatch.index + closeMatch[0].length);
       buf = "";
       state = "after-close";
       handleAfterClose(after);
@@ -203,11 +204,8 @@ export function createLeadingThinkSplitter(
       buf += chunk;
       const firstNonWs = /\S/.exec(buf)?.index ?? -1;
       if (firstNonWs === -1) {
-        if (buf.length > 32) {
-          const out = buf;
-          buf = "";
-          state = "passthrough";
-          onText(out);
+        if (buf.length > MAX_LEADING_THINK_WS) {
+          buf = buf.slice(0, MAX_LEADING_THINK_WS);
         }
         return;
       }

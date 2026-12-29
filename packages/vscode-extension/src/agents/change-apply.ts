@@ -176,7 +176,7 @@ export async function applyChanges(
   const uniqueConflicts = () => [...new Set(conflicts)];
   let accepted = resolveChanges(eligibleSelected.filter((change) => !change.binary));
   const arbiterProposals = await collectArbiterProposals();
-  const nothing: AppliedChanges = {
+  const emptyResult = (): AppliedChanges => ({
     applied: [],
     conflicts: uniqueConflicts(),
     merged: [],
@@ -184,7 +184,7 @@ export async function applyChanges(
     undo: [],
     ...(pendingConfirmation.length > 0 ? { pendingConfirmation } : {}),
     ...(arbiterProposals.length > 0 ? { arbiterProposals } : {}),
-  };
+  });
   const scannedContent = new Map(
     accepted.map((item) => [item.change.path, item.resolvedContent ?? ""]),
   );
@@ -201,7 +201,7 @@ export async function applyChanges(
       { modal: true, detail: secrets.join("\n") },
       tr("Vẫn áp dụng"),
     ));
-    if (answer !== tr("Vẫn áp dụng")) return nothing;
+    if (answer !== tr("Vẫn áp dụng")) return emptyResult();
   }
 
   const deletions = accepted.filter(({ change }) => change.kind === "deleted");
@@ -212,7 +212,7 @@ export async function applyChanges(
       tr("Xóa"),
       tr("Giữ các tệp này"),
     ));
-    if (!answer) return nothing;
+    if (!answer) return emptyResult();
     if (answer !== tr("Xóa")) accepted = accepted.filter(({ change }) => change.kind !== "deleted");
   }
 
@@ -250,9 +250,9 @@ export async function applyChanges(
         tr("Vẫn áp dụng"),
       ),
     );
-    if (answer !== tr("Vẫn áp dụng")) return nothing;
+    if (answer !== tr("Vẫn áp dụng")) return emptyResult();
   }
-  if (accepted.length === 0) return nothing;
+  if (accepted.length === 0) return emptyResult();
 
   const edit = new vscode.WorkspaceEdit();
   const before = new Map<string, Uint8Array | null>();

@@ -5,8 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 import {
+  ArbiterTaintedCopyError,
   checkMergeArbiterEligibility,
   requiresExplicitApplyConfirmation,
+  resolveSemanticMergeConflicts,
   runMergeArbiterForFile,
   verifyNonConflictAnchorsPreserved,
 } from "../packages/vscode-extension/src/agents/merge-arbiter.ts";
@@ -152,6 +154,9 @@ test("verifyNonConflictAnchorsPreserved & runMergeArbiterForFile accept valid co
   const okArbiter = makeMember("api-openai", "Arbiter", async (req) => {
     assert.equal(req.access, "read");
     assert.equal(req.commandPolicy?.mode, "off");
+    assert.equal(req.disableTools, true);
+    // Simulate a misbehaving CLI writing a scratch file into copy.dir during read-only arbiter pass (#21)
+    fs.writeFileSync(path.join(req.cwd, "rogue-arbiter.txt"), "dirty", "utf8");
     return {
       status: "ok",
       text: "",
@@ -178,6 +183,7 @@ test("verifyNonConflictAnchorsPreserved & runMergeArbiterForFile accept valid co
     signal: new AbortController().signal,
   });
   assert.equal(mergedRes.ok, true);
+  assert.equal(fs.existsSync(path.join(copy.dir, "rogue-arbiter.txt")), false, "CopyCheckpoint must scrub dirty files");
   if (mergedRes.ok) {
     assert.equal(mergedRes.content, validMerged);
   }
@@ -398,4 +404,138 @@ test("change-apply: autoAccept withholds arbiterMergedPaths & alwaysAsks, and 3-
   assert.equal(conflictRes.arbiterProposals?.length, 1);
   assert.equal(conflictRes.arbiterProposals?.[0]?.content, "export const title = 'disk-edit + ai-edit';\n");
   assert.equal(fs.readFileSync(path.join(root, "arbiter.ts"), "utf8"), "export const title = 'disk-edit';\n");
+
+  // 3. (#20) Conflict arising between initial resolveChanges and post-openTextDocument re-check is reported in conflicts!
+  const racePath = path.join(root, "race.ts");
+  fs.writeFileSync(racePath, "export const r = 1;\n", "utf8");
+  const raceBaseHash = hashContent(fs.readFileSync(racePath));
+  let mutatedMidOpen = false;
+  const origOpenDoc = (await import("vscode")).workspace.openTextDocument;
+  (await import("vscode")).workspace.openTextDocument = async (uri: { fsPath: string }) => {
+    if (uri.fsPath === racePath && !mutatedMidOpen) {
+      mutatedMidOpen = true;
+      fs.writeFileSync(racePath, "export const r = 999;\n", "utf8");
+    }
+    return origOpenDoc(uri as never);
+  };
+  try {
+    const raceRes = await applyChanges(root, [
+      {
+        path: "race.ts",
+        kind: "modified",
+        content: "export const r = 2;\n",
+        binary: false,
+        baseHash: raceBaseHash,
+      },
+    ]);
+    assert.deepEqual(raceRes.applied, []);
+    assert.deepEqual(raceRes.conflicts, ["race.ts"]);
+  } finally {
+    (await import("vscode")).workspace.openTextDocument = origOpenDoc;
+  }
+});
+
+test("resolveSemanticMergeConflicts preserves pre-fork Autopilot edits (#23), skips budget on ineligible files (#24), and throws ArbiterTaintedCopyError if copy disappears (#21)", async (t) => {
+  const v0 = [
+    "export const autopatch = 'v0';",
+    "",
+    "export function compute(x: number) {",
+    "  return x;",
+    "}",
+    "",
+  ].join("\n");
+  // Simulate pre-fork Round 1 Autopilot edit in `copy` before `fork()` is created!
+  const v1PreFork = v0.replace("'v0'", "'v1-prefork-autopilot'");
+  const { copy } = await makeWorkspaceCopy(t, {
+    "src/shared.ts": v0,
+    ".vibecode/memory.md": "# Notes\n- rule 0\n",
+  });
+  fs.writeFileSync(path.join(copy.dir, "src/shared.ts"), v1PreFork, "utf8");
+
+  const fork = await copy.fork();
+  t.after(() => fork.dispose());
+
+  // Both lanes edit compute(x) starting from v1PreFork
+  fs.writeFileSync(
+    path.join(copy.dir, "src/shared.ts"),
+    v1PreFork.replace("return x;", "return x * 2;"),
+    "utf8",
+  );
+  fs.writeFileSync(
+    path.join(fork.dir, "src/shared.ts"),
+    v1PreFork.replace("return x;", "return x + 1;"),
+    "utf8",
+  );
+
+  // (#24) Ineligible blocked file clash (.vibecode/memory.md) consumes 0 backend calls!
+  fs.writeFileSync(path.join(copy.dir, ".vibecode/memory.md"), "# Notes\n- rule A\n", "utf8");
+  fs.writeFileSync(path.join(fork.dir, ".vibecode/memory.md"), "# Notes\n- rule B\n", "utf8");
+  let backendInvocations = 0;
+  const blockedOut = await resolveSemanticMergeConflicts({
+    copy,
+    fork,
+    clashes: [".vibecode/memory.md"],
+    arbiter: makeMember("api-openai", "Arbiter", async () => {
+      backendInvocations++;
+      return { status: "ok", text: "", deniedTools: [] };
+    }),
+    signal: new AbortController().signal,
+    maxCalls: 1,
+  });
+  assert.equal(blockedOut.ok, false);
+  assert.equal(blockedOut.callsUsed, 0);
+  assert.equal(backendInvocations, 0);
+
+  // Restore memory.md to pre-fork so only src/shared.ts clashes, and verify baseContent === v1PreFork (#23)!
+  fs.writeFileSync(path.join(copy.dir, ".vibecode/memory.md"), "# Notes\n- rule 0\n", "utf8");
+  fs.writeFileSync(path.join(fork.dir, ".vibecode/memory.md"), "# Notes\n- rule 0\n", "utf8");
+  let seenPrompt = "";
+  const okOut = await resolveSemanticMergeConflicts({
+    copy,
+    fork,
+    clashes: ["src/shared.ts"],
+    arbiter: makeMember("api-openai", "Arbiter", async (req) => {
+      seenPrompt = req.prompt;
+      return {
+        status: "ok",
+        text: "",
+        structured: {
+          resolved: true,
+          mergedContent: v1PreFork.replace("return x;", "return (x * 2) + 1;"),
+          explanation: "Combined both arithmetic transforms while preserving pre-fork constant.",
+        },
+        deniedTools: [],
+      };
+    }),
+    signal: new AbortController().signal,
+    maxCalls: 1,
+  });
+  assert.equal(okOut.ok, true);
+  assert.equal(okOut.callsUsed, 1);
+  assert.match(seenPrompt, /<base>\s*export const autopatch = 'v1-prefork-autopilot';/);
+  assert.match(fs.readFileSync(path.join(copy.dir, "src/shared.ts"), "utf8"), /v1-prefork-autopilot/);
+
+  // (#21) Unrecoverable copy restoration failure throws ArbiterTaintedCopyError
+  const doomedDir = fs.mkdtempSync(path.join(os.tmpdir(), "vb-arb-doomed-"));
+  fs.writeFileSync(path.join(doomedDir, "a.ts"), "export const a = 1;\n", "utf8");
+  await assert.rejects(
+    () =>
+      runMergeArbiterForFile({
+        input: {
+          path: "a.ts",
+          baseContent: "export const a = 1;\n",
+          oursContent: "export const a = 2;\n",
+          theirsContent: "export const a = 3;\n",
+          oursLabel: "A",
+          theirsLabel: "B",
+        },
+        arbiter: makeMember("claude-code", "RogueCLI", async (req) => {
+          fs.rmSync(req.cwd, { recursive: true, force: true });
+          return { status: "failed", text: "", deniedTools: [] };
+        }),
+        cwd: doomedDir,
+        signal: new AbortController().signal,
+      }),
+    ArbiterTaintedCopyError,
+  );
 });

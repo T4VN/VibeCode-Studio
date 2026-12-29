@@ -6,7 +6,11 @@ import { captureCopyCheckpoint, restoreCopyCheckpoint, type CopyCheckpoint } fro
 import { runProcess } from "./cli-process.ts";
 import type { CustomRoleStage } from "./custom-roles.ts";
 import { scrubHarnessOutput } from "./harness-tools.ts";
-import { MAX_ARBITER_FILES_PER_RUN, resolveSemanticMergeConflicts } from "./merge-arbiter.ts";
+import {
+  ArbiterTaintedCopyError,
+  MAX_ARBITER_FILES_PER_RUN,
+  resolveSemanticMergeConflicts,
+} from "./merge-arbiter.ts";
 import type {
   LiveFeedItem,
   LiveFeedLane,
@@ -537,7 +541,8 @@ export function buildReReviewAddendum(previousIssues: readonly ReviewIssue[]): s
 const CALLS_KEPT_FOR_REVIEW = 1;
 const NEAR_CALL_LIMIT = "đã gần hết số lượt gọi AI cho một yêu cầu";
 const ANSI_ESCAPE_RE = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b\[[0-9;?<>=!]*[ -/]*[@-~]|\u001b[ -/]*[0-~]/g;
-const DIAGNOSTIC_SIGNAL_RE = /\b(?:error\s+TS\d+|FAIL\b|AssertionError|SyntaxError|TypeError|ReferenceError|RangeError|URIError|ERR_[A-Z0-9_]+|Exception|lỗi)\b|:\d+:\d+\s*-\s*error\b/i;
+const DIAGNOSTIC_SIGNAL_RE =
+  /\b(?:error\s+TS\d+|FAIL\b|AssertionError|SyntaxError|TypeError|ReferenceError|RangeError|URIError|ERR_[A-Z0-9_]+|Exception|lỗi)\b|:\d+:\d+\s*-\s*error\b|^at\s+(?!node:|internal\/).+:\d+(?::\d+)?\)?$|^(?:expected|actual|received)\b|^[+-](?![+-]{2}\s)(?!\s*actual\s+-\s+expected\b)\s*\S|\bexpect\(.*\)\.(?:to|not)\b/i;
 
 export interface FailureSignatureInput {
   readonly copyDir: string;
@@ -554,17 +559,24 @@ function escapeRegExp(literal: string): string {
  * (ANSI codes, timestamps, test durations, PIDs, ephemeral ports, workspace-copy paths, and hex addresses).
  */
 export function normalizeFailureDiagnostic(text: string, copyDir: string): string {
-  let out = text.replace(ANSI_ESCAPE_RE, "").replaceAll("\r\n", "\n");
+  let out = text
+    .replace(ANSI_ESCAPE_RE, "")
+    .replaceAll("\r\n", "\n")
+    .replace(/\bfile:\/\/\/+(?=[A-Za-z]:)/gi, "")
+    .replace(/\bfile:\/\/(?=\/)/gi, "");
   const dirVariants = new Set<string>();
+  const addDirForms = (base: string) => {
+    const winDir = base.replaceAll("/", "\\");
+    const posixDir = base.replaceAll("\\", "/");
+    dirVariants.add(base);
+    dirVariants.add(winDir);
+    dirVariants.add(posixDir);
+    dirVariants.add(winDir.replaceAll("\\", "\\\\"));
+  };
   if (copyDir.trim()) {
-    dirVariants.add(copyDir);
-    dirVariants.add(copyDir.replaceAll("\\", "/"));
-    dirVariants.add(copyDir.replaceAll("/", "\\"));
+    addDirForms(copyDir);
     try {
-      const real = fs.realpathSync(copyDir);
-      dirVariants.add(real);
-      dirVariants.add(real.replaceAll("\\", "/"));
-      dirVariants.add(real.replaceAll("/", "\\"));
+      addDirForms(fs.realpathSync(copyDir));
     } catch {
       // Copy directory may not exist in pure unit tests.
     }
@@ -578,11 +590,12 @@ export function normalizeFailureDiagnostic(text: string, copyDir: string): strin
     .replace(/vibecode-(?:copy|agent|images|w1b|test)-[A-Za-z0-9_-]+/gi, "<tmp>")
     .replace(/\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\b/g, "<time>")
     .replace(/\b\d{1,2}:\d{2}:\d{2}(?:\.\d+)?\b/g, "<time>")
+    .replace(/\bduration_ms\s*:\s*\d+(?:\.\d+)?/gi, "duration_ms: <dur>")
     .replace(/\b\d+(?:\.\d+)?\s*(?:ms|s|sec|seconds)\b/gi, "<dur>")
     .replace(/\b(?:pid|port)\s*[:=#]?\s*\d+\b/gi, "<id>")
     .replace(/\b(?:127\.0\.0\.1|localhost):\d+\b/gi, "localhost:<port>")
     .replace(/\b0x[0-9a-f]{6,16}\b/gi, "<hex>")
-    .replaceAll("\\", "/")
+    .replace(/\\+/g, "/")
     .replace(/[ \t]+/g, " ")
     .trim();
 }
@@ -599,7 +612,7 @@ export function computeFailureSignature(input: FailureSignatureInput): string | 
       .split("\n")
       .map((l) => l.trim())
       .filter(Boolean);
-    const signalLines = nonEmptyLines.filter((l) => DIAGNOSTIC_SIGNAL_RE.test(l)).slice(0, 12);
+    const signalLines = nonEmptyLines.filter((l) => DIAGNOSTIC_SIGNAL_RE.test(l)).slice(0, 16);
     const selected = signalLines.length > 0 ? signalLines : nonEmptyLines.slice(-6);
     const payload = `check:${cmd}\n${selected.join("\n")}`;
     return hashContent(Buffer.from(payload, "utf8")).slice(0, 24);
@@ -1093,7 +1106,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       if (
         req.semanticMergeArbiter &&
         clashes.length <= MAX_ARBITER_FILES_PER_RUN &&
-        remainingForArbiter >= clashes.length
+        remainingForArbiter >= 1
       ) {
         hooks.onProgress(tr`Đang nhờ Trọng tài AI gộp xung đột trên ${clashes.slice(0, 3).join(", ")}`);
         const arbiterOut = await resolveSemanticMergeConflicts({
@@ -1568,6 +1581,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       feedback = `${antiLoopReviewPrefix}${serious.map((i) => `- ${i.file}: ${i.message}`).join("\n")}`;
     }
   } catch (err) {
+    if (err instanceof ArbiterTaintedCopyError) throw new TaintedCopyError(err.message);
     if (err instanceof ReadOnlyViolation || err instanceof TaintedCopyError) throw err;
     if (coding) {
       // Keep what the coder did so far. Earlier checks and reviews do not describe it.

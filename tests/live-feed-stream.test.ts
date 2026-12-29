@@ -353,5 +353,127 @@ test("buildLiveFeedHtml & LiveFeedPanel: 2-lane grid, 100% SVG icons (0 emojis),
   assert.equal(postedMessages.length, 0, "batched before 100ms flush");
   panel.flushNow();
   assert.equal(postedMessages.length, 1, "8 rapid deltas coalesced into 1 postMessage");
+
+  // 256 KiB byte-cap eviction (< 200 items) must immediately schedule a replaceAll feedPatch
+  // so evicted DOM nodes never leak in the Webview when multibyte items exceed MAX_FEED_BYTES_PER_CHAT.
+  postedMessages.length = 0;
+  const multibyteChunk = "Đang kiểm tra câu lệnh D1 SQL tham số hóa và bảo mật token... ".repeat(30);
+  let sawByteCapReplaceAll = false;
+  for (let i = 1; i <= 160; i++) {
+    panel.recordItem("c1", {
+      stage: "coder",
+      lane: i % 2 === 0 ? "lane-1" : "lane-2",
+      roleLabel: i % 2 === 0 ? "Coder 1" : "Coder 2",
+      backendLabel: "Claude",
+      kind: i % 2 === 0 ? "thinking" : "tool",
+      text: `Step ${i}: ${multibyteChunk}`,
+    });
+    panel.flushNow();
+    const last = postedMessages.at(-1) as { type?: string; replaceAll?: boolean; items?: Array<{ text?: string }> } | undefined;
+    if (last?.type === "feedPatch" && last.replaceAll === true) {
+      sawByteCapReplaceAll = true;
+      assert.ok((last.items?.length ?? 0) < 200, "evicted before reaching 200 items");
+      assert.match(last.items?.[0]?.text ?? "", /Đã ẩn|Hid/);
+    }
+  }
+  assert.equal(sawByteCapReplaceAll, true, "expected replaceAll flush on 256 KiB byte-cap eviction");
+  panel.dispose();
+});
+
+test("Live Feed Round-1 regressions: cross-chunk secret holdback, roundtable coalescing, secret targetPath guard, idle activeCount, static empty baseline & incremental metaPatch", () => {
+  // 1. #36: Cross-chunk secret prefixes ("Bearer " + token, "sk-live-" + suffix) & textKind: "roundtable" coalescing
+  const rtFilter = new LiveFeedStreamFilter({
+    stage: "planner",
+    lane: "shared",
+    roleLabel: "Security",
+    backendLabel: "Claude",
+    textKind: "roundtable",
+  });
+  const rtBuf = new LiveFeedSessionBuffer();
+  const splitSecretChunks = [
+    "Check auth header Authorization: Bearer ",
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.superSecretPayload ",
+    "and Stripe key sk-live-",
+    "abcdefghijklmnopqrstuvwxyz123456 before shipping.",
+  ];
+  for (const delta of splitSecretChunks) {
+    for (const item of rtFilter.pushEvent({ type: "text", delta })) {
+      rtBuf.append(item);
+    }
+  }
+  for (const item of rtFilter.flush()) {
+    rtBuf.append(item);
+  }
+  assert.equal(rtBuf.items.length, 1, "roundtable deltas coalesce into a single card");
+  assert.equal(rtBuf.items[0].kind, "roundtable");
+  assert.doesNotMatch(rtBuf.items[0].text, /eyJhbGciOi|superSecretPayload|abcdefghijklmnopqrstuvwxyz123456/);
+  assert.match(rtBuf.items[0].text, /\[secret hidden\]/);
+  assert.match(rtBuf.items[0].text, /\[Stripe Live Key hidden\]/);
+
+  // 2. #37: Secret-bearing targetPath values are rejected across filter, buffer, and copy preview provider
+  const dirtyTarget = "notes/sk-proj-abcdefghijklmnopqrstuvwxyz123456.txt";
+  const toolOut = rtFilter.pushEvent({ type: "tool", name: "read_file", target: dirtyTarget });
+  assert.equal(toolOut.length, 1);
+  assert.equal(toolOut[0].targetPath, undefined);
+  assert.doesNotMatch(toolOut[0].text, /abcdefghijklmnopqrstuvwxyz123456/);
+
+  const fileTagOut = [
+    ...rtFilter.pushEvent({ type: "text", delta: `<vibe-file path="${dirtyTarget}">hello</vibe-file>` }),
+    ...rtFilter.flush(),
+  ];
+  assert.equal(fileTagOut.some((i) => i.kind === "file-touch"), false, "secret-bearing path never emits file-touch chip");
+
+  // 3. #38: buildSummary().activeCount is 0 when run is finished or not running
+  const sumBuf = new LiveFeedSessionBuffer();
+  sumBuf.running = true;
+  sumBuf.stage = "coder";
+  sumBuf.append({ stage: "coder", lane: "lane-1", roleLabel: "Coder 1", backendLabel: "Claude", kind: "tool", text: "edit a", status: "running" });
+  sumBuf.append({ stage: "coder", lane: "lane-2", roleLabel: "Coder 2", backendLabel: "Codex", kind: "tool", text: "edit b", status: "running" });
+  assert.equal(sumBuf.buildSummary().activeCount, 2);
+  sumBuf.stage = "done";
+  assert.equal(sumBuf.buildSummary().activeCount, 0, "done stage reports 0 active lanes");
+  sumBuf.stage = "coder";
+  sumBuf.running = false;
+  assert.equal(sumBuf.buildSummary().activeCount, 0, "stopped run reports 0 active lanes");
+
+  // 4. #39: setEmptyBaseline reuses static URI without evicting the 32 real snapshots
+  const provider = new VibecodeCopyPreviewProvider();
+  assert.equal(provider.setSnapshot("c1", dirtyTarget, "hello"), null);
+  const firstReal = provider.setSnapshot("c1", "src/f-0.ts", "content-0");
+  assert.ok(firstReal);
+  for (let i = 1; i < 32; i++) {
+    assert.ok(provider.setSnapshot("c1", `src/f-${i}.ts`, `content-${i}`));
+  }
+  const emptyA = provider.setEmptyBaseline("c1", "src/brand-new-a.ts");
+  const emptyB = provider.setEmptyBaseline("c1", "src/brand-new-b.ts");
+  assert.equal(emptyA.path, "/__empty__");
+  assert.equal(emptyB.path, "/__empty__");
+  assert.equal(provider.provideTextDocumentContent(emptyA), "");
+  assert.equal(provider.provideTextDocumentContent(firstReal!), "content-0", "empty baselines never evict real snapshots");
+  provider.dispose();
+
+  // 5. #41 & #42: setRunMeta schedules incremental chatsPatch + metaPatch without wiping pending feedPatch deltas
+  postedMessages.length = 0;
+  const panel = new LiveFeedPanel();
+  panel.open("c1");
+  postedMessages.length = 0;
+  panel.recordItem("c1", {
+    stage: "coder",
+    lane: "lane-1",
+    roleLabel: "Coder 1",
+    backendLabel: "Claude",
+    kind: "thinking",
+    text: "buffered delta before meta update",
+  });
+  panel.setRunMeta("c1", { stage: "coder", running: true, paused: true, roundInfo: "Round 2/2", calls: 5 });
+  panel.flushNow();
+
+  const types = postedMessages.map((m) => (m as { type?: string }).type);
+  assert.ok(types.includes("chatsPatch"), "emits incremental chatsPatch");
+  assert.ok(types.includes("metaPatch"), "emits incremental metaPatch");
+  assert.ok(types.includes("feedPatch"), "preserves queued feedPatch across setRunMeta");
+  const metaMsg = postedMessages.find((m) => (m as { type?: string }).type === "metaPatch") as { paused?: boolean; callsText?: string };
+  assert.equal(metaMsg.paused, true);
+  assert.match(metaMsg.callsText ?? "", /5/);
   panel.dispose();
 });

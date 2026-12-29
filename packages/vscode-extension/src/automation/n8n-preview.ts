@@ -27,6 +27,7 @@ interface PreviewEntry {
   statusMessage: string;
   statusError: boolean;
   mode: "uninitialized" | "graph" | "error";
+  renderSeq: number;
 }
 
 function isWithinDirectory(rootDir: string, targetPath: string): boolean {
@@ -163,6 +164,7 @@ export class N8nWorkflowPreviewManager implements vscode.Disposable {
       statusMessage: "",
       statusError: false,
       mode: "uninitialized",
+      renderSeq: 0,
     };
     this.#panels.set(key, entry);
 
@@ -211,6 +213,7 @@ export class N8nWorkflowPreviewManager implements vscode.Disposable {
   }
 
   async #render(entry: PreviewEntry, overrideText?: string): Promise<void> {
+    const seq = ++entry.renderSeq;
     let rawText = overrideText ?? "";
     if (overrideText === undefined) {
       try {
@@ -220,9 +223,11 @@ export class N8nWorkflowPreviewManager implements vscode.Disposable {
         entry.statusError = true;
       }
     }
+    if (seq !== entry.renderSeq) return;
     entry.panel.title = tr`Sơ đồ: ${entry.fileLabel}`;
     const linkedWorkflow = this.#getLinkedWorkflow(entry.uri) ?? entry.pushedWorkflow;
     const credentialAudit = await this.#computeCredentialAudit(rawText);
+    if (seq !== entry.renderSeq || this.#panels.get(entry.uri.toString()) !== entry) return;
     const renderOpts = {
       fileLabel: entry.fileLabel,
       rawText,
@@ -294,7 +299,13 @@ export class N8nWorkflowPreviewManager implements vscode.Disposable {
       return;
     }
     if (doc.isDirty) {
-      await doc.save();
+      const saved = await doc.save();
+      if (!saved) {
+        entry.statusMessage = tr`Chưa lưu được ${entry.fileLabel}. Hãy lưu tệp này rồi thử lại.`;
+        entry.statusError = true;
+        await this.#render(entry, doc.getText());
+        return;
+      }
     }
     entry.statusMessage = tr("Đã lưu thay đổi vào tệp quy trình.");
     entry.statusError = false;

@@ -16,6 +16,7 @@ import { classifyAgentError, parseStructured } from "./backends.ts";
 import {
   buildHarnessToolDefinitions,
   executeHarnessTool,
+  isWindowsReservedDevicePath,
   listAllProjectFilesNonSecret,
   type HarnessApprovalFn,
   type HarnessToolExecutionContext,
@@ -114,6 +115,7 @@ function assertWritable(rel: string): void {
   const unsafe =
     path.isAbsolute(rel) ||
     /[<>:"|?*\u0000-\u001f]/.test(rel) ||
+    isWindowsReservedDevicePath(rel) ||
     segments.some((s) => !s || /^\.+$/.test(s) || /[. ]$/.test(s) || /^(\.git|git~\d+|node_modules)$/i.test(s)) ||
     isSecretFile(rel);
   if (unsafe) throw new ApiAgentError(tr`Model định ghi vào nơi không được phép: ${rel}`);
@@ -231,7 +233,8 @@ class ProjectView {
   /** Only files from the project list can be added, so a path can never lead anywhere else. */
   add(rel: string): boolean {
     if (this.#shown.has(rel)) return false;
-    const content = this.#files.has(rel) ? readTextFile(this.#cwd, rel) : null;
+    const content =
+      this.#files.has(rel) && !isWindowsReservedDevicePath(rel) ? readTextFile(this.#cwd, rel) : null;
     const size = content === null ? 0 : renderFile(rel, content).length + 2;
     const problem =
       content === null
@@ -581,6 +584,64 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
         const apiKey = await opts.getKey();
         if (!apiKey && opts.provider !== "custom") {
           throw new ApiAgentError(tr`Chưa có API key cho ${label}.`, "not-signed-in");
+        }
+
+        if (req.disableTools) {
+          const directSystemPrompt = [
+            req.instructions,
+            "Tools, file reads, file writes, shell commands, and web fetches are strictly disabled. Answer directly from the prompt.",
+            ...(req.outputSchema
+              ? [`Answer with only one JSON object that matches this JSON schema:\n${JSON.stringify(req.outputSchema)}`]
+              : []),
+          ].join("\n\n");
+          if (directSystemPrompt.length + req.prompt.length > budget) {
+            throw new ApiAgentError(tr`Bước này quá lớn với ${label}. Hãy thử yêu cầu nhỏ hơn.`);
+          }
+          let userPrompt = req.prompt;
+          for (let attempt = 1; attempt <= 2; attempt++) {
+            let finish: AiFinishReason = "unknown";
+            const text = await streamAiGeneration({
+              provider: opts.provider,
+              apiKey,
+              model: req.model,
+              customBaseUrl: url,
+              systemPrompt: directSystemPrompt,
+              userPrompt,
+              images: req.images,
+              effort: req.effort,
+              fetchImpl,
+              signal,
+              onToken: (delta) => onEvent({ type: "text", delta }),
+              onThinking: (delta) => onEvent({ type: "thinking", delta }),
+              onUsage: (u) => {
+                totalUsage = addAgentUsage(totalUsage, u);
+              },
+              onFinish: (reason) => {
+                finish = reason;
+              },
+            });
+            const ended = finish as AiFinishReason;
+            if (ended === "length") {
+              throw new ApiAgentError(
+                tr`${label} hết chỗ trước khi trả lời xong nên app không ghi gì. Hãy thử yêu cầu nhỏ hơn.`,
+              );
+            }
+            if (ended === "refused") throw new ApiAgentError(tr`${label} từ chối yêu cầu này.`);
+            if (opts.provider === "custom") {
+              const chars = directSystemPrompt.length + userPrompt.length + text.length;
+              await assertOllamaContext(url, req.model, chars, fetchImpl);
+            }
+            if (req.outputSchema) {
+              const structured = parseStructured(undefined, text);
+              if (structured !== undefined) return withUsage({ ...base, status: "ok", text, structured });
+              if (attempt === 2) {
+                throw new ApiAgentError(tr`${label} không trả lời đúng định dạng cần thiết.`);
+              }
+              userPrompt = `${req.prompt}\n\nYour last answer was not valid JSON. Answer with only the JSON object.`;
+              continue;
+            }
+            return withUsage({ ...base, status: "ok", text });
+          }
         }
 
         if (opts.nativeTools) {

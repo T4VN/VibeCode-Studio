@@ -262,7 +262,7 @@ async function allPages(lang: "vi" | "en"): Promise<Map<string, string>> {
             id: "i3",
             at: 1_800_000_001_000,
             stage: "meeting",
-            lane: "roundtable",
+            lane: "shared",
             roleLabel: "Engineering",
             backendLabel: "Claude Code",
             kind: "roundtable",
@@ -347,7 +347,9 @@ test("An empty project is offered the templates, also in Teach", () => {
 });
 
 test("No page in English shows Vietnamese", async () => {
-  for (const [name, html] of await allPages("en")) {
+  const enPages = await allPages("en");
+  assert.match(enPages.get("live feed") ?? "", /Keep D1 queries parameterized\./);
+  for (const [name, html] of enPages) {
     const shown = html.replace(/<style[\s\S]*?<\/style>/g, "").replace(/(?<!:)\/\/ .*$/gm, "").replaceAll("Tiếng Việt", "");
     const left = shown.split("\n").filter((line) => VIETNAMESE.test(line)).map((line) => line.trim().slice(0, 160));
     assert.deepEqual(left, [], name);

@@ -99,7 +99,9 @@ test("alwaysAsks covers secrets, self-running configs, AI instructions, memory a
 test("keys of common services are found, and hidden from an AI", () => {
   // Put together here, so that no text in this file looks like a key.
   const keys = [
-    ["sk", "live", "a1".repeat(12)].join("_"), ["gsk", "b2".repeat(24)].join("_"), ["hf", "c3".repeat(17)].join("_"),
+    ["sk", "live", "a1".repeat(12)].join("_"), ["sk", "live", "a1".repeat(12)].join("-"),
+    ["sk", "test", "a1".repeat(12)].join("-"), ["rk", "live", "a1".repeat(12)].join("-"),
+    ["gsk", "b2".repeat(24)].join("_"), ["hf", "c3".repeat(17)].join("_"),
     ["npm", "d4".repeat(18)].join("_"), ["glpat", "e5".repeat(10)].join("-"), ["xai", "f6".repeat(30)].join("-"),
     ["sk", "or", "v1", "a7".repeat(32)].join("-"), ["SG", "b8".repeat(11), "c9".repeat(21)].join("."),
   ];
@@ -108,7 +110,7 @@ test("keys of common services are found, and hidden from an AI", () => {
     const hidden = hideSecrets(`const k = "${key}"; run();`);
     assert.ok(!hidden.includes(key) && hidden.endsWith('"; run();'), hidden);
   }
-  assert.deepEqual(scanFilesForLeakedSecrets([{ path: "a.js", content: 'const k = "sk_test_x"; npm_config_cache; hf_hub' }]), []);
+  assert.deepEqual(scanFilesForLeakedSecrets([{ path: "a.js", content: 'const k = "sk_test_x"; const h = "sk-test-short"; npm_config_cache; hf_hub' }]), []);
 });
 
 const jwt = (payload: object) =>

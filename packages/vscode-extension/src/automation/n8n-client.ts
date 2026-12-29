@@ -17,6 +17,8 @@ export interface N8nCredentialListOutcome {
   /** False when the n8n server (certain Community builds or key scopes) returns 403/404/405 on GET /api/v1/credentials. */
   readonly supported: boolean;
   readonly items: readonly N8nRemoteCredentialMeta[];
+  /** True when the remote server still returned a `nextCursor` after hitting the safety pagination cap. */
+  readonly truncated?: boolean;
 }
 
 export interface N8nCredentialAudit {
@@ -234,22 +236,59 @@ function toCredentialMeta(item: unknown): N8nRemoteCredentialMeta | null {
   return { id, name, type };
 }
 
+const MAX_CREDENTIAL_PAGES = 20;
+
 export async function listN8nCredentialMetadata(
   baseUrl: string,
   apiKey: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<N8nCredentialListOutcome> {
   try {
-    const data = await n8nFetch(`${baseUrl}/api/v1/credentials?limit=100`, apiKey, { method: "GET" }, fetchImpl);
-    const rawItems =
-      typeof data === "object" && data !== null && Array.isArray((data as Record<string, unknown>).data)
-        ? ((data as Record<string, unknown>).data as unknown[])
-        : Array.isArray(data)
-          ? data
-          : [];
+    const collected: N8nRemoteCredentialMeta[] = [];
+    const seenIds = new Set<string>();
+    const seenCursors = new Set<string>();
+    let cursor = "";
+    let truncated = false;
+
+    for (let page = 0; page < MAX_CREDENTIAL_PAGES; page++) {
+      const url = cursor
+        ? `${baseUrl}/api/v1/credentials?limit=100&cursor=${encodeURIComponent(cursor)}`
+        : `${baseUrl}/api/v1/credentials?limit=100`;
+      const data = await n8nFetch(url, apiKey, { method: "GET" }, fetchImpl);
+      const rawItems =
+        typeof data === "object" && data !== null && Array.isArray((data as Record<string, unknown>).data)
+          ? ((data as Record<string, unknown>).data as unknown[])
+          : Array.isArray(data)
+            ? data
+            : [];
+      for (const raw of rawItems) {
+        const meta = toCredentialMeta(raw);
+        if (meta && !seenIds.has(meta.id)) {
+          seenIds.add(meta.id);
+          collected.push(meta);
+        }
+      }
+      const nextCursor =
+        typeof data === "object" &&
+        data !== null &&
+        typeof (data as Record<string, unknown>).nextCursor === "string"
+          ? ((data as Record<string, unknown>).nextCursor as string).trim()
+          : "";
+      if (!nextCursor || seenCursors.has(nextCursor)) {
+        cursor = "";
+        break;
+      }
+      seenCursors.add(nextCursor);
+      cursor = nextCursor;
+      if (page === MAX_CREDENTIAL_PAGES - 1) {
+        truncated = true;
+      }
+    }
+
     return {
       supported: true,
-      items: rawItems.map(toCredentialMeta).filter((c): c is N8nRemoteCredentialMeta => c !== null),
+      items: collected,
+      ...(truncated ? { truncated: true } : {}),
     };
   } catch (err) {
     if (err instanceof N8nHttpError && (err.status === 403 || err.status === 404 || err.status === 405)) {
@@ -274,15 +313,19 @@ export function auditWorkflowCredentials(
     for (const ref of node.credentialRefs) {
       const sameType = remote.items.filter((item) => item.type === ref.credType);
       if (sameType.length === 0) {
-        missingSet.add(ref.credType);
+        if (!remote.truncated) {
+          missingSet.add(ref.credType);
+        }
         continue;
       }
       if (ref.credId && !sameType.some((item) => item.id === ref.credId)) {
-        mismatchedNodes.push({
-          nodeName: node.name,
-          credType: ref.credType,
-          ...(ref.credName ? { expectedName: ref.credName } : {}),
-        });
+        if (!remote.truncated) {
+          mismatchedNodes.push({
+            nodeName: node.name,
+            credType: ref.credType,
+            ...(ref.credName ? { expectedName: ref.credName } : {}),
+          });
+        }
         continue;
       }
       readySet.add(ref.credType);
