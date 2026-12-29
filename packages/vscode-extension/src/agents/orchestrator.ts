@@ -801,6 +801,12 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
         throw err;
       });
       const [one, two] = await Promise.allSettled([first, second]);
+      if (one.status === "rejected" && (one.reason instanceof TaintedCopyError || one.reason instanceof ReadOnlyViolation)) {
+        throw one.reason;
+      }
+      if (two.status === "rejected" && (two.reason instanceof TaintedCopyError || two.reason instanceof ReadOnlyViolation)) {
+        throw two.reason;
+      }
       if (one.status === "rejected") throw one.reason;
       if (two.status === "rejected") throw two.reason;
       lane0Paths = changedSince(await copy.changes(), beforeMap);
@@ -811,7 +817,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       }
       hooks.onProgress(tr`Hai người cùng sửa ${clashes.slice(0, 3).join(", ")}. Đang làm lại phần thứ hai`);
     } finally {
-      await fork.dispose();
+      await fork.dispose().catch(() => {});
     }
     const afterLane0Map = new Map((await copy.changes()).map((c) => [c.path, changeToken(c)]));
     await callRole("coder", lanePrompt(1, "These steps are already done in this folder. Build on them:"), {

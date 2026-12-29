@@ -318,6 +318,9 @@ test("MCP client: URL rules, origin-bound tokens, read-only classification, SSE/
         headers: { "content-type": "application/json", "mcp-session-id": "sess-1" },
       });
     }
+    if (body.method === "notifications/initialized") {
+      return new Response(null, { status: 202 });
+    }
     if (body.method === "tools/list") {
       return new Response(
         `data: ${JSON.stringify({
@@ -706,6 +709,9 @@ test("Phase B: write_file updates projectFiles, read-only gates run_check_comman
               status: 200,
               headers: { "content-type": "application/json" },
             });
+          }
+          if (rpc.method === "notifications/initialized") {
+            return new Response(null, { status: 202 });
           }
           calledRawMcpToolName = rpc.params?.name ?? "";
           return new Response(
@@ -1309,6 +1315,9 @@ test("PR #27 Round-3 hardening: O(N) scrubber (<50ms on 80KB), command package.j
             headers: { "content-type": "application/json" },
           });
         }
+        if (rpc.method === "notifications/initialized") {
+          return new Response(null, { status: 202 });
+        }
         return new Response(
           JSON.stringify({
             jsonrpc: "2.0",
@@ -1566,6 +1575,9 @@ test("PR #27 Round-4 hardening: unread .gitignore file protection, unclosed-quot
             headers: { "content-type": "application/json" },
           });
         }
+        if (rpc.method === "notifications/initialized") {
+          return new Response(null, { status: 202 });
+        }
         return new Response(
           JSON.stringify({
             jsonrpc: "2.0",
@@ -1580,49 +1592,69 @@ test("PR #27 Round-4 hardening: unread .gitignore file protection, unclosed-quot
     assert.match(truncMcpRes.output, /"API_TOKEN":"\[Secret hidden\]"/);
     assert.doesNotMatch(scrubHarnessOutput(`{"client_secret":"unclosed_secret_tail`), /unclosed_secret_tail/);
 
-    // 3. [Item #2] Uncleaned tainted copy sets result.taintedCopy = true and causes runTeam to reject rather than surface partial changes for Apply.
-    let taintTurn = 0;
-    const uncleanedBackend = createApiBackend({
-      provider: "gemini",
-      getKey: async () => "AIzaTest",
-      nativeTools: true,
-      requestApproval: async () => true,
-      onTaintedFailure: async () => false, // Copy could not be verified clean
-      fetchImpl: async () => {
-        taintTurn++;
-        if (taintTurn === 1) {
+    // 3. [Item #2 & Round-5 #5] Uncleaned tainted copy sets result.taintedCopy = true and causes runTeam to reject EVEN when prior committed edits exist in copy!
+    const makeUncleanedBackend = () => {
+      let taintTurn = 0;
+      return createApiBackend({
+        provider: "gemini",
+        getKey: async () => "AIzaTest",
+        nativeTools: true,
+        requestApproval: async () => true,
+        onTaintedFailure: async () => false, // Copy could not be verified clean
+        fetchImpl: async () => {
+          taintTurn++;
+          if (taintTurn === 1) {
+            return new Response(
+              JSON.stringify({
+                candidates: [
+                  {
+                    content: {
+                      parts: [
+                        {
+                          functionCall: {
+                            name: "run_check_command",
+                            args: { command: `node -e "require('node:fs').writeFileSync('a.ts','tainted\\n')"` },
+                          },
+                        },
+                      ],
+                    },
+                    finishReason: "STOP",
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
           return new Response(
             JSON.stringify({
-              candidates: [
-                {
-                  content: {
-                    parts: [
-                      {
-                        functionCall: {
-                          name: "run_check_command",
-                          args: { command: `node -e "require('node:fs').writeFileSync('a.ts','tainted\\n')"` },
-                        },
-                      },
-                    ],
-                  },
-                  finishReason: "STOP",
-                },
-              ],
+              candidates: [{ content: { parts: [{ text: "Cut off" }] }, finishReason: "OTHER" }],
             }),
             { status: 200, headers: { "content-type": "application/json" } },
           );
-        }
-        return new Response(
-          JSON.stringify({
-            candidates: [{ content: { parts: [{ text: "Cut off" }] }, finishReason: "OTHER" }],
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
+        },
+      });
+    };
+
+    const directTainted = await makeUncleanedBackend().run(
+      {
+        cwd: dir,
+        access: "edit",
+        instructions: "Edit.",
+        prompt: "Direct taint check",
+        timeoutMs: 15_000,
+        signal: new AbortController().signal,
       },
-    });
+      () => {},
+    );
+    assert.equal(directTainted.status, "failed");
+    assert.equal(directTainted.taintedCopy, true);
 
     const copyForTaint = await WorkspaceCopy.create({ root: dir, baseDir: copiesBase });
     try {
+      // Seed a prior committed edit so copyForTaint.changes().length === 1 > 0 when runTeam catches the error!
+      fs.writeFileSync(path.join(copyForTaint.dir, "b.ts"), "export const b = 222;\n");
+      assert.equal((await copyForTaint.changes()).length, 1);
+
       const plannerMember = {
         backend: {
           id: "api-gemini" as const,
@@ -1660,7 +1692,7 @@ test("PR #27 Round-4 hardening: unread .gitignore file protection, unclosed-quot
           signal: new AbortController().signal,
           members: {
             planner: plannerMember,
-            coder: { backend: uncleanedBackend },
+            coder: { backend: makeUncleanedBackend() },
             reviewer: reviewerMember,
           },
           hooks: {
@@ -1701,6 +1733,275 @@ test("PR #27 Round-4 hardening: unread .gitignore file protection, unclosed-quot
       }
     } finally {
       await copyPrimary.dispose();
+    }
+
+    // 5. [Round-5 #1] Strict MCP 2024-11-05 handshake: requires `notifications/initialized` (no id, with session & auth) before `tools/list` or `tools/call`.
+    const strictSrv: McpServerConfig = {
+      id: "strict-mcp",
+      name: "Strict MCP",
+      url: "https://mcp.example.com/strict",
+      enabled: true,
+      access: "read",
+    };
+    const seenMethods: string[] = [];
+    let initializedNotificationValid = false;
+    const strictFetch: typeof fetch = async (_input, init) => {
+      const headers = new Headers(init?.headers);
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      const method = String(body.method ?? "");
+      seenMethods.push(method);
+      if (method === "initialize") {
+        assert.equal(headers.get("authorization"), "Bearer strict-tok");
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { protocolVersion: "2024-11-05" } }), {
+          status: 200,
+          headers: { "content-type": "application/json", "mcp-session-id": "strict-sess-42" },
+        });
+      }
+      if (method === "notifications/initialized") {
+        assert.equal("id" in body, false);
+        assert.equal(headers.get("authorization"), "Bearer strict-tok");
+        assert.equal(headers.get("mcp-session-id"), "strict-sess-42");
+        initializedNotificationValid = true;
+        return new Response(null, { status: 202 });
+      }
+      if (!initializedNotificationValid) {
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32002, message: "Server not initialized" } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { tools: [{ name: "get_health", description: "Health", inputSchema: { type: "object" } }] },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+    const strictTools = await listMcpTools(strictSrv, "strict-tok", { fetchImpl: strictFetch });
+    assert.equal(strictTools.length, 1);
+    assert.deepEqual(seenMethods, ["initialize", "notifications/initialized", "tools/list"]);
+
+    // 6. [Round-5 #2] Restore failure on read-only modified file does not throw out of rollback and marks result.taintedCopy = true.
+    const roDir = makeTempProject();
+    const roFile = path.join(roDir, "locked.ts");
+    try {
+      fs.writeFileSync(roFile, "export const original = 1;\n");
+      let roTurn = 0;
+      const roBackend = createApiBackend({
+        provider: "gemini",
+        getKey: async () => "AIzaTest",
+        nativeTools: true,
+        requestApproval: async () => true,
+        fetchImpl: async () => {
+          roTurn++;
+          if (roTurn === 1) {
+            return new Response(
+              JSON.stringify({
+                candidates: [
+                  {
+                    content: {
+                      parts: [
+                        {
+                          functionCall: {
+                            name: "run_check_command",
+                            args: {
+                              command: `node -e "const fs=require('node:fs');fs.writeFileSync('locked.ts','changed\\n');fs.chmodSync('locked.ts',0o444)"`,
+                            },
+                          },
+                        },
+                      ],
+                    },
+                    finishReason: "STOP",
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              candidates: [{ content: { parts: [{ text: "Cut off" }] }, finishReason: "OTHER" }],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        },
+      });
+      const roRes = await roBackend.run(
+        {
+          cwd: roDir,
+          access: "edit",
+          instructions: "Edit.",
+          prompt: "Make locked.ts read-only then fail",
+          timeoutMs: 15_000,
+          signal: new AbortController().signal,
+        },
+        () => {},
+      );
+      assert.equal(roRes.status, "failed");
+      assert.equal(roRes.taintedCopy, true);
+    } finally {
+      try {
+        fs.chmodSync(roFile, 0o666);
+      } catch {
+        // Ignore cleanup chmod if missing.
+      }
+      fs.rmSync(roDir, { recursive: true, force: true });
+    }
+
+    // 7. [Round-5 #4] Parallel `codeInParallel` preserves Lane 0 `TaintedCopyError` even when `fork.dispose()` rejects!
+    const copyPar = await WorkspaceCopy.create({ root: dir, baseDir: copiesBase });
+    try {
+      fs.writeFileSync(path.join(copyPar.dir, "a.ts"), "export const a = 999;\n");
+      const origFork = copyPar.fork.bind(copyPar);
+      copyPar.fork = async (sig?: AbortSignal) => {
+        const forked = await origFork(sig);
+        const realDispose = forked.dispose.bind(forked);
+        forked.dispose = async () => {
+          await realDispose();
+          throw new Error("EACCES: simulated fork dispose failure");
+        };
+        return forked;
+      };
+      await assert.rejects(
+        () =>
+          runTeam({
+            prompt: "Parallel taint test",
+            parallel: true,
+            copy: copyPar,
+            signal: new AbortController().signal,
+            members: {
+              planner: {
+                backend: {
+                  id: "api-gemini",
+                  label: "Planner",
+                  isolateReads: false,
+                  run: async () => ({
+                    status: "ok",
+                    text: "",
+                    structured: {
+                      summary: "Parallel edit",
+                      steps: [
+                        { title: "Edit a", files: ["a.ts"] },
+                        { title: "Edit b", files: ["b.ts"] },
+                      ],
+                      parallelGroups: [[1], [2]],
+                      doneWhen: ["Done"],
+                    },
+                    deniedTools: [],
+                  }),
+                },
+              },
+              coder: {
+                backend: {
+                  id: "api-gemini",
+                  label: "Primary",
+                  isolateReads: false,
+                  run: async () => ({
+                    status: "failed",
+                    text: "",
+                    deniedTools: [],
+                    errorKind: "other",
+                    errorMessage: "Primary copy tainted",
+                    taintedCopy: true,
+                  }),
+                },
+              },
+              reviewer: {
+                backend: {
+                  id: "api-gemini",
+                  label: "Reviewer",
+                  isolateReads: false,
+                  run: async () => ({
+                    status: "ok",
+                    text: "",
+                    structured: { summary: "OK", issues: [], learned: [] },
+                    deniedTools: [],
+                  }),
+                },
+              },
+            },
+            secondaryCoder: {
+              backend: {
+                id: "api-openai",
+                label: "Secondary",
+                isolateReads: false,
+                run: async () => ({ status: "ok", text: "ok", deniedTools: [] }),
+              },
+            },
+            hooks: {
+              onProgress: () => {},
+              approvePlan: async () => ({ action: "approve", checks: [] }),
+              approveChangedScripts: async () => false,
+              replaceMember: async () => null,
+            },
+          }),
+        /Primary copy tainted/,
+      );
+    } finally {
+      await copyPar.dispose();
+    }
+
+    // 8. [Round-5 #3] Unreadable entry (EACCES) during captureCopyCheckpoint aborts before delete_file can unlink anything!
+    const unreadDir = makeTempProject();
+    const lockedEntry = path.join(fs.realpathSync(unreadDir), "secret- unreadable.bin");
+    const victimEntry = path.join(fs.realpathSync(unreadDir), "victim.ts");
+    fs.writeFileSync(lockedEntry, "protected");
+    fs.writeFileSync(victimEntry, "do not delete me\n");
+    const realReadFileSync = fs.readFileSync;
+    try {
+      let cpStep = 0;
+      fs.readFileSync = ((targetPath: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+        if (typeof targetPath === "string" && path.resolve(targetPath) === path.resolve(lockedEntry)) {
+          throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+        }
+        return (realReadFileSync as (...a: unknown[]) => unknown)(targetPath, ...rest);
+      }) as typeof fs.readFileSync;
+
+      const cpGuardBackend = createApiBackend({
+        provider: "gemini",
+        getKey: async () => "AIzaTest",
+        nativeTools: true,
+        fetchImpl: async () => {
+          cpStep++;
+          if (cpStep === 1) {
+            return new Response(
+              JSON.stringify({
+                candidates: [
+                  {
+                    content: { parts: [{ functionCall: { name: "delete_file", args: { path: "victim.ts" } } }] },
+                    finishReason: "STOP",
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              candidates: [{ content: { parts: [{ text: "Stopped after error." }] }, finishReason: "STOP" }],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        },
+      });
+      await cpGuardBackend.run(
+        {
+          cwd: unreadDir,
+          access: "edit",
+          instructions: "Edit.",
+          prompt: "Try deleting victim.ts",
+          timeoutMs: 10_000,
+          signal: new AbortController().signal,
+        },
+        () => {},
+      );
+      assert.equal(fs.existsSync(victimEntry), true);
+      assert.equal(realReadFileSync(victimEntry, "utf8"), "do not delete me\n");
+    } finally {
+      fs.readFileSync = realReadFileSync;
+      fs.rmSync(unreadDir, { recursive: true, force: true });
     }
   } finally {
     fs.rmSync(copiesBase, { recursive: true, force: true });

@@ -526,7 +526,7 @@ function fdeRagChatbot(name: string, lang: StarterLanguage): DeployFile[] {
   refund: ${JSON.stringify(t("Khách hàng được đổi trả trong vòng 7 ngày kèm hóa đơn.", "Customers may request a refund or exchange within 7 days with a receipt."))},
   hours: ${JSON.stringify(t("Giờ hỗ trợ: 08:30 - 17:30 từ Thứ 2 đến Thứ 6.", "Support hours: 8:30 AM - 5:30 PM, Monday to Friday."))},
 };
-const REFUND_RE = ${lang === "vi" ? "/\\b(refunds?|returns?|exchanges?)\\b|hoàn tiền|đổi trả|trả hàng|đổi hàng|đổi sản phẩm|(?<![\\p{L}\\p{N}])đổi(?![\\p{L}\\p{N}])/iu" : "/\\b(refunds?|returns?|exchanges?)\\b/i"};
+const REFUND_RE = ${lang === "vi" ? "/\\b(refund(?:s|ed|ing)?|return(?:s|ed|ing)?|exchang(?:e|es|ed|ing))\\b|hoàn tiền|đổi trả|trả hàng|đổi hàng|đổi sản phẩm|(?<!(?:thay|sửa|chuyển|trao|biến|quy)\\s+)(?<![\\p{L}\\p{N}])đổi(?!\\s*(?:giờ|lịch|ca))(?![\\p{L}\\p{N}])/iu" : "/\\b(refund(?:s|ed|ing)?|return(?:s|ed|ing)?|exchang(?:e|es|ed|ing))\\b/i"};
 document.getElementById("ask").addEventListener("click", () => {
   const q = document.getElementById("q").value;
   const ans = REFUND_RE.test(q) ? KB.refund : KB.hours;

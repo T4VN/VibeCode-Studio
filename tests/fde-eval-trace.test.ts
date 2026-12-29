@@ -835,7 +835,10 @@ test("Phase B: runEvalSuiteFromWorkspace judgeFn + traceStore + path safety, Pos
     assert.match(askRagApp("en", "What is your policy on support hours?"), /Support hours/);
     assert.match(askRagApp("en", "How many days is the refund window?"), /7 days/);
     assert.match(askRagApp("en", "How long do exchanges take?"), /7 days/);
+    assert.match(askRagApp("en", "When can items be returned?"), /7 days/);
+    assert.match(askRagApp("en", "Can a purchase be exchanged or refunded?"), /7 days/);
     assert.match(askRagApp("vi", "Giờ hỗ trợ đến 17:30 phải không?"), /Giờ hỗ trợ/);
+    assert.match(askRagApp("vi", "Giờ hỗ trợ có thay đổi vào cuối tuần không?"), /Giờ hỗ trợ/);
     assert.match(askRagApp("vi", "Chính sách hoàn tiền bao nhiêu ngày?"), /7 ngày/);
     assert.match(askRagApp("vi", "Tôi muốn đổi sản phẩm thì có bao nhiêu ngày?"), /7 ngày/);
     assert.match(askRagApp("vi", "Muốn đổi thì cần mang theo gì?"), /7 ngày/);

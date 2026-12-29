@@ -433,53 +433,78 @@ function captureExplicitBaselineEntry(root: string, relPath: string): ProposedFi
   }
 }
 
-function sameNonSymlinkEntry(pathA: string, pathB: string): boolean {
+type EntryIdentityMatch = "same" | "different" | "unknown";
+
+function isMissingPathError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+function compareNonSymlinkEntries(pathA: string, pathB: string): EntryIdentityMatch {
   try {
-    const statA = fs.lstatSync(pathA);
-    const statB = fs.lstatSync(pathB);
-    if (statA.isSymbolicLink() || statB.isSymbolicLink()) return false;
-    if (statA.isFile() !== statB.isFile() || statA.isDirectory() !== statB.isDirectory()) return false;
+    const statA = fs.lstatSync(pathA, { throwIfNoEntry: false });
+    const statB = fs.lstatSync(pathB, { throwIfNoEntry: false });
+    if (!statA || !statB) return "different";
+    if (statA.isSymbolicLink() || statB.isSymbolicLink()) return "different";
+    if (statA.isFile() !== statB.isFile() || statA.isDirectory() !== statB.isDirectory()) return "different";
     if (statA.ino !== 0 && statB.ino !== 0 && statA.dev === statB.dev && statA.ino === statB.ino) {
-      return true;
+      return "same";
     }
-    return fs.realpathSync.native(pathA) === fs.realpathSync.native(pathB);
-  } catch {
-    return false;
+    return fs.realpathSync.native(pathA) === fs.realpathSync.native(pathB) ? "same" : "different";
+  } catch (err) {
+    return isMissingPathError(err) ? "different" : "unknown";
   }
 }
 
-function sameWorkspaceFileIgnoreCase(root: string | undefined, proposedRel: string, existingRel: string): boolean {
-  if (!root || proposedRel === existingRel || proposedRel.toLowerCase() !== existingRel.toLowerCase()) return false;
-  const fullExisting = path.join(root, existingRel);
-  const fullProposed = path.join(root, proposedRel);
-  if (fs.lstatSync(fullExisting, { throwIfNoEntry: false })) {
-    return sameNonSymlinkEntry(fullProposed, fullExisting);
-  }
-  const partsA = proposedRel.split("/");
-  const partsB = existingRel.split("/");
-  if (partsA.length !== partsB.length) return false;
-  for (let len = partsA.length - 1; len >= 1; len--) {
-    const subA = partsA.slice(0, len).join("/");
-    const subB = partsB.slice(0, len).join("/");
-    const fullSubB = path.join(root, subB);
-    if (!fs.lstatSync(fullSubB, { throwIfNoEntry: false })) continue;
-    if (subA !== subB) {
-      return sameNonSymlinkEntry(path.join(root, subA), fullSubB);
-    }
-  }
-  const parentRel = partsB.slice(0, -1).join("/");
-  const parentFull = parentRel ? path.join(root, parentRel) : root;
+function probePathExistence(fullPath: string): "exists" | "absent" | "unknown" {
   try {
+    return fs.lstatSync(fullPath, { throwIfNoEntry: false }) ? "exists" : "absent";
+  } catch (err) {
+    return isMissingPathError(err) ? "absent" : "unknown";
+  }
+}
+
+export function sameWorkspaceFileIgnoreCase(
+  root: string | undefined,
+  proposedRel: string,
+  existingRel: string,
+): EntryIdentityMatch {
+  if (!root || proposedRel === existingRel || proposedRel.toLowerCase() !== existingRel.toLowerCase()) {
+    return "different";
+  }
+  try {
+    const fullExisting = path.join(root, existingRel);
+    const fullProposed = path.join(root, proposedRel);
+    if (fs.lstatSync(fullExisting, { throwIfNoEntry: false })) {
+      return compareNonSymlinkEntries(fullProposed, fullExisting);
+    }
+    const partsA = proposedRel.split("/");
+    const partsB = existingRel.split("/");
+    if (partsA.length !== partsB.length) return "different";
+    for (let len = partsA.length - 1; len >= 1; len--) {
+      const subA = partsA.slice(0, len).join("/");
+      const subB = partsB.slice(0, len).join("/");
+      const fullSubB = path.join(root, subB);
+      if (!fs.lstatSync(fullSubB, { throwIfNoEntry: false })) continue;
+      if (subA !== subB) {
+        return compareNonSymlinkEntries(path.join(root, subA), fullSubB);
+      }
+    }
+    const parentRel = partsB.slice(0, -1).join("/");
+    const parentFull = parentRel ? path.join(root, parentRel) : root;
     for (const name of fs.readdirSync(parentFull)) {
       const toggled = name.replace(/[a-zA-Z]/, (ch) => (ch === ch.toLowerCase() ? ch.toUpperCase() : ch.toLowerCase()));
       if (toggled !== name) {
-        return sameNonSymlinkEntry(path.join(parentFull, name), path.join(parentFull, toggled));
+        return compareNonSymlinkEntries(path.join(parentFull, name), path.join(parentFull, toggled));
       }
     }
-  } catch {
-    // Fall back to platform default when the directory cannot be probed.
+    return process.platform === "win32" || process.platform === "darwin" ? "same" : "different";
+  } catch (err) {
+    if (isMissingPathError(err)) {
+      return process.platform === "win32" || process.platform === "darwin" ? "same" : "different";
+    }
+    return "unknown";
   }
-  return process.platform === "win32" || process.platform === "darwin";
 }
 
 /** The open file for an AI that cannot open files. */
@@ -2231,7 +2256,9 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     const out: Record<string, ProposedFileBase> = {};
     let baselineByLower: Map<string, string[]> | undefined;
     let inventoryByLower: Map<string, string[]> | undefined;
-    const findBaselineIgnoreCase = (clean: string): ProposedFileBase | undefined => {
+    const findBaselineIgnoreCase = (
+      clean: string,
+    ): { readonly kind: "same"; readonly base: ProposedFileBase } | { readonly kind: "unknown" } | undefined => {
       if (!root) return undefined;
       if (!baselineByLower) {
         baselineByLower = new Map();
@@ -2244,15 +2271,20 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       }
       const candidates = baselineByLower.get(clean.toLowerCase());
       if (!candidates) return undefined;
+      let sawUnknown = false;
       for (const cand of candidates) {
-        if (sameWorkspaceFileIgnoreCase(root, clean, cand)) {
-          return baseline.get(cand);
+        const match = sameWorkspaceFileIgnoreCase(root, clean, cand);
+        if (match === "same") {
+          const found = baseline.get(cand);
+          if (found) return { kind: "same", base: found };
+        } else if (match === "unknown") {
+          sawUnknown = true;
         }
       }
-      return undefined;
+      return sawUnknown ? { kind: "unknown" } : undefined;
     };
-    const hasInventoryIgnoreCase = (clean: string): boolean => {
-      if (!root || !inventory) return false;
+    const checkInventoryIgnoreCase = (clean: string): EntryIdentityMatch => {
+      if (!root || !inventory) return "different";
       if (!inventoryByLower) {
         inventoryByLower = new Map();
         for (const key of inventory.files) {
@@ -2263,31 +2295,47 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         }
       }
       const candidates = inventoryByLower.get(clean.toLowerCase());
-      if (!candidates) return false;
-      return candidates.some((cand) => sameWorkspaceFileIgnoreCase(root, clean, cand));
+      if (!candidates) return "different";
+      let sawUnknown = false;
+      for (const cand of candidates) {
+        const match = sameWorkspaceFileIgnoreCase(root, clean, cand);
+        if (match === "same") return "same";
+        if (match === "unknown") sawUnknown = true;
+      }
+      return sawUnknown ? "unknown" : "different";
     };
     for (const f of files) {
       const clean = sanitizeRelativeWorkspacePath(f.path.replaceAll("\\", "/")) ?? f.path;
-      const known = baseline.get(clean) ?? findBaselineIgnoreCase(clean);
-      if (known) {
-        out[f.path] = known;
+      const direct = baseline.get(clean);
+      if (direct) {
+        out[f.path] = direct;
+        continue;
+      }
+      const caseMatch = findBaselineIgnoreCase(clean);
+      if (caseMatch?.kind === "same") {
+        out[f.path] = caseMatch.base;
+        continue;
+      }
+      if (caseMatch?.kind === "unknown") {
+        out[f.path] = { baseHash: "unseen-existing-file" };
         continue;
       }
       const inSkippedDir = clean.split("/").some((seg) => BASELINE_SKIP_DIRS.has(seg));
       if (inventory && !inSkippedDir) {
-        if (inventory.files.has(clean) || hasInventoryIgnoreCase(clean)) {
-          // File existed at turn start (e.g. unseen .gitignore'd or unreadable file) without a read baseline:
+        const invMatch = inventory.files.has(clean) ? "same" : checkInventoryIgnoreCase(clean);
+        if (invMatch === "same" || invMatch === "unknown") {
+          // File existed at turn start (or disk identity could not be read due to EACCES):
           // record a non-matching sentinel hash so Apply conservatively flags a conflict instead of overwriting it.
           out[f.path] = { baseHash: "unseen-existing-file" };
         } else if (inventory.complete) {
           // Proven absent at turn start: preserve baseHash: null even if another tab created it mid-turn.
           out[f.path] = { baseHash: null };
-        } else if (!root || !fs.existsSync(path.join(root, clean))) {
+        } else if (!root || probePathExistence(path.join(root, clean)) === "absent") {
           out[f.path] = { baseHash: null };
         } else {
           out[f.path] = { baseHash: "unseen-existing-file" };
         }
-      } else if (!root || !fs.existsSync(path.join(root, clean))) {
+      } else if (!root || probePathExistence(path.join(root, clean)) === "absent") {
         out[f.path] = { baseHash: null };
       } else {
         out[f.path] = { baseHash: "unseen-existing-file" };

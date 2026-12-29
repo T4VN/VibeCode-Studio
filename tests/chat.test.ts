@@ -1541,6 +1541,37 @@ test("Chat Round-2 guards: multibyte fileBases budget, open gitignored file appl
     fs.writeFileSync(path.join(root, "b.js"), "export const b = 0;\n", "utf8");
   }
 
+  // Round-5 #7 (5081910609): EACCES during sameWorkspaceFileIgnoreCase / #pickFileBases must never discard the AI answer;
+  // it conservatively records { baseHash: "unseen-existing-file" } so Apply refuses silent overwrite.
+  {
+    const origLstat = fs.lstatSync;
+    const eaccesNextCall = app.calls.length + 1;
+    app.post({ type: "sendPrompt", prompt: "update b.js while lstatSync hits EACCES" });
+    const eaccesTurn = await app.call(eaccesNextCall);
+    fs.lstatSync = ((targetPath: fs.PathLike, options?: fs.StatSyncOptions) => {
+      if (String(targetPath).toLowerCase().endsWith(`${path.sep}b.js`)) {
+        const err = Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+        throw err;
+      }
+      return origLstat(targetPath, options as never);
+    }) as typeof fs.lstatSync;
+    try {
+      eaccesTurn.end(`Answer preserved under EACCES.\n${vibeFile("B.JS", "export const b = 99;\n")}`);
+      await app.idle();
+    } finally {
+      fs.lstatSync = origLstat;
+    }
+    assert.match(app.chatText(), /Answer preserved under EACCES\./, "AI answer must be preserved when lstatSync throws EACCES");
+    warnings.length = 0;
+    const eaccesApplyMatches = [...app.chatText().matchAll(/data-action="applyFile" data-msg="(\d+)" data-file="0"/g)];
+    const eaccesMsgIdx = Number(eaccesApplyMatches.at(-1)![1]);
+    app.post({ type: "applyAll", msgIndex: eaccesMsgIdx });
+    await until("conservative conflict warning for EACCES baseline", () =>
+      warnings.some((w) => /Chưa áp dụng/.test(w)),
+    );
+    assert.equal(app.read("b.js"), "export const b = 0;\n");
+  }
+
   // CR [21]: Team changes a.js & b.js; partial apply of a.js 3-way merges with concurrent disk edit;
   // applying b.js next (no merge on b.js) must STILL run Post-Apply Check instead of skipping via TeamVerifiedStamp!
   app.store.set(POST_APPLY_STORAGE_KEY, {

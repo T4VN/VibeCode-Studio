@@ -314,7 +314,33 @@ async function initializeMcp(
     undefined,
     opts,
   );
-  return sessionId;
+
+  const fetchImpl = opts.fetchImpl ?? ((input, init) => fetch(input, init));
+  const timeout = AbortSignal.timeout(opts.timeoutMs ?? 15_000);
+  const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "application/json, text/event-stream",
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (sessionId) headers["Mcp-Session-Id"] = sessionId;
+
+  const notifyRes = await fetchWithNoCrossOriginRedirect(
+    url,
+    {
+      method: "POST",
+      headers,
+      signal,
+      body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+    },
+    fetchImpl,
+  );
+  const finalSession = notifyRes.headers.get("mcp-session-id") ?? sessionId;
+  await notifyRes.body?.cancel().catch(() => {});
+  if (!notifyRes.ok) {
+    throw new Error(tr`MCP server báo lỗi (${notifyRes.status}).`);
+  }
+  return finalSession;
 }
 
 export async function listMcpTools(

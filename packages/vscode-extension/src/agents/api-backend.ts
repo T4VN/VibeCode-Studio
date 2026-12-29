@@ -294,25 +294,42 @@ interface CopyCheckpoint {
   readonly links: ReadonlyMap<string, SavedSymlink>;
 }
 
+const isMissingEntryError = (err: unknown): boolean =>
+  (err as NodeJS.ErrnoException | null)?.code === "ENOENT";
+
 function walkCopyEntries(
   root: string,
   onDir: (rel: string) => void,
   onFile: (rel: string, stat: fs.Stats) => void,
   onLink: (rel: string) => void,
+  onWalkError?: (err: unknown) => void,
 ): void {
   const visit = (relDir: string): void => {
     const absDir = relDir ? path.join(root, relDir) : root;
     let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(absDir, { withFileTypes: true });
-    } catch {
+    } catch (err) {
+      if (!isMissingEntryError(err)) {
+        if (onWalkError) onWalkError(err);
+        else throw err;
+      }
       return;
     }
     for (const entry of entries) {
       if (CHECKPOINT_SKIP_DIRS.has(entry.name)) continue;
       const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
       const full = path.join(root, rel);
-      const stat = fs.lstatSync(full, { throwIfNoEntry: false });
+      let stat: fs.Stats | undefined;
+      try {
+        stat = fs.lstatSync(full, { throwIfNoEntry: false });
+      } catch (err) {
+        if (!isMissingEntryError(err)) {
+          if (onWalkError) onWalkError(err);
+          else throw err;
+        }
+        continue;
+      }
       if (!stat) continue;
       if (stat.isSymbolicLink()) {
         onLink(rel);
@@ -339,8 +356,8 @@ function captureCopyCheckpoint(cwd: string): CopyCheckpoint {
       if (stat.isFile()) {
         try {
           files.set(rel, fs.readFileSync(path.join(root, rel)));
-        } catch {
-          // Unreadable transient entry.
+        } catch (err) {
+          if (!isMissingEntryError(err)) throw err;
         }
       }
     },
@@ -355,8 +372,8 @@ function captureCopyCheckpoint(cwd: string): CopyCheckpoint {
           isDirTarget = false;
         }
         links.set(rel, { target, isDirTarget });
-      } catch {
-        // Disappeared transient link.
+      } catch (err) {
+        if (!isMissingEntryError(err)) throw err;
       }
     },
   );
@@ -391,12 +408,19 @@ function restoreCopyCheckpoint(cwd: string, cp: CopyCheckpoint): boolean {
   const curDirs: string[] = [];
   const curFiles: string[] = [];
   const curLinks: string[] = [];
-  walkCopyEntries(
-    root,
-    (rel) => curDirs.push(rel),
-    (rel) => curFiles.push(rel),
-    (rel) => curLinks.push(rel),
-  );
+  try {
+    walkCopyEntries(
+      root,
+      (rel) => curDirs.push(rel),
+      (rel) => curFiles.push(rel),
+      (rel) => curLinks.push(rel),
+      () => {
+        ok = false;
+      },
+    );
+  } catch {
+    ok = false;
+  }
 
   for (const rel of curLinks) {
     const saved = cp.links.get(rel);
@@ -702,7 +726,11 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
           } catch (nativeErr) {
             let restoredFiles = true;
             if (!nativeSucceeded && checkpoint !== null) {
-              restoredFiles = restoreCopyCheckpoint(req.cwd, checkpoint);
+              try {
+                restoredFiles = restoreCopyCheckpoint(req.cwd, checkpoint);
+              } catch {
+                restoredFiles = false;
+              }
             }
             let copyClean = restoredFiles && !ranCheckCommand;
             if (!nativeSucceeded && (ranCheckCommand || !restoredFiles)) {

@@ -269,19 +269,30 @@ test("merge3 Round-3 hardening: regex after control-flow ')' and ASI newline sta
 });
 
 test("merge3 Round-4 hardening: member-access '.if()' / '?.while()' does not trigger control-flow regex after ')'", () => {
-  // [Item #4] `obj.if(s) / /}/.source.length` has division `/` followed by regex `/}/` — brace depth inside `f(s)` stays 1!
-  const memberIfBase = [
+  // [Item #4 & Round-5 #6] Test `.if(s) / /}/` and `?.while(s) / /}/` in separate fixtures so single-brace depth shifts cannot cancel out!
+  const dotIfBase = [
     "function f(s, obj) {",
     "  let n = 1;",
     "  const r = obj.if(s) / /}/.source.length;",
-    "  const q = obj?.while(s) / /{/g.source.length;",
-    "  return n + r + q;",
+    "  return n + r;",
     "}",
     "",
   ].join("\n");
-  const memberIfOurs = memberIfBase.replace("  return n + r + q;", "  const x = n++;\n  return n + r + q;");
-  const memberIfTheirs = memberIfBase.replace("  return n + r + q;", "  const y = (n *= 2);\n  return n + r + q;");
-  assert.deepEqual(merge3Text(memberIfBase, memberIfOurs, memberIfTheirs), { ok: false, conflicts: 1 });
+  const dotIfOurs = dotIfBase.replace("  return n + r;", "  const x = n++;\n  return n + r;");
+  const dotIfTheirs = dotIfBase.replace("  return n + r;", "  const y = (n *= 2);\n  return n + r;");
+  assert.deepEqual(merge3Text(dotIfBase, dotIfOurs, dotIfTheirs), { ok: false, conflicts: 1 });
+
+  const optWhileBase = [
+    "function g(s, obj) {",
+    "  let n = 1;",
+    "  const q = obj?.while(s) / /}/g.source.length;",
+    "  return n + q;",
+    "}",
+    "",
+  ].join("\n");
+  const optWhileOurs = optWhileBase.replace("  return n + q;", "  const x = n++;\n  return n + q;");
+  const optWhileTheirs = optWhileBase.replace("  return n + q;", "  const y = (n *= 2);\n  return n + q;");
+  assert.deepEqual(merge3Text(optWhileBase, optWhileOurs, optWhileTheirs), { ok: false, conflicts: 1 });
 
   // Property access `obj.return / 2` treats `/` as division rather than regex start.
   const propBase = "export const seed = 1;\n";
