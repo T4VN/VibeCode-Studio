@@ -526,9 +526,10 @@ function fdeRagChatbot(name: string, lang: StarterLanguage): DeployFile[] {
   refund: ${JSON.stringify(t("Khách hàng được đổi trả trong vòng 7 ngày kèm hóa đơn.", "Customers may request a refund or exchange within 7 days with a receipt."))},
   hours: ${JSON.stringify(t("Giờ hỗ trợ: 08:30 - 17:30 từ Thứ 2 đến Thứ 6.", "Support hours: 8:30 AM - 5:30 PM, Monday to Friday."))},
 };
+const REFUND_RE = ${lang === "vi" ? "/refund|return|exchange|policy|hoàn tiền|đổi trả|trả hàng|đổi hàng/i" : "/\\b(refund|refunds|return|returns|exchange|policy)\\b/i"};
 document.getElementById("ask").addEventListener("click", () => {
-  const q = document.getElementById("q").value.toLowerCase();
-  const ans = q.includes("7") || q.includes(${JSON.stringify(t("đổi", "exchange"))}) || q.includes("refund") ? KB.refund : KB.hours;
+  const q = document.getElementById("q").value;
+  const ans = REFUND_RE.test(q) ? KB.refund : KB.hours;
   document.getElementById("ans").textContent = JSON.stringify({ answer: ans, source: "docs/knowledge-base.md" }, null, 2);
 });
 `,

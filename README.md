@@ -37,6 +37,8 @@ An AI team plans, codes and reviews in a safe copy of your project. Nothing chan
 - **Professional developers (`Vibe`):** Concise responses, line-by-line diffs, coordinated AI roles, built-in Git, BYOK / Ollama, and Open VSX extensions.
 - **Forward Deployed Engineers (`FDE`):** Open **FDE Workbench** for controlled AI Harness tools & whitelisted **MCP** servers, run Promptfoo-compatible local **AI Evals** and inspect **Run Traces**, start from FDE templates, generate `docs/HANDOVER.md` runbooks, debug **n8n** workflows inside the editor, and deploy in 1 click.
 
+![FDE Workbench: controlled MCP servers, Promptfoo-compatible local AI Evals, local Run Traces, and 1-click Handover Runbook](docs/images/en/fde-workbench.png)
+
 ## Download
 
 Get the file for your computer from the [latest release](https://github.com/T4VN/VibeCode-Studio/releases/latest):
@@ -70,7 +72,7 @@ You do not need a T4VN account to use AI.
 
 | | |
 |---|---|
-| **Chat** | Ask about your code or fix something small, with a diff for every change. Paste screenshots and files, name project files with `@`, and run several chats at the same time |
+| **Chat** | Ask about your code or fix something small, with a diff for every change. Paste screenshots and files, name project files with `@`, and run several chats at the same time with safe Patience 3-way merging when non-overlapping edits touch the same file |
 | **You choose the freedom** | Plan only, ask before each change, or accept edits with undo. Secret files, runnable configs, Eval datasets and AI instruction files still wait for your click |
 | **Post-apply checks** | Run the test, typecheck, local AI Eval or UI Check commands you approved for this folder right after applying files |
 | **FDE Workbench (`MCP` · `Eval` · `Trace`)** | Connect whitelisted HTTPS/localhost MCP servers (`SecretStorage` tokens), run Golden Dataset `.eval.json` suites (with LLM-as-a-Judge & Promptfoo YAML export), inspect local Run Traces (25-run ring buffer in VS Code `workspaceState`, keeping Git clean with zero telemetry), and generate `docs/HANDOVER.md` runbooks |
@@ -89,6 +91,8 @@ You do not need a T4VN account to use AI.
 | **UI Check** (optional) | Opens your site in a hidden browser and reports page errors |
 | **Security scan** | Finds common weaknesses on your computer, without calling AI |
 | **Website rules** (optional) | Reminds the AI of privacy law (Vietnam, EU, US), policy pages and SEO. This is not legal advice |
+
+![AI Role Board: drag-and-drop multi-provider Planner, parallel Coders, Reviewer, specialists, and fallbacks](docs/images/en/team-board.png)
 
 Full guide with screenshots: [English](https://vibecode.t4vn.com/en/guide) | [Vietnamese](docs/huong-dan-su-dung.md)
 

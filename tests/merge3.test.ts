@@ -216,3 +216,54 @@ test("merge3 Round-2 hardening: regex brackets, multi-declarator/destructuring/d
     changed: true,
   });
 });
+
+test("merge3 Round-3 hardening: regex after control-flow ')' and ASI newline statement splitting", () => {
+  // [6] Regex literal `/}/` right after `if (s)` closing `)` must not close the enclosing function depth.
+  const fnBase = ["function f(s) {", "  let n = 1;", "  if (s) /}/.test(s);", "  return n;", "}", ""].join("\n");
+  const fnOurs = [
+    "function f(s) {",
+    "  let n = 1;",
+    "  if (s) /}/.test(s);",
+    "  const x = n++;",
+    "  return n;",
+    "}",
+    "",
+  ].join("\n");
+  const fnTheirs = [
+    "function f(s) {",
+    "  let n = 1;",
+    "  if (s) /}/.test(s);",
+    "  const y = (n *= 2);",
+    "  return n;",
+    "}",
+    "",
+  ].join("\n");
+  assert.deepEqual(merge3Text(fnBase, fnOurs, fnTheirs), { ok: false, conflicts: 1 });
+
+  // [7] Semicolon-less newline-separated imports, assignments, and Python defs are NOT absorbed into a preceding declaration.
+  const seed = "export const seed = 0;\n";
+  assert.deepEqual(
+    merge3Text(
+      seed,
+      `${seed}const a = 1\nimport { shared } from "./a"\n`,
+      `${seed}const b = 2\nimport { shared } from "./b"\n`,
+    ),
+    { ok: false, conflicts: 1 },
+  );
+  assert.deepEqual(
+    merge3Text(
+      seed,
+      `${seed}const a = 1\nshared = 2\n`,
+      `${seed}const b = 2\nshared = 3\n`,
+    ),
+    { ok: false, conflicts: 1 },
+  );
+  assert.deepEqual(
+    merge3Text(
+      "x = 0\n",
+      "x = 0\nclass A:\n    pass\ndef helper():\n    return 1\n",
+      "x = 0\nclass B:\n    pass\ndef helper():\n    return 2\n",
+    ),
+    { ok: false, conflicts: 1 },
+  );
+});

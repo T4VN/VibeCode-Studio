@@ -3161,6 +3161,26 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       const isInsideOpenPopover = (t) =>
         t instanceof Element && Boolean(t.closest(":popover-open, [popover][open]"));
       let restoringScroll = true;
+      let programmaticScrollLocks = 0;
+      const releaseProgrammaticScroll = () => {
+        const dec = () => setTimeout(() => { programmaticScrollLocks = Math.max(0, programmaticScrollLocks - 1); }, 60);
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(dec);
+        else dec();
+      };
+      const runProgrammaticScroll = (fn) => {
+        programmaticScrollLocks++;
+        try {
+          fn();
+        } finally {
+          releaseProgrammaticScroll();
+        }
+      };
+      const scrollProgrammatically = (el, top) => {
+        if (!el) return;
+        runProgrammaticScroll(() => {
+          el.scrollTop = top;
+        });
+      };
       const closeOpenPopovers = () => {
         const openList = [
           ...document.querySelectorAll(":popover-open"),
@@ -3179,7 +3199,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       window.addEventListener(
         "scroll",
         (e) => {
-          if (restoringScroll) return;
+          if (restoringScroll || programmaticScrollLocks > 0) return;
           if (!isInsideOpenPopover(e.target)) closeOpenPopovers();
         },
         { capture: true, passive: true },
@@ -3244,9 +3264,10 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         const empty = pop.querySelector(".vb-combo-empty");
         const norm = (s) =>
           String(s || "")
+            .toLowerCase()
             .normalize("NFD")
             .replace(/[\\u0300-\\u036f]/g, "")
-            .toLowerCase();
+            .replaceAll("\\u0111", "d");
 
         const syncTrigger = () => {
           const text = sel.selectedOptions?.[0]?.textContent?.trim() || "";
@@ -3561,9 +3582,15 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           });
           return out;
         };
+        const normMenuText = (s) =>
+          String(s || "")
+            .toLowerCase()
+            .normalize("NFD")
+            .replace(/[\\u0300-\\u036f]/g, "")
+            .replaceAll("\\u0111", "d");
         const filterMenuSearch = (q) => {
           if (!menuDefault || !menuResults || !menuEmpty) return;
-          const clean = String(q || "").trim().toLowerCase();
+          const clean = normMenuText(q).trim();
           if (!clean) {
             menuDefault.hidden = false;
             menuResults.hidden = true;
@@ -3573,7 +3600,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           menuDefault.hidden = true;
           const tokens = clean.split(/\\s+/).filter(Boolean);
           const matches = collectFlatModels().filter((m) => {
-            const hay = m.label.toLowerCase();
+            const hay = normMenuText(m.label);
             return tokens.every((t) => hay.includes(t));
           });
           menuResults.textContent = "";
@@ -3886,7 +3913,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           if (!part) return;
           part.open = true;
           save({ open: { ...saved().open, [msg.part]: true } });
-          part.scrollIntoView({ block: "start" });
+          runProgrammaticScroll(() => part.scrollIntoView({ block: "start" }));
           return;
         }
         if (msg && msg.type === "attachments") {
@@ -3915,7 +3942,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
               return row;
             }),
           );
-          if (chat) chat.scrollTop = chat.scrollHeight;
+          if (chat) scrollProgrammatically(chat, chat.scrollHeight);
           return;
         }
         if (!msg || msg.type !== "streamChunk") return;
@@ -3934,7 +3961,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
           stream.appendChild(wrap);
         }
         body.textContent = msg.text;
-        stream.scrollTop = stream.scrollHeight;
+        scrollProgrammatically(stream, stream.scrollHeight);
       });
 
       const chat = document.querySelector(".vb-chat-stream");
@@ -3942,9 +3969,9 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         // The page is rebuilt on every state change, which puts the chat back at its start.
         const shown = chat.querySelectorAll(".vb-msg");
         const place = (document.querySelector(".vb-tab.active")?.dataset.tab || "") + chatId + shown.length;
-        if (document.querySelector('[data-action="stopGeneration"]')) chat.scrollTop = chat.scrollHeight;
-        else if (saved().place === place) chat.scrollTop = saved().scroll || 0;
-        else shown[shown.length - 1]?.scrollIntoView({ block: "start" });
+        if (document.querySelector('[data-action="stopGeneration"]')) scrollProgrammatically(chat, chat.scrollHeight);
+        else if (saved().place === place) scrollProgrammatically(chat, saved().scroll || 0);
+        else runProgrammaticScroll(() => shown[shown.length - 1]?.scrollIntoView({ block: "start" }));
         save({ place, scroll: chat.scrollTop });
         chat.addEventListener("scroll", () => save({ scroll: chat.scrollTop }));
       }
@@ -4009,7 +4036,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         chosen = index;
         options().forEach((el, i) => {
           el.ariaSelected = String(i === index);
-          if (i === index) el.scrollIntoView({ block: "nearest" });
+          if (i === index) runProgrammaticScroll(() => el.scrollIntoView({ block: "nearest" }));
         });
         input.setAttribute("aria-activedescendant", "vb-mention-" + index);
       };
@@ -4096,7 +4123,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
         const wanted = words.join(" ");
         const best = [names.indexOf(wanted), names.findIndex((name) => name.startsWith(wanted)), names.findIndex((name) => name.includes(wanted))].find((i) => i >= 0) ?? 0;
         chooseMention(best);
-        if (best === 0) mentionBox.scrollTop = 0;
+        if (best === 0) scrollProgrammatically(mentionBox, 0);
       };
       const openCommands = () => {
         if (!input) return;

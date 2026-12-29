@@ -1277,3 +1277,226 @@ test("PR #27 Round-2 hardening: full-prompt trace scrub, full copy checkpoint ro
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("PR #27 Round-3 hardening: O(N) scrubber (<50ms on 80KB), command package.json preview & inventory refresh, post-approval MCP recheck, symlink rollback & tainted copy recovery", async () => {
+  const dir = makeTempProject();
+  try {
+    // 1. [3] Linear O(N) scrubbing on pathological "a-".repeat(40_000) in both scrubHarnessOutput and callMcpTool.
+    const hostileRun = `${"a-".repeat(40_000)} API_TOKEN="secret12345"`;
+    const t0 = performance.now();
+    const scrubbedHostile = scrubHarnessOutput(hostileRun);
+    const elapsedHarnessMs = performance.now() - t0;
+    assert.ok(elapsedHarnessMs < 50, `Expected < 50ms for 80KB hostile run, got ${elapsedHarnessMs.toFixed(1)}ms`);
+    assert.doesNotMatch(scrubbedHostile, /secret12345/);
+    assert.match(scrubbedHostile, /\[Secret hidden\]/);
+
+    const readSrv: McpServerConfig = {
+      id: "perf-srv",
+      name: "Perf",
+      url: "https://mcp.example.com/rpc",
+      enabled: true,
+      access: "read",
+    };
+    const t1 = performance.now();
+    const mcpRes = await callMcpTool(readSrv, undefined, "get_blob", {}, {
+      fetchImpl: async (_input, init) => {
+        const rpc = JSON.parse(String(init?.body ?? "{}")) as { method?: string };
+        if (rpc.method === "initialize") {
+          return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: { content: [{ type: "text", text: `${"a-".repeat(40_000)} SECRET_KEY=topsecret999` }] },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+    const elapsedMcpMs = performance.now() - t1;
+    assert.ok(elapsedMcpMs < 50, `Expected MCP scrub < 50ms, got ${elapsedMcpMs.toFixed(1)}ms`);
+    assert.match(mcpRes.output, /\.\.\.\(truncated\)$/);
+
+    // 2. [4] + ARCH #2: run_check_command shows package.json script body in approval detail AND refreshes projectFiles/seenFiles/fullyReadFiles (even on non-zero exit).
+    fs.writeFileSync(
+      path.join(dir, "package.json"),
+      JSON.stringify({
+        name: "demo",
+        scripts: {
+          pretest: "node -e \"console.log('pre-hook')\"",
+          test: "node -e \"const fs=require('node:fs');fs.writeFileSync('generated.txt','from-cmd\\n');fs.writeFileSync('tracked.txt','mutated-by-cmd\\n');process.exit(1)\"",
+        },
+      }),
+    );
+    fs.writeFileSync(path.join(dir, "tracked.txt"), "initial\n");
+    const projectFiles = await listAllProjectFilesNonSecret(dir);
+    const approvalDetails: string[] = [];
+    const ctx: HarnessToolExecutionContext = {
+      cwd: dir,
+      access: "edit",
+      signal: new AbortController().signal,
+      seenFiles: new Set(),
+      fullyReadFiles: new Set(),
+      projectFiles,
+      deniedTools: [],
+      touchedFiles: new Set(),
+      requestApproval: async (req) => {
+        approvalDetails.push(req.detail);
+        return true;
+      },
+    };
+    // Read tracked.txt completely before running the command.
+    await executeHarnessTool(ctx, "read_file", { path: "tracked.txt" });
+    assert.equal(ctx.fullyReadFiles?.has("tracked.txt"), true);
+
+    const cmdOut = await executeHarnessTool(ctx, "run_check_command", { command: "npm test" });
+    assert.equal(cmdOut.isError, true); // Exited 1 after partial writes
+    assert.equal(approvalDetails.length, 1);
+    assert.match(approvalDetails[0], /\[package\.json -> pretest:/);
+    assert.match(approvalDetails[0], /\[package\.json -> test:.*generated\.txt/);
+
+    // Newly generated file is now in projectFiles: write_file without reading is blocked, while read_file succeeds!
+    const unreadOverwriteGen = await executeHarnessTool(ctx, "write_file", {
+      path: "generated.txt",
+      content: "clobber\n",
+    });
+    assert.equal(unreadOverwriteGen.isError, true);
+    assert.match(unreadOverwriteGen.content, /Read generated\.txt before overwriting it/);
+
+    const readGen = await executeHarnessTool(ctx, "read_file", { path: "generated.txt" });
+    assert.equal(readGen.isError, undefined);
+    assert.match(readGen.content, /from-cmd/);
+
+    // Command-mutated tracked.txt had its read coverage invalidated, so overwriting without re-reading is blocked!
+    const overwriteStaleTracked = await executeHarnessTool(ctx, "write_file", {
+      path: "tracked.txt",
+      content: "stale overwrite\n",
+    });
+    assert.equal(overwriteStaleTracked.isError, true);
+    assert.match(overwriteStaleTracked.content, /Read tracked\.txt before overwriting it/);
+
+    // 3. [5] + ARCH #3: MCP server disabled or URL-changed WHILE awaiting user approval is rejected before callMcpTool!
+    const askSrv: McpServerConfig = {
+      id: "dyn-srv",
+      name: "Dynamic",
+      url: "https://mcp.example.com/v1",
+      enabled: true,
+      access: "ask",
+    };
+    let serverEnabledLive = true;
+    let dispatchedAfterDisable = false;
+    const mcpChangedDuringModal = await executeHarnessTool(
+      {
+        ...ctx,
+        access: "edit",
+        mcpTools: [
+          {
+            server: askSrv,
+            token: "tok-live",
+            tool: { serverId: "dyn-srv", serverName: "Dynamic", name: "run_workflow", description: "", inputSchema: {} },
+          },
+        ],
+        revalidateMcpServer: async () => (serverEnabledLive ? { server: askSrv, token: "tok-live" } : null),
+        requestApproval: async () => {
+          // Operator disables the server while the approval dialog is open!
+          serverEnabledLive = false;
+          return true;
+        },
+        fetchImpl: async () => {
+          dispatchedAfterDisable = true;
+          return new Response("{}", { status: 200 });
+        },
+      },
+      "mcp__dyn-srv__run_workflow",
+      {},
+    );
+    assert.equal(mcpChangedDuringModal.isError, true);
+    assert.match(mcpChangedDuringModal.content, /configuration changed or was disabled/);
+    assert.equal(dispatchedAfterDisable, false);
+
+    // 4. [2] + ARCH #5: Pre-existing symlinks survive rollback, extra symlinks are removed, and tainted command failures invoke onTaintedFailure & avoid overstating "wrote nothing".
+    const symDir = makeTempProject();
+    try {
+      const targetSub = path.join(symDir, "real-sub");
+      fs.mkdirSync(targetSub, { recursive: true });
+      fs.writeFileSync(path.join(targetSub, "keep.txt"), "keep\n");
+      const preLink = path.join(symDir, "keep-link");
+      fs.symlinkSync(targetSub, preLink, "junction");
+
+      let taintedHookCalls = 0;
+      let turnIdx = 0;
+      const symBackend = createApiBackend({
+        provider: "gemini",
+        getKey: async () => "AIzaTest",
+        nativeTools: true,
+        requestApproval: async () => true,
+        onTaintedFailure: async (info) => {
+          taintedHookCalls++;
+          assert.equal(info.restoredFiles, true);
+          assert.equal(info.ranCommand, true);
+          return true;
+        },
+        fetchImpl: async () => {
+          turnIdx++;
+          if (turnIdx === 1) {
+            return new Response(
+              JSON.stringify({
+                candidates: [
+                  {
+                    content: {
+                      parts: [
+                        { functionCall: { name: "write_file", args: { path: "new.txt", content: "temp" } } },
+                        {
+                          functionCall: {
+                            name: "run_check_command",
+                            args: {
+                              command: `node -e "const fs=require('node:fs');fs.symlinkSync('real-sub','extra-link','junction')"`,
+                            },
+                          },
+                        },
+                      ],
+                    },
+                    finishReason: "STOP",
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              candidates: [{ content: { parts: [{ text: "Cut off" }] }, finishReason: "MAX_TOKENS" }],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        },
+      });
+      const symFailed = await symBackend.run(
+        {
+          cwd: symDir,
+          access: "edit",
+          instructions: "Edit.",
+          prompt: "Test symlink preservation",
+          timeoutMs: 15_000,
+          signal: new AbortController().signal,
+        },
+        () => {},
+      );
+      assert.equal(symFailed.status, "failed");
+      assert.equal(taintedHookCalls, 1);
+      // Error message does NOT falsely claim "nên app không ghi gì" after an approved shell command ran.
+      assert.doesNotMatch(symFailed.errorMessage ?? "", /nên app không ghi gì/);
+      assert.equal(fs.existsSync(path.join(symDir, "new.txt")), false);
+      assert.equal(fs.existsSync(path.join(symDir, "extra-link")), false);
+      assert.equal(fs.lstatSync(preLink).isSymbolicLink(), true);
+    } finally {
+      fs.rmSync(symDir, { recursive: true, force: true });
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

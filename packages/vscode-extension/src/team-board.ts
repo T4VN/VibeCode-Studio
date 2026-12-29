@@ -1397,9 +1397,10 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
 
         const normText = (s) =>
           String(s || "")
+            .toLowerCase()
             .normalize("NFD")
             .replace(/[\u0300-\u036f]/g, "")
-            .toLowerCase();
+            .replaceAll("\\u0111", "d");
 
         const placeComboPop = (btn, pop) => {
           const r = btn.getBoundingClientRect();

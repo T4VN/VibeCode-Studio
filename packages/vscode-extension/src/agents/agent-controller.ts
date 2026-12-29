@@ -87,6 +87,8 @@ export type AgentEngine = "api" | CliAgentId;
 interface MemberRunOptions {
   readonly traceMode?: RunTraceMode | "none";
   readonly unattended?: boolean;
+  readonly copy?: WorkspaceCopy;
+  readonly copySignal?: AbortSignal;
 }
 
 const PATH_SETTINGS: Readonly<Record<CliAgentId, string>> = {
@@ -720,6 +722,34 @@ export class AgentController {
             const token = this.#secrets ? await readMcpToken(this.#secrets, srv.id, srv.url) : undefined;
             return { server: srv, token };
           },
+          hasPriorCopyChanges: runOpts?.copy
+            ? async (cwd: string) =>
+                path.resolve(cwd) !== path.resolve(runOpts.copy!.dir) ||
+                (await runOpts.copy!.changes()).length > 0
+            : undefined,
+          onTaintedFailure: runOpts?.copy
+            ? async ({ cwd, restoredFiles, hadPriorChanges }) => {
+                const activeCopy = runOpts.copy!;
+                activeCopy.installed = null;
+                for (const skipped of ["node_modules", ".git", ".hg", ".svn"]) {
+                  await fs.promises.rm(path.join(cwd, skipped), { recursive: true, force: true }).catch(() => {});
+                  if (path.resolve(cwd) !== path.resolve(activeCopy.dir)) {
+                    await fs.promises
+                      .rm(path.join(activeCopy.dir, skipped), { recursive: true, force: true })
+                      .catch(() => {});
+                  }
+                }
+                const depsClean =
+                  !fs.existsSync(path.join(cwd, "node_modules")) &&
+                  !fs.existsSync(path.join(activeCopy.dir, "node_modules"));
+                if (restoredFiles) return depsClean;
+                if (!hadPriorChanges && path.resolve(cwd) === path.resolve(activeCopy.dir)) {
+                  await activeCopy.sync(runOpts.copySignal);
+                  return depsClean && (await activeCopy.changes()).length === 0;
+                }
+                return false;
+              }
+            : undefined,
           requestApproval: unattended ? undefined : approvalFn,
           onTraceSpan: (span) => trace?.addSpan(span),
         });
@@ -1289,7 +1319,7 @@ export class AgentController {
     // What the user agreed to run, which an agent may change afterwards.
     let approved: { site: SiteSource | null; scripts: string } = { site: null, scripts: "" };
     let refusedScripts: string | null = null;
-    const teamOpts: MemberRunOptions = { traceMode: "team", unattended: false };
+    const teamOpts: MemberRunOptions = { traceMode: "team", unattended: false, copy, copySignal: req.signal };
     try {
       let outcome = await runTeam({
         ...this.#teamBasics(req.root, crew, teamOpts),
@@ -1338,7 +1368,7 @@ export class AgentController {
     req.onProgress(tr("Đang sao chép dự án"));
     const copy = await this.#createCopy(req.root, req.signal, req.unattended);
     if (!copy) return null;
-    const autopilotOpts: MemberRunOptions = { traceMode: "autopilot", unattended: true };
+    const autopilotOpts: MemberRunOptions = { traceMode: "autopilot", unattended: true, copy, copySignal: req.signal };
     try {
       const outcome = await runAutopilot({
         goal: req.prompt,

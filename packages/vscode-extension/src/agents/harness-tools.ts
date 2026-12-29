@@ -43,6 +43,7 @@ export interface HarnessToolExecutionContext {
     serverId: string,
   ) => Promise<{ readonly server: McpServerConfig; readonly token?: string } | null>;
   readonly onBeforeMutate?: () => void | Promise<void>;
+  readonly onBeforeCommand?: () => void | Promise<void>;
   readonly seenFiles: Set<string>;
   readonly fullyReadFiles?: Set<string>;
   readonly projectFiles: Set<string>;
@@ -279,15 +280,15 @@ export function scrubHarnessOutput(text: string): string {
       "Bearer [Token hidden]",
     )
     .replace(
-      /("(?=[A-Za-z0-9_.-]*?(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))[A-Za-z0-9_.-]*"\s*:\s*)"(?!\[[^\]]*hidden\]")(?:\\.|[^"\\\r\n])+"/gi,
+      /("(?=[A-Za-z0-9_.-]{0,64}?(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))[A-Za-z0-9_.-]{1,80}"\s*:\s*)"(?!\[[^\]]*hidden\]")(?:\\.|[^"\\\r\n])+"/gi,
       '$1"[Secret hidden]"',
     )
     .replace(
-      /('(?=[A-Za-z0-9_.-]*?(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))[A-Za-z0-9_.-]*'\s*:\s*)'(?!\[[^\]]*hidden\]')(?:\\.|[^'\\\r\n])+'/gi,
+      /('(?=[A-Za-z0-9_.-]{0,64}?(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))[A-Za-z0-9_.-]{1,80}'\s*:\s*)'(?!\[[^\]]*hidden\]')(?:\\.|[^'\\\r\n])+'/gi,
       "$1'[Secret hidden]'",
     )
     .replace(
-      /\b([A-Za-z0-9_.-]*(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))\s*([=:])\s*(?!\[[^\]]*hidden\]|(?:true|false|null)\b|\d+(?:[,;\}\]\s]|$))(?:"(?:\\.|[^"\\\r\n])+"|'(?:\\.|[^'\\\r\n])+'|`(?:\\.|[^`\\\r\n])+`|[^\s"'`,;\}\]]{4,})/gi,
+      /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]{0,64}(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))\s*([=:])\s*(?!\[[^\]]*hidden\]|(?:true|false|null)\b|\d+(?:[,;\}\]\s]|$))(?:"(?:\\.|[^"\\\r\n])+"|'(?:\\.|[^'\\\r\n])+'|`(?:\\.|[^`\\\r\n])+`|[^\s"'`,;\}\]]{4,})/gi,
       "$1$2[Secret hidden]",
     )
     .replace(
@@ -589,6 +590,70 @@ function isDisallowedShellCommand(cmd: string): boolean {
   if (/\.env\b|id_rsa|id_ed25519|\.pem\b|\.key\b/i.test(trimmed)) return true;
   if (/(?:^|\s)(?:Start-Process|nohup|sudo|su|runas)\b|(?:\s&\s*$)/i.test(trimmed)) return true;
   return false;
+}
+
+function hashPlainFileSafe(rootReal: string, rel: string): string | null {
+  try {
+    const full = path.join(rootReal, rel);
+    const st = fs.lstatSync(full, { throwIfNoEntry: false });
+    if (!st || !st.isFile() || st.isSymbolicLink()) return null;
+    return createHash("sha256").update(fs.readFileSync(full)).digest("hex");
+  } catch {
+    return null;
+  }
+}
+
+function describeReferencedPackageScripts(cwd: string, command: string): string {
+  let scripts: Record<string, unknown> | null = null;
+  try {
+    const rootReal = fs.realpathSync(cwd);
+    const pkgPath = path.join(rootReal, "package.json");
+    const st = fs.lstatSync(pkgPath, { throwIfNoEntry: false });
+    if (!st || !st.isFile() || st.isSymbolicLink()) return "";
+    const parsed = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { scripts?: unknown };
+    if (parsed && typeof parsed.scripts === "object" && parsed.scripts !== null && !Array.isArray(parsed.scripts)) {
+      scripts = parsed.scripts as Record<string, unknown>;
+    }
+  } catch {
+    return "";
+  }
+  if (!scripts) return "";
+
+  const referenced = new Set<string>();
+  const pmRegex = /(?:^|[;&|]\s*)(?:npm|pnpm|yarn)\s+([^\r\n;&|]+)/gi;
+  for (const m of command.matchAll(pmRegex)) {
+    const tokens = m[1]
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    let idx = 0;
+    while (idx < tokens.length && tokens[idx].startsWith("-")) {
+      if ((tokens[idx] === "-C" || tokens[idx] === "--prefix" || tokens[idx] === "--cwd") && idx + 1 < tokens.length) {
+        idx += 2;
+      } else {
+        idx++;
+      }
+    }
+    if (idx >= tokens.length) continue;
+    const sub = tokens[idx];
+    let scriptName = "";
+    if ((sub === "run" || sub === "run-script") && idx + 1 < tokens.length && !tokens[idx + 1].startsWith("-")) {
+      scriptName = tokens[idx + 1];
+    } else if (sub === "t" || sub === "tst" || sub === "test") {
+      scriptName = "test";
+    } else if (Object.prototype.hasOwnProperty.call(scripts, sub)) {
+      scriptName = sub;
+    }
+    if (!scriptName) continue;
+    for (const candidate of [`pre${scriptName}`, scriptName, `post${scriptName}`]) {
+      if (typeof scripts[candidate] === "string") referenced.add(candidate);
+    }
+  }
+
+  if (referenced.size === 0) return "";
+  return [...referenced]
+    .map((k) => `[package.json -> ${k}: ${String(scripts![k]).replace(/\s+/g, " ").trim().slice(0, 200)}]`)
+    .join("\n");
 }
 
 export function buildHarnessToolDefinitions(opts: {
@@ -926,32 +991,69 @@ export async function executeHarnessTool(
         ctx.deniedTools.push(name);
         return finish({ content: "Command rejected by safety policy.", isError: true }, "denied", command);
       }
+      const scriptPreview = describeReferencedPackageScripts(ctx.cwd, command);
+      const approvalDetail = scriptPreview ? `${command}\n${scriptPreview}` : command;
       const approved = await awaitApproval(ctx, {
         kind: "command",
         title: tr("Cho phép AI chạy lệnh kiểm tra?"),
-        detail: command,
+        detail: approvalDetail,
       });
       if (!approved) {
         ctx.deniedTools.push(name);
         return finish({ content: "User declined running the command.", isError: true }, "denied", command);
       }
       await ctx.onBeforeMutate?.();
+      await ctx.onBeforeCommand?.();
       ctx.onEvent?.({ type: "tool", name: "Command", target: command });
+
+      const rootReal = fs.realpathSync(ctx.cwd);
+      const beforeHashes = new Map<string, string>();
+      for (const rel of ctx.projectFiles) {
+        const h = hashPlainFileSafe(rootReal, rel);
+        if (h !== null) beforeHashes.set(rel, h);
+      }
+
       let out = "";
-      const res = await runProcess({
-        command,
-        args: [],
-        cwd: ctx.cwd,
-        shell: true,
-        timeoutMs: 60_000,
-        signal: ctx.signal,
-        onStdout: (chunk) => {
-          if (out.length < MAX_CMD_OUTPUT_CHARS * 2) out += chunk;
-        },
-        onStderr: (chunk) => {
-          if (out.length < MAX_CMD_OUTPUT_CHARS * 2) out += chunk;
-        },
-      });
+      let res: Awaited<ReturnType<typeof runProcess>>;
+      try {
+        res = await runProcess({
+          command,
+          args: [],
+          cwd: ctx.cwd,
+          shell: true,
+          timeoutMs: 60_000,
+          signal: ctx.signal,
+          onStdout: (chunk) => {
+            if (out.length < MAX_CMD_OUTPUT_CHARS * 2) out += chunk;
+          },
+          onStderr: (chunk) => {
+            if (out.length < MAX_CMD_OUTPUT_CHARS * 2) out += chunk;
+          },
+        });
+      } finally {
+        const fresh = await listAllProjectFilesNonSecret(ctx.cwd).catch(() => null);
+        if (fresh) {
+          const fullyRead = getFullyReadSet(ctx);
+          for (const oldRel of beforeHashes.keys()) {
+            if (!fresh.has(oldRel)) {
+              ctx.seenFiles.delete(oldRel);
+              fullyRead.delete(oldRel);
+              ctx.touchedFiles.add(oldRel);
+            }
+          }
+          for (const rel of fresh) {
+            const nowHash = hashPlainFileSafe(rootReal, rel);
+            const prevHash = beforeHashes.get(rel);
+            if (prevHash === undefined || nowHash !== prevHash) {
+              ctx.seenFiles.delete(rel);
+              fullyRead.delete(rel);
+              ctx.touchedFiles.add(rel);
+            }
+          }
+          ctx.projectFiles.clear();
+          for (const rel of fresh) ctx.projectFiles.add(rel);
+        }
+      }
       const combined = scrubHarnessOutput(out || res.stderr || `(exit code ${res.exitCode ?? "unknown"})`);
       const trimmedOut =
         combined.length > MAX_CMD_OUTPUT_CHARS ? `${combined.slice(0, MAX_CMD_OUTPUT_CHARS)}\n...(truncated)` : combined;
@@ -1070,6 +1172,23 @@ export async function executeHarnessTool(
         if (!approved) {
           ctx.deniedTools.push(name);
           return finish({ content: "User declined MCP tool call.", isError: true }, "denied", name);
+        }
+        if (ctx.revalidateMcpServer) {
+          const liveAfterApproval = await ctx.revalidateMcpServer(entry.tool.serverId);
+          if (
+            !liveAfterApproval ||
+            !liveAfterApproval.server.enabled ||
+            liveAfterApproval.server.url !== activeServer.url
+          ) {
+            ctx.deniedTools.push(name);
+            return finish(
+              { content: "MCP server configuration changed or was disabled.", isError: true },
+              "denied",
+              name,
+            );
+          }
+          activeServer = liveAfterApproval.server;
+          activeToken = liveAfterApproval.token;
         }
       }
       ctx.onEvent?.({ type: "tool", name: `MCP:${entry.tool.name}`, target: activeServer.name });

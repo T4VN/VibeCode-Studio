@@ -367,3 +367,35 @@ test("Apply: re-scans post-merge text and prompts again when a new secret enters
   assert.deepEqual(approved.applied, ["a.ts", "b.ts"]);
   assert.deepEqual(approved.merged, ["b.ts"]);
 });
+
+test("WorkspaceCopy.fork & merge Round-3: refuses stale real-project baseline when >512 KiB file already differed before fork", async (t) => {
+  // [8] + ARCH #7: >512 KiB file modified in parent BEFORE fork omits fork text snapshot; parent reverting top line must NOT be undone by stale root baseline.
+  const padding = Array.from({ length: 10_000 }, (_, i) => `const pad_${i} = "${"P".repeat(42)}";`);
+  const makeBig = (topVal: string, midVal: string, botVal: string) =>
+    [`const top = "${topVal}";`, ...padding.slice(0, 5_000), `const mid = "${midVal}";`, ...padding.slice(5_000), `const bot = "${botVal}";`, ""].join("\n");
+
+  const origBig = makeBig("original", "m0", "b0");
+  assert.ok(Buffer.byteLength(origBig, "utf8") > 512 * 1024);
+
+  const { root } = project(t, { "big.ts": origBig });
+  const copiesBase = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-copies-r3-"));
+  t.after(() => fs.rmSync(copiesBase, { recursive: true, force: true }));
+
+  const parent = await WorkspaceCopy.create({ root, baseDir: copiesBase });
+  t.after(() => parent.dispose());
+
+  // 1. Parent edits top -> "inherited" BEFORE forking.
+  fs.writeFileSync(path.join(parent.dir, "big.ts"), makeBig("inherited", "m0", "b0"));
+  const child = await parent.fork();
+  t.after(() => child.dispose());
+
+  // 2. Parent deliberately reverts top -> "original" and edits mid -> "m1"; child keeps inherited top and edits bot -> "b1".
+  const parentWanted = makeBig("original", "m1", "b0");
+  fs.writeFileSync(path.join(parent.dir, "big.ts"), parentWanted);
+  fs.writeFileSync(path.join(child.dir, "big.ts"), makeBig("inherited", "m0", "b1"));
+
+  // Must report a clash instead of substituting root baseline and restoring top="inherited"!
+  const clashes = await parent.merge(child);
+  assert.deepEqual(clashes, ["big.ts"]);
+  assert.equal(fs.readFileSync(path.join(parent.dir, "big.ts"), "utf8"), parentWanted);
+});

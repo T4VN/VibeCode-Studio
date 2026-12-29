@@ -169,28 +169,30 @@ export function createN8nLocalMcpPreset(n8nUrl = "http://127.0.0.1:5678"): McpSe
 }
 
 function scrubMcpOutput(text: string): string {
-  const masked = hideSecrets(text)
+  const wasPreTruncated = text.length > MAX_MCP_OUTPUT_BYTES * 2;
+  const bounded = wasPreTruncated ? text.slice(0, MAX_MCP_OUTPUT_BYTES * 2) : text;
+  const masked = hideSecrets(bounded)
     .replace(
       /\bBearer\s+(?!\[[^\]]*hidden\])(?:"(?:\\.|[^"\\\r\n]){6,}"|'(?:\\.|[^'\\\r\n]){6,}'|[A-Za-z0-9._~+/=-]{8,})/gi,
       "Bearer [Token hidden]",
     )
     .replace(
-      /("(?=[A-Za-z0-9_.-]*?(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))[A-Za-z0-9_.-]*"\s*:\s*)"(?!\[[^\]]*hidden\]")(?:\\.|[^"\\\r\n])+"/gi,
+      /("(?=[A-Za-z0-9_.-]{0,64}?(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))[A-Za-z0-9_.-]{1,80}"\s*:\s*)"(?!\[[^\]]*hidden\]")(?:\\.|[^"\\\r\n])+"/gi,
       '$1"[Secret hidden]"',
     )
     .replace(
-      /('(?=[A-Za-z0-9_.-]*?(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))[A-Za-z0-9_.-]*'\s*:\s*)'(?!\[[^\]]*hidden\]')(?:\\.|[^'\\\r\n])+'/gi,
+      /('(?=[A-Za-z0-9_.-]{0,64}?(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))[A-Za-z0-9_.-]{1,80}'\s*:\s*)'(?!\[[^\]]*hidden\]')(?:\\.|[^'\\\r\n])+'/gi,
       "$1'[Secret hidden]'",
     )
     .replace(
-      /\b([A-Za-z0-9_.-]*(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))\s*([=:])\s*(?!\[[^\]]*hidden\]|(?:true|false|null)\b|\d+(?:[,;\}\]\s]|$))(?:"(?:\\.|[^"\\\r\n])+"|'(?:\\.|[^'\\\r\n])+'|`(?:\\.|[^`\\\r\n])+`|[^\s"'`,;\}\]]{4,})/gi,
+      /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]{0,64}(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))\s*([=:])\s*(?!\[[^\]]*hidden\]|(?:true|false|null)\b|\d+(?:[,;\}\]\s]|$))(?:"(?:\\.|[^"\\\r\n])+"|'(?:\\.|[^'\\\r\n])+'|`(?:\\.|[^`\\\r\n])+`|[^\s"'`,;\}\]]{4,})/gi,
       "$1$2[Secret hidden]",
     )
     .replace(
       /(^|\s)(--?(?:api[-_]?key|token|secret|password|passwd|bearer))(\s*=\s*|\s+)(?!\[[^\]]*hidden\])(?:"(?:\\.|[^"\\\r\n])+"|'(?:\\.|[^'\\\r\n])+'|`(?:\\.|[^`\\\r\n])+`|[^\s"'`-][^\s"'`]{3,})/gi,
       "$1$2$3[Secret hidden]",
     );
-  if (Buffer.byteLength(masked, "utf8") <= MAX_MCP_OUTPUT_BYTES) return masked;
+  if (!wasPreTruncated && Buffer.byteLength(masked, "utf8") <= MAX_MCP_OUTPUT_BYTES) return masked;
   return `${masked.slice(0, 12_000)}\n...(truncated)`;
 }
 

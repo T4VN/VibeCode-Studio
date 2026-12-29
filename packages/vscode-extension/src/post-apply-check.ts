@@ -116,6 +116,8 @@ export interface RunPostApplyCheckOptions {
     suiteRelPath: string,
     signal: AbortSignal,
   ) => Promise<{ passed: number; total: number; regressions: number; p95LatencyMs: number; costUsd: number }>;
+  /** Re-checked right before starting each Eval suite so mid-run deselection or FDE disable takes effect immediately. */
+  readonly isEvalSuiteEnabled?: (suiteRelPath: string) => boolean;
 }
 
 const isRecord = (val: unknown): val is Record<string, unknown> =>
@@ -150,18 +152,6 @@ function sanitizeEvalSuiteList(raw: unknown): string[] | undefined {
   return list.length > 0 ? list : undefined;
 }
 
-function postApplyMirrorFingerprint(commands: readonly string[], site: SiteSource | null): string {
-  const normSite =
-    site === null
-      ? null
-      : site.kind === "dev"
-        ? { kind: "dev", command: site.command }
-        : site.dir
-          ? { kind: "static", dir: site.dir }
-          : { kind: "static" };
-  return JSON.stringify({ commands: [...commands], site: normSite });
-}
-
 export function readPostApplyConfig(state: Pick<vscode.Memento, "get"> | undefined): PostApplyConfig | null {
   const raw = state?.get<unknown>(POST_APPLY_STORAGE_KEY);
   if (!isRecord(raw)) return null;
@@ -171,19 +161,7 @@ export function readPostApplyConfig(state: Pick<vscode.Memento, "get"> | undefin
   const site = parseSiteSource(raw.site);
   if (site === undefined || typeof raw.approvedScripts !== "string") return null;
   const commands = raw.commands.map((c) => (c as string).trim());
-  let evalSuites: string[] | undefined;
-  if ("evalSuites" in raw) {
-    evalSuites = sanitizeEvalSuiteList(raw.evalSuites);
-  } else {
-    const rawMirror = state?.get<unknown>(POST_APPLY_EVAL_SUITES_KEY);
-    if (
-      isRecord(rawMirror) &&
-      typeof rawMirror.fingerprint === "string" &&
-      rawMirror.fingerprint === postApplyMirrorFingerprint(commands, site)
-    ) {
-      evalSuites = sanitizeEvalSuiteList(rawMirror.evalSuites);
-    }
-  }
+  const evalSuites = sanitizeEvalSuiteList(raw.evalSuites);
   if (commands.length === 0 && site === null && (!evalSuites || evalSuites.length === 0)) return null;
   return {
     commands,
@@ -198,8 +176,8 @@ export async function savePostApplyConfig(
   config: PostApplyConfig | null,
 ): Promise<void> {
   if (!state) return;
+  await state.update(POST_APPLY_EVAL_SUITES_KEY, undefined);
   if (!config || (config.commands.length === 0 && config.site === null && (!config.evalSuites || config.evalSuites.length === 0))) {
-    await state.update(POST_APPLY_EVAL_SUITES_KEY, undefined);
     await state.update(POST_APPLY_STORAGE_KEY, undefined);
     return;
   }
@@ -209,12 +187,6 @@ export async function savePostApplyConfig(
       ? config.evalSuites.map((s) => s.trim()).filter(Boolean)
       : undefined;
   const hasEvals = Boolean(evalSuites && evalSuites.length > 0);
-  await state.update(
-    POST_APPLY_EVAL_SUITES_KEY,
-    hasEvals
-      ? { fingerprint: postApplyMirrorFingerprint(commands, config.site), evalSuites }
-      : undefined,
-  );
   await state.update(POST_APPLY_STORAGE_KEY, {
     commands,
     site: config.site,
@@ -667,6 +639,10 @@ export async function runPostApplyCheck(opts: RunPostApplyCheckOptions): Promise
       if (opts.signal.aborted) {
         completed.push({ command: `AI Eval: ${suiteRel}`, result: "stopped" });
         break;
+      }
+      if (opts.isEvalSuiteEnabled && !opts.isEvalSuiteEnabled(suiteRel)) {
+        completed.push({ command: `AI Eval: ${suiteRel}`, result: "stopped" });
+        continue;
       }
       opts.onUpdate?.({ state: "running", activeStep: `AI Eval: ${suiteRel}`, checks: [...completed] });
       try {

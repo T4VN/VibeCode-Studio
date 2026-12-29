@@ -697,12 +697,24 @@ export class WorkspaceCopy {
       const exact = overlapping.find((o) => o.path === t.path);
       if (overlapping.length === 1 && exact) {
         if (isSameChange(exact, t)) continue;
-        const baseText =
-          typeof forkBase === "string"
-            ? forkBase
-            : exact.kind === "added" && t.kind === "added"
+        let baseText: string | null = null;
+        if (typeof forkBase === "string") {
+          baseText = forkBase;
+        } else if (fork.#existedAtFork !== null) {
+          if (!fork.#existedAtFork.has(t.path)) {
+            if (exact.kind === "added" && t.kind === "added") baseText = "";
+          } else {
+            const preForkHash = fork.#forkPreHashes?.get(t.path) ?? null;
+            if (preForkHash !== null && preForkHash === exact.baseHash) {
+              baseText = this.#readBaseText(t.path, preForkHash);
+            }
+          }
+        } else {
+          baseText =
+            exact.kind === "added" && t.kind === "added"
               ? ""
               : this.#readBaseText(t.path, exact.baseHash);
+        }
         if (
           typeof baseText === "string" &&
           !exact.binary &&

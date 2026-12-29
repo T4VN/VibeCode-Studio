@@ -35,6 +35,8 @@
 - **Lập trình viên chuyên nghiệp (`Vibe`):** Trả lời gọn, xem diff từng dòng, điều phối đội AI đa vai, Git tích hợp sẵn, BYOK / Ollama và mở rộng Open VSX.
 - **Trợ lý thực chiến cho `FDE`:** Mở **FDE Workbench** dùng AI Harness cục bộ & máy chủ **MCP** có kiểm soát quyền, chạy **AI Eval** cục bộ (tương thích Promptfoo) và xem **Run Trace**, khởi tạo mẫu FDE, xuất tài liệu bàn giao `docs/HANDOVER.md`, gỡ lỗi **n8n** ngay trong editor và đăng đa nền tảng 1-Click.
 
+![FDE Workbench: máy chủ MCP có kiểm soát, AI Eval cục bộ tương thích Promptfoo, nhật ký Run Trace và xuất tài liệu bàn giao](docs/images/huong-dan/fde-workbench.png)
+
 ## Tải về
 
 Chọn file cho máy của bạn ở [bản phát hành mới nhất](https://github.com/T4VN/VibeCode-Studio/releases/latest):
@@ -68,7 +70,7 @@ Không cần tài khoản T4VN để dùng AI.
 
 | | |
 |---|---|
-| **Chat** | Hỏi về code hoặc sửa việc nhỏ, thay đổi nào cũng có bản so sánh. Dán ảnh chụp màn hình và tệp, nhắc tệp bằng `@`, chạy nhiều cuộc trò chuyện cùng lúc |
+| **Chat** | Hỏi về code hoặc sửa việc nhỏ, thay đổi nào cũng có bản so sánh. Dán ảnh chụp màn hình và tệp, nhắc tệp bằng `@`, chạy nhiều cuộc trò chuyện cùng lúc và tự gộp an toàn (Patience 3-way merge) khi sửa khác vùng trên cùng tệp |
 | **Bạn chọn quyền của AI** | Chỉ lập kế hoạch, hỏi trước mỗi thay đổi, hoặc tự áp dụng và có nút hoàn tác. Tệp bí mật, cấu hình tự chạy, bộ Eval và tệp chỉ dẫn AI vẫn luôn chờ bạn bấm |
 | **Kiểm tra sau khi áp dụng** | Chạy bộ lệnh test, typecheck, AI Eval cục bộ hoặc UI Check mà bạn đã duyệt riêng cho thư mục này ngay sau khi áp dụng tệp |
 | **FDE Workbench (`MCP` · `Eval` · `Trace`)** | Kết nối máy chủ MCP HTTPS/localhost có kiểm soát (`SecretStorage` lưu token), chạy Golden Dataset `.eval.json` (có LLM-as-a-Judge & xuất YAML Promptfoo), xem nhật ký Run Trace cục bộ (vòng đệm 25 lượt trong `workspaceState`, giữ sạch Git và không gửi telemetry) và xuất `docs/HANDOVER.md` |
@@ -87,6 +89,8 @@ Không cần tài khoản T4VN để dùng AI.
 | **UI Check** (tùy chọn) | Mở thử web bằng trình duyệt ẩn và báo lỗi trang |
 | **Quét bảo mật** | Tìm lỗi phổ biến ngay trên máy, không gọi AI |
 | **Quy tắc website** (tùy chọn) | Nhắc AI về luật dữ liệu (Việt Nam, EU, Mỹ), trang chính sách và SEO. Đây không phải tư vấn pháp lý |
+
+![Bàn phân vai AI: kéo thả chọn nhiều hãng AI cho Planner, hai làn Coder song song, Reviewer, chuyên gia và AI dự phòng](docs/images/huong-dan/ban-phan-vai-ai.png)
 
 Hướng dẫn đầy đủ có hình: [docs/huong-dan-su-dung.md](docs/huong-dan-su-dung.md)
 

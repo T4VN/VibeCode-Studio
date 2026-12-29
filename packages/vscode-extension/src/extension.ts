@@ -50,7 +50,7 @@ import {
 } from "./agents/meeting.ts";
 import { isCopySetupCommand, scriptsOf, type TeamOutcome } from "./agents/orchestrator.ts";
 import { findSite } from "./agents/site-server.ts";
-import { alwaysAsks, captureProjectBaseline, hashFile, isSecretFile, type ProposedFileBase } from "./agents/workspace-copy.ts";
+import { alwaysAsks, captureProjectBaseline, hashContent, hashFile, isSecretFile, type ProposedFileBase } from "./agents/workspace-copy.ts";
 import { applyChanges, undoChanges, type UndoEntry } from "./agents/change-apply.ts";
 import { addAnswers, CLARIFY_INSTRUCTIONS, CLARIFY_TIMEOUT_MS, isShortRequest, parseClarifyQuestions, type ClarifyQuestion } from "./clarify.ts";
 import { checkMachine, type MachineTool } from "./machine-check.ts";
@@ -348,33 +348,89 @@ function readOpenFileName(): string | null {
 /** The problems that an AI may see. The message of one can quote the line it is about. */
 const readProblems = () => collectWorkspaceDiagnostics(20).filter((d) => !isSecretFile(d.file.replaceAll("\\", "/")));
 
-function captureExplicitBaselineEntry(root: string, relPath: string): ProposedFileBase | undefined {
-  const clean = sanitizeRelativeWorkspacePath(relPath.replaceAll("\\", "/"));
-  if (!clean || isSecretFile(clean)) return undefined;
-  let cur = root;
-  for (const part of clean.split("/")) {
-    cur = path.join(cur, part);
-    const st = fs.lstatSync(cur, { throwIfNoEntry: false });
-    if (!st || st.isSymbolicLink()) return undefined;
-  }
-  const st = fs.lstatSync(cur, { throwIfNoEntry: false });
-  if (!st || !st.isFile()) return undefined;
-  const baseHash = hashFile(cur);
-  if (baseHash === null) return undefined;
-  if (st.size <= 512 * 1024) {
+const BASELINE_SKIP_DIRS = new Set([
+  ".git",
+  ".hg",
+  ".svn",
+  "node_modules",
+  ".venv",
+  "venv",
+  "__pycache__",
+  ".next",
+  ".nuxt",
+  ".turbo",
+  ".cache",
+  ".gradle",
+  ".terraform",
+  ".wrangler",
+  ".cloudflare",
+]);
+const BASELINE_EXISTING_WALK_CAP = 25_000;
+
+interface TurnStartInventory {
+  readonly files: ReadonlySet<string>;
+  readonly complete: boolean;
+}
+
+async function scanExistingFilesAtTurnStart(root: string): Promise<TurnStartInventory> {
+  const files = new Set<string>();
+  let complete = true;
+  const visit = async (rel: string): Promise<void> => {
+    if (!complete) return;
+    let entries: fs.Dirent[];
     try {
-      const bytes = fs.readFileSync(cur);
-      if (!bytes.includes(0)) {
+      entries = await fs.promises.readdir(rel ? path.join(root, rel) : root, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const child = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (BASELINE_SKIP_DIRS.has(entry.name)) continue;
+        await visit(child);
+        if (!complete) return;
+      } else if (entry.isFile()) {
+        files.add(child);
+        if (files.size >= BASELINE_EXISTING_WALK_CAP) {
+          complete = false;
+          return;
+        }
+      }
+    }
+  };
+  await visit("");
+  return { files, complete };
+}
+
+function captureExplicitBaselineEntry(root: string, relPath: string): ProposedFileBase | undefined {
+  try {
+    const clean = sanitizeRelativeWorkspacePath(relPath.replaceAll("\\", "/"));
+    if (!clean || isSecretFile(clean)) return undefined;
+    let cur = root;
+    for (const part of clean.split("/")) {
+      cur = path.join(cur, part);
+      const st = fs.lstatSync(cur, { throwIfNoEntry: false });
+      if (!st || st.isSymbolicLink()) return undefined;
+    }
+    const st = fs.lstatSync(cur, { throwIfNoEntry: false });
+    if (!st || !st.isFile() || st.size > 64 * 1024 * 1024) return undefined;
+    const bytes = fs.readFileSync(cur);
+    const baseHash = hashContent(bytes);
+    if (bytes.byteLength <= 512 * 1024 && !bytes.includes(0)) {
+      try {
         const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
         if (scanFilesForLeakedSecrets([{ path: clean, content: text }]).length === 0) {
           return { baseHash, baseContent: text };
         }
+      } catch {
+        // Non-UTF-8 file: keep hash-only baseline derived from the same read buffer.
       }
-    } catch {
-      // Fall back to hash-only baseline entry.
     }
+    return { baseHash };
+  } catch {
+    return undefined;
   }
-  return { baseHash };
 }
 
 /** The open file for an AI that cannot open files. */
@@ -400,6 +456,7 @@ interface Turn {
   readonly permission: ChatPermission;
   readonly signal: AbortSignal;
   readonly baseline?: ReadonlyMap<string, ProposedFileBase>;
+  readonly turnStartInventory?: TurnStartInventory;
 }
 
 interface ActivePostApplyRun {
@@ -2117,6 +2174,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   /** Maps each proposed file path to the turn-start baseline hash and optional text. */
   #pickFileBases(
     baseline: ReadonlyMap<string, ProposedFileBase> | undefined,
+    inventory: TurnStartInventory | undefined,
     files: readonly VirtualFile[],
     root?: string,
   ): Record<string, ProposedFileBase> | undefined {
@@ -2127,8 +2185,26 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       const known = baseline.get(clean);
       if (known) {
         out[f.path] = known;
+        continue;
+      }
+      const inSkippedDir = clean.split("/").some((seg) => BASELINE_SKIP_DIRS.has(seg));
+      if (inventory && !inSkippedDir) {
+        if (inventory.files.has(clean)) {
+          // File existed at turn start (e.g. unseen .gitignore'd or unreadable file) without a read baseline:
+          // record a non-matching sentinel hash so Apply conservatively flags a conflict instead of overwriting it.
+          out[f.path] = { baseHash: "unseen-existing-file" };
+        } else if (inventory.complete) {
+          // Proven absent at turn start: preserve baseHash: null even if another tab created it mid-turn.
+          out[f.path] = { baseHash: null };
+        } else if (!root || !fs.existsSync(path.join(root, clean))) {
+          out[f.path] = { baseHash: null };
+        } else {
+          out[f.path] = { baseHash: "unseen-existing-file" };
+        }
       } else if (!root || !fs.existsSync(path.join(root, clean))) {
         out[f.path] = { baseHash: null };
+      } else {
+        out[f.path] = { baseHash: "unseen-existing-file" };
       }
     }
     return Object.keys(out).length > 0 ? out : undefined;
@@ -2163,7 +2239,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     }
     const files = parseVibeFilesFromResponse(text);
     const rootForBases = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-    const fileBases = this.#pickFileBases(turn.baseline, files, rootForBases);
+    const fileBases = this.#pickFileBases(turn.baseline, turn.turnStartInventory, files, rootForBases);
     chat.push({
       role: "assistant",
       text,
@@ -2549,6 +2625,13 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
                   };
                 }
               : undefined,
+            isEvalSuiteEnabled: (suiteRel) => {
+              if (!vscode.workspace.getConfiguration("vibecode").get<boolean>("fde.enabled", false)) {
+                return false;
+              }
+              const liveCfg = readPostApplyConfig(this.#workspaceState);
+              return Boolean(liveCfg?.evalSuites?.includes(suiteRel));
+            },
             onUpdate: (partial) => {
               if (this.#postApplyRuns.get(root) !== runEntry || this.#latestPostApplyRun.get(msg) !== runEntry) return;
               msg.postApply = partial;
@@ -2657,41 +2740,6 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     const isSpec = message.spec ?? this.#activeTab === "spec";
     const promptText = message.prompt ?? message.text;
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-    const rawBaseline =
-      root && vscode.workspace.isTrusted !== false
-        ? await captureProjectBaseline(root).catch(() => undefined)
-        : undefined;
-    let baseline = rawBaseline;
-    if (root && rawBaseline) {
-      const explicitCandidates = [
-        readOpenFileName(),
-        ...attachments.flatMap((a) => (a.kind === "project" ? [a.name] : [])),
-        ...readMentions(root, promptText),
-      ].filter((p): p is string => Boolean(p));
-      let mutable: Map<string, ProposedFileBase> | null = null;
-      for (const candidate of explicitCandidates) {
-        const clean = sanitizeRelativeWorkspacePath(candidate.replaceAll("\\", "/"));
-        if (!clean || (mutable ?? rawBaseline).has(clean)) continue;
-        const entry = captureExplicitBaselineEntry(root, clean);
-        if (entry) {
-          mutable ??= new Map(rawBaseline);
-          mutable.set(clean, entry);
-        }
-      }
-      if (mutable) baseline = mutable;
-    }
-    const turn: Turn = {
-      chat,
-      signal,
-      attachments,
-      prompt: promptText,
-      mode: message.mode ?? this.#runMode,
-      spec: isSpec,
-      specMode: isSpec ? (message.specMode ?? "solo") : "solo",
-      meetingDecisions: message.meetingDecisions,
-      permission: readAgentSettings().chatPermission ?? "ask",
-      ...(baseline ? { baseline } : {}),
-    };
     let failed = false;
     chat.failed = false;
     const onAsk = (asking: boolean) => {
@@ -2699,6 +2747,46 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       void this.refresh();
     };
     try {
+      const canSnapshot = Boolean(root && vscode.workspace.isTrusted !== false);
+      const [rawBaseline, turnStartInventory] =
+        canSnapshot && root
+          ? await Promise.all([
+              captureProjectBaseline(root).catch(() => undefined),
+              scanExistingFilesAtTurnStart(root).catch(() => undefined),
+            ])
+          : [undefined, undefined];
+      let baseline = rawBaseline;
+      if (root && rawBaseline) {
+        const explicitCandidates = [
+          readOpenFileName(),
+          ...attachments.flatMap((a) => (a.kind === "project" ? [a.name] : [])),
+          ...readMentions(root, promptText),
+        ].filter((p): p is string => Boolean(p));
+        let mutable: Map<string, ProposedFileBase> | null = null;
+        for (const candidate of explicitCandidates) {
+          const clean = sanitizeRelativeWorkspacePath(candidate.replaceAll("\\", "/"));
+          if (!clean || (mutable ?? rawBaseline).has(clean)) continue;
+          const entry = captureExplicitBaselineEntry(root, clean);
+          if (entry) {
+            mutable ??= new Map(rawBaseline);
+            mutable.set(clean, entry);
+          }
+        }
+        if (mutable) baseline = mutable;
+      }
+      const turn: Turn = {
+        chat,
+        signal,
+        attachments,
+        prompt: promptText,
+        mode: message.mode ?? this.#runMode,
+        spec: isSpec,
+        specMode: isSpec ? (message.specMode ?? "solo") : "solo",
+        meetingDecisions: message.meetingDecisions,
+        permission: readAgentSettings().chatPermission ?? "ask",
+        ...(baseline ? { baseline } : {}),
+        ...(turnStartInventory ? { turnStartInventory } : {}),
+      };
       await this.#saveChatHistory();
       await this.refresh();
       await inTurnOf(onAsk, () => work(turn));
@@ -2887,7 +2975,8 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         text: summarizeMeetingText(nextRecord, decisions),
       };
     }
-    const fileBases = this.#pickFileBases(turn.baseline, out.files);
+    const rootForMeetingBases = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const fileBases = this.#pickFileBases(turn.baseline, turn.turnStartInventory, out.files, rootForMeetingBases);
     turn.chat.push({
       role: "assistant",
       text: out.text,

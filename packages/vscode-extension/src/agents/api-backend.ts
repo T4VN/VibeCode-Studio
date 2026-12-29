@@ -44,6 +44,19 @@ export interface ApiBackendOptions {
   readonly mcpServers?: readonly { readonly config: McpServerConfig; readonly token?: string }[];
   /** Optional live check before each MCP tool call so disabling a server mid-run takes effect immediately. */
   readonly revalidateMcpServer?: HarnessToolExecutionContext["revalidateMcpServer"];
+  /** Optional check called right before the first workspace mutation to record whether prior edits already existed. */
+  readonly hasPriorCopyChanges?: (cwd: string) => boolean | Promise<boolean>;
+  /**
+   * Called when a native tool-use edit run fails after running `run_check_command` or when
+   * in-place checkpoint rollback could not restore every entry. Returns true only when the
+   * caller verified/reset the workspace copy and dependencies back to a clean baseline.
+   */
+  readonly onTaintedFailure?: (info: {
+    readonly cwd: string;
+    readonly restoredFiles: boolean;
+    readonly ranCommand: boolean;
+    readonly hadPriorChanges: boolean;
+  }) => boolean | Promise<boolean>;
   /** Called before running a command, fetching a URL, or calling a non-readonly MCP tool. */
   readonly requestApproval?: HarnessApprovalFn;
   /** Optional trace hook for each tool call span. */
@@ -268,15 +281,22 @@ async function assertOllamaContext(
 /** Directories inside a workspace copy skipped during atomic checkpoint capture/restore. */
 const CHECKPOINT_SKIP_DIRS = new Set([".git", ".hg", ".svn", "node_modules"]);
 
+interface SavedSymlink {
+  readonly target: string;
+  readonly isDirTarget: boolean;
+}
+
 interface CopyCheckpoint {
   readonly dirs: ReadonlySet<string>;
   readonly files: ReadonlyMap<string, Buffer>;
+  readonly links: ReadonlyMap<string, SavedSymlink>;
 }
 
 function walkCopyEntries(
   root: string,
   onDir: (rel: string) => void,
-  onFileOrOther: (rel: string, stat: fs.Stats) => void,
+  onFile: (rel: string, stat: fs.Stats) => void,
+  onLink: (rel: string) => void,
 ): void {
   const visit = (relDir: string): void => {
     const absDir = relDir ? path.join(root, relDir) : root;
@@ -292,11 +312,13 @@ function walkCopyEntries(
       const full = path.join(root, rel);
       const stat = fs.lstatSync(full, { throwIfNoEntry: false });
       if (!stat) continue;
-      if (stat.isDirectory() && !stat.isSymbolicLink()) {
+      if (stat.isSymbolicLink()) {
+        onLink(rel);
+      } else if (stat.isDirectory()) {
         onDir(rel);
         visit(rel);
       } else {
-        onFileOrOther(rel, stat);
+        onFile(rel, stat);
       }
     }
   };
@@ -307,11 +329,12 @@ function captureCopyCheckpoint(cwd: string): CopyCheckpoint {
   const root = fs.realpathSync(cwd);
   const dirs = new Set<string>();
   const files = new Map<string, Buffer>();
+  const links = new Map<string, SavedSymlink>();
   walkCopyEntries(
     root,
     (rel) => dirs.add(rel),
     (rel, stat) => {
-      if (stat.isFile() && !stat.isSymbolicLink()) {
+      if (stat.isFile()) {
         try {
           files.set(rel, fs.readFileSync(path.join(root, rel)));
         } catch {
@@ -319,31 +342,79 @@ function captureCopyCheckpoint(cwd: string): CopyCheckpoint {
         }
       }
     },
+    (rel) => {
+      const full = path.join(root, rel);
+      try {
+        const target = fs.readlinkSync(full);
+        let isDirTarget = false;
+        try {
+          isDirTarget = fs.statSync(full, { throwIfNoEntry: false })?.isDirectory() ?? false;
+        } catch {
+          isDirTarget = false;
+        }
+        links.set(rel, { target, isDirTarget });
+      } catch {
+        // Disappeared transient link.
+      }
+    },
   );
-  return { dirs, files };
+  return { dirs, files, links };
 }
 
-function restoreCopyCheckpoint(cwd: string, cp: CopyCheckpoint): void {
+function recreateSymlink(full: string, saved: SavedSymlink): void {
+  if (!saved.isDirTarget) {
+    fs.symlinkSync(saved.target, full, "file");
+    return;
+  }
+  try {
+    fs.symlinkSync(saved.target, full, "dir");
+  } catch (err) {
+    if (process.platform === "win32" && (err as NodeJS.ErrnoException).code === "EPERM") {
+      const resolved = path.resolve(path.dirname(full), saved.target);
+      fs.symlinkSync(resolved, full, "junction");
+      return;
+    }
+    throw err;
+  }
+}
+
+function restoreCopyCheckpoint(cwd: string, cp: CopyCheckpoint): boolean {
   let root: string;
   try {
     root = fs.realpathSync(cwd);
   } catch {
-    return;
+    return false;
   }
+  let ok = true;
   const curDirs: string[] = [];
   const curFiles: string[] = [];
+  const curLinks: string[] = [];
   walkCopyEntries(
     root,
     (rel) => curDirs.push(rel),
     (rel) => curFiles.push(rel),
+    (rel) => curLinks.push(rel),
   );
+
+  for (const rel of curLinks) {
+    const saved = cp.links.get(rel);
+    const full = path.join(root, rel);
+    try {
+      const currentTarget = saved ? fs.readlinkSync(full) : null;
+      if (!saved || currentTarget !== saved.target) {
+        fs.rmSync(full, { recursive: true, force: true });
+      }
+    } catch {
+      ok = false;
+    }
+  }
 
   for (const rel of curFiles) {
     if (!cp.files.has(rel)) {
       try {
         fs.rmSync(path.join(root, rel), { recursive: true, force: true });
       } catch {
-        // Best-effort inside isolated workspace copy.
+        ok = false;
       }
     }
   }
@@ -353,7 +424,7 @@ function restoreCopyCheckpoint(cwd: string, cp: CopyCheckpoint): void {
     try {
       fs.rmSync(path.join(root, rel), { recursive: true, force: true });
     } catch {
-      // Best-effort inside isolated workspace copy.
+      ok = false;
     }
   }
 
@@ -362,14 +433,14 @@ function restoreCopyCheckpoint(cwd: string, cp: CopyCheckpoint): void {
     const full = path.join(root, rel);
     try {
       const st = fs.lstatSync(full, { throwIfNoEntry: false });
-      if (st && !st.isDirectory()) {
+      if (st && (st.isSymbolicLink() || !st.isDirectory())) {
         fs.rmSync(full, { recursive: true, force: true });
       }
-      if (!st || !st.isDirectory()) {
+      if (!st || st.isSymbolicLink() || !st.isDirectory()) {
         fs.mkdirSync(full, { recursive: true });
       }
     } catch {
-      // Best-effort inside isolated workspace copy.
+      ok = false;
     }
   }
 
@@ -393,9 +464,28 @@ function restoreCopyCheckpoint(cwd: string, cp: CopyCheckpoint): void {
         fs.writeFileSync(full, expectedBuf);
       }
     } catch {
-      // Best-effort inside isolated workspace copy.
+      ok = false;
     }
   }
+
+  for (const [rel, saved] of cp.links) {
+    const full = path.join(root, rel);
+    try {
+      const st = fs.lstatSync(full, { throwIfNoEntry: false });
+      if (st?.isSymbolicLink() && fs.readlinkSync(full) === saved.target) {
+        continue;
+      }
+      if (st) {
+        fs.rmSync(full, { recursive: true, force: true });
+      }
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      recreateSymlink(full, saved);
+    } catch {
+      ok = false;
+    }
+  }
+
+  return ok;
 }
 
 /** What went wrong with a request to an AI provider. */
@@ -481,8 +571,11 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
           });
           const projectFilesSet = await listAllProjectFilesNonSecret(req.cwd);
           let checkpoint: CopyCheckpoint | null = null;
-          const ensureCheckpoint = (): void => {
+          let hadPriorChanges = false;
+          let ranCheckCommand = false;
+          const ensureCheckpoint = async (): Promise<void> => {
             if (!checkpoint) {
+              hadPriorChanges = Boolean(await opts.hasPriorCopyChanges?.(req.cwd));
               checkpoint = captureCopyCheckpoint(req.cwd);
             }
           };
@@ -496,6 +589,9 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
             mcpTools,
             revalidateMcpServer: opts.revalidateMcpServer,
             onBeforeMutate: ensureCheckpoint,
+            onBeforeCommand: () => {
+              ranCheckCommand = true;
+            },
             seenFiles: new Set<string>(),
             fullyReadFiles: new Set<string>(),
             projectFiles: projectFilesSet,
@@ -545,7 +641,9 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
               if (res.usage) totalUsage = addAgentUsage(totalUsage, res.usage);
               if (res.finishReason === "length") {
                 throw new ApiAgentError(
-                  tr`${label} hết chỗ trước khi trả lời xong nên app không ghi gì. Hãy thử yêu cầu nhỏ hơn.`,
+                  ranCheckCommand
+                    ? tr`Bước này quá lớn với ${label}. Hãy thử yêu cầu nhỏ hơn.`
+                    : tr`${label} hết chỗ trước khi trả lời xong nên app không ghi gì. Hãy thử yêu cầu nhỏ hơn.`,
                 );
               }
               if (res.finishReason === "refused") {
@@ -553,7 +651,9 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
               }
               if (res.finishReason !== "stop") {
                 throw new ApiAgentError(
-                  tr`Câu trả lời của ${label} bị ngắt giữa chừng nên app không ghi gì. Hãy thử lại.`,
+                  ranCheckCommand
+                    ? tr`${label} báo lỗi.`
+                    : tr`Câu trả lời của ${label} bị ngắt giữa chừng nên app không ghi gì. Hãy thử lại.`,
                 );
               }
 
@@ -597,10 +697,34 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
             if (!fallbackToLegacy) {
               throw new ApiAgentError(tr`${label} chưa hoàn thành sau ${MAX_TOOL_TURNS} lượt gọi công cụ.`);
             }
-          } finally {
+          } catch (nativeErr) {
+            let restoredFiles = true;
             if (!nativeSucceeded && checkpoint !== null) {
-              restoreCopyCheckpoint(req.cwd, checkpoint);
+              restoredFiles = restoreCopyCheckpoint(req.cwd, checkpoint);
             }
+            let copyClean = restoredFiles && !ranCheckCommand;
+            if (!nativeSucceeded && (ranCheckCommand || !restoredFiles)) {
+              try {
+                copyClean = Boolean(
+                  await opts.onTaintedFailure?.({
+                    cwd: req.cwd,
+                    restoredFiles,
+                    ranCommand: ranCheckCommand,
+                    hadPriorChanges,
+                  }),
+                );
+              } catch {
+                copyClean = false;
+              }
+            }
+            if (!copyClean) {
+              const failure = describeFailure(nativeErr, label, opts.provider, url);
+              const safeMsg = /nên app không ghi gì/.test(failure.message)
+                ? tr`${label} bị lỗi.`
+                : failure.message;
+              throw new ApiAgentError(safeMsg, "other");
+            }
+            throw nativeErr;
           }
         }
 

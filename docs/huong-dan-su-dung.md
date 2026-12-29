@@ -19,7 +19,7 @@ Tài liệu này dành cho người dùng bản Desktop. Phần Vibecode trong a
 11. [Tab Đặc tả: viết đặc tả trước](#11-tab-đặc-tả-viết-đặc-tả-trước)
 12. [Tab Đăng web: debug, xem trước, đưa lên mạng](#12-tab-đăng-web-debug-xem-trước-đưa-lên-mạng)
 13. [Lịch chạy tự động trên mạng](#13-lịch-chạy-tự-động-trên-mạng)
-14. [Quy trình n8n & FDE Workbench](#14-quy-trình-n8n)
+14. [Quy trình n8n và FDE Workbench](#14-quy-trình-n8n-và-fde-workbench)
 15. [Git và menu chuột phải](#15-git-và-menu-chuột-phải)
 16. [Tài khoản T4VN và góp ý](#16-tài-khoản-t4vn-và-góp-ý)
 17. [Dữ liệu của bạn đi đâu](#17-dữ-liệu-của-bạn-đi-đâu)
@@ -38,13 +38,18 @@ Không cần đăng nhập tài khoản T4VN để dùng AI.
 
 ### Bắt đầu từ mẫu
 
-Khi chưa mở dự án, hoặc thư mục còn trống, tab **Trợ lý** hiện **Tạo ứng dụng mới** với ba mẫu:
+![Màn hình chào mừng với ba chế độ Teach, Vibe và FDE cùng nút chọn ngôn ngữ](images/huong-dan/chao-mung-3-che-do.png)
+
+Khi chưa mở dự án, hoặc thư mục còn trống, tab **Trợ lý** hiện **Tạo ứng dụng mới** với các mẫu dựng sẵn (cùng 3 mẫu thực chiến FDE khi đang ở chế độ **FDE** hoặc mở từ **FDE Workbench**):
 
 | Mẫu | Có gì |
 |---|---|
 | **Trang giới thiệu** | HTML, CSS và JS thuần, có giao diện sáng và tối |
 | **Web app React** | React, TypeScript và Vite. Cần Node.js và cài thư viện một lần |
 | **Cửa hàng online** | Sản phẩm mẫu, giỏ hàng tính tiền và khung các trang chính sách |
+| **RAG Chatbot tài liệu nội bộ** *(FDE)* | Giao diện hỏi đáp tài liệu mẫu kèm bộ kiểm thử Golden Dataset `.eval.json` |
+| **Tự động hóa Hybrid (0-token)** *(FDE)* | Form tiếp nhận nối Cloudflare Worker `/api/intake` (`cf dev`) và quy trình n8n mẫu |
+| **Cổng vận hành nội bộ — Ops Portal** *(FDE)* | Bảng theo dõi tác vụ nội bộ, dữ liệu mẫu và bài kiểm thử Eval cục bộ |
 
 Bấm một mẫu rồi chọn nơi lưu. App tạo xong thì bấm **Xem thử**. Chỗ tô vàng như `[Điền email của bạn]` là phần bạn cần tự điền. Cửa hàng là trang mẫu: đơn hàng chưa được gửi đi đâu, hãy nhờ AI nối với nơi nhận đơn của bạn. Với mẫu này, bấm **Bật quy tắc cửa hàng** nếu muốn AI làm theo các quy tắc cho web bán hàng ([mục 10](#10-quy-tắc-website-luật-chính-sách-và-seo)).
 
@@ -217,7 +222,7 @@ Dùng Chat để hỏi, giải thích hoặc sửa việc nhỏ.
 
 ![Bản so sánh thay đổi mở trong vùng soạn thảo](images/huong-dan/xem-diff.png)
 
-5. Bấm **Áp dụng** cho từng file, hoặc **Áp dụng tất cả** nếu có nhiều file. App lưu file ngay và ghi **Đã áp dụng** trên khung. Muốn quay lại thì bấm **Hoàn tác** trên khung. Nút này vẫn dùng được sau khi đóng rồi mở lại app, trừ tệp chứa khóa bí mật và tệp lớn hơn 5 MB: app không lưu bản cũ của chúng, và sẽ nêu tên trước khi khôi phục phần còn lại. App giữ bản cũ của 40 lần áp dụng gần nhất, tối đa 50 MB mỗi dự án. Lần áp dụng có hàng trăm tệp chỉ hoàn tác được tới khi bạn đóng app.
+5. Bấm **Áp dụng** cho từng file, hoặc **Áp dụng tất cả** nếu có nhiều file. App lưu file ngay và ghi **Đã áp dụng** trên khung. Nếu một tab Chat khác vừa sửa một vùng khác trên cùng tệp đó, app tự gộp an toàn cả hai thay đổi (3-way merge) và báo rõ số tệp đã tự gộp; nếu hai bên sửa đụng cùng một chỗ thì app giữ nguyên tệp thật để bạn mở **Xem khác biệt** tự gộp. Muốn quay lại thì bấm **Hoàn tác** trên khung. Nút này vẫn dùng được sau khi đóng rồi mở lại app, trừ tệp chứa khóa bí mật và tệp lớn hơn 5 MB: app không lưu bản cũ của chúng, và sẽ nêu tên trước khi khôi phục phần còn lại. App giữ bản cũ của 40 lần áp dụng gần nhất, tối đa 50 MB mỗi dự án. Lần áp dụng có hàng trăm tệp chỉ hoàn tác được tới khi bạn đóng app.
 
 Khi AI đang làm, nút gửi đổi thành nút **Dừng** (hình vuông). Bấm vào đó để dừng giữa chừng.
 
@@ -274,11 +279,11 @@ Lựa chọn này dành cho Chat và chế độ **Solo** của tab Đặc tả.
 
 ### Kiểm tra sau khi áp dụng
 
-Sau khi bạn bấm **Áp dụng** hoặc **Áp dụng tất cả**, app có thể chạy ngay các lệnh kiểm tra dự án (như `npm test`, `npm run typecheck`, `cargo check`) hoặc mở **UI Check** trên thư mục thật của bạn.
+Sau khi bạn bấm **Áp dụng** hoặc **Áp dụng tất cả**, app có thể chạy ngay các lệnh kiểm tra dự án (như `npm test`, `npm run typecheck`, `cargo check`), các bộ **AI Eval cục bộ** (`.vibecode/evals/*.eval.json`, khi bật chế độ **FDE**) hoặc mở **UI Check** trên thư mục thật của bạn.
 
 - Lần đầu trong một dự án có lệnh kiểm tra, một thẻ nhỏ hiện dưới câu trả lời: bấm **Chọn lệnh kiểm tra** để chọn lệnh muốn dùng cho thư mục này, hoặc bấm **Tắt** nếu không cần. Bạn cũng có thể đặt bất cứ lúc nào ở **Cài đặt > Dự án này > Chọn lệnh kiểm tra** (công tắc **Kiểm tra sau khi áp dụng**, `vibecode.postApplyCheck`).
 - Khi bạn tự bấm áp dụng đủ các tệp của tin nhắn, lệnh đã chọn chạy ngay mà không khóa ô nhập chat; bấm **Dừng kiểm tra** nếu muốn dừng. Với tệp do **Accept edits** tự ghi hoặc khi bạn mới áp dụng một phần, thẻ dừng ở nút **Chạy kiểm tra** để chờ bạn bấm.
-- Nếu lệnh dòng lệnh báo lỗi, thẻ hiện dòng lỗi chính kèm nút **Nhờ AI sửa**. Nếu `package.json` hoặc cách mở trang web thay đổi so với lần bạn duyệt trước đó, app hỏi lại (**Chạy và lưu duyệt** hoặc **Bỏ qua lần này**). Khi **Xem thử** đang chạy sẵn cùng thư mục, **UI Check** mở ngay địa chỉ đó mà không bật thêm máy chủ thứ hai.
+- Nếu có chạy bộ **AI Eval**, thẻ hiện rõ số bộ, số ca đạt/tổng, độ trễ P95, số ca hồi quy và chi phí ước tính; khi có ca Eval chưa đạt, thẻ báo lỗi kèm nút **Mở FDE Workbench** và **Chạy kiểm tra**. Nếu lệnh dòng lệnh báo lỗi, thẻ hiện dòng lỗi chính kèm nút **Nhờ AI sửa**. Nếu `package.json` hoặc cách mở trang web thay đổi so với lần bạn duyệt trước đó, app hỏi lại (**Chạy và lưu duyệt** hoặc **Bỏ qua lần này**). Khi **Xem thử** đang chạy sẵn cùng thư mục, **UI Check** mở ngay địa chỉ đó mà không bật thêm máy chủ thứ hai.
 
 ### Quy trình riêng (`/tên-riêng`)
 
@@ -311,6 +316,8 @@ Các agent làm trong một bản sao tạm. Dự án thật giữ nguyên cho t
 ![Cài đặt đội trong phần Cài đặt](images/huong-dan/cai-dat-team.png)
 
 Vào **Cài đặt > Đội AI** (hoặc mở menu **Chat / Team / Autopilot** dưới ô chat rồi chọn **Tùy chỉnh đội AI…**). Thẻ **Đội AI** bên cột trái hiện dòng tóm tắt đội hiện tại, hai nút chọn nhanh đội dựng sẵn và nút **Tùy chỉnh đội AI** để mở **Bàn phân vai AI** rộng rãi ở khung bên phải:
+
+![Bàn phân vai AI mở ở khung bên phải với khay AI đã kết nối, các làn viết code song song và AI dự phòng](images/huong-dan/ban-phan-vai-ai.png)
 
 - **Kéo thả hoặc bấm chọn:** kéo thẻ từ khay **AI đã kết nối** thả vào ghế **Lập kế hoạch** (*Họp: Sản phẩm*), **Làn 1 (Viết code chính)** (*Họp: Kỹ thuật*), **Làn 2 (Người viết thứ hai)** hoặc **Rà soát** (*Họp: Rủi ro*), hoặc bấm thẳng vào ghế để chọn AI và model (như **Claude Code · Opus 5.6** hoặc **Giống AI trả lời**). Danh sách chỉ hiện AI đã đăng nhập hoặc đã có API key.
 - **Các công tắc theo từng chặng:** **Kiểm tra xung đột và dùng lại code** ở chặng 1, **Cho hai người viết code cùng lúc** ở chặng 3, **Hai người viết kiểm tra chéo** và **UI Check bằng trình duyệt ẩn** ([xem bên dưới](#ui-check-mở-thử-web), tắt sẵn) ở chặng 4.
@@ -582,7 +589,7 @@ Giờ trong biểu thức cron là giờ **UTC**, chậm hơn Việt Nam 7 tiế
 
 ![Lịch chạy tự động trên mạng](images/huong-dan/lich-chay-tren-mang.png)
 
-## 14. Quy trình n8n
+## 14. Quy trình n8n và FDE Workbench
 
 Biểu tượng **quy trình** ở cột ngoài cùng bên trái giúp bạn chạy n8n và nhờ AI tạo quy trình.
 
@@ -599,11 +606,15 @@ Biểu tượng **quy trình** ở cột ngoài cùng bên trái giúp bạn ch�
 
 ![Khung n8n](images/huong-dan/n8n.png)
 
+![Sơ đồ quy trình n8n mở trực quan trong khung bên phải kèm thanh kiểm tra tham số từng bước](images/huong-dan/n8n-so-do.png)
+
 n8n chạy bằng Docker từ app chỉ mở được trên máy này. Nếu bạn đã chạy nó bằng bản app cũ, máy khác trong mạng có thể mở được: bấm **Tạo lại cho an toàn**. Dữ liệu n8n vẫn giữ nguyên. Nếu dữ liệu không nằm trong volume của app, app sẽ báo và không xóa gì.
 
 ### FDE Workbench: MCP, AI Eval, Run Trace và Bàn giao
 
-Mở từ màn hình chào mừng (thẻ **FDE**), nút **FDE Workbench (MCP · Eval · Trace)** trong **Cài đặt > Dự án này**, hoặc gõ `/fde-workbench` trong ô chat:
+![Giao diện FDE Workbench quản lý máy chủ MCP, chạy AI Eval cục bộ, xem Run Trace và xuất tài liệu bàn giao](images/huong-dan/fde-workbench.png)
+
+Mở từ màn hình chào mừng (thẻ **FDE**), nút **FDE Workbench (MCP · Eval · Trace)** trong **Cài đặt > Dự án này**, menu **Vibe / Teach / FDE** dưới khung chat (**Mở FDE Workbench…**), hoặc gõ `/fde-workbench` trong ô chat:
 
 - **AI Harness & Máy chủ MCP:** bật/tắt **Vòng lặp Native Tool-Use** cho model API key / Ollama (tìm kiếm, đọc, sửa tệp trong bản sao an toàn) và tùy chọn **Đọc docs HTTPS công khai (luôn hỏi duyệt)**. Bấm **n8n Local MCP** hoặc **Thêm máy chủ MCP** để nối máy chủ MCP (`https://` hoặc `localhost`). Bearer token lưu trong kho bí mật của máy (**Đặt token**); chế độ **Hỏi mỗi lần** sẽ hỏi bạn trước mỗi lần AI gọi công cụ (Autopilot tự chạy sẽ tự từ chối các công cụ cần hỏi).
 - **Kiểm thử AI cục bộ (tương thích Promptfoo):** bấm **Tạo bộ Eval mẫu** để tạo `.vibecode/evals/sample.eval.json`, bấm **Chạy Eval** để chấm tỷ lệ đạt, độ trễ P95, chi phí và ca hồi quy (hỗ trợ cả chấm điểm tự động LLM-as-a-Judge `llm-rubric`), hoặc bấm **Xuất YAML** ra `promptfooconfig.yaml`. Bạn cũng có thể chọn bộ `AI Eval:` ngay trong **Kiểm tra sau khi áp dụng**.
@@ -663,7 +674,8 @@ Gửi ngay trong app cần đăng nhập để chống spam. Nếu không muốn
 |---|---|
 | Yêu cầu, ảnh và tệp gửi kèm, code liên quan, bộ nhớ dự án | Thẳng tới nhà cung cấp AI bạn chọn, không qua máy chủ T4VN |
 | API key | Lưu trong máy, chỉ gửi tới nhà cung cấp của key đó |
-| Đăng nhập Claude / ChatGPT / Google | Do CLI chính thức tự giữ |
+| Đăng nhập Claude / ChatGPT / Google / GitHub Copilot | Do CLI chính thức tự giữ |
+| Nhật ký Run Trace và kết quả AI Eval cục bộ | Lưu ngay trên máy trong `workspaceState` của dự án, không gửi đi đâu |
 | Góp ý | T4VN, khi bạn bấm gửi |
 
 Nếu dùng Ollama trên máy, yêu cầu và code không rời khỏi máy bạn. Với dự án mật, hãy kiểm tra điều khoản của nhà cung cấp AI trước và để **Không ai, hỏi tôi** ở phần agent dự phòng.

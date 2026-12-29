@@ -1454,6 +1454,11 @@ test("Chat Round-2 guards: multibyte fileBases budget, open gitignored file appl
   assert.ok(Buffer.byteLength(JSON.stringify(multi), "utf8") <= 240 * 1024);
   assert.equal(multi.length, 3, "All 3 messages survive once old baselines are stripped first");
   assert.ok(multi.every((m) => Array.isArray(m.files) && m.files.length === 1), "No proposed files were dropped");
+  // Round-3 [9]: stripped baseline text preserves baseHash on every surviving message!
+  assert.equal(multi[0].fileBases?.["one.ts"]?.baseContent, undefined);
+  assert.equal(multi[0].fileBases?.["one.ts"]?.baseHash, "h1");
+  assert.equal(multi[1].fileBases?.["two.ts"]?.baseHash, "h2");
+  assert.equal(multi[2].fileBases?.["three.ts"]?.baseHash, "h3");
 
   // CR [16]: when a single message's files exceed the cap and get stripped, fileBases is stripped too.
   const hugeProposal = serializeChatHistoryForStorage([
@@ -1484,7 +1489,8 @@ test("Chat Round-2 guards: multibyte fileBases budget, open gitignored file appl
     "b.js": "export const b = 0;\n",
   });
   assert.match(app.html(), /let restoringScroll = true;/);
-  assert.match(app.html(), /if \(restoringScroll\) return;/);
+  assert.match(app.html(), /if \(restoringScroll \|\| programmaticScrollLocks > 0\) return;/);
+  assert.match(app.html(), /scrollProgrammatically\(stream, stream\.scrollHeight\);/);
 
   const mockWin = mock.window as Record<string, unknown>;
   mockWin.activeTextEditor = {
@@ -1502,6 +1508,20 @@ test("Chat Round-2 guards: multibyte fileBases budget, open gitignored file appl
   await until("ignored file updated", () => app.read("local-notes.txt") === "note 1\nnote 2\n");
   assert.equal(warnings.some((w) => /Chưa áp dụng/.test(w)), false, "Existing gitignored file must not trigger a false added-file conflict");
 
+  // Round-3 [11]: a file absent at turn start that is independently created while the AI is still generating
+  // must retain baseHash: null and report a conflict on Apply instead of overwriting the newly saved file!
+  warnings.length = 0;
+  app.post({ type: "sendPrompt", prompt: "create mid-turn file" });
+  const midTurnCall = await app.call(2);
+  fs.writeFileSync(path.join(root, "created-mid-turn.ts"), "export const independent = 1;\n", "utf8");
+  midTurnCall.end(vibeFile("created-mid-turn.ts", "export const aiOverwrite = 2;\n"));
+  await app.idle();
+  app.post({ type: "applyAll", msgIndex: 3 });
+  await until("conflict warning for independently created mid-turn file", () =>
+    warnings.some((w) => /Chưa áp dụng.*created-mid-turn\.ts/.test(w)),
+  );
+  assert.equal(app.read("created-mid-turn.ts"), "export const independent = 1;\n");
+
   // CR [21]: Team changes a.js & b.js; partial apply of a.js 3-way merges with concurrent disk edit;
   // applying b.js next (no merge on b.js) must STILL run Post-Apply Check instead of skipping via TeamVerifiedStamp!
   app.store.set(POST_APPLY_STORAGE_KEY, {
@@ -1514,7 +1534,7 @@ test("Chat Round-2 guards: multibyte fileBases budget, open gitignored file appl
   config.set("vibecode.agents.parallelCoders", false);
   app.post({ type: "setRunMode", value: "team" });
   app.post({ type: "sendPrompt", prompt: "team edit a.js and b.js" });
-  (await app.call(2)).end(
+  (await app.call(3)).end(
     JSON.stringify({
       summary: "Update a.js and b.js",
       steps: [{ title: "Update both", files: ["a.js", "b.js"] }],
@@ -1524,10 +1544,10 @@ test("Chat Round-2 guards: multibyte fileBases budget, open gitignored file appl
   );
   await until("plan waiting", () => app.html().includes('data-action="planApprove"'));
   app.post({ type: "planApprove" });
-  (await app.call(3)).end(
+  (await app.call(4)).end(
     `${vibeFile("a.js", baseA.replace("return 'b0'", "return 'b1-team'"))}\n${vibeFile("b.js", "export const b = 1;\n")}`,
   );
-  (await app.call(4)).end(JSON.stringify({ summary: "Pass", issues: [], learned: [] }));
+  (await app.call(5)).end(JSON.stringify({ summary: "Pass", issues: [], learned: [] }));
   await app.idle();
 
   // Simulate concurrent edit on top of a.js before partial apply #0

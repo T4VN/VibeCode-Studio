@@ -600,21 +600,50 @@ test("Phase B: runEvalSuiteFromWorkspace judgeFn + traceStore + path safety, Pos
     assert.equal(stoppedEvalReport.state, "done");
     assert.equal(stoppedEvalReport.checks[0].result, "stopped");
 
-    // Arch Minor #4: mirrored vibecode.postApplyEvalSuites.v1 survives older versions rewriting vibecode.postApplyChecks.v1.
+    // ARCH #4 (Round-3): POST_APPLY_STORAGE_KEY is the sole source of truth; clearing & recreating a commands-only record never revives retired evalSuites.
     const cfgMemento = makeMemento();
+    await cfgMemento.update("vibecode.postApplyEvalSuites.v1", {
+      fingerprint: JSON.stringify({ commands: ["npm test"], site: null }),
+      evalSuites: [".vibecode/evals/retired.eval.json"],
+    });
     await savePostApplyConfig(cfgMemento, {
       commands: ["npm test"],
       site: null,
       approvedScripts: "{}",
       evalSuites: [".vibecode/evals/rubric.eval.json"],
     });
+    assert.equal(cfgMemento.get("vibecode.postApplyEvalSuites.v1"), undefined);
+    assert.deepEqual(readPostApplyConfig(cfgMemento)?.evalSuites, [".vibecode/evals/rubric.eval.json"]);
     await cfgMemento.update(POST_APPLY_STORAGE_KEY, {
       commands: ["npm test"],
       site: null,
       approvedScripts: "{}",
     });
-    const restoredCfg = readPostApplyConfig(cfgMemento);
-    assert.deepEqual(restoredCfg?.evalSuites, [".vibecode/evals/rubric.eval.json"]);
+    assert.equal(readPostApplyConfig(cfgMemento)?.evalSuites, undefined);
+
+    // ARCH #6 (Round-3): mid-run deselection via isEvalSuiteEnabled marks deselected suite "stopped" without invoking runEvalSuite.
+    const ranMidRunSuites: string[] = [];
+    const midRunReport = await runPostApplyCheck({
+      root: dir,
+      config: {
+        commands: [],
+        site: null,
+        approvedScripts: "{}",
+        evalSuites: [".vibecode/evals/deselected.eval.json", ".vibecode/evals/kept.eval.json"],
+      },
+      signal: new AbortController().signal,
+      isEvalSuiteEnabled: (rel) => rel === ".vibecode/evals/kept.eval.json",
+      runEvalSuite: async (rel) => {
+        ranMidRunSuites.push(rel);
+        return { passed: 2, total: 2, regressions: 0, p95LatencyMs: 50, costUsd: 0.001 };
+      },
+    });
+    assert.deepEqual(ranMidRunSuites, [".vibecode/evals/kept.eval.json"]);
+    assert.deepEqual(midRunReport.checks, [
+      { command: "AI Eval: .vibecode/evals/deselected.eval.json", result: "stopped" },
+      { command: "AI Eval: .vibecode/evals/kept.eval.json", result: "passed" },
+    ]);
+    assert.equal(midRunReport.evalSummary?.suites, 1);
 
     // CR [32] & Arch #4: hygiene gate blocks unattended dirty evals and prompts before sending in interactive runs.
     fs.writeFileSync(
@@ -781,30 +810,31 @@ test("Phase B: runEvalSuiteFromWorkspace judgeFn + traceStore + path safety, Pos
     assert.deepEqual(reparsedEmptyAssert.tests[0].vars, {});
     assert.deepEqual(reparsedEmptyAssert.tests[0].assert, []);
 
-    // Arch 5: retired evalSuites are never revived when commands/site drift or when evalSuites is explicitly cleared.
-    await cfgMemento.update(POST_APPLY_STORAGE_KEY, {
-      commands: ["npm run lint"],
-      site: null,
-      approvedScripts: "{}",
-    });
-    assert.equal(readPostApplyConfig(cfgMemento)?.evalSuites, undefined);
-    await savePostApplyConfig(cfgMemento, {
-      commands: ["npm test"],
-      site: null,
-      approvedScripts: "{}",
-      evalSuites: [".vibecode/evals/rubric.eval.json"],
-    });
-    await savePostApplyConfig(cfgMemento, {
-      commands: ["npm test"],
-      site: null,
-      approvedScripts: "{}",
-    });
-    await cfgMemento.update(POST_APPLY_STORAGE_KEY, {
-      commands: ["npm test"],
-      site: null,
-      approvedScripts: "{}",
-    });
-    assert.equal(readPostApplyConfig(cfgMemento)?.evalSuites, undefined);
+    // Inline [1] (Round-3): fde-rag-chatbot routes questions by topic (not digit "7") in both EN and VI.
+    const vm = await import("node:vm");
+    const askRagApp = (lang: "en" | "vi", question: string): string => {
+      const appCode = buildStarterFiles("fde-rag-chatbot", "RAG", lang).find((f) => f.path === "app.js")!.content;
+      let clickHandler: (() => void) | null = null;
+      const qInput = { value: question };
+      const ansEl = { textContent: "" };
+      vm.runInNewContext(appCode, {
+        document: {
+          getElementById: (id: string) => {
+            if (id === "ask") return { addEventListener: (_ev: string, fn: () => void) => { clickHandler = fn; } };
+            if (id === "q") return qInput;
+            if (id === "ans") return ansEl;
+            return null;
+          },
+        },
+      });
+      assert.ok(clickHandler);
+      clickHandler!();
+      return (JSON.parse(ansEl.textContent) as { answer: string }).answer;
+    };
+    assert.match(askRagApp("en", "Are you open until 17:30?"), /Support hours/);
+    assert.match(askRagApp("en", "How many days is the refund window?"), /7 days/);
+    assert.match(askRagApp("vi", "Giờ hỗ trợ đến 17:30 phải không?"), /Giờ hỗ trợ/);
+    assert.match(askRagApp("vi", "Chính sách hoàn tiền bao nhiêu ngày?"), /7 ngày/);
 
     const hugeReport = {
       state: "done" as const,

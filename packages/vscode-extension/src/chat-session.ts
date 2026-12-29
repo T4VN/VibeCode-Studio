@@ -257,21 +257,33 @@ export function serializeChatHistoryForStorage(messages: readonly SidebarChatMes
   });
 
   const stripBaselines = (msg: SidebarChatMessage): SidebarChatMessage => {
-    const { fileBases: _fb, changes, ...rest } = msg;
+    const { fileBases, changes, ...rest } = msg;
     const strippedChanges = changes?.map((c): FileChange => {
       if (c.baseContent === undefined) return c;
       const { baseContent: _bc, ...cRest } = c;
       return cRest;
     });
-    return strippedChanges ? { ...rest, changes: strippedChanges } : rest;
+    const hashOnlyBases = fileBases
+      ? Object.fromEntries(
+          Object.entries(fileBases).map(([p, b]): [string, ProposedFileBase] => [p, { baseHash: b.baseHash }]),
+        )
+      : undefined;
+    return {
+      ...rest,
+      ...(hashOnlyBases && Object.keys(hashOnlyBases).length ? { fileBases: hashOnlyBases } : {}),
+      ...(strippedChanges ? { changes: strippedChanges } : {}),
+    };
   };
 
   const tooBig = () => Buffer.byteLength(JSON.stringify(recent), "utf8") > MAX_CHAT_STORAGE_BYTES;
-  // Drop optional baselines (oldest to newest) before ever dropping proposed files or messages.
+  // Drop optional baseline text (oldest to newest), preserving baseHash before ever dropping proposed files or messages.
   if (tooBig()) {
     for (let i = 0; i < recent.length && tooBig(); i++) {
       const msg = recent[i];
-      if (!msg.fileBases && !msg.changes?.some((c) => c.baseContent !== undefined)) continue;
+      const hasBaseText =
+        Object.values(msg.fileBases ?? {}).some((b) => b.baseContent !== undefined) ||
+        Boolean(msg.changes?.some((c) => c.baseContent !== undefined));
+      if (!hasBaseText) continue;
       const next = stripBaselines(msg);
       if (msg === pinnedSaved) pinnedSaved = next;
       recent[i] = next;
