@@ -89,13 +89,15 @@ export function buildFdeWorkbenchHtml(state: FdeWorkbenchState, lang: UiLanguage
             : en
               ? "Always on"
               : "Luôn nạp";
-          return `<div class="wb-row">
+          return `<div class="wb-row wb-row-stack">
             <div class="wb-row-main">
-              <strong>${escapeHtml(s.name)}</strong>
-              <span class="wb-pill">${s.enabled ? (en ? "On" : "Bật") : (en ? "Off" : "Tắt")}</span>
-              <span class="wb-pill">${accessLabel}</span>
-              <span class="wb-pill">${demandLabel}</span>
-              ${hasTok ? `<span class="wb-pill">${en ? "Token saved" : "Đã có token"}</span>` : ""}
+              <div class="wb-title-row">
+                <strong>${escapeHtml(s.name)}</strong>
+                <span class="wb-pill">${s.enabled ? (en ? "On" : "Bật") : (en ? "Off" : "Tắt")}</span>
+                <span class="wb-pill">${accessLabel}</span>
+                <span class="wb-pill">${demandLabel}</span>
+                ${hasTok ? `<span class="wb-pill">${en ? "Token saved" : "Đã có token"}</span>` : ""}
+              </div>
               <div class="wb-muted">${escapeHtml(s.url)}</div>
             </div>
             <div class="wb-actions">
@@ -115,13 +117,41 @@ export function buildFdeWorkbenchHtml(state: FdeWorkbenchState, lang: UiLanguage
     ? state.evalSuites
         .map((rel, idx) => {
           const rep = state.evalReports[rel];
+          const total =
+            typeof rep?.total === "number" && Number.isFinite(rep.total) && rep.total >= 0
+              ? Math.trunc(rep.total)
+              : Array.isArray(rep?.results)
+                ? rep.results.length
+                : 0;
+          const passed =
+            typeof rep?.passed === "number" && Number.isFinite(rep.passed) && rep.passed >= 0
+              ? Math.trunc(rep.passed)
+              : Array.isArray(rep?.results)
+                ? rep.results.filter((r) => Boolean(r?.pass)).length
+                : 0;
+          const passRate =
+            typeof rep?.passRate === "number" && Number.isFinite(rep.passRate)
+              ? Math.round(rep.passRate)
+              : total > 0
+                ? Math.round((passed / total) * 100)
+                : 0;
+          const p95LatencyMs =
+            typeof rep?.p95LatencyMs === "number" && Number.isFinite(rep.p95LatencyMs) && rep.p95LatencyMs >= 0
+              ? Math.round(rep.p95LatencyMs)
+              : 0;
+          const rawRegressions = (rep as { readonly regressions?: unknown } | undefined)?.regressions;
+          const regressionCount = Array.isArray(rawRegressions)
+            ? rawRegressions.length
+            : typeof rawRegressions === "number" && Number.isFinite(rawRegressions) && rawRegressions >= 0
+              ? Math.trunc(rawRegressions)
+              : 0;
           const stats = rep
-            ? `${rep.passRate}% (${rep.passed}/${rep.total}) · P95 ${rep.p95LatencyMs}ms · ${rep.regressions.length} ${en ? "regressions" : "hồi quy"}`
+            ? `${passRate}% (${passed}/${total}) · P95 ${p95LatencyMs}ms · ${regressionCount} ${en ? "regressions" : "hồi quy"}`
             : en
               ? "Not run yet"
               : "Chưa chạy";
           const combinedWarnings = [
-            ...new Set([...(state.evalWarnings?.[rel] ?? []), ...(rep?.warnings ?? [])]),
+            ...new Set([...(state.evalWarnings?.[rel] ?? []), ...(Array.isArray(rep?.warnings) ? rep.warnings : [])]),
           ];
           const warnHtml = combinedWarnings.length
             ? `<div class="wb-warn">${escapeHtml(combinedWarnings.join(" · "))}</div>`
@@ -129,7 +159,7 @@ export function buildFdeWorkbenchHtml(state: FdeWorkbenchState, lang: UiLanguage
           const runBtnClass = idx === 0 ? "wb-btn wb-btn-primary" : "wb-btn";
           return `<div class="wb-row">
             <div class="wb-row-main">
-              <strong>${escapeHtml(rel)}</strong>
+              <div class="wb-title-row"><strong>${escapeHtml(rel)}</strong></div>
               <div class="wb-muted">${escapeHtml(stats)}</div>
               ${warnHtml}
             </div>
@@ -148,11 +178,21 @@ export function buildFdeWorkbenchHtml(state: FdeWorkbenchState, lang: UiLanguage
         .map((t) => {
           const rawMode = String(t.mode || "chat").toLowerCase();
           const badge = TRACE_MODE_BADGES[rawMode]?.[en ? "en" : "vi"] ?? rawMode.toUpperCase();
-          const meta = `${t.status} · ${t.durationMs}ms · ${t.totalInputTokens + t.totalOutputTokens} tok · ${t.spans.length} spans`;
+          const durationMs =
+            typeof t.durationMs === "number" && Number.isFinite(t.durationMs) && t.durationMs >= 0
+              ? Math.round(t.durationMs)
+              : 0;
+          const tokTotal =
+            (typeof t.totalInputTokens === "number" && Number.isFinite(t.totalInputTokens) ? t.totalInputTokens : 0) +
+            (typeof t.totalOutputTokens === "number" && Number.isFinite(t.totalOutputTokens) ? t.totalOutputTokens : 0);
+          const spanCount = Array.isArray(t.spans) ? t.spans.length : 0;
+          const meta = `${t.status || "ok"} · ${durationMs}ms · ${tokTotal} tok · ${spanCount} spans`;
           return `<div class="wb-row">
             <div class="wb-row-main">
-              <strong>${escapeHtml(t.title || t.id)}</strong>
-              <span class="wb-pill">${escapeHtml(badge)}</span>
+              <div class="wb-title-row">
+                <strong>${escapeHtml(t.title || t.id)}</strong>
+                <span class="wb-pill">${escapeHtml(badge)}</span>
+              </div>
               <div class="wb-muted">${escapeHtml(meta)}</div>
             </div>
           </div>`;
@@ -184,20 +224,25 @@ export function buildFdeWorkbenchHtml(state: FdeWorkbenchState, lang: UiLanguage
   .wb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; }
   .wb-card { background: var(--vb-surface); border: 1px solid var(--vb-border); border-radius: 12px; padding: 16px; display: grid; gap: 12px; align-content: start; }
   .wb-card h2 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+  .wb-card h2 svg, .wb-head h1 svg, .wb-subhead svg, .wb-btn svg { flex-shrink: 0; }
   .wb-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px; border: 1px solid var(--vb-border); border-radius: 8px; }
+  .wb-row-stack { flex-direction: column; align-items: stretch; gap: 8px; }
   .wb-row-main { min-width: 0; flex: 1 1 220px; }
+  .wb-row-stack .wb-row-main { flex: 1 1 auto; width: 100%; display: flex; flex-direction: column; gap: 4px; }
+  .wb-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .wb-muted { color: var(--vb-muted); font-size: 12px; overflow-wrap: anywhere; }
   .wb-warn { color: var(--vb-warn); font-size: 12px; overflow-wrap: anywhere; margin-top: 2px; }
-  .wb-pill { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--vb-border); background: var(--vb-accent-soft); color: var(--vb-bright); margin-left: 4px; }
-  .wb-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-  .wb-btn { border: 1px solid var(--vb-border); background: transparent; color: var(--vb-bright); padding: 6px 10px; border-radius: 7px; cursor: pointer; font: inherit; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+  .wb-pill { display: inline-flex; align-items: center; white-space: nowrap; flex-shrink: 0; margin: 0; font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--vb-border); background: var(--vb-accent-soft); color: var(--vb-bright); line-height: 1.35; }
+  .wb-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .wb-btn { border: 1px solid var(--vb-border); background: transparent; color: var(--vb-bright); padding: 6px 10px; border-radius: 7px; cursor: pointer; font: inherit; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; flex-shrink: 0; max-width: 100%; }
   .wb-btn:hover { border-color: var(--vb-accent); }
   .wb-btn:focus-visible, .wb-toggles input:focus-visible, .wb-select:focus-visible { outline: 2px solid var(--vb-accent); outline-offset: 2px; }
   .wb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent); color: var(--vb-on-accent); font-weight: 600; }
-  .wb-toggles { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; }
-  .wb-toggles label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .wb-toggles { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; font-size: 12.5px; }
+  .wb-toggles label { display: inline-flex; align-items: flex-start; gap: 8px; cursor: pointer; line-height: 1.4; }
+  .wb-toggles input[type="checkbox"] { flex-shrink: 0; margin: 2px 0 0; accent-color: var(--vb-accent); }
   .wb-field-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 12.5px; }
-  .wb-select { border: 1px solid var(--vb-border); background: var(--vb-field); color: var(--vb-bright); padding: 5px 8px; border-radius: 7px; font: inherit; font-size: 12px; min-width: 210px; }
+  .wb-select { border: 1px solid var(--vb-border); background: var(--vb-field); color: var(--vb-bright); padding: 5px 8px; border-radius: 7px; font: inherit; font-size: 12px; min-width: 210px; max-width: 100%; }
   .wb-subhead { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--vb-bright); padding-top: 4px; border-top: 1px dashed var(--vb-border); }
 </style>
 </head>

@@ -2108,7 +2108,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     }
     .vb-group[open] > summary::after { transform: rotate(225deg); }
     .vb-group-title { font-size: 13px; font-weight: 600; color: var(--vb-bright); }
-    .vb-group small { grid-column: 1; font-size: 12px; color: var(--vb-muted); overflow-wrap: anywhere; }
+    .vb-group small { grid-column: 1; font-size: 12px; color: var(--vb-muted); overflow-wrap: break-word; word-break: normal; }
     .vb-group-body { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
     .vb-task-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
     .vb-task-head small { font-size: 12px; color: var(--vb-muted); }
@@ -2133,7 +2133,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       justify-content: center;
     }
     .vb-task-box[aria-checked="true"] { background: var(--vb-accent); border-color: var(--vb-accent-line); }
-    .vb-task-text { flex: 1 1 130px; min-width: 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+    .vb-task-text { flex: 1 1 130px; min-width: 0; font-size: 13px; line-height: 1.5; overflow-wrap: break-word; word-break: normal; }
     .vb-task[data-done] .vb-task-text { color: var(--vb-muted); text-decoration: line-through; }
     .vb-task-text code { font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; color: var(--vb-accent-text); }
     .vb-task-files { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -2339,6 +2339,10 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       border-bottom: 1px solid var(--vb-border);
     }
     .vb-accent-tag {
+      display: inline-flex;
+      align-items: center;
+      white-space: nowrap;
+      flex-shrink: 0;
       font-size: 12px;
       font-weight: 600;
       padding: 1px 7px;
@@ -2463,8 +2467,9 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       gap: 6px;
       text-align: center;
     }
+    .vb-btn svg, .vb-btn-sm svg, .vb-quick-card svg, .vb-onboard-check { flex-shrink: 0; }
     .vb-btn:hover, .vb-btn-sm:hover { border-color: var(--vb-border-strong); color: var(--vb-bright); }
-    .vb-btn-sm { padding: 4px 8px; font-size: 12px; }
+    .vb-btn-sm { padding: 4px 8px; font-size: 12px; white-space: nowrap; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; }
     .vb-btn-primary {
       background: var(--vb-accent);
       border-color: var(--vb-accent-line);
@@ -2501,14 +2506,16 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       gap: 8px;
       min-width: 0;
     }
-    .vb-eco-name { font-size: 13px; font-weight: 600; color: var(--vb-bright); overflow-wrap: anywhere; }
-    .vb-eco-id { font-size: 12px; color: var(--vb-muted); overflow-wrap: anywhere; }
+    .vb-eco-name { font-size: 13px; font-weight: 600; color: var(--vb-bright); overflow-wrap: break-word; word-break: normal; }
+    .vb-eco-id { font-size: 12px; color: var(--vb-muted); overflow-wrap: break-word; word-break: normal; }
     .vb-pill {
       font-size: 12px;
       padding: 2px 8px;
       border-radius: 999px;
       font-weight: 600;
       flex-shrink: 0;
+      white-space: nowrap;
+      max-width: 100%;
       display: inline-flex;
       align-items: center;
       gap: 4px;
@@ -2680,6 +2687,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       position: fixed;
       inset: auto;
       margin: 0;
+      flex-direction: column;
       width: min(280px, calc(100vw - 16px));
       max-height: calc(100vh - 60px);
       overflow-y: auto;
@@ -2691,9 +2699,19 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       color: var(--vb-bright);
       box-shadow: 0 8px 24px var(--vb-shadow);
     }
+    .vb-menu:popover-open, .vb-menu[open] {
+      display: flex;
+      flex-direction: column;
+    }
+    .vb-menu > * { flex-shrink: 0; }
+    .vb-menu-default:not([hidden]) {
+      display: flex;
+      flex-direction: column;
+    }
     .vb-menu-item {
       display: flex;
-      gap: 6px;
+      align-items: flex-start;
+      gap: 8px;
       width: 100%;
       padding: 8px;
       border: 0;
@@ -2704,15 +2722,16 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       text-align: left;
       cursor: pointer;
     }
+    .vb-menu-item:not(.vb-menu-row) > span:last-child { min-width: 0; flex: 1 1 auto; }
     .vb-menu-item:hover { background: var(--vb-hover); }
     .vb-menu-item:focus-visible { background: var(--vb-hover); outline: 2px solid var(--vb-focus); outline-offset: -2px; }
-    .vb-menu-item b { display: block; font-size: 13px; font-weight: 600; }
-    .vb-menu-item small { display: block; margin-top: 2px; font-size: 12px; line-height: 1.4; color: var(--vb-muted); }
+    .vb-menu-item b { display: block; font-size: 13px; font-weight: 600; overflow-wrap: break-word; word-break: normal; }
+    .vb-menu-item small { display: block; margin-top: 2px; font-size: 12px; line-height: 1.4; color: var(--vb-muted); overflow-wrap: break-word; word-break: normal; }
     .vb-menu-row { align-items: center; padding: 6px 8px; }
-    .vb-menu-row b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .vb-menu-row small { flex: 1 1 0; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .vb-menu-row[data-menu-open] small { text-align: right; }
-    .vb-menu-next { color: var(--vb-muted); display: inline-flex; align-items: center; }
+    .vb-menu-row b { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .vb-menu-row small { flex: 0 0 auto; max-width: 48%; min-width: 0; margin: 0 0 0 auto; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .vb-menu-row small:empty { display: none; }
+    .vb-menu-next { flex: none; color: var(--vb-muted); display: inline-flex; align-items: center; }
     #vb-menu-model, .vb-submenu { width: max-content; min-width: 132px; max-width: min(230px, calc(100vw - 16px)); }
     .vb-menu-row[aria-expanded="true"] { background: var(--vb-hover); }
     .vb-menu-title { padding: 6px 8px 4px 28px; font-size: 12px; color: var(--vb-muted); }
@@ -2757,6 +2776,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     .vb-combo-pop {
       margin: 0;
       padding: 0;
+      flex-direction: column;
       border: 1px solid var(--vb-border-strong);
       border-radius: 10px;
       background: var(--vb-surface);
@@ -2767,7 +2787,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       overflow: hidden;
       overscroll-behavior: contain;
     }
-    .vb-combo-pop:popover-open { display: flex; flex-direction: column; position: fixed; }
+    .vb-combo-pop:popover-open, .vb-combo-pop[open] { display: flex; flex-direction: column; position: fixed; }
     .vb-combo-search-wrap { padding: 7px; border-bottom: 1px solid var(--vb-border); background: var(--vb-surface-soft); }
     .vb-combo-list { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 5px; display: flex; flex-direction: column; gap: 2px; }
     .vb-combo-sep { height: 1px; margin: 4px 6px; background: var(--vb-border); }
@@ -2791,7 +2811,7 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
     .vb-combo-opt:hover, .vb-combo-opt.is-active { background: var(--vb-hover); color: var(--vb-bright); }
     .vb-combo-opt[aria-selected="true"] { background: var(--vb-accent-soft); color: var(--vb-accent-text); font-weight: 600; }
     .vb-combo-check { width: 14px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--vb-accent-text); font-weight: 700; }
-    .vb-combo-opt-text { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+    .vb-combo-opt-text { min-width: 0; flex: 1; overflow-wrap: break-word; word-break: normal; }
     .vb-lang-pills {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -3079,7 +3099,8 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       font-size: 12.5px;
       font-weight: 600;
       color: var(--vb-bright);
-      overflow-wrap: anywhere;
+      overflow-wrap: break-word;
+      word-break: normal;
     }
     .vb-post-apply-preview {
       margin: 0;
@@ -3125,10 +3146,10 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       color: var(--vb-muted);
       line-height: 1.4;
     }
-    .vb-spec-bar { padding: 8px 10px; gap: 6px; }
-    .vb-spec-bar-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .vb-spec-bar { padding: 8px 10px; gap: 6px; flex-wrap: wrap; }
+    .vb-spec-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
     .vb-spec-switch-btn {
-      flex: 1 1 0;
+      flex: 1 1 175px;
       min-width: 0;
       min-height: 30px;
       padding: 4px 8px;
@@ -3249,6 +3270,8 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
       background: var(--vb-surface-soft);
       color: var(--vb-muted);
       font-size: 11.5px;
+      white-space: nowrap;
+      max-width: 100%;
     }
     .vb-arbiter-badge {
       display: inline-flex;

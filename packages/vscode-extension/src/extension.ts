@@ -139,6 +139,7 @@ import {
 import {
   LiveFeedPanel,
   openReadOnlyCopyDiff,
+  scrubFeedText,
   VIBECODE_COPY_PREVIEW_SCHEME,
   VibecodeCopyPreviewProvider,
   type LiveFeedActionMessage,
@@ -983,8 +984,9 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       case "steerOrDiscuss": {
         const text = action.text.trim();
         if (!text) return;
+        const isPausedTeamRun = Boolean(queue && (queue.isPaused || queue.isPauseRequested));
         const isLiveSteer = Boolean(
-          queue && targetChat.isBusy && !queue.isPaused && targetChat.status !== "asks",
+          queue && targetChat.isBusy && !isPausedTeamRun && targetChat.status !== "asks",
         );
         if (isLiveSteer && queue) {
           const note = queue.steer(text, action.target as SteerTargetInput);
@@ -1009,7 +1011,6 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
           }
           return;
         }
-        const isPausedTeamRun = Boolean(queue?.isPaused);
         if (
           this.#roundtableAborts.has(targetChat.id) ||
           (targetChat.isBusy && !isPausedTeamRun) ||
@@ -1075,6 +1076,26 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
                 targetChat.title,
               );
             }
+          }
+        } catch (err) {
+          const isAbort =
+            stop.signal.aborted ||
+            (err instanceof Error && (err.name === "AbortError" || /aborted/i.test(err.message)));
+          if (!isAbort && this.#chats.includes(targetChat)) {
+            const rawMsg = err instanceof Error ? err.message : String(err);
+            this.#liveFeedPanel?.recordItem(
+              targetChat.id,
+              {
+                stage: "meeting",
+                lane: "shared",
+                roleLabel: "Vibecode",
+                backendLabel: tr("Bàn tròn"),
+                kind: "warning",
+                status: "error",
+                text: scrubFeedText(rawMsg).slice(0, 500) || "Error",
+              },
+              targetChat.title,
+            );
           }
         } finally {
           if (this.#roundtableAborts.get(targetChat.id) === stop) {

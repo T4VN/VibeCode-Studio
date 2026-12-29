@@ -462,6 +462,7 @@ test("Round-2 (#13, #14, #15, #17): missing intermediate before-blob afterHash r
   const warningsShown: string[] = [];
   const createdPanels: Array<{
     viewType: string;
+    posted: unknown[];
     webview: { html: string; postMessage: (m: unknown) => Promise<boolean>; onDidReceiveMessage: (cb: (m: unknown) => void) => { dispose(): void } };
     sendFromWebview: (m: unknown) => void;
   }> = [];
@@ -549,11 +550,16 @@ test("Round-2 (#13, #14, #15, #17): missing intermediate before-blob afterHash r
         await task({ report() {} }, { onCancellationRequested() {} }),
       createWebviewPanel: (viewType: string) => {
         const listeners: Array<(m: unknown) => void> = [];
+        const posted: unknown[] = [];
         const panel = {
           viewType,
+          posted,
           webview: {
             html: "",
-            postMessage: async () => true,
+            postMessage: async (m: unknown) => {
+              posted.push(m);
+              return true;
+            },
             onDidReceiveMessage: (cb: (m: unknown) => void) => {
               listeners.push(cb);
               return { dispose() {} };
@@ -665,7 +671,7 @@ test("Round-2 (#13, #14, #15, #17): missing intermediate before-blob afterHash r
     const htmlWithoutUndo = buildSidebarHtml({ ...baseSidebarState, undoableMessages: [] });
     assert.doesNotMatch(htmlWithoutUndo, /data-action="undoChanges"/);
 
-    // (R2-#15) Start a local mock OpenAI/Ollama SSE server and verify Roundtable consultation works while a Team run is paused!
+    // (R2-#15) Start a local mock OpenAI/Ollama SSE server and verify Roundtable consultation works while a Team run is paused (and aborts cleanly on stopRun without unhandled AbortError)!
     let roundtableRequests = 0;
     let releaseFirstStep!: () => void;
     const firstStepGate = new Promise<void>((resolve) => {
@@ -675,13 +681,30 @@ test("Round-2 (#13, #14, #15, #17): missing intermediate before-blob afterHash r
     const firstStepStarted = new Promise<void>((resolve) => {
       notifyFirstStepStarted = resolve;
     });
+    let notifySlowRoundtableStarted!: () => void;
+    const slowRoundtableStarted = new Promise<void>((resolve) => {
+      notifySlowRoundtableStarted = resolve;
+    });
+    let slowRoundtableClosed = false;
     let stepCalls = 0;
 
     const srv = http.createServer(async (req, res) => {
       let rawBody = "";
       for await (const chunk of req) rawBody += chunk;
+      const isSlowAbortRoundtable = /slow-abort-roundtable/i.test(rawBody);
       const isRoundtable = /index order_id/i.test(rawBody);
       res.writeHead(200, { "Content-Type": "text/event-stream" });
+      if (isSlowAbortRoundtable) {
+        roundtableRequests += 1;
+        res.on("close", () => {
+          slowRoundtableClosed = true;
+        });
+        res.write(
+          `data: ${JSON.stringify({ choices: [{ delta: { content: "Inspecting schema..." } }] })}\n\n`,
+        );
+        notifySlowRoundtableStarted();
+        return;
+      }
       if (isRoundtable) {
         roundtableRequests += 1;
         const payload = JSON.stringify({
@@ -712,9 +735,21 @@ test("Round-2 (#13, #14, #15, #17): missing intermediate before-blob afterHash r
       res.end(`data: ${chunk}\n\ndata: [DONE]\n\n`);
     });
     await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", resolve));
-    t.after(() => srv.close());
+    t.after(() => {
+      srv.closeAllConnections?.();
+      srv.close();
+    });
     const port = (srv.address() as { port: number }).port;
     mockEndpoint = `http://127.0.0.1:${port}/v1/chat/completions`;
+
+    const unhandledRejections: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandledRejections.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    t.after(() => {
+      process.off("unhandledRejection", onUnhandled);
+    });
 
     const extMod = await import(`../packages/vscode-extension/src/extension.ts?r2=${Date.now()}`);
     const subscriptions: Array<{ dispose?: () => void }> = [];
@@ -742,19 +777,29 @@ test("Round-2 (#13, #14, #15, #17): missing intermediate before-blob afterHash r
     });
 
     const sidebarListeners: Array<(m: unknown) => void> = [];
-    webviewViewProviders.get("vibecode.sidebarView")!.resolveWebviewView({
-      webview: {
-        options: {},
-        html: "",
-        postMessage: async () => true,
-        onDidReceiveMessage: (cb: (m: unknown) => void) => {
-          sidebarListeners.push(cb);
-          return { dispose() {} };
-        },
+    const sidebarWebview = {
+      options: {},
+      html: "",
+      postMessage: async () => true,
+      onDidReceiveMessage: (cb: (m: unknown) => void) => {
+        sidebarListeners.push(cb);
+        return { dispose() {} };
       },
+    };
+    webviewViewProviders.get("vibecode.sidebarView")!.resolveWebviewView({
+      webview: sidebarWebview,
     });
     const sendSidebar = (m: unknown) => {
       for (const cb of sidebarListeners) cb(m);
+    };
+
+    const pollUntil = async (desc: string, pred: () => boolean, onFail?: () => string, timeoutMs = 4_000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (pred()) return;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      assert.fail(`Timed out waiting for: ${desc}${onFail ? ` (${onFail()})` : ""}`);
     };
 
     // Switch to Team mode, open Live Feed, and start a Team prompt
@@ -767,28 +812,70 @@ test("Round-2 (#13, #14, #15, #17): missing intermediate before-blob afterHash r
     sendSidebar({ type: "sendPrompt", prompt: "Optimize order lookup" });
     await firstStepStarted;
 
-    // Request "Pause after this step" while Decision Gate is running, then let it finish so Team parks at the step boundary (queue.isPaused === true while targetChat.isBusy === true!)
+    // Request "Pause after this step" while Decision Gate is running, then release Decision Gate.
+    // Even before Decision Gate's post-step NTFS scan finishes (queue.isPauseRequested === true), or once parked (queue.isPaused === true), Roundtable consultation MUST succeed!
     liveFeedPanel.sendFromWebview({ type: "togglePause" });
     releaseFirstStep();
-    await new Promise((r) => setTimeout(r, 220));
+    await pollUntil("Live Feed pause metaPatch", () =>
+      liveFeedPanel.posted.some(
+        (m) => Boolean(m && typeof m === "object" && (m as { type?: string; paused?: boolean }).type === "metaPatch" && (m as { paused?: boolean }).paused === true),
+      ),
+    );
 
-    // Now Team is paused at the post-Planner boundary (targetChat.isBusy === true, queue.isPaused === true)!
-    // Sending a Roundtable question (@tech) MUST succeed instead of being blocked by targetChat.isBusy!
     warningsShown.length = 0;
     liveFeedPanel.sendFromWebview({
       type: "steerOrDiscuss",
       target: "tech",
       text: "Should we index order_id?",
     });
-    for (let i = 0; i < 30 && roundtableRequests === 0; i++) {
-      await new Promise((r) => setTimeout(r, 50));
-    }
+
+    const hasCompletedRoundtableReply = () =>
+      liveFeedPanel.posted.some((m) => {
+        if (!m || typeof m !== "object") return false;
+        const msg = m as { type?: string; items?: Array<{ kind?: string; status?: string; text?: string }> };
+        return (
+          msg.type === "feedPatch" &&
+          Array.isArray(msg.items) &&
+          msg.items.some(
+            (it) =>
+              it.kind === "roundtable" &&
+              it.status === "ok" &&
+              typeof it.text === "string" &&
+              /Add a composite index/i.test(it.text),
+          )
+        );
+      });
+
+    await pollUntil("completed Roundtable reply item recorded in Live Feed", hasCompletedRoundtableReply);
     assert.equal(roundtableRequests, 1, "R2-#15: Roundtable consultation must execute while Team run is paused");
     assert.equal(warningsShown.length, 0, "Paused Team run must not show busy warning on Roundtable consultation");
 
-    // Cleanly stop the paused Team run
+    // Start a second slow Roundtable turn and abort it mid-flight via stopRun — verify 0 unhandled AbortError rejections and wait for full Team run settlement!
+    liveFeedPanel.sendFromWebview({
+      type: "steerOrDiscuss",
+      target: "tech",
+      text: "slow-abort-roundtable",
+    });
+    await slowRoundtableStarted;
     liveFeedPanel.sendFromWebview({ type: "stopRun" });
-    await new Promise((r) => setTimeout(r, 80));
+
+    await pollUntil(
+      "aborted Roundtable stream closed and stopped Team run settled",
+      () =>
+        slowRoundtableClosed &&
+        !sidebarWebview.html.includes('class="vb-send-btn vb-stop-btn"') &&
+        liveFeedPanel.posted.some(
+          (m) =>
+            Boolean(
+              m &&
+                typeof m === "object" &&
+                (m as { type?: string; running?: boolean }).type === "metaPatch" &&
+                (m as { running?: boolean }).running === false,
+            ),
+        ),
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(unhandledRejections.length, 0, "stopRun during in-flight Roundtable must produce 0 unhandled rejections");
   } finally {
     hook.deregister();
     delete (globalThis as Record<string, unknown>)[mockKey];

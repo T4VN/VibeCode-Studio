@@ -678,3 +678,70 @@ test("FDE Workbench v1.6.0: onDemandOnly MCP toggle, commandLoopMode control, an
 
   wbPanel.dispose();
 });
+
+test("UI polish invariants: vertical popover menus, nowrap pills/buttons, and 0 XML var() presentation attributes in Flow SVG", async () => {
+  const { buildSidebarHtml } = await import("../packages/vscode-extension/src/sidebar-webview.ts");
+  const { buildLiveFeedHtml } = await import("../packages/vscode-extension/src/live-feed.ts");
+  const { buildOnboardingPanelHtml } = await import("../packages/vscode-extension/src/onboarding.ts");
+
+  const sidebarHtml = buildSidebarHtml({
+    activeTab: "spec",
+    specMode: "meeting",
+    persona: "fde",
+    provider: "gemini",
+    model: "gemini-3.5-flash-lite",
+    customBaseUrl: "",
+    userLabel: null,
+    configuredProviders: ["gemini"],
+    activeFilePath: null,
+    gitSummary: "main",
+    diagnosticCount: 0,
+    messages: [],
+    ecosystem: [],
+    isBusy: false,
+    agentSettings: baseSettings(),
+    agentModels: {},
+    cliStatuses: [],
+    runMode: "team",
+    schedules: [],
+    progress: [],
+    awaitingPlan: false,
+    hasWorkspaceFolder: true,
+    undoableMessages: [],
+    siteRules: null,
+    siteRegion: "vn",
+    deployProvider: "cloudflare",
+    uiLanguage: "vi",
+  });
+
+  assert.match(sidebarHtml, /\.vb-menu\s*\{[^}]*flex-direction:\s*column/);
+  assert.match(sidebarHtml, /\.vb-menu:popover-open,\s*\.vb-menu\[open\]\s*\{[^}]*display:\s*flex;\s*flex-direction:\s*column/);
+  assert.match(sidebarHtml, /\.vb-menu-item:not\(\.vb-menu-row\)\s*>\s*span:last-child\s*\{[^}]*min-width:\s*0;\s*flex:\s*1\s+1\s+auto/);
+  assert.match(sidebarHtml, /\.vb-pill\s*\{[^}]*white-space:\s*nowrap/);
+  assert.match(sidebarHtml, /\.vb-btn-sm\s*\{[^}]*white-space:\s*nowrap/);
+
+  const flowHtml = buildTeamBoardHtml(sampleState({ viewMode: "flow" }), "vi");
+  assert.doesNotMatch(flowHtml, /(?:stroke|fill)="var\(/);
+  assert.match(flowHtml, /\.tb-chip\s*\{[^}]*white-space:\s*nowrap/);
+  assert.match(flowHtml, /\.tb-seg-btn\s*\{[^}]*white-space:\s*nowrap/);
+
+  const feedHtml = buildLiveFeedHtml(
+    {
+      activeChatId: "c1",
+      chats: [{ id: "c1", title: "Test", running: true, paused: false }],
+      stage: "coder",
+      running: true,
+      paused: false,
+      items: [],
+    },
+    "vi",
+  );
+  assert.match(feedHtml, /\.lf-step\s*\{[^}]*white-space:\s*nowrap/);
+  assert.match(feedHtml, /\.lf-pill\s*\{[^}]*white-space:\s*nowrap/);
+  assert.match(feedHtml, /\.lf-btn-sm\s*\{[^}]*white-space:\s*nowrap/);
+
+  const welcomeHtml = buildOnboardingPanelHtml("fde", "vi");
+  assert.doesNotMatch(welcomeHtml, /(?:stroke|fill)="var\(/);
+  assert.match(welcomeHtml, /\.mode-now\s*\{[^}]*white-space:\s*nowrap/);
+  assert.match(welcomeHtml, /\.track-pill\s*\{[^}]*white-space:\s*nowrap/);
+});

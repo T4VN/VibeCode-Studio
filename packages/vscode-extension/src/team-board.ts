@@ -1218,6 +1218,8 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
   .tb-status[hidden], .tb-error[hidden] { display: none; }
   .tb-error {
@@ -1242,7 +1244,10 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    white-space: nowrap;
   }
+  .tb-btn svg, .vb-btn-primary svg, .tb-chip svg, .tb-btn-xs svg, .tb-seg-btn svg { flex-shrink: 0; }
+  .tb-inspector-links .tb-btn { white-space: normal; text-align: left; }
   .tb-btn:hover { background: var(--vb-hover); border-color: var(--vb-accent-border); }
   .vb-btn-primary {
     background: var(--vb-accent);
@@ -1273,7 +1278,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     border: 1px solid var(--vb-border);
   }
   .tb-tray-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  .tb-tray-label { font-size: 12px; font-weight: 600; color: var(--vb-bright); margin-right: 4px; }
+  .tb-tray-label { font-size: 12px; font-weight: 600; color: var(--vb-bright); margin-right: 4px; white-space: nowrap; }
   .tb-chip {
     min-height: 27px;
     padding: 4px 10px;
@@ -1288,6 +1293,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    white-space: nowrap;
   }
   .tb-chip:hover { border-color: var(--vb-accent-border); background: var(--vb-hover); }
   .tb-chip.is-added { border-color: var(--vb-accent-border); background: var(--vb-accent-soft); color: var(--vb-accent-text); }
@@ -1326,7 +1332,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
   .tb-seat.is-dim { opacity: 0.58; }
   .tb-seat-head { display: flex; flex-direction: column; gap: 1px; }
   .tb-seat-label { font-size: 12px; font-weight: 600; color: var(--vb-bright); }
-  .tb-meeting-tag { font-size: 11.5px; color: var(--vb-accent-text); }
+  .tb-meeting-tag { font-size: 11.5px; color: var(--vb-accent-text); white-space: nowrap; }
   .tb-select, .tb-input, .tb-textarea {
     width: 100%;
     min-height: 30px;
@@ -1365,6 +1371,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
   .tb-combo-pop {
     margin: 0;
     padding: 0;
+    flex-direction: column;
     border: 1px solid var(--vb-border-strong);
     border-radius: 10px;
     background: var(--vb-surface);
@@ -1375,7 +1382,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     overflow: hidden;
     overscroll-behavior: contain;
   }
-  .tb-combo-pop:popover-open { display: flex; flex-direction: column; position: fixed; }
+  .tb-combo-pop:popover-open, .tb-combo-pop[open] { display: flex; flex-direction: column; position: fixed; }
   .tb-combo-search-wrap {
     padding: 8px;
     border-bottom: 1px solid var(--vb-border);
@@ -1426,7 +1433,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     font-weight: 600;
   }
   .tb-combo-check { width: 14px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--vb-accent-text); font-weight: 700; }
-  .tb-combo-opt-text { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+  .tb-combo-opt-text { min-width: 0; flex: 1; overflow-wrap: break-word; word-break: normal; }
   .tb-combo-empty { padding: 12px; text-align: center; font-size: 12px; color: var(--vb-muted); }
   .tb-toggle {
     display: flex;
@@ -1484,10 +1491,10 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     align-items: center;
   }
   .tb-role-meta { min-width: 0; flex: 1; }
-  .tb-role-name { font-size: 12.5px; font-weight: 600; color: var(--vb-bright); word-break: break-word; }
+  .tb-role-name { font-size: 12.5px; font-weight: 600; color: var(--vb-bright); overflow-wrap: break-word; word-break: normal; }
   .tb-role-sub { font-size: 11.5px; color: var(--vb-muted); }
-  .tb-badge { color: var(--vb-accent-text); font-weight: 600; }
-  .tb-role-note { font-size: 11.5px; color: var(--vb-muted); word-break: break-word; }
+  .tb-badge { color: var(--vb-accent-text); font-weight: 600; white-space: nowrap; }
+  .tb-role-note { font-size: 11.5px; color: var(--vb-muted); overflow-wrap: break-word; word-break: normal; }
   .tb-role-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
   .tb-btn-xs {
     min-height: 28px;
@@ -1504,6 +1511,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     align-items: center;
     justify-content: center;
     gap: 4px;
+    white-space: nowrap;
   }
   .tb-btn-remove { margin-left: auto; }
   .tb-btn-remove:hover:not(:disabled) {
@@ -1583,6 +1591,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    white-space: nowrap;
   }
   .tb-seg-btn:hover { color: var(--vb-bright); background: var(--vb-hover); }
   .tb-seg-btn.is-on {
@@ -1749,7 +1758,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     width: 100%;
   }
   .tb-flow-icon { color: var(--vb-accent-text); display: inline-flex; align-items: center; }
-  .tb-flow-step { font-size: 10.5px; color: var(--vb-muted); font-weight: 600; }
+  .tb-flow-step { font-size: 10.5px; color: var(--vb-muted); font-weight: 600; white-space: nowrap; flex-shrink: 0; }
   .tb-flow-pill {
     font-size: 10.5px;
     padding: 1px 6px;
@@ -1798,7 +1807,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
   .tb-subnode.tb-subnode-model { position: absolute; }
   .tb-subnode.is-off { opacity: 0.58; }
   .tb-subnode-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
-  .tb-subnode-tag { font-size: 10px; color: var(--vb-accent-text); font-weight: 600; flex: none; }
+  .tb-subnode-tag { font-size: 10px; color: var(--vb-accent-text); font-weight: 600; flex: none; white-space: nowrap; }
   .tb-shield { color: var(--vb-accent-text); display: inline-flex; align-items: center; flex: none; }
   .tb-flow-fb-chain {
     display: flex;
@@ -1817,6 +1826,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     border: 1px solid var(--vb-border-strong);
     background: var(--vb-surface);
     color: var(--vb-bright);
+    white-space: nowrap;
   }
   .tb-flow-fb-arrow { color: var(--vb-muted); display: inline-flex; align-items: center; }
   .tb-flow-fb-ask {
@@ -1825,6 +1835,7 @@ export function buildTeamBoardHtml(state: TeamBoardViewState, lang: UiLanguage =
     background: var(--vb-accent-soft);
     color: var(--vb-accent-text);
     font-weight: 600;
+    white-space: nowrap;
   }
   .tb-inspector {
     width: 320px;

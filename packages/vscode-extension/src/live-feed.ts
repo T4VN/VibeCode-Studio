@@ -537,17 +537,20 @@ export function buildLiveFeedHtml(
     .lf-shell { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
     .lf-top { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--vb-border); background: var(--vb-surface); flex-shrink: 0; }
     .lf-top-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-    .lf-brand { display: inline-flex; align-items: center; gap: 7px; font-size: 14.5px; font-weight: 600; color: var(--vb-bright); }
+    .lf-brand { display: inline-flex; align-items: center; gap: 7px; font-size: 14.5px; font-weight: 600; color: var(--vb-bright); white-space: nowrap; }
+    .lf-brand svg, .lf-btn-sm svg, .lf-chip-btn svg, .lf-lane-title svg { flex-shrink: 0; }
     .vb-live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--vb-ok); display: inline-block; flex-shrink: 0; }
     .vb-live-dot.is-paused { background: var(--vb-warn); }
     .lf-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11.5px; color: var(--vb-muted); }
-    .lf-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-text); }
+    .lf-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-text); white-space: nowrap; flex-shrink: 0; }
     .lf-chats { display: flex; flex-wrap: wrap; gap: 6px; }
+    .lf-chats .lf-btn-sm { max-width: 220px; }
+    .lf-chats .lf-btn-sm > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .lf-pipeline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-    .lf-step { padding: 3px 9px; border-radius: 999px; border: 1px solid var(--vb-border); background: var(--vb-surface-soft); color: var(--vb-muted); font-size: 11.5px; font-weight: 500; }
+    .lf-step { padding: 3px 9px; border-radius: 999px; border: 1px solid var(--vb-border); background: var(--vb-surface-soft); color: var(--vb-muted); font-size: 11.5px; font-weight: 500; white-space: nowrap; flex-shrink: 0; }
     .lf-step.is-current { border-color: var(--vb-accent-border); background: var(--vb-accent-soft); color: var(--vb-bright); font-weight: 600; }
-    .lf-step-sep { width: 10px; height: 1px; background: var(--vb-border-strong); display: inline-block; }
-    .lf-btn-sm { min-height: 28px; border-radius: 7px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-bright); cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 500; padding: 4px 10px; display: inline-flex; align-items: center; gap: 5px; }
+    .lf-step-sep { width: 10px; height: 1px; background: var(--vb-border-strong); display: inline-block; flex-shrink: 0; }
+    .lf-btn-sm { min-height: 28px; border-radius: 7px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-bright); cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 500; padding: 4px 10px; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; flex-shrink: 0; }
     .lf-btn-sm:hover:not(:disabled) { border-color: var(--vb-accent-border); }
     .lf-btn-sm.is-active { border-color: var(--vb-accent-border); background: var(--vb-accent-soft); }
     .lf-btn-sm:disabled { opacity: 0.5; cursor: default; }
@@ -568,15 +571,15 @@ export function buildLiveFeedHtml(
     .lf-item-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11.5px; }
     .lf-item-icon { color: var(--vb-accent-text); display: inline-flex; }
     .lf-item-role { color: var(--vb-bright); }
-    .lf-item-engine { color: var(--vb-muted); margin-left: auto; }
-    .lf-item-body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.48; font-size: 12.5px; color: var(--vb-text); }
+    .lf-item-engine { color: var(--vb-muted); margin-left: auto; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+    .lf-item-body { white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; line-height: 1.48; font-size: 12.5px; color: var(--vb-text); }
     .lf-item.kind-thinking .lf-item-body { color: var(--vb-muted); font-size: 12px; }
     .lf-item-foot { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
-    .lf-chip-btn { min-height: 24px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-accent-text); font-family: var(--vscode-editor-font-family, monospace); font-size: 11.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
+    .lf-chip-btn { min-height: 24px; max-width: 100%; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-accent-text); font-family: var(--vscode-editor-font-family, monospace); font-size: 11.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .lf-chip-btn:hover { border-color: var(--vb-accent-border); }
     .lf-composer { border-top: 1px solid var(--vb-border); background: var(--vb-surface); padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
     .lf-targets { display: flex; flex-wrap: wrap; gap: 5px; }
-    .lf-target-chip { min-height: 24px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-muted); font-family: inherit; font-size: 11.5px; cursor: pointer; }
+    .lf-target-chip { min-height: 24px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-muted); font-family: inherit; font-size: 11.5px; cursor: pointer; white-space: nowrap; flex-shrink: 0; }
     .lf-target-chip.is-selected { border-color: var(--vb-accent-border); background: var(--vb-accent-soft); color: var(--vb-bright); font-weight: 600; }
     .lf-input-row { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
     .lf-textarea { flex: 1 1 240px; min-height: 36px; max-height: 120px; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--vb-border-strong); background: var(--vb-field); color: var(--vb-bright); font-family: inherit; font-size: 13px; resize: vertical; }
@@ -986,7 +989,7 @@ export class LiveFeedPanel implements vscode.Disposable {
         this.#pendingDeltas.clear();
         this.renderFull();
       }
-      void this.#onAction?.(this.#activeChatId, msg);
+      void Promise.resolve(this.#onAction?.(this.#activeChatId, msg)).catch(() => undefined);
     });
 
     this.renderFull();

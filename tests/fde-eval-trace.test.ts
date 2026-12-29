@@ -1053,3 +1053,97 @@ test("Handover Runbook v2: extractCrons across 4 providers, Multi-Spec progress 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("FDE Workbench layout & eval stats normalization: vertical toggles, stacked MCP rows, nowrap pills, and 0 undefined% stats", async () => {
+  const mockKey = "__vibecodeWbLayoutVscode";
+  (globalThis as Record<string, unknown>)[mockKey] = {
+    env: { appName: "Vibecode Studio", language: "vi" },
+    workspace: { getConfiguration: () => ({ get: (_k: string, fb: unknown) => fb }) },
+  };
+  const hook = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === "vscode") {
+        return {
+          url: `data:text/javascript,export const env = globalThis.${mockKey}.env; export const workspace = globalThis.${mockKey}.workspace;`,
+          shortCircuit: true,
+        };
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  try {
+    const { buildFdeWorkbenchHtml } = await import(
+      `../packages/vscode-extension/src/fde/fde-workbench.ts?wb-layout=${Date.now()}`
+    );
+    const html = buildFdeWorkbenchHtml(
+      {
+        nativeTools: true,
+        allowWebFetch: true,
+        commandLoopMode: "ask",
+        mcpServers: [
+          {
+            id: "n8n-local",
+            name: "n8n MCP",
+            url: "http://127.0.0.1:5678/mcp-server/http",
+            enabled: true,
+            access: "ask",
+            onDemandOnly: true,
+          },
+        ],
+        mcpHasToken: { "n8n-local": true },
+        evalSuites: ["a.eval.json", "b.eval.json", "c.eval.json"],
+        evalReports: {
+          // Legacy/partial report missing passRate & p95LatencyMs, with numeric regressions
+          "a.eval.json": { total: 4, passed: 3, regressions: 2 } as never,
+          // Zero-test suite missing passRate & regressions
+          "b.eval.json": { total: 0, passed: 0 } as never,
+          // Full report with array regressions
+          "c.eval.json": {
+            suiteName: "C",
+            filePath: "c.eval.json",
+            ranAt: 1,
+            total: 5,
+            passed: 5,
+            failed: 0,
+            passRate: 100,
+            regressions: ["r1"],
+            p95LatencyMs: 88.4,
+            totalCostUsd: 0,
+            avgCostUsd: 0,
+            warnings: [],
+            results: [],
+          },
+        },
+        traces: [
+          {
+            id: "tr-1",
+            title: "Team run",
+            mode: "team",
+            status: "ok",
+            startedAt: 1,
+            durationMs: 1200,
+            totalInputTokens: 300,
+            totalOutputTokens: 150,
+            totalCostUsd: 0,
+            spans: [],
+          },
+        ],
+        hasWorkspace: true,
+      },
+      "vi",
+    );
+
+    assert.doesNotMatch(html, /undefined|NaN/);
+    assert.match(html, /75% \(3\/4\) · P95 0ms · 2 hồi quy/);
+    assert.match(html, /0% \(0\/0\) · P95 0ms · 0 hồi quy/);
+    assert.match(html, /100% \(5\/5\) · P95 88ms · 1 hồi quy/);
+    assert.match(html, /class="wb-row wb-row-stack"/);
+    assert.match(html, /class="wb-title-row"/);
+    assert.match(html, /\.wb-toggles\s*\{[^}]*flex-direction:\s*column/);
+    assert.match(html, /\.wb-pill\s*\{[^}]*white-space:\s*nowrap/);
+    assert.match(html, /\.wb-btn\s*\{[^}]*white-space:\s*nowrap/);
+  } finally {
+    hook.deregister();
+    delete (globalThis as Record<string, unknown>)[mockKey];
+  }
+});

@@ -803,9 +803,9 @@ function categoryLabel(category: N8nNodeCategory): string {
 }
 
 function edgePathAndMid(src: { x: number; y: number }, dst: { x: number; y: number }): { d: string; mx: number; my: number } {
-  const x1 = src.x + N8N_NODE_W;
+  const x1 = src.x + N8N_NODE_W + 4;
   const y1 = src.y + N8N_NODE_H / 2;
-  const x2 = dst.x;
+  const x2 = dst.x - 6;
   const y2 = dst.y + N8N_NODE_H / 2;
 
   if (x2 >= x1 - 12) {
@@ -908,16 +908,17 @@ export function buildN8nPreviewHydrateModel(
       const dst = nodeById.get(edge.targetId);
       if (!src || !dst) return "";
       const { d, mx, my } = edgePathAndMid(src, dst);
-      const stroke = edge.isSubNode ? "var(--vb-muted)" : "var(--vb-accent-text)";
+      const edgeClass = edge.isSubNode ? "n8n-edge is-sub" : "n8n-edge";
       const marker = edge.isSubNode ? "url(#n8n-arrow-sub)" : "url(#n8n-arrow-main)";
-      const dash = edge.isSubNode ? ' stroke-dasharray="5 4"' : "";
+      const labelW = edge.label ? Math.round(Math.max(44, Math.min(124, edge.label.length * 6.4 + 16))) : 44;
+      const halfW = Math.round(labelW / 2);
       const labelEl = edge.label
         ? `<g class="edge-label" data-edge-label-for="${escapeHtml(edge.id)}" transform="translate(${mx}, ${my})">
-             <rect x="-22" y="-10" width="44" height="18" rx="9" fill="var(--vb-surface)" stroke="var(--vb-border-strong)" />
-             <text x="0" y="3" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--vb-bright)">${escapeHtml(edge.label)}</text>
+             <rect x="${-halfW}" y="-10" width="${labelW}" height="19" rx="9.5" />
+             <text x="0" y="3.5" text-anchor="middle">${escapeHtml(edge.label)}</text>
            </g>`
         : "";
-      return `<path data-edge-id="${escapeHtml(edge.id)}" data-source-id="${escapeHtml(edge.sourceId)}" data-target-id="${escapeHtml(edge.targetId)}" d="${d}" fill="none" stroke="${stroke}" stroke-width="2"${dash} marker-end="${marker}" />${labelEl}`;
+      return `<path class="${edgeClass}" data-edge-id="${escapeHtml(edge.id)}" data-source-id="${escapeHtml(edge.sourceId)}" data-target-id="${escapeHtml(edge.targetId)}" d="${d}" marker-end="${marker}" />${labelEl}`;
     })
     .join("");
 
@@ -1072,13 +1073,13 @@ export function buildN8nPreviewHtml(opts: N8nPreviewRenderOptions): string {
     .title-wrap { min-width: 0; flex: 1 1 240px; }
     .title { font-size: 15px; font-weight: 600; color: var(--vb-bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; font-size: 11.5px; color: var(--vb-muted); }
-    .pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-text); }
+    .pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-text); white-space: nowrap; flex-shrink: 0; }
     .pill-warn { border-color: var(--vb-warn); color: var(--vb-warn); }
     .pill-ok { border-color: var(--vb-ok); color: var(--vb-ok); background: var(--vb-ok-soft); }
     .pill-btn { cursor: pointer; font-family: inherit; font-size: inherit; }
     .pill-btn:hover { background: var(--vb-surface); }
     .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-    .vb-btn-sm { min-height: 28px; border-radius: 7px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-bright); cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 500; padding: 4px 10px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+    .vb-btn-sm { min-height: 28px; border-radius: 7px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-bright); cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 500; padding: 4px 10px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; white-space: nowrap; flex-shrink: 0; }
     .vb-btn-sm:hover:not(:disabled) { border-color: var(--vb-accent-border); }
     .vb-btn-sm:disabled { opacity: 0.5; cursor: default; }
     .vb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent-line); color: var(--vb-on-accent); }
@@ -1090,7 +1091,20 @@ export function buildN8nPreviewHtml(opts: N8nPreviewRenderOptions): string {
     .viewport.dragging { cursor: grabbing; }
     .stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
     .edges { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+    .n8n-edge { fill: none; stroke: var(--vb-accent-text); stroke-width: 2.25px; stroke-linecap: round; opacity: 0.88; transition: stroke-width 0.12s ease, opacity 0.12s ease, stroke 0.12s ease; }
+    .n8n-edge.is-sub { stroke: var(--vb-muted); stroke-width: 2px; stroke-dasharray: 5 4; opacity: 0.86; }
+    .n8n-edge.is-selected { stroke: var(--vb-accent-strong); stroke-width: 3.2px; opacity: 1; filter: drop-shadow(0 0 4px var(--vb-accent-border)); }
+    #n8n-arrow-main path { fill: var(--vb-accent-text); }
+    #n8n-arrow-sub path { fill: var(--vb-muted); }
+    #n8n-arrow-selected path { fill: var(--vb-accent-strong); }
+    .edge-label rect { fill: var(--vb-surface); stroke: var(--vb-border-strong); stroke-width: 1px; }
+    .edge-label text { fill: var(--vb-bright); font-size: 10.5px; font-weight: 600; font-family: var(--vscode-font-family, sans-serif); }
     .n8n-node { position: absolute; display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface); color: var(--vb-text); cursor: grab; text-align: left; font-family: inherit; box-shadow: 0 2px 8px var(--vb-shadow); transition: border-color 0.12s ease; touch-action: none; user-select: none; }
+    .n8n-node::before, .n8n-node::after { content: ""; position: absolute; top: 50%; width: 9px; height: 9px; border-radius: 999px; background: var(--vb-surface); border: 2px solid var(--vb-accent-text); transform: translateY(-50%); pointer-events: none; }
+    .n8n-node::before { left: -5px; }
+    .n8n-node::after { right: -5px; }
+    .n8n-node.cat-trigger::before { display: none; }
+    .n8n-node.selected::before, .n8n-node.selected::after { border-color: var(--vb-accent-strong); background: var(--vb-accent-soft); }
     .n8n-node:hover { border-color: var(--vb-accent-border); }
     .n8n-node.is-moving { cursor: grabbing; z-index: 4; border-color: var(--vb-accent-text); }
     .n8n-node.selected { border-color: var(--vb-accent-text); box-shadow: 0 0 0 2px var(--vb-accent-soft); }
@@ -1145,11 +1159,14 @@ export function buildN8nPreviewHtml(opts: N8nPreviewRenderOptions): string {
         <div class="stage" id="n8n-stage" style="width:${model.width}px;height:${model.height}px;">
           <svg class="edges" id="n8n-edges" width="${model.width}" height="${model.height}">
             <defs>
-              <marker id="n8n-arrow-main" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--vb-accent-text)" />
+              <marker id="n8n-arrow-main" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" />
               </marker>
-              <marker id="n8n-arrow-sub" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--vb-muted)" />
+              <marker id="n8n-arrow-sub" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" />
+              </marker>
+              <marker id="n8n-arrow-selected" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" />
               </marker>
             </defs>
             <g id="n8n-edges-group">${model.edgesSvg}</g>
@@ -1226,9 +1243,9 @@ export function buildN8nPreviewHtml(opts: N8nPreviewRenderOptions): string {
       };
 
       const computeEdgePath = (src, dst) => {
-        const x1 = src.x + data.nodeW;
+        const x1 = src.x + data.nodeW + 4;
         const y1 = src.y + data.nodeH / 2;
-        const x2 = dst.x;
+        const x2 = dst.x - 6;
         const y2 = dst.y + data.nodeH / 2;
         if (x2 >= x1 - 12) {
           const dx = Math.max(48, Math.abs(x2 - x1) * 0.45);
@@ -1309,11 +1326,22 @@ export function buildN8nPreviewHtml(opts: N8nPreviewRenderOptions): string {
         insBody.appendChild(sec);
       };
 
+      const syncSelectedEdges = (activeId) => {
+        document.querySelectorAll("path.n8n-edge").forEach((p) => {
+          const hit = Boolean(activeId && (p.dataset.sourceId === activeId || p.dataset.targetId === activeId));
+          p.classList.toggle("is-selected", hit);
+          if (!p.classList.contains("is-sub")) {
+            p.setAttribute("marker-end", hit ? "url(#n8n-arrow-selected)" : "url(#n8n-arrow-main)");
+          }
+        });
+      };
+
       const renderInspector = (id) => {
         const node = nodeMap.get(id);
         document.querySelectorAll(".n8n-node.selected").forEach((el) => el.classList.remove("selected"));
         const nodeBtn = document.querySelector('.n8n-node[data-node-id="' + CSS.escape(id) + '"]');
         nodeBtn?.classList.add("selected");
+        syncSelectedEdges(id);
         if (!node || !inspector || !insName || !insBody) return;
         selectedNodeId = id;
         insName.textContent = node.name;
@@ -1516,7 +1544,9 @@ export function buildN8nPreviewHtml(opts: N8nPreviewRenderOptions): string {
           }
           insBody.appendChild(sec);
         }
+        const wasHidden = inspector.hidden;
         inspector.hidden = false;
+        if (wasHidden) fitToView();
       };
 
       const bindNodeInteractions = () => {
@@ -1653,6 +1683,8 @@ export function buildN8nPreviewHtml(opts: N8nPreviewRenderOptions): string {
         selectedNodeId = null;
         if (inspector) inspector.hidden = true;
         document.querySelectorAll(".n8n-node.selected").forEach((el) => el.classList.remove("selected"));
+        syncSelectedEdges(null);
+        fitToView();
       });
 
       const replaceHtmlFragment = (target, html) => {
@@ -1716,6 +1748,7 @@ export function buildN8nPreviewHtml(opts: N8nPreviewRenderOptions): string {
         } else if (inspector) {
           selectedNodeId = null;
           inspector.hidden = true;
+          syncSelectedEdges(null);
         }
       });
 
