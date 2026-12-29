@@ -40,7 +40,7 @@ Không cần đăng nhập tài khoản T4VN để dùng AI.
 
 ![Màn hình chào mừng với ba chế độ Teach, Vibe và FDE cùng nút chọn ngôn ngữ](images/huong-dan/chao-mung-3-che-do.png)
 
-Khi chưa mở dự án, hoặc thư mục còn trống, tab **Trợ lý** hiện **Tạo ứng dụng mới** với các mẫu dựng sẵn (cùng 3 mẫu thực chiến FDE khi đang ở chế độ **FDE** hoặc mở từ **FDE Workbench**):
+Khi chưa mở dự án, hoặc thư mục còn trống, tab **Trợ lý** hiện **Tạo ứng dụng mới**: ở chế độ **Teach** và **Vibe** bạn thấy 3 mẫu web phổ thông, còn khi chuyển sang chế độ **FDE** (hoặc mở trong **FDE Workbench**) bạn thấy 3 mẫu thực chiến FDE:
 
 | Mẫu | Có gì |
 |---|---|
@@ -222,7 +222,7 @@ Dùng Chat để hỏi, giải thích hoặc sửa việc nhỏ.
 
 ![Bản so sánh thay đổi mở trong vùng soạn thảo](images/huong-dan/xem-diff.png)
 
-5. Bấm **Áp dụng** cho từng file, hoặc **Áp dụng tất cả** nếu có nhiều file. App lưu file ngay và ghi **Đã áp dụng** trên khung. Nếu một tab Chat khác vừa sửa một vùng khác trên cùng tệp đó, app tự gộp an toàn cả hai thay đổi (3-way merge) và báo rõ số tệp đã tự gộp; nếu hai bên sửa đụng cùng một chỗ thì app giữ nguyên tệp thật để bạn mở **Xem khác biệt** tự gộp. Muốn quay lại thì bấm **Hoàn tác** trên khung. Nút này vẫn dùng được sau khi đóng rồi mở lại app, trừ tệp chứa khóa bí mật và tệp lớn hơn 5 MB: app không lưu bản cũ của chúng, và sẽ nêu tên trước khi khôi phục phần còn lại. App giữ bản cũ của 40 lần áp dụng gần nhất, tối đa 50 MB mỗi dự án. Lần áp dụng có hàng trăm tệp chỉ hoàn tác được tới khi bạn đóng app.
+5. Bấm **Áp dụng** cho từng file, hoặc **Áp dụng tất cả** nếu có nhiều file. App lưu file ngay và ghi **Đã áp dụng** trên khung. Với tệp văn bản không chứa khóa bí mật từ `512 KB` trở xuống (trong hạn mức bản gốc của lượt hỏi), nếu một tab Chat khác vừa sửa một vùng khác trên cùng tệp đó thì app tự gộp an toàn cả hai thay đổi (3-way merge) và báo rõ số tệp đã tự gộp; nếu hai bên sửa đụng cùng một chỗ, hoặc tệp lớn hơn hạn mức chỉ lưu mã kiểm tra, app giữ nguyên tệp thật để bạn mở **Xem khác biệt** tự gộp. Muốn quay lại thì bấm **Hoàn tác** trên khung. Nút này vẫn dùng được sau khi đóng rồi mở lại app, trừ tệp chứa khóa bí mật và tệp lớn hơn 5 MB: app không lưu bản cũ của chúng, và sẽ nêu tên trước khi khôi phục phần còn lại. App giữ bản cũ của 40 lần áp dụng gần nhất, tối đa 50 MB mỗi dự án. Lần áp dụng có hàng trăm tệp chỉ hoàn tác được tới khi bạn đóng app.
 
 Khi AI đang làm, nút gửi đổi thành nút **Dừng** (hình vuông). Bấm vào đó để dừng giữa chừng.
 

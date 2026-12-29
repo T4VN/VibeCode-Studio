@@ -832,13 +832,20 @@ test("Phase B: runEvalSuiteFromWorkspace judgeFn + traceStore + path safety, Pos
       return (JSON.parse(ansEl.textContent) as { answer: string }).answer;
     };
     assert.match(askRagApp("en", "Are you open until 17:30?"), /Support hours/);
+    assert.match(askRagApp("en", "What is your policy on support hours?"), /Support hours/);
     assert.match(askRagApp("en", "How many days is the refund window?"), /7 days/);
+    assert.match(askRagApp("en", "How long do exchanges take?"), /7 days/);
     assert.match(askRagApp("vi", "Giờ hỗ trợ đến 17:30 phải không?"), /Giờ hỗ trợ/);
     assert.match(askRagApp("vi", "Chính sách hoàn tiền bao nhiêu ngày?"), /7 ngày/);
+    assert.match(askRagApp("vi", "Tôi muốn đổi sản phẩm thì có bao nhiêu ngày?"), /7 ngày/);
+    assert.match(askRagApp("vi", "Muốn đổi thì cần mang theo gì?"), /7 ngày/);
 
     const hugeReport = {
       state: "done" as const,
-      checks: Array.from({ length: 15 }, (_, i) => ({ command: `cmd-${i}-${"x".repeat(120)}`, result: "passed" as const })),
+      checks: [
+        ...Array.from({ length: 22 }, (_, i) => ({ command: `cmd-${i}-${"x".repeat(120)}`, result: "passed" as const })),
+        { command: "AI Eval: .vibecode/evals/rag-starter.eval.json", result: "stopped" as const },
+      ],
       failure: {
         id: "f1",
         command: "npm test",
@@ -850,6 +857,10 @@ test("Phase B: runEvalSuiteFromWorkspace judgeFn + traceStore + path safety, Pos
     };
     const serialized = serializePostApplyReport(hugeReport);
     assert.ok(serialized);
+    assert.ok(
+      serialized.checks.some((c) => c.result === "stopped" && c.command.includes("AI Eval:")),
+      "Trailing non-passed checks must survive report truncation",
+    );
     assert.deepEqual(serialized.evalSummary, hugeReport.evalSummary);
     const roundtripped = parsePostApplyReport(JSON.parse(JSON.stringify(serialized)));
     assert.deepEqual(roundtripped?.evalSummary, hugeReport.evalSummary);

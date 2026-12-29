@@ -688,8 +688,21 @@ export async function runPostApplyCheck(opts: RunPostApplyCheckOptions): Promise
   };
 }
 
+function selectChecksWithinLimit(checks: readonly PostApplyCheckItem[], limit: number): PostApplyCheckItem[] {
+  if (checks.length <= limit) return [...checks];
+  const rank = (result: PostApplyCheckItem["result"]): number => {
+    if (result === "failed" || result === "timeout" || result === "stopped") return 0;
+    if (result === "not-started") return 1;
+    return 2;
+  };
+  const indices = checks.map((_, idx) => idx);
+  indices.sort((a, b) => rank(checks[a].result) - rank(checks[b].result) || a - b);
+  const chosen = indices.slice(0, limit).sort((a, b) => a - b);
+  return chosen.map((idx) => checks[idx]);
+}
+
 function clampReport(report: PostApplyReport, maxOutputChars: number, maxFindings: number): PostApplyReport {
-  const checks = report.checks.slice(0, 20).map((item) => ({
+  const checks = selectChecksWithinLimit(report.checks, 20).map((item) => ({
     command: item.command.slice(0, 240),
     result: item.result,
   }));
@@ -747,7 +760,7 @@ export function serializePostApplyReport(report: PostApplyReport | undefined): P
   const compactFallback: PostApplyReport = {
     state: report.state,
     ...(report.reason ? { reason: report.reason.slice(0, 160) } : {}),
-    checks: report.checks.slice(0, 8).map((c) => ({ command: c.command.slice(0, 100), result: c.result })),
+    checks: selectChecksWithinLimit(report.checks, 8).map((c) => ({ command: c.command.slice(0, 100), result: c.result })),
     ...(report.failure
       ? {
           failure: {
@@ -779,7 +792,7 @@ export function serializePostApplyReport(report: PostApplyReport | undefined): P
   return {
     state: report.state,
     ...(report.reason ? { reason: report.reason.slice(0, 120) } : {}),
-    checks: report.checks.slice(0, 6).map((c) => ({ command: c.command.slice(0, 80), result: c.result })),
+    checks: selectChecksWithinLimit(report.checks, 6).map((c) => ({ command: c.command.slice(0, 80), result: c.result })),
     ...(report.failure
       ? {
           failure: {

@@ -81,6 +81,8 @@ export interface AgentResult {
   readonly costUsd?: number;
   readonly errorKind?: AgentErrorKind;
   readonly errorMessage?: string;
+  /** True when a failed edit run could not guarantee that its workspace copy was restored cleanly. */
+  readonly taintedCopy?: boolean;
 }
 
 export interface AgentBackend {

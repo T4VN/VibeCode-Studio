@@ -511,6 +511,7 @@ const NEAR_CALL_LIMIT = "đã gần hết số lượt gọi AI cho một yêu c
 
 class RunCancelled extends Error {}
 class ReadOnlyViolation extends Error {}
+class TaintedCopyError extends Error {}
 
 interface ParallelLaneSplit {
   readonly lane0Paths: ReadonlySet<string>;
@@ -650,6 +651,9 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
         },
       );
       noteResultUsage(result);
+      if (result.taintedCopy) {
+        throw new TaintedCopyError(result.errorMessage ?? tr`${backend.label} bị lỗi.`);
+      }
       if (result.status === "cancelled" || stop.aborted) throw new RunCancelled();
       if (before !== null && fingerprint(await copy.changes()) !== before) {
         throw new ReadOnlyViolation(tr`${backend.label} đã sửa tệp trong khi chỉ được phép đọc. Đã dừng lượt chạy.`);
@@ -709,6 +713,9 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       },
     );
     noteResultUsage(result);
+    if (result.taintedCopy) {
+      throw new TaintedCopyError(result.errorMessage ?? tr`${custom.name} (${backend.label}) bị lỗi.`);
+    }
     if (result.status === "cancelled" || signal.aborted) throw new RunCancelled();
     if (before !== null && fingerprint(await copy.changes()) !== before) {
       throw new ReadOnlyViolation(tr`${backend.label} đã sửa tệp trong khi chỉ được phép đọc. Đã dừng lượt chạy.`);
@@ -737,7 +744,14 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       }
       await work();
     } catch (err) {
-      if (err instanceof RunCancelled || err instanceof ReadOnlyViolation || signal.aborted) throw err;
+      if (
+        err instanceof RunCancelled ||
+        err instanceof ReadOnlyViolation ||
+        err instanceof TaintedCopyError ||
+        signal.aborted
+      ) {
+        throw err;
+      }
       const warning = `${name}: ${err instanceof Error ? err.message : String(err)}`;
       if (!warnings.includes(warning)) warnings.push(warning);
       hooks.onProgress(tr`Bỏ qua ${warning}`);
@@ -1120,6 +1134,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       feedback = serious.map((i) => `- ${i.file}: ${i.message}`).join("\n");
     }
   } catch (err) {
+    if (err instanceof ReadOnlyViolation || err instanceof TaintedCopyError) throw err;
     if (coding) {
       // Keep what the coder did so far. Earlier checks and reviews do not describe it.
       changes = await copy.changes();
@@ -1128,7 +1143,6 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       reviewSummary = "";
     }
     if (err instanceof RunCancelled) return outcome("cancelled");
-    if (err instanceof ReadOnlyViolation) throw err;
     if (changes.length === 0) throw err;
     return { ...outcome("done"), error: err instanceof Error ? err.message : String(err) };
   }

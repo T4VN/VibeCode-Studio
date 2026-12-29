@@ -1522,6 +1522,25 @@ test("Chat Round-2 guards: multibyte fileBases budget, open gitignored file appl
   );
   assert.equal(app.read("created-mid-turn.ts"), "export const independent = 1;\n");
 
+  // Round-4 #7 (5081535672): alternate-case proposal ("B.JS" for existing "b.js") on a case-insensitive filesystem
+  // resolves the physical disk baseline instead of recording baseHash: null and falsely failing as an "added" conflict.
+  if (fs.existsSync(path.join(root, "B.JS"))) {
+    warnings.length = 0;
+    app.post({ type: "sendPrompt", prompt: "update b.js with uppercase path" });
+    (await app.call(3)).end(vibeFile("B.JS", "export const b = 9;\n"));
+    await app.idle();
+    app.post({ type: "applyAll", msgIndex: 5 });
+    await until("alternate-case proposal applied without false added conflict", () =>
+      app.read("b.js") === "export const b = 9;\n",
+    );
+    assert.equal(
+      warnings.some((w) => /Chưa áp dụng/.test(w)),
+      false,
+      "Alternate-case proposal for an unchanged existing file must not trigger a false added conflict",
+    );
+    fs.writeFileSync(path.join(root, "b.js"), "export const b = 0;\n", "utf8");
+  }
+
   // CR [21]: Team changes a.js & b.js; partial apply of a.js 3-way merges with concurrent disk edit;
   // applying b.js next (no merge on b.js) must STILL run Post-Apply Check instead of skipping via TeamVerifiedStamp!
   app.store.set(POST_APPLY_STORAGE_KEY, {
@@ -1534,7 +1553,8 @@ test("Chat Round-2 guards: multibyte fileBases budget, open gitignored file appl
   config.set("vibecode.agents.parallelCoders", false);
   app.post({ type: "setRunMode", value: "team" });
   app.post({ type: "sendPrompt", prompt: "team edit a.js and b.js" });
-  (await app.call(3)).end(
+  const teamPlanCallNo = app.calls.length + 1;
+  (await app.call(teamPlanCallNo)).end(
     JSON.stringify({
       summary: "Update a.js and b.js",
       steps: [{ title: "Update both", files: ["a.js", "b.js"] }],
@@ -1544,10 +1564,10 @@ test("Chat Round-2 guards: multibyte fileBases budget, open gitignored file appl
   );
   await until("plan waiting", () => app.html().includes('data-action="planApprove"'));
   app.post({ type: "planApprove" });
-  (await app.call(4)).end(
+  (await app.call(teamPlanCallNo + 1)).end(
     `${vibeFile("a.js", baseA.replace("return 'b0'", "return 'b1-team'"))}\n${vibeFile("b.js", "export const b = 1;\n")}`,
   );
-  (await app.call(5)).end(JSON.stringify({ summary: "Pass", issues: [], learned: [] }));
+  (await app.call(teamPlanCallNo + 2)).end(JSON.stringify({ summary: "Pass", issues: [], learned: [] }));
   await app.idle();
 
   // Simulate concurrent edit on top of a.js before partial apply #0

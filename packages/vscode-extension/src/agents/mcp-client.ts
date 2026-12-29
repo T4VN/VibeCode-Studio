@@ -177,7 +177,15 @@ function scrubMcpOutput(text: string): string {
       "Bearer [Token hidden]",
     )
     .replace(
+      /\bBearer\s+(?!\[[^\]]*hidden\])(?:"(?:\\.|[^"\\\r\n])*|'(?:\\.|[^'\\\r\n])*)$/gim,
+      "Bearer [Token hidden]",
+    )
+    .replace(
       /("(?=[A-Za-z0-9_.-]{0,64}?(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))[A-Za-z0-9_.-]{1,80}"\s*:\s*)"(?!\[[^\]]*hidden\]")(?:\\.|[^"\\\r\n])+"/gi,
+      '$1"[Secret hidden]"',
+    )
+    .replace(
+      /("(?=[A-Za-z0-9_.-]{0,64}?(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))[A-Za-z0-9_.-]{1,80}"\s*:\s*)"(?!\[[^\]]*hidden\])(?:\\.|[^"\\\r\n])*$/gim,
       '$1"[Secret hidden]"',
     )
     .replace(
@@ -185,11 +193,23 @@ function scrubMcpOutput(text: string): string {
       "$1'[Secret hidden]'",
     )
     .replace(
+      /('(?=[A-Za-z0-9_.-]{0,64}?(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))[A-Za-z0-9_.-]{1,80}'\s*:\s*)'(?!\[[^\]]*hidden\])(?:\\.|[^'\\\r\n])*$/gim,
+      "$1'[Secret hidden]'",
+    )
+    .replace(
       /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]{0,64}(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))\s*([=:])\s*(?!\[[^\]]*hidden\]|(?:true|false|null)\b|\d+(?:[,;\}\]\s]|$))(?:"(?:\\.|[^"\\\r\n])+"|'(?:\\.|[^'\\\r\n])+'|`(?:\\.|[^`\\\r\n])+`|[^\s"'`,;\}\]]{4,})/gi,
       "$1$2[Secret hidden]",
     )
     .replace(
+      /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]{0,64}(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))\s*([=:])\s*(?!\[[^\]]*hidden\])(?:"(?:\\.|[^"\\\r\n])*|'(?:\\.|[^'\\\r\n])*|`(?:\\.|[^`\\\r\n])*)$/gim,
+      "$1$2[Secret hidden]",
+    )
+    .replace(
       /(^|\s)(--?(?:api[-_]?key|token|secret|password|passwd|bearer))(\s*=\s*|\s+)(?!\[[^\]]*hidden\])(?:"(?:\\.|[^"\\\r\n])+"|'(?:\\.|[^'\\\r\n])+'|`(?:\\.|[^`\\\r\n])+`|[^\s"'`-][^\s"'`]{3,})/gi,
+      "$1$2$3[Secret hidden]",
+    )
+    .replace(
+      /(^|\s)(--?(?:api[-_]?key|token|secret|password|passwd|bearer))(\s*=\s*|\s+)(?!\[[^\]]*hidden\])(?:"(?:\\.|[^"\\\r\n])*|'(?:\\.|[^'\\\r\n])*|`(?:\\.|[^`\\\r\n])*)$/gim,
       "$1$2$3[Secret hidden]",
     );
   if (!wasPreTruncated && Buffer.byteLength(masked, "utf8") <= MAX_MCP_OUTPUT_BYTES) return masked;

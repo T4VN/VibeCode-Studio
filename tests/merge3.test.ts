@@ -267,3 +267,26 @@ test("merge3 Round-3 hardening: regex after control-flow ')' and ASI newline sta
     { ok: false, conflicts: 1 },
   );
 });
+
+test("merge3 Round-4 hardening: member-access '.if()' / '?.while()' does not trigger control-flow regex after ')'", () => {
+  // [Item #4] `obj.if(s) / /}/.source.length` has division `/` followed by regex `/}/` — brace depth inside `f(s)` stays 1!
+  const memberIfBase = [
+    "function f(s, obj) {",
+    "  let n = 1;",
+    "  const r = obj.if(s) / /}/.source.length;",
+    "  const q = obj?.while(s) / /{/g.source.length;",
+    "  return n + r + q;",
+    "}",
+    "",
+  ].join("\n");
+  const memberIfOurs = memberIfBase.replace("  return n + r + q;", "  const x = n++;\n  return n + r + q;");
+  const memberIfTheirs = memberIfBase.replace("  return n + r + q;", "  const y = (n *= 2);\n  return n + r + q;");
+  assert.deepEqual(merge3Text(memberIfBase, memberIfOurs, memberIfTheirs), { ok: false, conflicts: 1 });
+
+  // Property access `obj.return / 2` treats `/` as division rather than regex start.
+  const propBase = "export const seed = 1;\n";
+  const propOurs = `${propBase}export const r1 = obj.return / 2;\n`;
+  const propTheirs = `${propBase}export const r2 = obj?.throw / 4;\n`;
+  const propMerged = merge3Text(propBase, propOurs, propTheirs);
+  assert.equal(propMerged.ok, true);
+});

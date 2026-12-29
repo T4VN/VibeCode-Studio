@@ -88,9 +88,11 @@ const FILE_TAG = /<vibe-file\s+path=["']([^"']+)["']\s*>([\s\S]*?)<\/vibe-file>/
 
 class ApiAgentError extends Error {
   readonly kind: AgentErrorKind;
-  constructor(message: string, kind: AgentErrorKind = "other") {
+  readonly taintedCopy: boolean;
+  constructor(message: string, kind: AgentErrorKind = "other", taintedCopy = false) {
     super(message);
     this.kind = kind;
+    this.taintedCopy = taintedCopy;
   }
 }
 
@@ -722,7 +724,7 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
               const safeMsg = /nên app không ghi gì/.test(failure.message)
                 ? tr`${label} bị lỗi.`
                 : failure.message;
-              throw new ApiAgentError(safeMsg, "other");
+              throw new ApiAgentError(safeMsg, "other", true);
             }
             throw nativeErr;
           }
@@ -847,10 +849,12 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
           return withUsage({ ...base, status: "ok", text });
         }
       } catch (err) {
-        if (req.signal.aborted) return withUsage({ ...base, status: "cancelled", text: "" });
+        const tainted = err instanceof ApiAgentError && err.taintedCopy ? { taintedCopy: true } : {};
+        if (req.signal.aborted) return withUsage({ ...base, ...tainted, status: "cancelled", text: "" });
         if (timeout.aborted) {
           return withUsage({
             ...base,
+            ...tainted,
             status: "timeout",
             text: "",
             errorMessage: tr`${label} chưa làm xong sau ${Math.round(req.timeoutMs / 60_000)} phút.`,
@@ -859,6 +863,7 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
         const failure = describeFailure(err, label, opts.provider, url);
         return withUsage({
           ...base,
+          ...tainted,
           status: "failed",
           text: "",
           errorKind: failure.kind,

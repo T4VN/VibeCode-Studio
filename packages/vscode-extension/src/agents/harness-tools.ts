@@ -280,7 +280,15 @@ export function scrubHarnessOutput(text: string): string {
       "Bearer [Token hidden]",
     )
     .replace(
+      /\bBearer\s+(?!\[[^\]]*hidden\])(?:"(?:\\.|[^"\\\r\n])*|'(?:\\.|[^'\\\r\n])*)$/gim,
+      "Bearer [Token hidden]",
+    )
+    .replace(
       /("(?=[A-Za-z0-9_.-]{0,64}?(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))[A-Za-z0-9_.-]{1,80}"\s*:\s*)"(?!\[[^\]]*hidden\]")(?:\\.|[^"\\\r\n])+"/gi,
+      '$1"[Secret hidden]"',
+    )
+    .replace(
+      /("(?=[A-Za-z0-9_.-]{0,64}?(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))[A-Za-z0-9_.-]{1,80}"\s*:\s*)"(?!\[[^\]]*hidden\])(?:\\.|[^"\\\r\n])*$/gim,
       '$1"[Secret hidden]"',
     )
     .replace(
@@ -288,11 +296,23 @@ export function scrubHarnessOutput(text: string): string {
       "$1'[Secret hidden]'",
     )
     .replace(
+      /('(?=[A-Za-z0-9_.-]{0,64}?(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))[A-Za-z0-9_.-]{1,80}'\s*:\s*)'(?!\[[^\]]*hidden\])(?:\\.|[^'\\\r\n])*$/gim,
+      "$1'[Secret hidden]'",
+    )
+    .replace(
       /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]{0,64}(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))\s*([=:])\s*(?!\[[^\]]*hidden\]|(?:true|false|null)\b|\d+(?:[,;\}\]\s]|$))(?:"(?:\\.|[^"\\\r\n])+"|'(?:\\.|[^'\\\r\n])+'|`(?:\\.|[^`\\\r\n])+`|[^\s"'`,;\}\]]{4,})/gi,
       "$1$2[Secret hidden]",
     )
     .replace(
+      /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]{0,64}(?:api[-_]?key|secret|token|password|passwd|auth[-_]?key|private[-_]?key|access[-_]?key))\s*([=:])\s*(?!\[[^\]]*hidden\])(?:"(?:\\.|[^"\\\r\n])*|'(?:\\.|[^'\\\r\n])*|`(?:\\.|[^`\\\r\n])*)$/gim,
+      "$1$2[Secret hidden]",
+    )
+    .replace(
       /(^|\s)(--?(?:api[-_]?key|token|secret|password|passwd|bearer))(\s*=\s*|\s+)(?!\[[^\]]*hidden\])(?:"(?:\\.|[^"\\\r\n])+"|'(?:\\.|[^'\\\r\n])+'|`(?:\\.|[^`\\\r\n])+`|[^\s"'`-][^\s"'`]{3,})/gi,
+      "$1$2$3[Secret hidden]",
+    )
+    .replace(
+      /(^|\s)(--?(?:api[-_]?key|token|secret|password|passwd|bearer))(\s*=\s*|\s+)(?!\[[^\]]*hidden\])(?:"(?:\\.|[^"\\\r\n])*|'(?:\\.|[^'\\\r\n])*|`(?:\\.|[^`\\\r\n])*)$/gim,
       "$1$2$3[Secret hidden]",
     );
 }
@@ -906,8 +926,10 @@ export async function executeHarnessTool(
         return finish({ content: `Deleted ${rel}` }, "ok", rel);
       }
 
+      const existsOnDisk = fs.lstatSync(fullPath, { throwIfNoEntry: false }) !== undefined;
+
       if (name === "edit_file") {
-        if (ctx.projectFiles.has(rel) && !ctx.seenFiles.has(rel)) {
+        if ((ctx.projectFiles.has(rel) || existsOnDisk) && !ctx.seenFiles.has(rel)) {
           return finish({ content: `Read ${rel} before editing it.`, isError: true }, "error", rel);
         }
         const before = readTextSafe(ctx.cwd, rel);
@@ -948,7 +970,7 @@ export async function executeHarnessTool(
 
       // write_file
       const fullyRead = getFullyReadSet(ctx);
-      if (ctx.projectFiles.has(rel) && !fullyRead.has(rel)) {
+      if ((ctx.projectFiles.has(rel) || existsOnDisk) && !fullyRead.has(rel)) {
         return finish(
           {
             content: ctx.seenFiles.has(rel)

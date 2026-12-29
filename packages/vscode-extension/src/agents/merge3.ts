@@ -386,6 +386,7 @@ function scanBrackets(lines: readonly string[]): ScanResult {
   const templateBraceStack: number[] = [];
   const parenRegexStack: boolean[] = [];
   let pendingControlParen = false;
+  let afterMemberDot = false;
   let canStartRegex = true;
 
   for (const line of lines) {
@@ -409,6 +410,7 @@ function scanBrackets(lines: readonly string[]): ScanResult {
             state = "normal";
             canStartRegex = false;
             pendingControlParen = false;
+            afterMemberDot = false;
           }
           i++;
         }
@@ -421,6 +423,7 @@ function scanBrackets(lines: readonly string[]): ScanResult {
             state = "normal";
             canStartRegex = false;
             pendingControlParen = false;
+            afterMemberDot = false;
           }
           i++;
         }
@@ -433,6 +436,7 @@ function scanBrackets(lines: readonly string[]): ScanResult {
           state = "normal";
           canStartRegex = false;
           pendingControlParen = false;
+          afterMemberDot = false;
           i++;
         } else if (ch === "$" && next === "{") {
           depth++;
@@ -440,6 +444,7 @@ function scanBrackets(lines: readonly string[]): ScanResult {
           state = "normal";
           canStartRegex = true;
           pendingControlParen = false;
+          afterMemberDot = false;
           i += 2;
         } else {
           i++;
@@ -462,6 +467,7 @@ function scanBrackets(lines: readonly string[]): ScanResult {
         if (regexEnd !== -1) {
           canStartRegex = false;
           pendingControlParen = false;
+          afterMemberDot = false;
           i = regexEnd;
           continue;
         }
@@ -469,18 +475,21 @@ function scanBrackets(lines: readonly string[]): ScanResult {
       if (ch === "'") {
         state = "single";
         pendingControlParen = false;
+        afterMemberDot = false;
         i++;
         continue;
       }
       if (ch === '"') {
         state = "double";
         pendingControlParen = false;
+        afterMemberDot = false;
         i++;
         continue;
       }
       if (ch === "`") {
         state = "template";
         pendingControlParen = false;
+        afterMemberDot = false;
         i++;
         continue;
       }
@@ -488,9 +497,15 @@ function scanBrackets(lines: readonly string[]): ScanResult {
         let end = i + 1;
         while (end < line.length && /[\w$]/.test(line[end])) end++;
         const word = line.slice(i, end);
-        canStartRegex = REGEX_PRECEDING_KEYWORDS.has(word);
-        pendingControlParen =
-          CONTROL_PAREN_KEYWORDS.has(word) || (pendingControlParen && word === "await");
+        if (afterMemberDot) {
+          canStartRegex = false;
+          pendingControlParen = false;
+        } else {
+          canStartRegex = REGEX_PRECEDING_KEYWORDS.has(word);
+          pendingControlParen =
+            CONTROL_PAREN_KEYWORDS.has(word) || (pendingControlParen && word === "await");
+        }
+        afterMemberDot = false;
         i = end;
         continue;
       }
@@ -499,9 +514,32 @@ function scanBrackets(lines: readonly string[]): ScanResult {
         while (end < line.length && /[\w.]/.test(line[end])) end++;
         canStartRegex = false;
         pendingControlParen = false;
+        afterMemberDot = false;
         i = end;
         continue;
       }
+      if (ch === "?" && next === "." && !/[0-9]/.test(line[i + 2] ?? "")) {
+        pendingControlParen = false;
+        canStartRegex = true;
+        afterMemberDot = true;
+        i += 2;
+        continue;
+      }
+      if (ch === "." && next === "." && line[i + 2] === ".") {
+        pendingControlParen = false;
+        canStartRegex = true;
+        afterMemberDot = false;
+        i += 3;
+        continue;
+      }
+      if (ch === ".") {
+        pendingControlParen = false;
+        canStartRegex = true;
+        afterMemberDot = true;
+        i++;
+        continue;
+      }
+      afterMemberDot = false;
       if ((ch === "+" && next === "+") || (ch === "-" && next === "-")) {
         pendingControlParen = false;
         i += 2;
@@ -685,6 +723,7 @@ function findMatchingClose(text: string, openPos: number, openCh: string, closeC
   let i = openPos;
   let canStartRegex = true;
   let pendingControlParen = false;
+  let afterMemberDot = false;
   const parenRegexStack: boolean[] = [];
   while (i < text.length) {
     const litEnd = stepOverNonBracketLiteral(text, i, canStartRegex);
@@ -693,11 +732,13 @@ function findMatchingClose(text: string, openPos: number, openCh: string, closeC
       if (!isComment) {
         canStartRegex = false;
         pendingControlParen = false;
+        afterMemberDot = false;
       }
       i = litEnd;
       continue;
     }
     const ch = text[i];
+    const next = text[i + 1];
     if (/\s/.test(ch)) {
       i++;
       continue;
@@ -706,9 +747,15 @@ function findMatchingClose(text: string, openPos: number, openCh: string, closeC
       let end = i + 1;
       while (end < text.length && /[\w$]/.test(text[end])) end++;
       const word = text.slice(i, end);
-      canStartRegex = REGEX_PRECEDING_KEYWORDS.has(word);
-      pendingControlParen =
-        CONTROL_PAREN_KEYWORDS.has(word) || (pendingControlParen && word === "await");
+      if (afterMemberDot) {
+        canStartRegex = false;
+        pendingControlParen = false;
+      } else {
+        canStartRegex = REGEX_PRECEDING_KEYWORDS.has(word);
+        pendingControlParen =
+          CONTROL_PAREN_KEYWORDS.has(word) || (pendingControlParen && word === "await");
+      }
+      afterMemberDot = false;
       i = end;
       continue;
     }
@@ -717,6 +764,7 @@ function findMatchingClose(text: string, openPos: number, openCh: string, closeC
       while (end < text.length && /[\w.]/.test(text[end])) end++;
       canStartRegex = false;
       pendingControlParen = false;
+      afterMemberDot = false;
       i = end;
       continue;
     }
@@ -725,6 +773,28 @@ function findMatchingClose(text: string, openPos: number, openCh: string, closeC
       depth--;
       if (depth === 0) return i;
     }
+    if (ch === "?" && next === "." && !/[0-9]/.test(text[i + 2] ?? "")) {
+      pendingControlParen = false;
+      canStartRegex = true;
+      afterMemberDot = true;
+      i += 2;
+      continue;
+    }
+    if (ch === "." && next === "." && text[i + 2] === ".") {
+      pendingControlParen = false;
+      canStartRegex = true;
+      afterMemberDot = false;
+      i += 3;
+      continue;
+    }
+    if (ch === ".") {
+      pendingControlParen = false;
+      canStartRegex = true;
+      afterMemberDot = true;
+      i++;
+      continue;
+    }
+    afterMemberDot = false;
     if (ch === "(") {
       parenRegexStack.push(pendingControlParen);
       pendingControlParen = false;
@@ -749,6 +819,7 @@ function splitAtTopLevelChar(text: string, sep: string, trackTypeAngles = false)
   let inTypeAnnotation = false;
   let canStartRegex = true;
   let pendingControlParen = false;
+  let afterMemberDot = false;
   const parenRegexStack: boolean[] = [];
   let i = 0;
 
@@ -759,6 +830,7 @@ function splitAtTopLevelChar(text: string, sep: string, trackTypeAngles = false)
       if (!isComment) {
         canStartRegex = false;
         pendingControlParen = false;
+        afterMemberDot = false;
       }
       i = litEnd;
       continue;
@@ -773,9 +845,15 @@ function splitAtTopLevelChar(text: string, sep: string, trackTypeAngles = false)
       let end = i + 1;
       while (end < text.length && /[\w$]/.test(text[end])) end++;
       const word = text.slice(i, end);
-      canStartRegex = REGEX_PRECEDING_KEYWORDS.has(word);
-      pendingControlParen =
-        CONTROL_PAREN_KEYWORDS.has(word) || (pendingControlParen && word === "await");
+      if (afterMemberDot) {
+        canStartRegex = false;
+        pendingControlParen = false;
+      } else {
+        canStartRegex = REGEX_PRECEDING_KEYWORDS.has(word);
+        pendingControlParen =
+          CONTROL_PAREN_KEYWORDS.has(word) || (pendingControlParen && word === "await");
+      }
+      afterMemberDot = false;
       i = end;
       continue;
     }
@@ -784,12 +862,14 @@ function splitAtTopLevelChar(text: string, sep: string, trackTypeAngles = false)
       while (end < text.length && /[\w.]/.test(text[end])) end++;
       canStartRegex = false;
       pendingControlParen = false;
+      afterMemberDot = false;
       i = end;
       continue;
     }
     if (ch === "=" && next === ">") {
       canStartRegex = true;
       pendingControlParen = false;
+      afterMemberDot = false;
       i += 2;
       continue;
     }
@@ -806,10 +886,33 @@ function splitAtTopLevelChar(text: string, sep: string, trackTypeAngles = false)
         inTypeAnnotation = false;
         canStartRegex = true;
         pendingControlParen = false;
+        afterMemberDot = false;
         i++;
         continue;
       }
     }
+    if (ch === "?" && next === "." && !/[0-9]/.test(text[i + 2] ?? "")) {
+      pendingControlParen = false;
+      canStartRegex = true;
+      afterMemberDot = true;
+      i += 2;
+      continue;
+    }
+    if (ch === "." && next === "." && text[i + 2] === ".") {
+      pendingControlParen = false;
+      canStartRegex = true;
+      afterMemberDot = false;
+      i += 3;
+      continue;
+    }
+    if (ch === ".") {
+      pendingControlParen = false;
+      canStartRegex = true;
+      afterMemberDot = true;
+      i++;
+      continue;
+    }
+    afterMemberDot = false;
     if (ch === "(") {
       parenRegexStack.push(pendingControlParen);
       pendingControlParen = false;
@@ -972,6 +1075,7 @@ function splitTopLevelStatements(lines: readonly string[]): string[] {
   let depth = 0;
   let canStartRegex = true;
   let pendingControlParen = false;
+  let afterMemberDot = false;
   const parenRegexStack: boolean[] = [];
   let lineEndsWithContinuation = false;
   let isBlockDecl = false;
@@ -986,6 +1090,7 @@ function splitTopLevelStatements(lines: readonly string[]): string[] {
     stmtStart = -1;
     lineEndsWithContinuation = false;
     pendingControlParen = false;
+    afterMemberDot = false;
     isBlockDecl = false;
     sawBlockBody = false;
     canStartRegex = true;
@@ -1010,6 +1115,7 @@ function splitTopLevelStatements(lines: readonly string[]): string[] {
       if (!isComment) {
         canStartRegex = false;
         pendingControlParen = false;
+        afterMemberDot = false;
         lineEndsWithContinuation = false;
       }
       i = litEnd;
@@ -1050,10 +1156,17 @@ function splitTopLevelStatements(lines: readonly string[]): string[] {
       let end = i + 1;
       while (end < text.length && /[\w$]/.test(text[end])) end++;
       const word = text.slice(i, end);
-      canStartRegex = REGEX_PRECEDING_KEYWORDS.has(word);
-      pendingControlParen =
-        CONTROL_PAREN_KEYWORDS.has(word) || (pendingControlParen && word === "await");
-      lineEndsWithContinuation = CONTINUATION_END_WORDS.has(word);
+      if (afterMemberDot) {
+        canStartRegex = false;
+        pendingControlParen = false;
+        lineEndsWithContinuation = false;
+      } else {
+        canStartRegex = REGEX_PRECEDING_KEYWORDS.has(word);
+        pendingControlParen =
+          CONTROL_PAREN_KEYWORDS.has(word) || (pendingControlParen && word === "await");
+        lineEndsWithContinuation = CONTINUATION_END_WORDS.has(word);
+      }
+      afterMemberDot = false;
       i = end;
       continue;
     }
@@ -1062,6 +1175,7 @@ function splitTopLevelStatements(lines: readonly string[]): string[] {
       while (end < text.length && /[\w.]/.test(text[end])) end++;
       canStartRegex = false;
       pendingControlParen = false;
+      afterMemberDot = false;
       lineEndsWithContinuation = false;
       i = end;
       continue;
@@ -1072,6 +1186,32 @@ function splitTopLevelStatements(lines: readonly string[]): string[] {
       i++;
       continue;
     }
+
+    if (ch === "?" && next === "." && !/[0-9]/.test(text[i + 2] ?? "")) {
+      pendingControlParen = false;
+      canStartRegex = true;
+      afterMemberDot = true;
+      lineEndsWithContinuation = true;
+      i += 2;
+      continue;
+    }
+    if (ch === "." && next === "." && text[i + 2] === ".") {
+      pendingControlParen = false;
+      canStartRegex = true;
+      afterMemberDot = false;
+      lineEndsWithContinuation = true;
+      i += 3;
+      continue;
+    }
+    if (ch === ".") {
+      pendingControlParen = false;
+      canStartRegex = true;
+      afterMemberDot = true;
+      lineEndsWithContinuation = true;
+      i++;
+      continue;
+    }
+    afterMemberDot = false;
 
     if ((ch === "+" && next === "+") || (ch === "-" && next === "-")) {
       pendingControlParen = false;

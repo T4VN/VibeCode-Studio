@@ -730,20 +730,16 @@ export class AgentController {
           onTaintedFailure: runOpts?.copy
             ? async ({ cwd, restoredFiles, hadPriorChanges }) => {
                 const activeCopy = runOpts.copy!;
-                activeCopy.installed = null;
+                const isFork = path.resolve(cwd) !== path.resolve(activeCopy.dir);
+                if (!isFork) {
+                  activeCopy.installed = null;
+                }
                 for (const skipped of ["node_modules", ".git", ".hg", ".svn"]) {
                   await fs.promises.rm(path.join(cwd, skipped), { recursive: true, force: true }).catch(() => {});
-                  if (path.resolve(cwd) !== path.resolve(activeCopy.dir)) {
-                    await fs.promises
-                      .rm(path.join(activeCopy.dir, skipped), { recursive: true, force: true })
-                      .catch(() => {});
-                  }
                 }
-                const depsClean =
-                  !fs.existsSync(path.join(cwd, "node_modules")) &&
-                  !fs.existsSync(path.join(activeCopy.dir, "node_modules"));
+                const depsClean = !fs.existsSync(path.join(cwd, "node_modules"));
                 if (restoredFiles) return depsClean;
-                if (!hadPriorChanges && path.resolve(cwd) === path.resolve(activeCopy.dir)) {
+                if (!isFork && !hadPriorChanges) {
                   await activeCopy.sync(runOpts.copySignal);
                   return depsClean && (await activeCopy.changes()).length === 0;
                 }

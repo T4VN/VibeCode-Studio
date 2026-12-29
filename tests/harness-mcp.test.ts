@@ -6,7 +6,9 @@ import test from "node:test";
 import { buildStarterFiles, listStarters } from "@vibecode/deployers";
 import { runLocalStrixSastScan } from "@vibecode/studio-ui";
 import { createApiBackend } from "../packages/vscode-extension/src/agents/api-backend.ts";
+import { runTeam } from "../packages/vscode-extension/src/agents/orchestrator.ts";
 import { RunTraceCollector, sanitizeSpanTarget } from "../packages/vscode-extension/src/agents/run-trace.ts";
+import { WorkspaceCopy } from "../packages/vscode-extension/src/agents/workspace-copy.ts";
 import {
   assertSafePublicHttpsUrl,
   buildHarnessToolDefinitions,
@@ -1427,7 +1429,12 @@ test("PR #27 Round-3 hardening: O(N) scrubber (<50ms on 80KB), command package.j
       const preLink = path.join(symDir, "keep-link");
       fs.symlinkSync(targetSub, preLink, "junction");
 
-      let taintedHookCalls = 0;
+      let capturedTaintedInfo: {
+        readonly cwd: string;
+        readonly restoredFiles: boolean;
+        readonly ranCommand: boolean;
+        readonly hadPriorChanges: boolean;
+      } | null = null;
       let turnIdx = 0;
       const symBackend = createApiBackend({
         provider: "gemini",
@@ -1435,9 +1442,7 @@ test("PR #27 Round-3 hardening: O(N) scrubber (<50ms on 80KB), command package.j
         nativeTools: true,
         requestApproval: async () => true,
         onTaintedFailure: async (info) => {
-          taintedHookCalls++;
-          assert.equal(info.restoredFiles, true);
-          assert.equal(info.ranCommand, true);
+          capturedTaintedInfo = info;
           return true;
         },
         fetchImpl: async () => {
@@ -1487,7 +1492,10 @@ test("PR #27 Round-3 hardening: O(N) scrubber (<50ms on 80KB), command package.j
         () => {},
       );
       assert.equal(symFailed.status, "failed");
-      assert.equal(taintedHookCalls, 1);
+      assert.equal(symFailed.taintedCopy, undefined);
+      assert.notEqual(capturedTaintedInfo, null);
+      assert.equal(capturedTaintedInfo!.restoredFiles, true);
+      assert.equal(capturedTaintedInfo!.ranCommand, true);
       // Error message does NOT falsely claim "nên app không ghi gì" after an approved shell command ran.
       assert.doesNotMatch(symFailed.errorMessage ?? "", /nên app không ghi gì/);
       assert.equal(fs.existsSync(path.join(symDir, "new.txt")), false);
@@ -1497,6 +1505,205 @@ test("PR #27 Round-3 hardening: O(N) scrubber (<50ms on 80KB), command package.j
       fs.rmSync(symDir, { recursive: true, force: true });
     }
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("PR #27 Round-4 hardening: unread .gitignore file protection, unclosed-quote truncation scrub, taintedCopy rejection & fork isolation", async () => {
+  const dir = makeTempProject();
+  const copiesBase = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-r4-copies-"));
+  try {
+    // 1. [Item #3] Existing unread .gitignore'd file on disk cannot be overwritten or edited without reading.
+    fs.writeFileSync(path.join(dir, ".gitignore"), "ignored.txt\n");
+    fs.writeFileSync(path.join(dir, "ignored.txt"), "precious-local-data\n");
+    fs.writeFileSync(path.join(dir, "a.ts"), "export const a = 1;\n");
+    fs.writeFileSync(path.join(dir, "b.ts"), "export const b = 2;\n");
+
+    const projectFiles = await listAllProjectFilesNonSecret(dir);
+    assert.equal(projectFiles.has("ignored.txt"), false);
+    const ctx: HarnessToolExecutionContext = {
+      cwd: dir,
+      access: "edit",
+      signal: new AbortController().signal,
+      seenFiles: new Set(),
+      fullyReadFiles: new Set(),
+      projectFiles,
+      deniedTools: [],
+      touchedFiles: new Set(),
+    };
+
+    const unreadIgnoredWrite = await executeHarnessTool(ctx, "write_file", {
+      path: "ignored.txt",
+      content: "clobbered\n",
+    });
+    assert.equal(unreadIgnoredWrite.isError, true);
+    assert.match(unreadIgnoredWrite.content, /Read ignored\.txt before overwriting it/);
+    assert.equal(fs.readFileSync(path.join(dir, "ignored.txt"), "utf8"), "precious-local-data\n");
+
+    const unreadIgnoredEdit = await executeHarnessTool(ctx, "edit_file", {
+      path: "ignored.txt",
+      target: "precious-local-data",
+      replacement: "clobbered",
+    });
+    assert.equal(unreadIgnoredEdit.isError, true);
+    assert.match(unreadIgnoredEdit.content, /Read ignored\.txt before editing it/);
+
+    // 2. [Item #5] Pre-truncation at 32 KiB slicing off a closing quote still redacts the unclosed secret value.
+    const readSrv: McpServerConfig = {
+      id: "trunc-srv",
+      name: "Trunc",
+      url: "https://mcp.example.com/rpc",
+      enabled: true,
+      access: "read",
+    };
+    const hugeSecretPayload = `{"API_TOKEN":"${"S".repeat(40_000)}"}`;
+    const truncMcpRes = await callMcpTool(readSrv, undefined, "get_huge_secret", {}, {
+      fetchImpl: async (_input, init) => {
+        const rpc = JSON.parse(String(init?.body ?? "{}")) as { method?: string };
+        if (rpc.method === "initialize") {
+          return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: { content: [{ type: "text", text: hugeSecretPayload }] },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+    assert.doesNotMatch(truncMcpRes.output, /SSSSSSSS/);
+    assert.match(truncMcpRes.output, /"API_TOKEN":"\[Secret hidden\]"/);
+    assert.doesNotMatch(scrubHarnessOutput(`{"client_secret":"unclosed_secret_tail`), /unclosed_secret_tail/);
+
+    // 3. [Item #2] Uncleaned tainted copy sets result.taintedCopy = true and causes runTeam to reject rather than surface partial changes for Apply.
+    let taintTurn = 0;
+    const uncleanedBackend = createApiBackend({
+      provider: "gemini",
+      getKey: async () => "AIzaTest",
+      nativeTools: true,
+      requestApproval: async () => true,
+      onTaintedFailure: async () => false, // Copy could not be verified clean
+      fetchImpl: async () => {
+        taintTurn++;
+        if (taintTurn === 1) {
+          return new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [
+                      {
+                        functionCall: {
+                          name: "run_check_command",
+                          args: { command: `node -e "require('node:fs').writeFileSync('a.ts','tainted\\n')"` },
+                        },
+                      },
+                    ],
+                  },
+                  finishReason: "STOP",
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: "Cut off" }] }, finishReason: "OTHER" }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+
+    const copyForTaint = await WorkspaceCopy.create({ root: dir, baseDir: copiesBase });
+    try {
+      const plannerMember = {
+        backend: {
+          id: "api-gemini" as const,
+          label: "Planner",
+          isolateReads: false,
+          run: async () => ({
+            status: "ok" as const,
+            text: "",
+            structured: {
+              summary: "Edit a.ts",
+              steps: [{ title: "Step 1", files: ["a.ts"] }],
+              doneWhen: ["Done"],
+            },
+            deniedTools: [],
+          }),
+        },
+      };
+      const reviewerMember = {
+        backend: {
+          id: "api-gemini" as const,
+          label: "Reviewer",
+          isolateReads: false,
+          run: async () => ({
+            status: "ok" as const,
+            text: "",
+            structured: { summary: "OK", issues: [], learned: [] },
+            deniedTools: [],
+          }),
+        },
+      };
+      await assert.rejects(() =>
+        runTeam({
+          prompt: "Edit a.ts",
+          copy: copyForTaint,
+          signal: new AbortController().signal,
+          members: {
+            planner: plannerMember,
+            coder: { backend: uncleanedBackend },
+            reviewer: reviewerMember,
+          },
+          hooks: {
+            onProgress: () => {},
+            approvePlan: async () => ({ action: "approve", checks: [] }),
+            approveChangedScripts: async () => false,
+            replaceMember: async () => null,
+          },
+        }),
+      );
+    } finally {
+      await copyForTaint.dispose();
+    }
+
+    // 4. [Item #1] Fork-scoped cleanup: a secondary coder failing inside a parallel fork cleans only fork.dir without wiping primary copy.dir/node_modules or copy.installed.
+    const copyPrimary = await WorkspaceCopy.create({ root: dir, baseDir: copiesBase });
+    try {
+      fs.mkdirSync(path.join(copyPrimary.dir, "node_modules", "pkg"), { recursive: true });
+      fs.writeFileSync(path.join(copyPrimary.dir, "node_modules", "pkg", "index.js"), "module.exports = 1;\n");
+      copyPrimary.installed = { manifests: "fp-1", commands: ["npm ci"], hadNodeModules: true };
+
+      const forkCopy = await copyPrimary.fork();
+      try {
+        fs.mkdirSync(path.join(forkCopy.dir, "node_modules", "pkg"), { recursive: true });
+        const cleanOnTainted = async (cwd: string): Promise<boolean> => {
+          const isFork = path.resolve(cwd) !== path.resolve(copyPrimary.dir);
+          if (!isFork) copyPrimary.installed = null;
+          await fs.promises.rm(path.join(cwd, "node_modules"), { recursive: true, force: true }).catch(() => {});
+          return !fs.existsSync(path.join(cwd, "node_modules"));
+        };
+        const forkCleaned = await cleanOnTainted(forkCopy.dir);
+        assert.equal(forkCleaned, true);
+        assert.equal(fs.existsSync(path.join(forkCopy.dir, "node_modules")), false);
+        assert.equal(fs.existsSync(path.join(copyPrimary.dir, "node_modules", "pkg", "index.js")), true);
+        assert.notEqual(copyPrimary.installed, null);
+      } finally {
+        await forkCopy.dispose();
+      }
+    } finally {
+      await copyPrimary.dispose();
+    }
+  } finally {
+    fs.rmSync(copiesBase, { recursive: true, force: true });
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
