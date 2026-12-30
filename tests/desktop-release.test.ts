@@ -863,10 +863,39 @@ test("Windows installer registers AppUserModelId with DisplayName, IconUri, and 
   assert.match(iss, /ValueName:\s*"DisplayName";\s*ValueData:\s*"\{#AppName\}";\s*Flags:\s*uninsdeletekey/);
   assert.match(iss, /ValueName:\s*"IconUri";\s*ValueData:\s*"\{app\}\\resources\\app\\extensions\\t4vn\.vibecode-studio\\media\\icon\.png"/);
   assert.match(iss, /ValueName:\s*"ShowInSettings";\s*ValueData:\s*"1"/);
+  assert.match(iss, /^AppPublisher=T4VN$/m);
+  assert.match(iss, /^PrivilegesRequired=lowest$/m);
+  assert.match(iss, /^UninstallDisplayName=\{#AppName\}$/m);
+  assert.match(iss, /Flags:[^\r\n]*\bskipifsilent\b/);
   assert.match(iss, /^Compression=lzma2\/ultra64$/m);
   assert.match(iss, /^LZMADictionarySize=65536$/m);
   assert.match(iss, /^LZMANumBlockThreads=2$/m);
   assert.match(iss, /Type:\s*filesandordirs;\s*Name:\s*"\{app\}\\locales"/);
+});
+
+test("SignPath Foundation OSS code signing policy and opt-in GitHub Actions workflow wiring", () => {
+  const securityMd = fs.readFileSync(path.join(repoRoot, "SECURITY.md"), "utf8");
+  assert.match(securityMd, /^## Code Signing Policy$/m);
+  assert.ok(
+    securityMd.includes(
+      "Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).",
+    ),
+    "SECURITY.md must include exact SignPath Foundation attribution",
+  );
+
+  const workflow = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "release-desktop.yml"), "utf8");
+  for (const secret of [
+    "SIGNPATH_API_TOKEN",
+    "SIGNPATH_ORGANIZATION_ID",
+    "SIGNPATH_PROJECT_SLUG",
+    "SIGNPATH_SIGNING_POLICY_SLUG",
+  ]) {
+    assert.ok(workflow.includes(`secrets.${secret} != ''`), `Expected HAS_SIGNPATH_SIGNING to check ${secret}`);
+  }
+  assert.match(workflow, /HAS_SIGNPATH_SIGNING:/);
+  assert.match(workflow, /uses:\s*signpath\/github-action-submit-signing-request@v3/);
+  assert.match(workflow, /Get-AuthenticodeSignature/);
+  assert.match(workflow, /\$sig\.Status\s*-ne\s*"Valid"/);
 });
 
 test("Desktop slimming invariants: manifest cap/exclusions, stale pack cleanup, locale pruning, and VSIX dev-junk filter", (t) => {

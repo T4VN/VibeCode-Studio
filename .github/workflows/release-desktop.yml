@@ -45,6 +45,7 @@ jobs:
     env:
       VSCODIUM_TAG: ${{ needs.resolve.outputs.upstream }}
       HAS_APPLE_SIGNING: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 != '' && secrets.APPLE_DEVELOPER_ID_P12_PASSWORD != '' && secrets.APPLE_API_KEY_P8_BASE64 != '' && secrets.APPLE_API_KEY_ID != '' && secrets.APPLE_API_ISSUER_ID != '' }}
+      HAS_SIGNPATH_SIGNING: ${{ secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORGANIZATION_ID != '' && secrets.SIGNPATH_PROJECT_SLUG != '' && secrets.SIGNPATH_SIGNING_POLICY_SLUG != '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -100,6 +101,49 @@ jobs:
       - name: Package Windows installer
         if: runner.os == 'Windows'
         run: npm run package:windows --workspace=@vibecode/desktop
+
+      - name: Upload unsigned Windows installer for SignPath
+        if: runner.os == 'Windows' && env.HAS_SIGNPATH_SIGNING == 'true'
+        id: upload-unsigned-win
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-win32-x64
+          path: apps/desktop/out-distro/release/Vibecode-Studio-Setup-x64-*.exe
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Sign Windows installer via SignPath Foundation
+        if: runner.os == 'Windows' && env.HAS_SIGNPATH_SIGNING == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ secrets.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.upload-unsigned-win.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: apps/desktop/out-distro/release-signed
+
+      - name: Verify Authenticode signature & promote signed Windows installer
+        if: runner.os == 'Windows' && env.HAS_SIGNPATH_SIGNING == 'true'
+        shell: pwsh
+        run: |
+          $signed = Get-ChildItem -Path "apps/desktop/out-distro/release-signed" -Filter "Vibecode-Studio-Setup-x64-*.exe" -Recurse -File | Select-Object -First 1
+          if (-not $signed) {
+            Write-Error "Signed Windows installer was not found in apps/desktop/out-distro/release-signed."
+            exit 1
+          }
+          $sig = Get-AuthenticodeSignature -FilePath $signed.FullName
+          if ($sig.Status -ne "Valid") {
+            Write-Error "Invalid Authenticode signature on $($signed.Name): $($sig.Status) ($($sig.StatusMessage))"
+            exit 1
+          }
+          Copy-Item -Path $signed.FullName -Destination (Join-Path "apps/desktop/out-distro/release" $signed.Name) -Force
+          Write-Host "Verified Valid Authenticode signature on $($signed.Name) (Subject: $($sig.SignerCertificate.Subject))"
+
+      - name: Notice about unsigned Windows build
+        if: runner.os == 'Windows' && env.HAS_SIGNPATH_SIGNING != 'true'
+        run: echo "::notice::SignPath secrets are not set, so the Windows installer is packaged unsigned."
 
       - name: Package Linux .deb
         if: runner.os == 'Linux'
