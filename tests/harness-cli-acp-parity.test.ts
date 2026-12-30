@@ -428,6 +428,22 @@ test("isIsolatedWorkspaceCopy & authorizeHarnessCommand: enforces copy PID, appr
     }),
     ["pytest"],
   );
+
+  // 8. Round-5: .gitignore-ignored dist/package.json matches WorkspaceCopy exclusion identically
+  const giWorkspace = makeTempDir(t, "vibecode-gi-ws-");
+  fs.writeFileSync(path.join(giWorkspace, ".gitignore"), "dist/\n");
+  fs.writeFileSync(path.join(giWorkspace, "package.json"), JSON.stringify({ name: "gi-root", scripts: { test: "echo ok" } }));
+  fs.mkdirSync(path.join(giWorkspace, "dist"), { recursive: true });
+  fs.writeFileSync(path.join(giWorkspace, "dist", "package.json"), JSON.stringify({ name: "ignored-dist" }));
+  fs.mkdirSync(path.join(giWorkspace, "packages", "sub"), { recursive: true });
+  fs.writeFileSync(path.join(giWorkspace, "packages", "sub", "package.json"), JSON.stringify({ name: "sub" }));
+  const giCopy = await WorkspaceCopy.create({ root: giWorkspace, baseDir: copiesBase });
+  t.after(() => giCopy.dispose());
+  const giRealFp = snapshotWorkspacePackageJsonFingerprints(giWorkspace);
+  const giCopyFp = snapshotWorkspacePackageJsonFingerprints(giCopy.dir);
+  assert.ok(typeof giRealFp === "string" && !giRealFp.includes("dist/package.json"), ".gitignore dist/ must be excluded");
+  assert.ok(giRealFp.includes("packages/sub/package.json"), "Non-ignored nested package.json must be included");
+  assert.equal(giRealFp, giCopyFp, "Real workspace and WorkspaceCopy fingerprints must match with .gitignore");
 });
 
 test("ACP async permission gate, HTTP MCP pass-through, allowWebFetch SSRF block, and thought chunks", async (t) => {

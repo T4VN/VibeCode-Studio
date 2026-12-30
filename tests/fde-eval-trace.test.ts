@@ -1117,6 +1117,44 @@ test("Handover Runbook v2: extractCrons across 4 providers, Multi-Spec progress 
       "Same-indent - cron under quoted 'schedule': with bottom name: must resolve Nightly Sweep",
     );
 
+    // 3d. Round-5 extractCrons:
+    // - Netlify unexported local defaults object is NEVER reported, while `const config = ...; export { config }` is reported
+    // - GitHub Actions flow-style `schedule: [{ cron: "..." }]` and inline `on: { schedule: [{ cron: "..." }] }` are extracted
+    fs.writeFileSync(
+      path.join(dir, "netlify", "functions", "unexported-only.ts"),
+      'const defaults = { schedule: `9 9 * * *` };\nexport default async () => new Response(defaults.schedule);\n',
+    );
+    fs.writeFileSync(
+      path.join(dir, "netlify", "functions", "reexported-config.ts"),
+      'const config = { schedule: `10 6 * * *` };\nexport { config };\nexport default async () => new Response("ok");\n',
+    );
+    fs.writeFileSync(
+      path.join(dir, ".github", "workflows", "flow-schedule.yml"),
+      [
+        "name: Flow Schedule",
+        'on: { schedule: [{ cron: "22 1 * * *" }] }',
+        "jobs:",
+        "  ping:",
+        "    runs-on: ubuntu-latest",
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(dir, ".github", "workflows", "nested-flow-schedule.yml"),
+      [
+        "name: Nested Flow",
+        "on:",
+        '  schedule: [{ cron: "33 2 * * *" }] # inline comment',
+        "jobs:",
+        "  ping:",
+        "    runs-on: ubuntu-latest",
+      ].join("\n"),
+    );
+    const r5Crons = extractCrons(dir);
+    assert.equal(r5Crons.some((c) => c.file === "netlify/functions/unexported-only.ts"), false, "Unexported local schedule must not be extracted");
+    assert.equal(r5Crons.some((c) => c.file === "netlify/functions/reexported-config.ts" && c.schedule === "10 6 * * *"), true);
+    assert.equal(r5Crons.some((c) => c.file === ".github/workflows/flow-schedule.yml" && c.schedule === "22 1 * * *" && c.target === "Flow Schedule"), true);
+    assert.equal(r5Crons.some((c) => c.file === ".github/workflows/nested-flow-schedule.yml" && c.schedule === "33 2 * * *" && c.target === "Nested Flow"), true);
+
     // 4. (#13) Workspace where .vibecode is a regular file still generates docs/HANDOVER.md without throwing ENOTDIR
     const fileVibeDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-handover-filevibe-"));
     try {

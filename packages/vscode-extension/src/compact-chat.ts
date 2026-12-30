@@ -239,7 +239,13 @@ export function planChatCompaction<M extends CompactableMessage>(
       }
       if (!diskUndo && undoStore) {
         const freshlySaved = undoStore.save(memUndo);
-        if (freshlySaved) savedUndoList.push(freshlySaved);
+        if (freshlySaved) {
+          savedUndoList.push(freshlySaved);
+        } else {
+          // Persist unavailable baseline markers so later smaller edits to these paths
+          // cannot substitute an intermediate baseline into the saved summary after reload.
+          savedUndoList.push({ entries: [], skipped: memUndo.map((e) => e.path) });
+        }
       }
     } else if (diskUndo) {
       if (undoStore?.load) {

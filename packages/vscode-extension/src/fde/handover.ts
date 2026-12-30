@@ -283,20 +283,17 @@ export function extractCrons(root: string): CronHandoverEntry[] {
         ) ??
         /\b(?:module\.)?exports\.config\s*=\s*\{[\s\S]{0,600}?\bschedule\s*:\s*["'`]([^"'`\r\n]{3,120})["'`]/.exec(
           cleaned,
-        );
+        ) ??
+        (/\bexport\s*\{[^}]*\bconfig\b[^}]*\}/.test(cleaned)
+          ? /\b(?:const|let|var)\s+config\b[^=\r\n]{0,80}=\s*\{[\s\S]{0,600}?\bschedule\s*:\s*["'`]([^"'`\r\n]{3,120})["'`]/.exec(
+              cleaned,
+            )
+          : null);
       const exportedCallMatch =
         /\b(?:export\s+default|(?:module\.)?exports\.handler\s*=|export\s+(?:const|let|var)\s+handler\s*=)\s*schedule\s*\(\s*["'`]([^"'`\r\n]{3,120})["'`]/.exec(
           cleaned,
         );
-      const fallbackConfigMatch = /\bschedule\s*:\s*["'`]([^"'`\r\n]{3,120})["'`]/.exec(cleaned);
-      const fallbackCallMatch = /\bschedule\s*\(\s*["'`]([^"'`\r\n]{3,120})["'`]/.exec(cleaned);
-      const schedule = (
-        exportedConfigMatch?.[1] ??
-        exportedCallMatch?.[1] ??
-        fallbackConfigMatch?.[1] ??
-        fallbackCallMatch?.[1] ??
-        ""
-      ).trim();
+      const schedule = (exportedConfigMatch?.[1] ?? exportedCallMatch?.[1] ?? "").trim();
       if (schedule) {
         out.push({
           provider: "netlify",
@@ -333,6 +330,15 @@ export function extractCrons(root: string): CronHandoverEntry[] {
       let blockScalarIndent: number | null = null;
       const wfSchedules: string[] = [];
 
+      const extractFlowCrons = (fragment: string): void => {
+        for (const m of fragment.matchAll(
+          /\bcron[ \t]*:[ \t]*(?:"([^"\r\n]{3,120})"|'([^'\r\n]{3,120})'|([^#'"}\],\r\n]{3,120}))/g,
+        )) {
+          const schedule = (m[1] ?? m[2] ?? m[3] ?? "").trim();
+          if (schedule) wfSchedules.push(schedule);
+        }
+      };
+
       for (const rawLine of lines) {
         const trimmed = rawLine.trim();
         if (!trimmed || trimmed.startsWith("#")) continue;
@@ -350,6 +356,14 @@ export function extractCrons(root: string): CronHandoverEntry[] {
           if (titleMatch) {
             const candidate = (titleMatch[1] ?? titleMatch[2] ?? titleMatch[3] ?? "").trim();
             if (candidate) wfTitle = candidate;
+          }
+          const inlineOnFlow = /^(?:on|"on"|'on')[ \t]*:[ \t]*(\{.*\})[ \t]*(?:#.*)?$/.exec(rawLine);
+          if (inlineOnFlow) {
+            const schedInFlow = /\b(?:schedule|"schedule"|'schedule')[ \t]*:[ \t]*(\[[^\]]*\])/.exec(inlineOnFlow[1]);
+            if (schedInFlow) extractFlowCrons(schedInFlow[1]);
+            inOnBlock = false;
+            inScheduleBlock = false;
+            continue;
           }
           if (/^(?:on|"on"|'on')[ \t]*:(?:[ \t]*(?:#.*)?)?$/.test(rawLine)) {
             inOnBlock = true;
@@ -383,6 +397,13 @@ export function extractCrons(root: string): CronHandoverEntry[] {
         }
 
         if (!inScheduleBlock) {
+          const flowSched = /^[ \t]+(?:schedule|"schedule"|'schedule')[ \t]*:[ \t]*(\[[^\]]*\])[ \t]*(?:#.*)?$/.exec(
+            rawLine,
+          );
+          if (flowSched) {
+            extractFlowCrons(flowSched[1]);
+            continue;
+          }
           if (/^[ \t]+(?:schedule|"schedule"|'schedule')[ \t]*:(?:[ \t]*(?:#.*)?)?$/.test(rawLine)) {
             inScheduleBlock = true;
             scheduleIndent = indent;

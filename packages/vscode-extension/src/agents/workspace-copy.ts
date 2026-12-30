@@ -216,14 +216,14 @@ export function matchGlobPattern(relPath: string, globPattern: string): boolean 
   return false;
 }
 
-interface IgnoreRule {
+export interface IgnoreRule {
   readonly base: string;
   readonly segments: readonly PatternSegment[];
   readonly negated: boolean;
   readonly dirOnly: boolean;
 }
 
-function parseIgnoreFile(content: string, base: string): IgnoreRule[] {
+export function parseIgnoreFile(content: string, base: string): IgnoreRule[] {
   const rules: IgnoreRule[] = [];
   for (const raw of content.split(/\r?\n/)) {
     let line = raw.replace(/(?<!\\)\s+$/, "");
@@ -251,7 +251,7 @@ function parseIgnoreFile(content: string, base: string): IgnoreRule[] {
   return rules;
 }
 
-function isIgnored(relPath: string, isDir: boolean, rules: readonly IgnoreRule[]): boolean {
+export function isIgnored(relPath: string, isDir: boolean, rules: readonly IgnoreRule[]): boolean {
   let ignored = false;
   for (const rule of rules) {
     if (rule.dirOnly && !isDir) continue;

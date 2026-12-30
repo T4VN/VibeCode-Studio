@@ -13,10 +13,13 @@ import { callMcpTool, isMcpToolReadOnly, type McpServerConfig, type McpToolInfo 
 import type { AgentAccess, ApprovedCommandPolicy } from "./types.ts";
 import {
   decodeText,
+  isIgnored,
   isSecretFile,
   listProjectFiles,
+  parseIgnoreFile,
   WORKSPACE_COPY_ALWAYS_SKIPPED_DIRS,
   WORKSPACE_COPY_LIKELY_OUTPUT_DIRS,
+  type IgnoreRule,
 } from "./workspace-copy.ts";
 
 export type HarnessApprovalKind = "command" | "web-fetch" | "mcp-tool";
@@ -711,23 +714,33 @@ export function snapshotWorkspacePackageJsonFingerprints(cwd: string): string | 
     return null;
   }
   const hasGitignore = fs.existsSync(path.join(rootReal, ".gitignore"));
-  const walk = (dir: string, relDir: string): boolean => {
+  const walk = (dir: string, relDir: string, inherited: readonly IgnoreRule[]): boolean => {
     let items: fs.Dirent[];
     try {
       items = fs.readdirSync(dir, { withFileTypes: true });
     } catch {
       return false;
     }
+    let rules = inherited;
+    if (items.some((e) => e.name === ".gitignore" && e.isFile() && !e.isSymbolicLink())) {
+      try {
+        const text = fs.readFileSync(path.join(dir, ".gitignore"), "utf8");
+        rules = [...inherited, ...parseIgnoreFile(text, relDir)];
+      } catch {
+        return false;
+      }
+    }
     for (const item of items) {
       if (item.isSymbolicLink()) continue;
       const name = item.name;
+      const rel = relDir ? `${relDir}/${name}` : name;
       if (item.isDirectory()) {
         if (WORKSPACE_COPY_ALWAYS_SKIPPED_DIRS.has(name)) continue;
         if (!hasGitignore && WORKSPACE_COPY_LIKELY_OUTPUT_DIRS.has(name)) continue;
-        const rel = relDir ? `${relDir}/${name}` : name;
-        if (!walk(path.join(dir, name), rel)) return false;
+        if (isIgnored(rel, true, rules)) continue;
+        if (!walk(path.join(dir, name), rel, rules)) return false;
       } else if (item.isFile() && name.toLowerCase() === "package.json") {
-        const rel = relDir ? `${relDir}/${name}` : name;
+        if (isIgnored(rel, false, rules)) continue;
         try {
           const hash = createHash("sha256").update(fs.readFileSync(path.join(dir, name))).digest("hex");
           entries.push(`${rel}:${hash}`);
@@ -738,7 +751,7 @@ export function snapshotWorkspacePackageJsonFingerprints(cwd: string): string | 
     }
     return true;
   };
-  if (!walk(rootReal, "")) return null;
+  if (!walk(rootReal, "", [])) return null;
   entries.sort();
   return entries.join("|");
 }

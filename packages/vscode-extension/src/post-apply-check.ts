@@ -420,6 +420,7 @@ export async function runPostApplyCheck(opts: RunPostApplyCheckOptions): Promise
     (currentManifests === null || currentManifests !== activeConfig.approvedManifests);
 
   if (usesPackageScripts && (currentScripts !== activeConfig.approvedScripts || manifestsDrifted)) {
+    const preDialogManifests = snapshotWorkspacePackageJsonFingerprints(opts.root);
     const commandsToShow = [
       ...activeConfig.commands,
       ...(!existingOrigin && candidateSite?.kind === "dev" ? [candidateSite.command] : []),
@@ -442,11 +443,23 @@ export async function runPostApplyCheck(opts: RunPostApplyCheckOptions): Promise
         checks: [],
       };
     }
-    const refreshedManifests = snapshotWorkspacePackageJsonFingerprints(opts.root);
+    const postDialogManifests = snapshotWorkspacePackageJsonFingerprints(opts.root);
+    if (
+      scriptsOf(readPackageJson(opts.root)) !== currentScripts ||
+      preDialogManifests === null ||
+      postDialogManifests === null ||
+      postDialogManifests !== preDialogManifests
+    ) {
+      return {
+        state: "skipped",
+        reason: tr("Chưa chạy kiểm tra vì lệnh trong package.json đã thay đổi."),
+        checks: [],
+      };
+    }
     activeConfig = {
       ...activeConfig,
       approvedScripts: currentScripts,
-      ...(refreshedManifests !== null ? { approvedManifests: refreshedManifests } : {}),
+      approvedManifests: preDialogManifests,
       ...(siteChanged && currentSite ? { site: currentSite } : {}),
     };
     await opts.onApproveConfig?.(activeConfig);
@@ -504,6 +517,7 @@ export async function runPostApplyCheck(opts: RunPostApplyCheckOptions): Promise
         typeof activeConfig.approvedManifests === "string" &&
         (latestManifests === null || latestManifests !== activeConfig.approvedManifests);
       if (latestScripts !== activeConfig.approvedScripts || stepManifestsDrifted) {
+        const preDialogManifests = latestManifests;
         const approveBtn = tr("Chạy và lưu duyệt");
         const skipBtn = tr("Bỏ qua lần này");
         const answer = await askInTurn(() =>
@@ -522,11 +536,20 @@ export async function runPostApplyCheck(opts: RunPostApplyCheckOptions): Promise
           completed.push({ command, result: "not-started" });
           break;
         }
-        const approvedAfterConfirm = snapshotWorkspacePackageJsonFingerprints(opts.root);
+        const postDialogManifests = snapshotWorkspacePackageJsonFingerprints(opts.root);
+        if (
+          scriptsOf(readPackageJson(opts.root)) !== latestScripts ||
+          preDialogManifests === null ||
+          postDialogManifests === null ||
+          postDialogManifests !== preDialogManifests
+        ) {
+          completed.push({ command, result: "not-started" });
+          break;
+        }
         activeConfig = {
           ...activeConfig,
           approvedScripts: latestScripts,
-          ...(approvedAfterConfirm !== null ? { approvedManifests: approvedAfterConfirm } : {}),
+          approvedManifests: preDialogManifests,
         };
         await opts.onApproveConfig?.(activeConfig);
       }
