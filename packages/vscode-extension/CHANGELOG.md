@@ -2,6 +2,12 @@
 
 All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code extension are documented in this file.
 
+## [1.6.1] - 2026-12-30
+
+### Added
+- **Parallel Microsoft Store `.msix` Packaging Pipeline (`apps/desktop/scripts/package-msix.mjs`):** Added `npm run package:msix --workspace=@vibecode/desktop`, `apps/desktop/windows/AppxManifest.xml.template` (`Windows.FullTrustApplication`, `runFullTrust`, `vibecode.exe` execution alias, `vibecode:` protocol), and 4 generated Microsoft Store PNG assets in `apps/desktop/windows/msix-assets/` (`StoreLogo.png`, `Square44x44Logo.png`, `Square150x150Logo.png`, `Wide310x150Logo.png`). Store `.msix` packages strip `updateUrl` from the staged `product.json` (while preserving `quality`) so updates stay managed by Microsoft Store, and `.github/workflows/release-desktop.yml` builds `.msix` alongside `.exe` with optional `MSIX_IDENTITY_NAME`, `MSIX_PUBLISHER`, and `MSIX_PUBLISHER_DISPLAY_NAME` secrets.
+- **Opt-In SignPath Foundation OSS Windows Signing & Installer Readiness:** Added `## Code Signing Policy` to `SECURITY.md`, opt-in `HAS_SIGNPATH_SIGNING` Authenticode signing and verification (`signpath/github-action-submit-signing-request@v3`, `Get-AuthenticodeSignature` `Valid` check) to `.github/workflows/release-desktop.yml`, and explicit `UninstallDisplayName={#AppName}` to `apps/desktop/windows/installer.iss` for Microsoft Store Win32 `.exe` readiness.
+
 ## [1.6.0] - 2026-12-29
 
 ### Added
