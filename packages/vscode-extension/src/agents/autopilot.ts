@@ -2,6 +2,7 @@ import { tr } from "@vibecode/studio-ui";
 import type { TeamOutcome } from "./orchestrator.ts";
 import type { AgentUsage } from "./types.ts";
 import { addAgentUsage } from "./usage.ts";
+import { normalizeRelPath } from "./workspace-copy.ts";
 
 /**
  * Works on a long goal without the user: the team runs again and again in one temporary copy, and
@@ -57,11 +58,23 @@ export async function runAutopilot(req: AutopilotRequest): Promise<AutopilotOutc
   const signal = deadline ? AbortSignal.any([req.signal, deadline]) : req.signal;
   const rounds: string[] = [];
   const learned: string[] = [];
+  const cumulativeArbiterPaths = new Set<string>();
   let last: TeamOutcome | null = null;
   let agentCalls = 0;
   let totalUsage: AgentUsage | undefined;
   let totalCostUsd: number | undefined;
   let sawNonLocal = false;
+  const withAccumulatedArbiterPaths = (res: TeamOutcome | null): TeamOutcome | null => {
+    if (!res || cumulativeArbiterPaths.size === 0) return res;
+    const present = new Set(res.changes.map((c) => normalizeRelPath(c.path)));
+    const union = [
+      ...new Set([
+        ...(res.arbiterMergedPaths ?? []),
+        ...[...cumulativeArbiterPaths].filter((p) => present.has(p)),
+      ]),
+    ];
+    return union.length > 0 ? { ...res, arbiterMergedPaths: union } : res;
+  };
   const end = (stop: AutopilotStop, partial: TeamOutcome | null = null, error?: string): AutopilotOutcome => {
     const finalUsage =
       sawNonLocal && totalUsage?.local
@@ -70,7 +83,7 @@ export async function runAutopilot(req: AutopilotRequest): Promise<AutopilotOutc
     return {
       stop,
       rounds,
-      result: last ?? partial,
+      result: withAccumulatedArbiterPaths(last ?? partial),
       learned,
       agentCalls,
       ...(finalUsage ? { usage: finalUsage } : {}),
@@ -107,6 +120,10 @@ export async function runAutopilot(req: AutopilotRequest): Promise<AutopilotOutc
       return end("failed", null, err instanceof Error ? err.message : String(err));
     }
     agentCalls += outcome.agentCalls;
+    for (const p of outcome.arbiterMergedPaths ?? []) {
+      const clean = normalizeRelPath(p);
+      if (clean) cumulativeArbiterPaths.add(clean);
+    }
     if (!outcome.usage?.local) sawNonLocal = true;
     if (outcome.usage) totalUsage = addAgentUsage(totalUsage, outcome.usage);
     if (typeof outcome.costUsd === "number" && Number.isFinite(outcome.costUsd) && outcome.costUsd >= 0) {
@@ -116,6 +133,13 @@ export async function runAutopilot(req: AutopilotRequest): Promise<AutopilotOutc
     if (outcome.error) return end(signal.aborted ? interrupted() : "failed", outcome, outcome.error);
     if (!outcome.plan || outcome.plan.steps.length === 0) return end("finished");
     learned.push(...outcome.learned);
+    if (outcome.circuitBreakerTripped) {
+      if (outcome.changes.length > 0) {
+        last = outcome;
+        rounds.push(outcome.plan.summary);
+      }
+      return end("no-progress", outcome);
+    }
     const stuck = fingerprint(outcome) === fingerprint(last);
     last = outcome;
     if (stuck) return end("no-progress");

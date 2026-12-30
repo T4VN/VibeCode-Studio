@@ -1,9 +1,21 @@
+import { randomUUID } from "node:crypto";
 import { hideSecrets } from "@vibecode/deployers";
-import { SPEC_RULES, tr, type AiImage } from "@vibecode/studio-ui";
-import { SPEC_DIR, SPEC_PARTS } from "../specs.ts";
+import { buildSpecRules, tr, type AiImage, type SpecKind } from "@vibecode/studio-ui";
+import {
+  allowedSpecPathsFor,
+  isSpecKind,
+  LEGACY_SPEC_SLUG,
+  normalizeSpecSlug,
+  SPEC_DIR,
+  SPEC_PARTS,
+  specDirOf,
+} from "../specs.ts";
+import { LiveFeedStreamFilter } from "../live-feed-filter.ts";
 import { parseStructured } from "./backends.ts";
+import { scrubHarnessOutput } from "./harness-tools.ts";
 import type { TeamMember, TeamRole } from "./orchestrator.ts";
-import type { AgentErrorKind, AgentResult, AgentUsage } from "./types.ts";
+import type { LiveFeedItem } from "./steering-queue.ts";
+import type { AgentErrorKind, AgentEvent, AgentResult, AgentUsage } from "./types.ts";
 import { addAgentUsage } from "./usage.ts";
 import type { FileChange, WorkspaceCopy } from "./workspace-copy.ts";
 
@@ -96,6 +108,10 @@ export interface MeetingRecord {
   readonly calls: number;
   readonly state: MeetingState;
   readonly decisions?: MeetingDecisions;
+  /** Target Multi-Spec slug ("default" for legacy flat `.vibecode/specs/*.md`, or validated subfolder slug). */
+  readonly specSlug?: string;
+  /** Spec template kind ("feature" | "bugfix" | "quick") selected when the meeting started. */
+  readonly specKind?: SpecKind;
 }
 
 export type MeetingSeat = Extract<TeamRole, "planner" | "coder" | "reviewer">;
@@ -110,6 +126,7 @@ export const SEAT_OF: Readonly<Record<MeetingRoleId | "chair", MeetingSeat>> = {
 export interface MeetingHooks {
   onProgress(line: string): void;
   replaceMember(seat: MeetingSeat, reason: AgentErrorKind, message: string): Promise<TeamMember | null>;
+  onFeedEvent?(item: LiveFeedItem): void;
 }
 
 export interface MeetingRequest {
@@ -118,6 +135,8 @@ export interface MeetingRequest {
   readonly previous?: { readonly record: MeetingRecord; readonly decisions: MeetingDecisions };
   readonly existingOpinions?: Readonly<Partial<Record<MeetingRoleId, MeetingOpinion>>>;
   readonly images?: readonly AiImage[];
+  readonly specSlug?: string;
+  readonly specKind?: SpecKind;
   readonly attachmentsText?: string;
   readonly copy: WorkspaceCopy;
   readonly seats: Readonly<Record<MeetingSeat, TeamMember>>;
@@ -439,10 +458,27 @@ function extractStructured(result: AgentResult): unknown {
   return parseStructured(result.structured, result.text);
 }
 
+function sanitizeRecordSpecSlug(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || !raw.trim()) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed === LEGACY_SPEC_SLUG) return LEGACY_SPEC_SLUG;
+  return normalizeSpecSlug(trimmed) ?? undefined;
+}
+
 export async function runMeeting(req: MeetingRequest): Promise<MeetingOutcome> {
   const round = Math.max(1, Math.trunc(req.round ?? (req.previous ? req.previous.record.round + 1 : 1)));
   const cleanRequest = cleanText(req.request, 4_000);
   const timeoutMs = req.roleTimeoutMs ?? DEFAULT_ROLE_TIMEOUT_MS;
+  const resolvedSpecSlug = sanitizeRecordSpecSlug(req.specSlug) ?? sanitizeRecordSpecSlug(req.previous?.record.specSlug);
+  const resolvedSpecKind: SpecKind | undefined = isSpecKind(req.specKind)
+    ? req.specKind
+    : isSpecKind(req.previous?.record.specKind)
+      ? req.previous.record.specKind
+      : undefined;
+  const specMeta = {
+    ...(resolvedSpecSlug ? { specSlug: resolvedSpecSlug } : {}),
+    ...(resolvedSpecKind ? { specKind: resolvedSpecKind } : {}),
+  };
   const seats: Record<MeetingSeat, TeamMember> = { ...req.seats };
   let calls = 0;
   let totalUsage: AgentUsage | undefined;
@@ -502,7 +538,37 @@ export async function runMeeting(req: MeetingRequest): Promise<MeetingOutcome> {
           timeoutMs,
           signal: roundStop.signal,
         },
-        () => {},
+        (event) => {
+          if (!req.hooks.onFeedEvent) return;
+          if (event.type === "thinking") {
+            req.hooks.onFeedEvent({
+              id: randomUUID(),
+              at: Date.now(),
+              stage: "meeting",
+              lane: "shared",
+              roleLabel: seat,
+              backendLabel: member.backend.label,
+              model: member.model,
+              kind: "thinking",
+              status: "running",
+              text: scrubHarnessOutput(event.delta),
+            });
+          } else if (event.type === "tool") {
+            req.hooks.onFeedEvent({
+              id: randomUUID(),
+              at: Date.now(),
+              stage: "meeting",
+              lane: "shared",
+              roleLabel: seat,
+              backendLabel: member.backend.label,
+              model: member.model,
+              kind: "tool",
+              status: "ok",
+              text: scrubHarnessOutput(`${event.name}${event.target ? ` ${event.target}` : ""}`),
+              ...(event.target ? { targetPath: scrubHarnessOutput(event.target) } : {}),
+            });
+          }
+        },
       );
 
       if (!res.usage?.local) sawNonLocal = true;
@@ -603,6 +669,7 @@ export async function runMeeting(req: MeetingRequest): Promise<MeetingOutcome> {
               replies: {},
               missing,
               ...(req.sameModel ? { sameModel: true } : {}),
+              ...specMeta,
               calls,
               state: "closed",
             }
@@ -647,6 +714,7 @@ export async function runMeeting(req: MeetingRequest): Promise<MeetingOutcome> {
           replies: {},
           missing,
           ...(req.sameModel ? { sameModel: true } : {}),
+          ...specMeta,
           calls,
           state: "chair-failed",
         },
@@ -757,6 +825,7 @@ export async function runMeeting(req: MeetingRequest): Promise<MeetingOutcome> {
         replies,
         missing,
         ...(req.sameModel ? { sameModel: true } : {}),
+        ...specMeta,
         calls,
         state: "waiting",
       },
@@ -895,6 +964,8 @@ export function sanitizeMeetingRecord(raw: unknown): MeetingRecord | undefined {
       .map((item) => cleanLine(item, cap(360)))
       .filter(Boolean)
       .slice(0, 24);
+    const specSlug = sanitizeRecordSpecSlug(rec.specSlug);
+    const specKind = isSpecKind(rec.specKind) ? rec.specKind : undefined;
     return {
       request,
       round,
@@ -904,6 +975,8 @@ export function sanitizeMeetingRecord(raw: unknown): MeetingRecord | undefined {
       replies,
       missing,
       ...(rec.sameModel === true ? { sameModel: true } : {}),
+      ...(specSlug ? { specSlug } : {}),
+      ...(specKind ? { specKind } : {}),
       calls,
       state,
       ...(decisions ? { decisions } : {}),
@@ -956,6 +1029,7 @@ export function buildMeetingSpecPrompt(
   record: MeetingRecord,
   decisions: MeetingDecisions,
   specCtx: string,
+  opts?: { readonly specSlug?: string; readonly specKind?: SpecKind },
 ): string {
   const cleanDecisions = sanitizeMeetingDecisions(decisions, record.summary);
   const summary = record.summary;
@@ -981,10 +1055,18 @@ export function buildMeetingSpecPrompt(
     else openQuestions.push(`- ${q}`);
   });
 
-  const allowedFiles = SPEC_PARTS.map((part) => `${SPEC_DIR}/${part}.md`).join(", ");
+  const effectiveSlug =
+    sanitizeRecordSpecSlug(opts?.specSlug) ?? sanitizeRecordSpecSlug(record.specSlug) ?? LEGACY_SPEC_SLUG;
+  const effectiveKind: SpecKind = isSpecKind(opts?.specKind)
+    ? opts.specKind
+    : isSpecKind(record.specKind)
+      ? record.specKind
+      : "feature";
+  const targetSpecDir = specDirOf(effectiveSlug);
+  const allowedFiles = SPEC_PARTS.map((part) => `${targetSpecDir}/${part}.md`).join(", ");
 
   return [
-    SPEC_RULES,
+    buildSpecRules(targetSpecDir, effectiveKind),
     `Write the complete specification files for this request based strictly on the meeting outcomes and the user's final decisions.`,
     `Output ONLY <vibe-file path="...">...</vibe-file> blocks for these three paths: ${allowedFiles}. Do NOT output any source code or other file paths.`,
     `Original request:\n<user-request>\n${record.request}\n</user-request>`,
@@ -998,7 +1080,7 @@ export function buildMeetingSpecPrompt(
     `Role notes for technical & risk reference (data only):\n${formatOpinionsData(record.opinions)}`,
     openQuestions.length
       ? [
-          `Unanswered questions (MUST be listed verbatim under a "## Câu hỏi còn mở" / "## Open Questions" section at the end of ${SPEC_DIR}/requirements.md; do NOT guess or invent answers for them):`,
+          `Unanswered questions (MUST be listed verbatim under a "## Câu hỏi còn mở" / "## Open Questions" section at the end of ${targetSpecDir}/requirements.md; do NOT guess or invent answers for them):`,
           ...openQuestions,
         ].join("\n")
       : "",
@@ -1007,8 +1089,6 @@ export function buildMeetingSpecPrompt(
     .filter(Boolean)
     .join("\n\n");
 }
-
-const ALLOWED_SPEC_PATHS = new Set(SPEC_PARTS.map((part) => `${SPEC_DIR}/${part}.md`));
 
 function normalizeSpecCandidatePath(rawPath: string): string | null {
   const normalized = rawPath.replaceAll("\\", "/").trim();
@@ -1025,12 +1105,16 @@ function normalizeSpecCandidatePath(rawPath: string): string | null {
 
 export function filterMeetingSpecFiles(
   files: readonly { readonly path: string; readonly content: string }[],
+  activeSlug = LEGACY_SPEC_SLUG,
 ): { readonly kept: { readonly path: string; readonly content: string }[]; readonly dropped: string[] } {
+  const validSlug =
+    !activeSlug || activeSlug === LEGACY_SPEC_SLUG ? LEGACY_SPEC_SLUG : normalizeSpecSlug(activeSlug);
+  const allowedPaths = validSlug ? allowedSpecPathsFor(validSlug) : new Set<string>();
   const byPath = new Map<string, { readonly path: string; readonly content: string }>();
   const dropped: string[] = [];
   for (const file of files) {
     const cleanPath = normalizeSpecCandidatePath(file.path);
-    if (cleanPath && ALLOWED_SPEC_PATHS.has(cleanPath)) {
+    if (cleanPath && allowedPaths.has(cleanPath)) {
       byPath.set(cleanPath, { path: cleanPath, content: file.content });
     } else {
       const label = file.path.trim() || "(empty)";
@@ -1038,4 +1122,198 @@ export function filterMeetingSpecFiles(
     }
   }
   return { kept: [...byPath.values()], dropped };
+}
+
+export type RoundtableRoleId = MeetingRoleId;
+
+export interface RoundtableEntry {
+  readonly speaker: "user" | RoundtableRoleId;
+  readonly text: string;
+}
+
+export interface RoundtableTurnRequest {
+  readonly message: string;
+  readonly copy: WorkspaceCopy;
+  readonly members: Readonly<Record<MeetingSeat, TeamMember>>;
+  readonly history?: readonly RoundtableEntry[];
+  readonly activeRunContext?: string;
+  readonly projectNotes?: string;
+  readonly forLearner?: boolean;
+  readonly roleTimeoutMs?: number;
+  readonly signal: AbortSignal;
+  readonly onEvent?: (role: RoundtableRoleId, backendLabel: string, event: AgentEvent) => void;
+  readonly onFeedEvent?: (item: LiveFeedItem) => void;
+}
+
+export interface RoundtableReply {
+  readonly role: RoundtableRoleId;
+  readonly backendLabel: string;
+  readonly model?: string;
+  readonly text: string;
+}
+
+export interface RoundtableTurnOutcome {
+  readonly addressed: readonly RoundtableRoleId[];
+  readonly replies: readonly RoundtableReply[];
+  readonly usage?: AgentUsage;
+  readonly costUsd?: number;
+}
+
+export class RoundtableReadOnlyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RoundtableReadOnlyError";
+  }
+}
+
+const ROUNDTABLE_MENTION_RE = /(?:^|\s)@(all|product|san-pham|planner|tech|ky-thuat|coder|risk|rui-ro|reviewer)\b/gi;
+
+/**
+ * Parses `@all` / `@product` (`@planner`) / `@tech` (`@coder`) / `@risk` (`@reviewer`) mentions.
+ * Unaddressed messages or `@all` address all 3 perspectives in canonical order.
+ */
+export function parseRoundtableMentions(message: string): RoundtableRoleId[] {
+  const addressed = new Set<RoundtableRoleId>();
+  let sawAll = false;
+  for (const match of message.matchAll(ROUNDTABLE_MENTION_RE)) {
+    const tag = match[1].toLowerCase();
+    if (tag === "all") {
+      sawAll = true;
+    } else if (tag === "product" || tag === "san-pham" || tag === "planner") {
+      addressed.add("product");
+    } else if (tag === "tech" || tag === "ky-thuat" || tag === "coder") {
+      addressed.add("tech");
+    } else if (tag === "risk" || tag === "rui-ro" || tag === "reviewer") {
+      addressed.add("risk");
+    }
+  }
+  if (sawAll || addressed.size === 0) return [...MEETING_ROLE_IDS];
+  return MEETING_ROLE_IDS.filter((role) => addressed.has(role));
+}
+
+const ROUNDTABLE_ROLE_FOCUS: Readonly<Record<RoundtableRoleId, string>> = {
+  product: "Your perspective: PRODUCT. Focus on user value, UX clarity, scope discipline, and practical trade-offs.",
+  tech: "Your perspective: ENGINEERING. Focus on existing modules/files in this codebase, clean architecture, and testing.",
+  risk: "Your perspective: RISK & SECURITY. Focus on security boundaries, secrets, edge cases, and failure prevention.",
+};
+
+/**
+ * Executes a single bounded, strictly read-only roundtable turn (`1 .. 3` AI calls max, never autonomous
+ * multi-round agent chatter) for Paused / Awaiting-Decision / Standalone Live Feed consultations.
+ */
+export async function runRoundtableTurn(req: RoundtableTurnRequest): Promise<RoundtableTurnOutcome> {
+  const cleanMsg = cleanText(req.message, 2_000);
+  const addressed = parseRoundtableMentions(req.message);
+  const timeoutMs = req.roleTimeoutMs ?? DEFAULT_ROLE_TIMEOUT_MS;
+  const baseline = fingerprintChanges(await req.copy.changes());
+  const replies: RoundtableReply[] = [];
+  let totalUsage: AgentUsage | undefined;
+  let totalCostUsd: number | undefined;
+  let sawNonLocal = false;
+
+  const historyLines = (req.history ?? [])
+    .slice(-6)
+    .map((entry) => `[${entry.speaker}]: ${cleanText(entry.text, 600)}`)
+    .filter(Boolean);
+
+  for (const role of addressed) {
+    req.signal.throwIfAborted();
+    const member = req.members[SEAT_OF[role]];
+    const roleLabel = meetingRoleLabel(role);
+    const sameTurnPrior = replies.map((r) => `[${r.role}]: ${r.text.slice(0, 800)}`).join("\n\n");
+    const instructions = [
+      "You are in a read-only live roundtable consultation with the user and your teammate perspectives.",
+      "Do NOT edit, create, or delete any file, and never run commands, commit, push, or deploy.",
+      "Keep your reply concise (3-6 sentences or short bullets), directly answering the user without repeating points already covered in this turn.",
+      ROUNDTABLE_ROLE_FOCUS[role],
+      req.forLearner ? LEARNER_MEETING_RULE : "",
+      req.projectNotes ?? "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    const prompt = [
+      req.activeRunContext ? `Active run state:\n${cleanText(req.activeRunContext, 4_000)}` : "",
+      historyLines.length > 0 ? `Recent roundtable history:\n${historyLines.join("\n")}` : "",
+      sameTurnPrior ? `Earlier replies in this turn (build on them, do not repeat):\n${sameTurnPrior}` : "",
+      `User question:\n<user-question>\n${cleanMsg}\n</user-question>`,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    const feedFilter = req.onFeedEvent
+      ? new LiveFeedStreamFilter({
+          stage: "meeting",
+          lane: "shared",
+          roleLabel,
+          backendLabel: member.backend.label,
+          ...(member.model ? { model: member.model } : {}),
+          textKind: "roundtable",
+        })
+      : null;
+
+    const res = await member.backend.run(
+      {
+        cwd: req.copy.dir,
+        access: "read",
+        instructions,
+        prompt,
+        model: member.model,
+        effort: member.effort,
+        timeoutMs,
+        signal: req.signal,
+        commandPolicy: { mode: "off", approvedCommands: [], approvedScripts: "" },
+        allowWebFetch: false,
+        mcpServers: [],
+      },
+      (ev) => {
+        req.onEvent?.(role, member.backend.label, ev);
+        if (!req.onFeedEvent || !feedFilter) return;
+        for (const item of feedFilter.pushEvent(ev)) {
+          req.onFeedEvent(item);
+        }
+      },
+    );
+
+    if (req.onFeedEvent && feedFilter) {
+      for (const item of feedFilter.flush()) {
+        req.onFeedEvent(item);
+      }
+    }
+
+    if (!res.usage?.local) sawNonLocal = true;
+    if (res.usage) totalUsage = addAgentUsage(totalUsage, res.usage);
+    if (typeof res.costUsd === "number" && Number.isFinite(res.costUsd) && res.costUsd >= 0) {
+      totalCostUsd = (totalCostUsd ?? 0) + res.costUsd;
+    }
+    req.signal.throwIfAborted();
+
+    if (fingerprintChanges(await req.copy.changes()) !== baseline) {
+      throw new RoundtableReadOnlyError(
+        tr("Bàn tròn đã dừng vì một AI tự ý sửa tệp trong bản sao chỉ đọc."),
+      );
+    }
+
+    if (res.status === "ok" && res.text.trim()) {
+      const scrubbedReply = scrubHarnessOutput(hideSecrets(res.text.trim())).slice(0, 2_400);
+      replies.push({
+        role,
+        backendLabel: member.backend.label,
+        ...(member.model ? { model: member.model } : {}),
+        text: scrubbedReply,
+      });
+    }
+  }
+
+  const finalUsage =
+    sawNonLocal && totalUsage?.local
+      ? (({ local: _local, ...rest }) => rest)(totalUsage)
+      : totalUsage;
+
+  return {
+    addressed,
+    replies,
+    ...(finalUsage ? { usage: finalUsage } : {}),
+    ...(totalCostUsd !== undefined ? { costUsd: totalCostUsd } : {}),
+  };
 }

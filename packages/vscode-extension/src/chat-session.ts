@@ -11,6 +11,7 @@ import { parseMessageUsage, serializeMessageUsage } from "./agents/usage.ts";
 import type { ClarifyQuestion } from "./clarify.ts";
 import { isSecretFile, type FileChange, type ProposedFileBase } from "./agents/workspace-copy.ts";
 import { parsePostApplyReport, serializePostApplyReport } from "./post-apply-check.ts";
+import type { SpecKind } from "./specs.ts";
 import type { RunMode, SidebarChatMessage } from "./sidebar-webview.ts";
 
 /** The chat on screen. It was the only one before 1.2.0, so its place and form stay the same. */
@@ -35,6 +36,8 @@ export interface QueuedMessage {
   readonly mode: RunMode;
   readonly spec: boolean;
   readonly specMode?: SpecRunMode;
+  readonly specSlug?: string;
+  readonly specKind?: SpecKind;
 }
 
 /** What a chat is doing, for the list of chats. */
@@ -226,6 +229,15 @@ export function serializeChatHistoryForStorage(messages: readonly SidebarChatMes
     const memorySuggestion = serializeMemorySuggestion(m.memorySuggestion);
     const usage = serializeMessageUsage(m.usage);
     const meeting = m.meeting ? sanitizeMeetingRecord(m.meeting) : undefined;
+    const compactedCount =
+      typeof m.compactedCount === "number" &&
+      Number.isInteger(m.compactedCount) &&
+      m.compactedCount > 0
+        ? m.compactedCount
+        : undefined;
+    const arbiterMergedPaths = Array.isArray(m.arbiterMergedPaths)
+      ? m.arbiterMergedPaths.filter((p): p is string => typeof p === "string")
+      : [];
     const saved: SidebarChatMessage = {
       role: m.role,
       text: m.text.slice(0, MAX_SAVED_MSG_TEXT_CHARS),
@@ -234,6 +246,8 @@ export function serializeChatHistoryForStorage(messages: readonly SidebarChatMes
       ...(m.attached?.length ? { attached: m.attached } : {}),
       ...(m.applied?.length ? { applied: m.applied } : {}),
       ...(m.mergedPaths?.length ? { mergedPaths: m.mergedPaths } : {}),
+      ...(arbiterMergedPaths.length ? { arbiterMergedPaths } : {}),
+      ...(compactedCount ? { compactedCount } : {}),
       ...(m.filesNotSaved ? { filesNotSaved: true } : {}),
       ...(m.savedUndo ? { savedUndo: m.savedUndo } : {}),
       ...(postApply ? { postApply } : {}),
@@ -383,6 +397,13 @@ export function deserializeChatHistory(raw: unknown): SidebarChatMessage[] {
     const strings = (value: unknown) => (Array.isArray(value) ? value.filter((p): p is string => typeof p === "string") : []);
     const applied = strings(rec.applied);
     const mergedPaths = strings(rec.mergedPaths);
+    const arbiterMergedPaths = strings(rec.arbiterMergedPaths);
+    const compactedCount =
+      typeof rec.compactedCount === "number" &&
+      Number.isInteger(rec.compactedCount) &&
+      rec.compactedCount > 0
+        ? rec.compactedCount
+        : undefined;
     const attached = strings(rec.attached);
     const savedUndo = parseSavedUndo(rec.savedUndo);
     const postApply = parsePostApplyReport(rec.postApply);
@@ -397,6 +418,8 @@ export function deserializeChatHistory(raw: unknown): SidebarChatMessage[] {
       ...(changes?.length ? { changes } : {}),
       ...(applied.length ? { applied } : {}),
       ...(mergedPaths.length ? { mergedPaths } : {}),
+      ...(arbiterMergedPaths.length ? { arbiterMergedPaths } : {}),
+      ...(compactedCount ? { compactedCount } : {}),
       ...(attached.length ? { attached } : {}),
       ...(savedUndo ? { savedUndo } : {}),
       ...(rec.filesNotSaved === true ? { filesNotSaved: true } : {}),

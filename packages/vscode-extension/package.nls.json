@@ -111,5 +111,16 @@
   "config.agents.nativeTools": "Enable native function-calling tools (read_file, edit_file, grep_search, MCP) for BYOK/Ollama Team roles.",
   "config.agents.allowWebFetch": "Allow opt-in read-only public HTTPS documentation fetch (always asks permission first).",
   "config.mcp.servers": "Whitelisted MCP servers configured in FDE Workbench.",
-  "config.fde.enabled": "Enable FDE Workbench features (MCP, Evals, Run Traces, Handover) for this workspace."
+  "config.fde.enabled": "Enable FDE Workbench features (MCP, Evals, Run Traces, Handover) for this workspace.",
+  "cmd.compactChat": "Vibecode: Compact Chat (/compact)",
+  "cmd.switchSpec": "Vibecode: Switch or Create Project Spec",
+  "cmd.manageHooks": "Vibecode: Manage Event Hooks (.vibecode/hooks.json)",
+  "cmd.runBeforeCommitHooks": "Vibecode: Run Pre-Commit Checks",
+  "cmd.openLiveFeed": "Vibecode: Open AI Team Live Feed",
+  "config.hooks.enabled": "Enable local Event Hooks (.vibecode/hooks.json) in trusted workspaces. Never calls paid AI automatically on file save.",
+  "config.agents.commandLoopMode": "Allow coding roles to run check or test commands inside the temporary workspace copy before proposing changes.",
+  "config.agents.commandLoopMode.off": "Off — run checks only after coding finishes (safe default).",
+  "config.agents.commandLoopMode.ask": "Ask for one-time modal approval before each command.",
+  "config.agents.commandLoopMode.approvedScripts": "Automatically run commands you already approved for this folder while package.json scripts are unchanged.",
+  "config.agents.semanticMergeArbiter": "When two parallel coders touch the same file and 3-way merge conflicts, use an anchor-verified AI merge arbiter (always waits for your manual Apply click)."
 }

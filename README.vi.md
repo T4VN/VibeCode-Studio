@@ -70,22 +70,22 @@ Không cần tài khoản T4VN để dùng AI.
 
 | | |
 |---|---|
-| **Chat** | Hỏi về code hoặc sửa việc nhỏ, thay đổi nào cũng có bản so sánh. Dán ảnh chụp màn hình và tệp, nhắc tệp bằng `@`, chạy nhiều cuộc trò chuyện cùng lúc và tự gộp an toàn (Patience 3-way merge) khi sửa khác vùng trên cùng tệp |
-| **Bạn chọn quyền của AI** | Chỉ lập kế hoạch, hỏi trước mỗi thay đổi, hoặc tự áp dụng và có nút hoàn tác. Tệp bí mật, cấu hình tự chạy, bộ Eval và tệp chỉ dẫn AI vẫn luôn chờ bạn bấm |
-| **Kiểm tra sau khi áp dụng** | Chạy bộ lệnh test, typecheck, AI Eval cục bộ hoặc UI Check mà bạn đã duyệt riêng cho thư mục này ngay sau khi áp dụng tệp |
-| **FDE Workbench (`MCP` · `Eval` · `Trace`)** | Kết nối máy chủ MCP HTTPS/localhost có kiểm soát (`SecretStorage` lưu token), chạy Golden Dataset `.eval.json` (có LLM-as-a-Judge & xuất YAML Promptfoo), xem nhật ký Run Trace cục bộ (vòng đệm 25 lượt trong `workspaceState`, giữ sạch Git và không gửi telemetry) và xuất `docs/HANDOVER.md` |
-| **Ghi chú dự án & `/quy-trình`** | Đề nghị lưu quy ước lặp lại vào `.vibecode/memory.md` có ô sửa câu chữ trước khi lưu, và biến yêu cầu hay dùng thành lệnh `/tên-riêng` |
+| **Chat & `/compact`** | Hỏi về code hoặc sửa việc nhỏ, thay đổi nào cũng có bản so sánh. Dán ảnh và tệp, nhắc tệp bằng `@`, nén gọn hội thoại dài bằng `/compact` (giữ nguyên Hoàn tác), chạy nhiều tab chat cùng lúc và gộp 3 chiều Patience an toàn (kèm **Trọng tài gộp AI** kiểm chứng neo tùy chọn) |
+| **Bạn chọn quyền của AI** | Chỉ lập kế hoạch, hỏi trước mỗi thay đổi, hoặc tự áp dụng và có nút hoàn tác. Tệp bí mật, cấu hình tự chạy, đặc tả, hooks, bộ Eval, tệp chỉ dẫn AI và tệp do AI Trọng tài gộp vẫn luôn chờ bạn bấm |
+| **Kiểm tra sau áp dụng & Hooks** | Chạy bộ lệnh test, typecheck, AI Eval cục bộ hoặc UI Check đã duyệt sau khi áp dụng tệp, kèm **Event Hooks cục bộ an toàn** tùy chọn (`.vibecode/hooks.json` khi lưu tệp, xong việc hoặc trước khi commit) |
+| **FDE Workbench (`MCP` · `Eval` · `Trace`)** | Đồng bộ vòng lặp công cụ & lệnh kiểm tra trên API, CLI và ACP (`commandLoopMode`), máy chủ MCP HTTPS/localhost có kiểm soát (`SecretStorage` lưu token & nạp theo Power `onDemandOnly`), chạy Golden Dataset `.eval.json`, lưu Run Trace trong `workspaceState` (không gửi telemetry) và xuất `docs/HANDOVER.md` (tự tổng hợp lịch Cron & tiến độ Multi-Spec) |
+| **Ghi chú dự án & Vibecode Powers** | Đề nghị lưu quy ước lặp lại vào `.vibecode/memory.md` sau khi bạn duyệt câu chữ, và biến `.vibecode/workflows/*.md` thành lệnh `/tên-riêng` hoặc ngữ cảnh động **Vibecode Powers** (`triggers`, `mcp`, `autoActivate`) |
 | **Token & chi phí dưới câu trả lời** | Hiện số token, chi phí API key ước tính hoặc hạn mức do CLI tự báo ngay dưới mỗi câu trả lời |
-| **Mẫu dựng sẵn** | Bắt đầu với trang giới thiệu, web app React, cửa hàng online mẫu, hoặc 3 mẫu FDE (RAG Chatbot, Tự động hóa Hybrid, Cổng vận hành Ops) |
-| **Đặc tả (`Solo` & `Meeting`)** | Một AI viết đặc tả ngay ở **Solo**, hoặc để ba vai Sản phẩm, Kỹ thuật, Rủi ro góp ý và phản biện một lượt ở **Meeting** để bạn chốt trước khi viết đặc tả |
-| **Team & Bàn phân vai AI** | Planner, Coder và Reviewer chia nhau làm. Kéo thả hoặc bấm chọn model, vai chuyên gia và AI dự phòng ngay trên **Bàn phân vai AI** |
+| **Mẫu dựng sẵn & Không gian nhóm** | Bắt đầu với trang giới thiệu, web app React, cửa hàng online, 3 mẫu **Không gian nhóm tự chủ** trên Cloudflare Workers + D1 (Lịch nội dung, Bảng chốt thiết kế, Trang sự kiện & Q&A), hoặc 3 mẫu FDE (RAG Chatbot, Tự động hóa Hybrid, Cổng vận hành Ops) |
+| **Đa đặc tả (`Solo` & `Meeting`)** | Quản lý nhiều bộ đặc tả `feature`, `bugfix`, `quick` trong `.vibecode/specs/<slug>/` ở chế độ **Solo** hoặc họp 3 vai chỉ-đọc **Meeting** |
+| **Team, `Flow ↔ Board` & Live Feed** | Planner, hai Coder song song và Reviewer chia việc kèm cầu dao chống lặp lỗi (**Circuit-Breaker**). Chuyển **Bàn phân vai AI** giữa **Bảng cột** và **Sơ đồ luồng** SVG, xem trực tiếp dòng suy nghĩ ở **Bảng trực tiếp AI** (`/live-feed`), điều hướng/tạm dừng giữa lượt và hỏi bàn tròn chỉ-đọc |
 | **Autopilot** | Giao một mục tiêu để đội tự làm từ 15 phút–8 giờ, thời gian tùy chỉnh (tối đa 168 giờ) hoặc không giới hạn giờ kèm trần số vòng, ngay lúc này hoặc theo lịch. Bạn là người áp dụng kết quả |
 | **Vibe, Teach và FDE** | Trả lời gọn cho người đã quen (`Vibe`), giải thích từng bước cho người học (`Teach`), hoặc ưu tiên kiểm thử Eval & bàn giao vận hành (`FDE`) |
 | **Đăng web** | Cloudflare, Vercel, Netlify hoặc GitHub Pages bằng tài khoản của bạn. App quét khóa bí mật trước |
 | **Xem thử** | Chạy dự án và mở trang ngay cạnh khung chat. Lệnh nào báo lỗi thì bấm một nút để nhờ AI sửa |
 | **Debug và Git** | Tạo cấu hình `F5`, sửa lỗi được báo và viết nội dung commit |
 | **Tất cả lệnh** | Gõ `/` trong ô chat để tìm mọi việc app làm được |
-| **Tự động hóa** | Mở giao diện **n8n** ngay trong editor, xem sơ đồ `.n8n.json`, cập nhật (`PUT`), kéo về Git, **Sửa lỗi AI** từ log chạy lỗi và đặt lịch **Cloudflare** trên mạng |
+| **Tự động hóa** | Mở giao diện **n8n** ngay trong editor, kéo thả & chỉnh nhanh trên sơ đồ `.n8n.json` (`Ctrl+Z`, kiểm tra trước tài khoản thiếu/đủ), cập nhật (`PUT`), kéo về Git, **Sửa lỗi AI** từ log chạy lỗi và đặt lịch **Cloudflare** trên mạng |
 | **UI Check** (tùy chọn) | Mở thử web bằng trình duyệt ẩn và báo lỗi trang |
 | **Quét bảo mật** | Tìm lỗi phổ biến ngay trên máy, không gọi AI |
 | **Quy tắc website** (tùy chọn) | Nhắc AI về luật dữ liệu (Việt Nam, EU, Mỹ), trang chính sách và SEO. Đây không phải tư vấn pháp lý |

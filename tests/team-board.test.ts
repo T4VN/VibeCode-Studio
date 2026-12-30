@@ -366,6 +366,12 @@ test("buildTeamBoardHtml: valid browser script, zero Vietnamese in English, page
   // Hiding Meeting tags works when showMeetingLabels === false
   const noMeetingHtml = buildTeamBoardHtml({ ...richState, showMeetingLabels: false }, "en");
   assert.doesNotMatch(noMeetingHtml, /Meeting: Product/);
+
+  // Header switcher renders both Column Board and Flow Diagram modes + AI Live Feed button
+  const enBoardHtml = buildTeamBoardHtml(richState, "en");
+  assert.match(enBoardHtml, /data-view-mode="board"[^>]*aria-pressed="true"/);
+  assert.match(enBoardHtml, /data-view-mode="flow"[^>]*aria-pressed="false"/);
+  assert.match(enBoardHtml, /data-action="openLiveFeed"/);
 });
 
 test("TeamBoardPanel: reveals existing tab, serializes rapid patches without losing pins, syncs external language change, and recovers from write errors", async () => {

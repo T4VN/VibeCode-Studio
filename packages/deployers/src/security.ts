@@ -7,6 +7,8 @@ interface SecretPattern {
   regex: RegExp;
   /** Matches that are only an example, or work on no other computer. */
   ignore?: RegExp;
+  /** Whether `ignore` also skips redaction in `hideSecrets()`. Default false so real local/Docker DB passwords are always masked. */
+  ignoreInHide?: boolean;
 }
 
 /**
@@ -22,7 +24,13 @@ const SECRET_PATTERNS: readonly SecretPattern[] = [
   { name: "GitHub Fine-Grained PAT", regex: /\bgithub_pat_[A-Za-z0-9_]{20,}/g },
   { name: "Slack Token", regex: /\bxox[baprs]-[A-Za-z0-9-]{15,}/g },
   { name: "OpenRouter API Key", regex: /\bsk-or-v1-[A-Za-z0-9]{32,}/g },
-  { name: "Stripe Live Key", regex: /\b(?:sk|rk)_live_[A-Za-z0-9]{16,}/g },
+  {
+    name: "Stripe Live Key",
+    regex: /\b(?:sk|rk)[_-](?:live|test)[_-][A-Za-z0-9]{16,}/g,
+    // Plain lowercase hyphenated slugs (e.g. sk-test-internationalization) are identifiers, not Stripe keys.
+    ignore: /^(?:sk|rk)-(?:live|test)-[a-z]+$/,
+    ignoreInHide: true,
+  },
   { name: "xAI API Key", regex: /\bxai-[A-Za-z0-9]{32,}/g },
   { name: "Groq API Key", regex: /\bgsk_[A-Za-z0-9]{32,}/g },
   { name: "Hugging Face Token", regex: /\bhf_[A-Za-z0-9]{30,}/g },
@@ -79,7 +87,11 @@ const PRIVATE_KEY_BLOCK =
 
 /** For code that an AI should look at: the keys in it are replaced, the code around them stays. */
 export function hideSecrets(text: string): string {
-  return SECRET_PATTERNS.reduce((out, { name, regex }) => out.replace(regex, `[${name} hidden]`), text.replace(PRIVATE_KEY_BLOCK, "[Private Key Block hidden]"));
+  return SECRET_PATTERNS.reduce(
+    (out, { name, regex, ignore, ignoreInHide }) =>
+      out.replace(regex, (match) => (ignoreInHide && ignore?.test(match) ? match : `[${name} hidden]`)),
+    text.replace(PRIVATE_KEY_BLOCK, "[Private Key Block hidden]"),
+  );
 }
 
 /**

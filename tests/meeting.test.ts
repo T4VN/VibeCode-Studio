@@ -1080,3 +1080,70 @@ test("Meeting: preserves debate conditions in agreedAfterDebate and carries prio
   assert.match(specPrompt, /Settled decisions from earlier rounds:/);
   assert.match(specPrompt, /Agreed if rate-limited per IP/);
 });
+
+test("Meeting Multi-Spec (v1.6.0): filterMeetingSpecFiles, sanitizeMeetingRecord, and buildMeetingSpecPrompt scope strictly to activeSlug", async () => {
+  const candidateFiles = [
+    { path: ".vibecode/specs/requirements.md", content: "# Flat req" },
+    { path: ".vibecode/specs/checkout-flow/requirements.md", content: "# Checkout req" },
+    { path: ".vibecode/specs/checkout-flow/design.md", content: "# Checkout design" },
+    { path: ".vibecode/specs/checkout-flow/tasks.md", content: "- [ ] Task 1" },
+    { path: ".vibecode/specs/other-feature/tasks.md", content: "- [ ] Wrong spec" },
+    { path: "src/index.ts", content: "evil();" },
+  ];
+
+  // Legacy default flat spec
+  const flat = filterMeetingSpecFiles(candidateFiles);
+  assert.deepEqual(flat.kept.map((f) => f.path), [".vibecode/specs/requirements.md"]);
+  assert.equal(flat.dropped.length, 5);
+
+  // Named Multi-Spec folder
+  const scoped = filterMeetingSpecFiles(candidateFiles, "checkout-flow");
+  assert.deepEqual(scoped.kept.map((f) => f.path), [
+    ".vibecode/specs/checkout-flow/requirements.md",
+    ".vibecode/specs/checkout-flow/design.md",
+    ".vibecode/specs/checkout-flow/tasks.md",
+  ]);
+  assert.ok(scoped.dropped.includes(".vibecode/specs/requirements.md"));
+  assert.ok(scoped.dropped.includes("src/index.ts"));
+
+  // Invalid traversal slug keeps zero files (never falls back to overwriting default spec!)
+  const traversal = filterMeetingSpecFiles(candidateFiles, "../evil");
+  assert.deepEqual(traversal.kept, []);
+
+  // MeetingRecord persists specSlug & specKind across runMeeting, sanitizeMeetingRecord, and buildMeetingSpecPrompt
+  const noopMember = makeMember("api-gemini", "Role", async () =>
+    okJson({
+      recommendation: "Fix race condition in cart checkout",
+      reuse: ["src/cart.ts"],
+      concerns: ["Double submit"],
+      questions: [],
+      agreed: ["Idempotency key on checkout"],
+      topics: [],
+      questionsForUser: ["Which status code on duplicate?"],
+    }),
+  );
+  const outcome = await runMeeting({
+    request: "Fix double charge bug",
+    specSlug: "checkout-flow",
+    specKind: "bugfix",
+    copy: fakeCopy(),
+    seats: { planner: noopMember, coder: noopMember, reviewer: noopMember },
+    sameModel: false,
+    projectContext: "",
+    hooks: defaultHooks(),
+    signal: new AbortController().signal,
+  });
+  assert.equal(outcome.status, "ready");
+  assert.equal(outcome.record.specSlug, "checkout-flow");
+  assert.equal(outcome.record.specKind, "bugfix");
+
+  const sanitized = sanitizeMeetingRecord(JSON.parse(JSON.stringify(outcome.record)));
+  assert.equal(sanitized?.specSlug, "checkout-flow");
+  assert.equal(sanitized?.specKind, "bugfix");
+
+  const prompt = buildMeetingSpecPrompt(sanitized!, { picks: {}, answers: {} }, "");
+  assert.match(prompt, /\.vibecode\/specs\/checkout-flow\/requirements\.md/);
+  assert.match(prompt, /\.vibecode\/specs\/checkout-flow\/design\.md/);
+  assert.match(prompt, /\.vibecode\/specs\/checkout-flow\/tasks\.md/);
+  assert.doesNotMatch(prompt, /Output ONLY[\s\S]*\.vibecode\/specs\/requirements\.md/);
+});

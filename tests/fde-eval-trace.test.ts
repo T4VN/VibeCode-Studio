@@ -20,7 +20,7 @@ import {
   scanEvalSuiteHygiene,
   type EvalMemento,
 } from "../packages/vscode-extension/src/evals/eval-runner.ts";
-import { generateHandoverRunbook } from "../packages/vscode-extension/src/fde/handover.ts";
+import { extractCrons, generateHandoverRunbook } from "../packages/vscode-extension/src/fde/handover.ts";
 
 function makeMemento(): EvalMemento {
   const map = new Map<string, unknown>();
@@ -885,6 +885,7 @@ test("Phase B: runEvalSuiteFromWorkspace judgeFn + traceStore + path safety, Pos
       );
       assert.match(html, /:focus-visible/);
       assert.match(html, /overflow-wrap:\s*anywhere/);
+      assert.match(html, /\.wb-row-main\s*\{\s*min-width:\s*0;\s*flex:\s*1\s+1\s+220px;\s*\}/);
       const cards = html.split('<section class="wb-card">').slice(1);
       assert.equal(cards.length, 4);
       for (const card of cards) {
@@ -896,5 +897,370 @@ test("Phase B: runEvalSuiteFromWorkspace judgeFn + traceStore + path safety, Pos
     hook.deregister();
     delete (globalThis as Record<string, unknown>)[mockKey];
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Handover Runbook v2: extractCrons across 4 providers, Multi-Spec progress rollup, Business Discovery & 0 secret leaks", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-handover-v2-"));
+  const fakeKey = ["sk", "ant", "api03", "z9Y8x7W6v5U4t3S2r1Q0".repeat(4)].join("-");
+  try {
+    fs.writeFileSync(
+      path.join(dir, "package.json"),
+      JSON.stringify({ name: "omni-ops", scripts: { dev: "cf dev", test: "node --test" } }),
+    );
+    fs.writeFileSync(path.join(dir, ".env"), `ANTHROPIC_API_KEY=${fakeKey}\n`);
+    fs.writeFileSync(path.join(dir, ".env.example"), "N8N_WEBHOOK_URL=\nANTHROPIC_API_KEY=\n");
+
+    // 1. Crons across Cloudflare (root + workers/*), Vercel (vercel.cron.*.json), Netlify, and GitHub Actions
+    fs.writeFileSync(
+      path.join(dir, "cloudflare.config.ts"),
+      'export default { name: "omni-main", triggers: { crons: ["0 * * * *"] } };\n',
+    );
+    fs.mkdirSync(path.join(dir, "workers", "cron-gold"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "workers", "cron-gold", "cloudflare.config.ts"),
+      'export default { name: "cron-gold", triggers: { crons: ["*/15 * * * *"] } };\n',
+    );
+    fs.writeFileSync(
+      path.join(dir, "vercel.cron.sync.json"),
+      JSON.stringify({ crons: [{ path: "/api/cron/sync", schedule: "30 2 * * *" }] }),
+    );
+    fs.mkdirSync(path.join(dir, "netlify", "functions"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "netlify", "functions", "cron-clean.ts"),
+      'export const config = { schedule: "0 4 * * 0" };\nexport default async () => new Response("ok");\n',
+    );
+    fs.mkdirSync(path.join(dir, ".github", "workflows"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, ".github", "workflows", "cron-ping.yml"),
+      [
+        'name: "Nightly Health Ping"',
+        "on:",
+        "  schedule:",
+        '    - cron: "15 1 * * *"',
+        "    - cron: '30 2 * * *' # daily quoted comment",
+        "    - cron: 0 4 * * 0 # weekly unquoted",
+      ].join("\r\n"),
+    );
+
+    const crons = extractCrons(dir);
+    assert.deepEqual(
+      crons.map((c) => [c.provider, c.file, c.schedule, c.target]),
+      [
+        ["cloudflare", "cloudflare.config.ts", "0 * * * *", "omni-main"],
+        ["cloudflare", "workers/cron-gold/cloudflare.config.ts", "*/15 * * * *", "cron-gold"],
+        ["vercel", "vercel.cron.sync.json", "30 2 * * *", "/api/cron/sync"],
+        ["netlify", "netlify/functions/cron-clean.ts", "0 4 * * 0", "cron-clean"],
+        ["github-actions", ".github/workflows/cron-ping.yml", "15 1 * * *", "Nightly Health Ping"],
+        ["github-actions", ".github/workflows/cron-ping.yml", "30 2 * * *", "Nightly Health Ping"],
+        ["github-actions", ".github/workflows/cron-ping.yml", "0 4 * * 0", "Nightly Health Ping"],
+      ],
+    );
+
+    // 2. Legacy + Multi-Spec subfolders with discovery headings & task completion
+    fs.mkdirSync(path.join(dir, ".vibecode", "specs", "checkout-v2"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, ".vibecode", "specs", "requirements.md"),
+      "# Requirements\n\n## R1. Customer intake SLA under 30s\n",
+    );
+    fs.writeFileSync(
+      path.join(dir, ".vibecode", "specs", "checkout-v2", "spec.json"),
+      JSON.stringify({ kind: "feature", title: "Checkout v2" }),
+    );
+    fs.writeFileSync(
+      path.join(dir, ".vibecode", "specs", "checkout-v2", "requirements.md"),
+      "# Checkout v2\n\n## R2. Idempotent webhook retry\n",
+    );
+    fs.writeFileSync(
+      path.join(dir, ".vibecode", "specs", "checkout-v2", "tasks.md"),
+      "# Tasks\n\n- [x] Verify HMAC\n- [ ] Persist receipt\n",
+    );
+
+    const enRunbook = generateHandoverRunbook(dir, "en");
+    assert.deepEqual(enRunbook.warnings, []);
+    assert.match(enRunbook.content, /R1\. Customer intake SLA under 30s/);
+    assert.match(enRunbook.content, /\[checkout-v2\] R2\. Idempotent webhook retry/);
+    assert.match(enRunbook.content, /\*\*checkout-v2\*\* \[feature\] \(1\/2 tasks done\)/);
+    assert.match(enRunbook.content, /\*\*cloudflare\*\* \(`workers\/cron-gold\/cloudflare\.config\.ts`\): `\*\/15 \* \* \* \*` → cron-gold/);
+    assert.match(enRunbook.content, /\*\*vercel\*\* \(`vercel\.cron\.sync\.json`\): `30 2 \* \* \*` → \/api\/cron\/sync/);
+    assert.match(enRunbook.content, /\*\*netlify\*\* \(`netlify\/functions\/cron-clean\.ts`\): `0 4 \* \* 0` → cron-clean/);
+    assert.match(enRunbook.content, /\*\*github-actions\*\* \(`\.github\/workflows\/cron-ping\.yml`\): `15 1 \* \* \*` → Nightly Health Ping/);
+    assert.ok(!enRunbook.content.includes(fakeKey));
+
+    const viRunbook = generateHandoverRunbook(dir, "vi");
+    assert.deepEqual(viRunbook.warnings, []);
+    assert.match(viRunbook.content, /xong 1\/2 việc/);
+    assert.match(viRunbook.content, /Lịch chạy tự động \(Cron Jobs\)/);
+    assert.ok(!viRunbook.content.includes(fakeKey));
+
+    // 3. (#59a & #59b) Generated buildCronWorkerFiles triggers.scheduled({ schedule: "..." }) is extracted,
+    // while commented-out Cloudflare and Netlify schedules are excluded
+    const { buildCronWorkerFiles } = await import("@vibecode/deployers");
+    const genFiles = buildCronWorkerFiles({
+      folder: "workers/gen-cron",
+      name: "gen-cron",
+      schedule: "5 3 * * *",
+      code: "export default {};\n",
+    });
+    for (const gf of genFiles) {
+      const dest = path.join(dir, gf.path);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, gf.content, "utf8");
+    }
+    fs.writeFileSync(
+      path.join(dir, "cloudflare.config.ts"),
+      [
+        '// triggers: { crons: ["0 0 * * *"] }',
+        '/* triggers: [triggers.scheduled({ schedule: "1 1 * * *" })] */',
+        'export default { name: "omni-main", triggers: { crons: ["0 * * * *"] } };',
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(dir, "netlify", "functions", "cron-commented.ts"),
+      [
+        '// export const config = { schedule: "17 1 * * *" };',
+        '/* export default schedule("20 2 * * *", async () => new Response("no")); */',
+        'export default async () => new Response("disabled");',
+      ].join("\n"),
+    );
+    const updatedCrons = extractCrons(dir);
+    assert.equal(
+      updatedCrons.some((c) => c.target === "gen-cron" && c.schedule === "5 3 * * *"),
+      true,
+      "Generated triggers.scheduled({ schedule }) worker must appear in extractCrons",
+    );
+    assert.equal(
+      updatedCrons.some((c) => ["0 0 * * *", "1 1 * * *", "17 1 * * *", "20 2 * * *"].includes(c.schedule)),
+      false,
+      "Commented-out Cloudflare and Netlify cron schedules must be excluded",
+    );
+    const genRunbook = generateHandoverRunbook(dir, "en");
+    assert.match(genRunbook.content, /\*\*cloudflare\*\* \(`workers\/gen-cron\/cloudflare\.config\.ts`\): `5 3 \* \* \*` → gen-cron/);
+    assert.doesNotMatch(genRunbook.content, /cron-commented\.ts/);
+
+    // 3b. Round-3 extractCrons hardening:
+    // - Cloudflare template literals blanked out
+    // - Netlify prefers exported config/handler schedule over local helper object
+    // - GitHub Actions line-by-line O(N) scanner only extracts under top-level on: -> schedule: and ignores run: | scripts
+    fs.writeFileSync(
+      path.join(dir, "cloudflare.config.ts"),
+      [
+        'const docs = `example triggers: { crons: ["9 9 * * *"] }`;',
+        'export default { name: "omni-main", triggers: { crons: ["0 * * * *"] } };',
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(dir, "netlify", "functions", "exported-wins.ts"),
+      [
+        'const defaults = { schedule: "11 11 * * *" };',
+        'export const config = { schedule: "30 4 * * *" };',
+        'export default async () => new Response("ok");',
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(dir, ".github", "workflows", "deploy-with-script.yml"),
+      [
+        "name: Deploy Pipeline",
+        "on:",
+        "  schedule:",
+        '    - cron: "15 2 * * *"',
+        "jobs:",
+        "  build:",
+        "    runs-on: ubuntu-latest",
+        "    steps:",
+        "      - name: Print fake cron",
+        "        run: |",
+        '          echo "- cron: \\"59 23 * * *\\""',
+        '          - cron: "44 4 * * *"',
+      ].join("\n"),
+    );
+    const hardenedCrons = extractCrons(dir);
+    assert.equal(hardenedCrons.some((c) => c.schedule === "9 9 * * *"), false, "Template literal crons must be ignored");
+    assert.equal(hardenedCrons.some((c) => c.file === "netlify/functions/exported-wins.ts" && c.schedule === "30 4 * * *"), true);
+    assert.equal(hardenedCrons.some((c) => c.schedule === "11 11 * * *"), false, "Local defaults.schedule must not beat export const config");
+    assert.equal(hardenedCrons.some((c) => c.file === ".github/workflows/deploy-with-script.yml" && c.schedule === "15 2 * * *"), true);
+    assert.equal(hardenedCrons.some((c) => c.schedule === "44 4 * * *" || c.schedule === "59 23 * * *"), false, "YAML block scalar run: | lines must not be extracted as cron");
+
+    // 3c. Round-4 extractCrons edge cases:
+    // - Static backtick template strings (without ${...}/newlines/code examples) work in Cloudflare & Netlify
+    // - GitHub Actions: same-indent `- cron:` under quoted `'schedule':`, plus `name:` appearing below `on:`
+    fs.writeFileSync(
+      path.join(dir, "cloudflare.config.ts"),
+      [
+        'const docs = `example triggers: { crons: ["9 9 * * *"] }`;',
+        'export default { name: "tpl-worker", triggers: { crons: [`12 6 * * *`] } };',
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(dir, "netlify", "functions", "tpl-netlify.ts"),
+      'export const config = { schedule: `45 5 * * *` };\nexport default async () => new Response("ok");\n',
+    );
+    fs.writeFileSync(
+      path.join(dir, ".github", "workflows", "nightly-bottom-name.yml"),
+      [
+        "on:",
+        "  'schedule':",
+        '  - cron: "0 3 * * *"',
+        "name: Nightly Sweep",
+        "jobs:",
+        "  sweep:",
+        "    runs-on: ubuntu-latest",
+      ].join("\n"),
+    );
+    const r4Crons = extractCrons(dir);
+    assert.equal(r4Crons.some((c) => c.provider === "cloudflare" && c.schedule === "12 6 * * *"), true, "Static backtick Cloudflare cron must be extracted");
+    assert.equal(r4Crons.some((c) => c.schedule === "9 9 * * *"), false, "Example template string must stay excluded");
+    assert.equal(r4Crons.some((c) => c.file === "netlify/functions/tpl-netlify.ts" && c.schedule === "45 5 * * *"), true, "Static backtick Netlify cron must be extracted");
+    assert.equal(
+      r4Crons.some((c) => c.file === ".github/workflows/nightly-bottom-name.yml" && c.schedule === "0 3 * * *" && c.target === "Nightly Sweep"),
+      true,
+      "Same-indent - cron under quoted 'schedule': with bottom name: must resolve Nightly Sweep",
+    );
+
+    // 3d. Round-5 extractCrons:
+    // - Netlify unexported local defaults object is NEVER reported, while `const config = ...; export { config }` is reported
+    // - GitHub Actions flow-style `schedule: [{ cron: "..." }]` and inline `on: { schedule: [{ cron: "..." }] }` are extracted
+    fs.writeFileSync(
+      path.join(dir, "netlify", "functions", "unexported-only.ts"),
+      'const defaults = { schedule: `9 9 * * *` };\nexport default async () => new Response(defaults.schedule);\n',
+    );
+    fs.writeFileSync(
+      path.join(dir, "netlify", "functions", "reexported-config.ts"),
+      'const config = { schedule: `10 6 * * *` };\nexport { config };\nexport default async () => new Response("ok");\n',
+    );
+    fs.writeFileSync(
+      path.join(dir, ".github", "workflows", "flow-schedule.yml"),
+      [
+        "name: Flow Schedule",
+        'on: { schedule: [{ cron: "22 1 * * *" }] }',
+        "jobs:",
+        "  ping:",
+        "    runs-on: ubuntu-latest",
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(dir, ".github", "workflows", "nested-flow-schedule.yml"),
+      [
+        "name: Nested Flow",
+        "on:",
+        '  schedule: [{ cron: "33 2 * * *" }] # inline comment',
+        "jobs:",
+        "  ping:",
+        "    runs-on: ubuntu-latest",
+      ].join("\n"),
+    );
+    const r5Crons = extractCrons(dir);
+    assert.equal(r5Crons.some((c) => c.file === "netlify/functions/unexported-only.ts"), false, "Unexported local schedule must not be extracted");
+    assert.equal(r5Crons.some((c) => c.file === "netlify/functions/reexported-config.ts" && c.schedule === "10 6 * * *"), true);
+    assert.equal(r5Crons.some((c) => c.file === ".github/workflows/flow-schedule.yml" && c.schedule === "22 1 * * *" && c.target === "Flow Schedule"), true);
+    assert.equal(r5Crons.some((c) => c.file === ".github/workflows/nested-flow-schedule.yml" && c.schedule === "33 2 * * *" && c.target === "Nested Flow"), true);
+
+    // 4. (#13) Workspace where .vibecode is a regular file still generates docs/HANDOVER.md without throwing ENOTDIR
+    const fileVibeDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-handover-filevibe-"));
+    try {
+      fs.writeFileSync(path.join(fileVibeDir, ".vibecode"), "plain file\n");
+      fs.writeFileSync(path.join(fileVibeDir, "package.json"), JSON.stringify({ name: "file-vibe-proj" }));
+      const safeRb = generateHandoverRunbook(fileVibeDir, "en");
+      assert.equal(safeRb.relPath, "docs/HANDOVER.md");
+      assert.match(safeRb.content, /No `\.vibecode\/specs\/` files yet\./);
+    } finally {
+      fs.rmSync(fileVibeDir, { recursive: true, force: true });
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("FDE Workbench layout & eval stats normalization: vertical toggles, stacked MCP rows, nowrap pills, and 0 undefined% stats", async () => {
+  const mockKey = "__vibecodeWbLayoutVscode";
+  (globalThis as Record<string, unknown>)[mockKey] = {
+    env: { appName: "Vibecode Studio", language: "vi" },
+    workspace: { getConfiguration: () => ({ get: (_k: string, fb: unknown) => fb }) },
+  };
+  const hook = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === "vscode") {
+        return {
+          url: `data:text/javascript,export const env = globalThis.${mockKey}.env; export const workspace = globalThis.${mockKey}.workspace;`,
+          shortCircuit: true,
+        };
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  try {
+    const { buildFdeWorkbenchHtml } = await import(
+      `../packages/vscode-extension/src/fde/fde-workbench.ts?wb-layout=${Date.now()}`
+    );
+    const html = buildFdeWorkbenchHtml(
+      {
+        nativeTools: true,
+        allowWebFetch: true,
+        commandLoopMode: "ask",
+        mcpServers: [
+          {
+            id: "n8n-local",
+            name: "n8n MCP",
+            url: "http://127.0.0.1:5678/mcp-server/http",
+            enabled: true,
+            access: "ask",
+            onDemandOnly: true,
+          },
+        ],
+        mcpHasToken: { "n8n-local": true },
+        evalSuites: ["a.eval.json", "b.eval.json", "c.eval.json"],
+        evalReports: {
+          // Legacy/partial report missing passRate & p95LatencyMs, with numeric regressions
+          "a.eval.json": { total: 4, passed: 3, regressions: 2 } as never,
+          // Zero-test suite missing passRate & regressions
+          "b.eval.json": { total: 0, passed: 0 } as never,
+          // Full report with array regressions
+          "c.eval.json": {
+            suiteName: "C",
+            filePath: "c.eval.json",
+            ranAt: 1,
+            total: 5,
+            passed: 5,
+            failed: 0,
+            passRate: 100,
+            regressions: ["r1"],
+            p95LatencyMs: 88.4,
+            totalCostUsd: 0,
+            avgCostUsd: 0,
+            warnings: [],
+            results: [],
+          },
+        },
+        traces: [
+          {
+            id: "tr-1",
+            title: "Team run",
+            mode: "team",
+            status: "ok",
+            startedAt: 1,
+            durationMs: 1200,
+            totalInputTokens: 300,
+            totalOutputTokens: 150,
+            totalCostUsd: 0,
+            spans: [],
+          },
+        ],
+        hasWorkspace: true,
+      },
+      "vi",
+    );
+
+    assert.doesNotMatch(html, /undefined|NaN/);
+    assert.match(html, /75% \(3\/4\) · P95 0ms · 2 hồi quy/);
+    assert.match(html, /0% \(0\/0\) · P95 0ms · 0 hồi quy/);
+    assert.match(html, /100% \(5\/5\) · P95 88ms · 1 hồi quy/);
+    assert.match(html, /class="wb-row wb-row-stack"/);
+    assert.match(html, /class="wb-title-row"/);
+    assert.match(html, /\.wb-toggles\s*\{[^}]*flex-direction:\s*column/);
+    assert.match(html, /\.wb-pill\s*\{[^}]*white-space:\s*nowrap/);
+    assert.match(html, /\.wb-btn\s*\{[^}]*white-space:\s*nowrap/);
+  } finally {
+    hook.deregister();
+    delete (globalThis as Record<string, unknown>)[mockKey];
   }
 });

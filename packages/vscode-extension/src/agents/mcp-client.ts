@@ -7,6 +7,8 @@ export interface McpServerConfig {
   readonly enabled: boolean;
   /** "read" auto-runs safe read tools; "ask" prompts on every tool call. */
   readonly access: "read" | "ask";
+  /** When true, only loaded on turns where an active Vibecode Power explicitly requests this serverId. */
+  readonly onDemandOnly?: boolean;
 }
 
 export interface McpToolInfo {
@@ -112,9 +114,33 @@ export function sanitizeMcpServers(raw: unknown): McpServerConfig[] {
       url: parsedUrl.toString(),
       enabled: Boolean(rec.enabled),
       access: rec.access === "read" ? "read" : "ask",
+      ...(rec.onDemandOnly === true ? { onDemandOnly: true } : {}),
     });
   }
   return valid;
+}
+
+/**
+ * Filters MCP server grants for a turn based on role access ("read" vs "edit") and whether the
+ * caller can interactively approve "ask" tools (false for unattended runs and non-ACP CLI adapters).
+ */
+export function filterMcpGrantsForTurn<T extends { readonly config: McpServerConfig }>(
+  grants: readonly T[] | undefined,
+  access: "read" | "edit",
+  opts: { readonly canPromptPerCall: boolean },
+): T[] {
+  if (!grants?.length) return [];
+  return grants.filter(({ config }) => {
+    if (!config.enabled) return false;
+    try {
+      parseMcpServerUrl(config.url);
+    } catch {
+      return false;
+    }
+    if (access === "read") return config.access === "read";
+    if (!opts.canPromptPerCall) return config.access === "read";
+    return true;
+  });
 }
 
 /** Endpoint-bound token lookup: returns undefined if the server origin or canonical endpoint URL changed. */

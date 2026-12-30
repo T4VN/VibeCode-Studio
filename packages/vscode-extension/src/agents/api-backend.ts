@@ -16,13 +16,22 @@ import { classifyAgentError, parseStructured } from "./backends.ts";
 import {
   buildHarnessToolDefinitions,
   executeHarnessTool,
+  isWindowsReservedDevicePath,
   listAllProjectFilesNonSecret,
   type HarnessApprovalFn,
   type HarnessToolExecutionContext,
   type HarnessToolTraceSpan,
 } from "./harness-tools.ts";
 import { listMcpTools, type McpServerConfig, type McpToolInfo } from "./mcp-client.ts";
-import { API_AGENT_LABELS, type AgentBackend, type AgentErrorKind, type AgentResult, type AgentUsage } from "./types.ts";
+import {
+  API_AGENT_LABELS,
+  type AgentBackend,
+  type AgentErrorKind,
+  type AgentMcpServerGrant,
+  type AgentResult,
+  type AgentUsage,
+  type ApprovedCommandPolicy,
+} from "./types.ts";
 import { addAgentUsage, estimateApiCostUsd } from "./usage.ts";
 import { decodeText, isSecretFile, listProjectFiles } from "./workspace-copy.ts";
 
@@ -38,10 +47,12 @@ export interface ApiBackendOptions {
   readonly fetchImpl?: typeof fetch;
   /** Enables native function-calling tools (read_file, edit_file, grep_search, MCP, etc.). */
   readonly nativeTools?: boolean;
+  /** Optional command-loop policy inside WorkspaceCopy; request-level commandPolicy takes precedence. */
+  readonly commandPolicy?: ApprovedCommandPolicy;
   /** Allows opt-in read-only public HTTPS fetch via fetch_docs (still approval-gated). */
   readonly allowWebFetch?: boolean;
   /** Enabled MCP servers and their origin-bound tokens. */
-  readonly mcpServers?: readonly { readonly config: McpServerConfig; readonly token?: string }[];
+  readonly mcpServers?: readonly AgentMcpServerGrant[];
   /** Optional live check before each MCP tool call so disabling a server mid-run takes effect immediately. */
   readonly revalidateMcpServer?: HarnessToolExecutionContext["revalidateMcpServer"];
   /** Optional check called right before the first workspace mutation to record whether prior edits already existed. */
@@ -104,6 +115,7 @@ function assertWritable(rel: string): void {
   const unsafe =
     path.isAbsolute(rel) ||
     /[<>:"|?*\u0000-\u001f]/.test(rel) ||
+    isWindowsReservedDevicePath(rel) ||
     segments.some((s) => !s || /^\.+$/.test(s) || /[. ]$/.test(s) || /^(\.git|git~\d+|node_modules)$/i.test(s)) ||
     isSecretFile(rel);
   if (unsafe) throw new ApiAgentError(tr`Model định ghi vào nơi không được phép: ${rel}`);
@@ -221,7 +233,8 @@ class ProjectView {
   /** Only files from the project list can be added, so a path can never lead anywhere else. */
   add(rel: string): boolean {
     if (this.#shown.has(rel)) return false;
-    const content = this.#files.has(rel) ? readTextFile(this.#cwd, rel) : null;
+    const content =
+      this.#files.has(rel) && !isWindowsReservedDevicePath(rel) ? readTextFile(this.#cwd, rel) : null;
     const size = content === null ? 0 : renderFile(rel, content).length + 2;
     const problem =
       content === null
@@ -283,12 +296,12 @@ async function assertOllamaContext(
 /** Directories inside a workspace copy skipped during atomic checkpoint capture/restore. */
 const CHECKPOINT_SKIP_DIRS = new Set([".git", ".hg", ".svn", "node_modules"]);
 
-interface SavedSymlink {
+export interface SavedSymlink {
   readonly target: string;
   readonly isDirTarget: boolean;
 }
 
-interface CopyCheckpoint {
+export interface CopyCheckpoint {
   readonly dirs: ReadonlySet<string>;
   readonly files: ReadonlyMap<string, Buffer>;
   readonly links: ReadonlyMap<string, SavedSymlink>;
@@ -344,7 +357,7 @@ function walkCopyEntries(
   visit("");
 }
 
-function captureCopyCheckpoint(cwd: string): CopyCheckpoint {
+export function captureCopyCheckpoint(cwd: string): CopyCheckpoint {
   const root = fs.realpathSync(cwd);
   const dirs = new Set<string>();
   const files = new Map<string, Buffer>();
@@ -397,7 +410,7 @@ function recreateSymlink(full: string, saved: SavedSymlink): void {
   }
 }
 
-function restoreCopyCheckpoint(cwd: string, cp: CopyCheckpoint): boolean {
+export function restoreCopyCheckpoint(cwd: string, cp: CopyCheckpoint): boolean {
   let root: string;
   try {
     root = fs.realpathSync(cwd);
@@ -573,9 +586,78 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
           throw new ApiAgentError(tr`Chưa có API key cho ${label}.`, "not-signed-in");
         }
 
+        if (req.disableTools) {
+          const directSystemPrompt = [
+            req.instructions,
+            "Tools, file reads, file writes, shell commands, and web fetches are strictly disabled. Answer directly from the prompt.",
+            ...(req.outputSchema
+              ? [`Answer with only one JSON object that matches this JSON schema:\n${JSON.stringify(req.outputSchema)}`]
+              : []),
+          ].join("\n\n");
+          if (directSystemPrompt.length + req.prompt.length > budget) {
+            throw new ApiAgentError(tr`Bước này quá lớn với ${label}. Hãy thử yêu cầu nhỏ hơn.`);
+          }
+          let userPrompt = req.prompt;
+          for (let attempt = 1; attempt <= 2; attempt++) {
+            let finish: AiFinishReason = "unknown";
+            const text = await streamAiGeneration({
+              provider: opts.provider,
+              apiKey,
+              model: req.model,
+              customBaseUrl: url,
+              systemPrompt: directSystemPrompt,
+              userPrompt,
+              images: req.images,
+              effort: req.effort,
+              fetchImpl,
+              signal,
+              onToken: (delta) => onEvent({ type: "text", delta }),
+              onThinking: (delta) => onEvent({ type: "thinking", delta }),
+              onUsage: (u) => {
+                totalUsage = addAgentUsage(totalUsage, u);
+              },
+              onFinish: (reason) => {
+                finish = reason;
+              },
+            });
+            const ended = finish as AiFinishReason;
+            if (ended === "length") {
+              throw new ApiAgentError(
+                tr`${label} hết chỗ trước khi trả lời xong nên app không ghi gì. Hãy thử yêu cầu nhỏ hơn.`,
+              );
+            }
+            if (ended === "refused") throw new ApiAgentError(tr`${label} từ chối yêu cầu này.`);
+            if (ended !== "stop") {
+              throw new ApiAgentError(
+                tr`Câu trả lời của ${label} bị ngắt giữa chừng nên app không ghi gì. Hãy thử lại.`,
+              );
+            }
+            if (opts.provider === "custom") {
+              const chars = directSystemPrompt.length + userPrompt.length + text.length;
+              await assertOllamaContext(url, req.model, chars, fetchImpl);
+            }
+            if (req.outputSchema) {
+              const structured = parseStructured(undefined, text);
+              if (structured !== undefined) return withUsage({ ...base, status: "ok", text, structured });
+              if (attempt === 2) {
+                throw new ApiAgentError(tr`${label} không trả lời đúng định dạng cần thiết.`);
+              }
+              userPrompt = `${req.prompt}\n\nYour last answer was not valid JSON. Answer with only the JSON object.`;
+              continue;
+            }
+            return withUsage({ ...base, status: "ok", text });
+          }
+        }
+
         if (opts.nativeTools) {
+          const effectiveMcpGrants = req.mcpServers ?? opts.mcpServers ?? [];
+          const effectiveAllowWebFetch = req.allowWebFetch ?? opts.allowWebFetch;
+          const effectiveRequestApproval = req.requestApproval ?? opts.requestApproval;
+          const effectiveRevalidateMcp = req.revalidateMcpServer ?? opts.revalidateMcpServer;
+          const effectiveCommandPolicy = req.commandPolicy ?? opts.commandPolicy;
+
           const mcpTools: Array<{ tool: McpToolInfo; server: McpServerConfig; token?: string }> = [];
-          for (const srv of opts.mcpServers ?? []) {
+          for (const srv of effectiveMcpGrants) {
             if (!srv.config.enabled) continue;
             if (req.access === "read" && srv.config.access !== "read") continue;
             try {
@@ -588,11 +670,16 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
             }
           }
 
-          const allowCommand = req.access === "edit" && Boolean(opts.requestApproval);
+          const allowCommand =
+            req.access === "edit" &&
+            (effectiveCommandPolicy !== undefined
+              ? effectiveCommandPolicy.mode !== "off" &&
+                (effectiveCommandPolicy.mode === "approved-scripts" || Boolean(effectiveRequestApproval))
+              : Boolean(effectiveRequestApproval));
           const toolDefs = buildHarnessToolDefinitions({
             access: req.access,
             allowCommand,
-            allowWebFetch: Boolean(opts.allowWebFetch),
+            allowWebFetch: Boolean(effectiveAllowWebFetch),
             mcpTools,
           });
           const projectFilesSet = await listAllProjectFilesNonSecret(req.cwd);
@@ -609,11 +696,12 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
             cwd: req.cwd,
             access: req.access,
             signal,
-            allowWebFetch: opts.allowWebFetch,
-            requestApproval: opts.requestApproval,
+            commandPolicy: effectiveCommandPolicy,
+            allowWebFetch: effectiveAllowWebFetch,
+            requestApproval: effectiveRequestApproval,
             fetchImpl,
             mcpTools,
-            revalidateMcpServer: opts.revalidateMcpServer,
+            revalidateMcpServer: effectiveRevalidateMcp,
             onBeforeMutate: ensureCheckpoint,
             onBeforeCommand: () => {
               ranCheckCommand = true;
@@ -653,6 +741,9 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
                   messages,
                   tools: toolDefs,
                   effort: req.effort,
+                  onThinking: (delta) => {
+                    if (delta) onEvent({ type: "thinking", delta });
+                  },
                   fetchImpl,
                   signal,
                 });
@@ -790,6 +881,7 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
             fetchImpl,
             signal,
             onToken: (delta) => onEvent({ type: "text", delta }),
+            onThinking: (delta) => onEvent({ type: "thinking", delta }),
             onUsage: (u) => {
               totalUsage = addAgentUsage(totalUsage, u);
             },

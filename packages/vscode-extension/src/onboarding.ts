@@ -140,6 +140,7 @@ export function buildOnboardingPanelHtml(
     font-size: 12px;
     font-weight: 500;
     cursor: pointer;
+    white-space: nowrap;
   }
   .lang-pill:hover { color: var(--vb-bright); }
   .lang-pill.is-on {
@@ -174,6 +175,7 @@ export function buildOnboardingPanelHtml(
     color: var(--vb-accent-text);
     background: var(--vb-accent-soft);
     border: 1px solid var(--vb-accent-border);
+    white-space: nowrap;
   }
   .hero-title {
     margin: 0 0 8px;
@@ -227,7 +229,9 @@ export function buildOnboardingPanelHtml(
     font-size: 14px;
     font-weight: 700;
     cursor: pointer;
+    white-space: nowrap;
   }
+  .mode-tab svg:not(.mode-fillet), .cta svg { flex-shrink: 0; }
   .mode-tab:hover { color: var(--vb-bright); }
   .mode-tab:focus-visible { outline: 2px solid var(--vb-focus); outline-offset: -4px; }
   .is-active .mode-tab { color: var(--vb-accent-text); }
@@ -269,6 +273,7 @@ export function buildOnboardingPanelHtml(
     color: var(--vb-accent-text);
     background: var(--vb-accent-soft);
     border: 1px solid var(--vb-accent-border);
+    white-space: nowrap;
   }
   .card-title {
     margin: 0;
@@ -384,6 +389,8 @@ export function buildOnboardingPanelHtml(
     font-size: 13px;
     font-weight: 500;
     cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
     transition: color 140ms ease, background 140ms ease, border-color 140ms ease;
   }
   .skip-btn:hover {

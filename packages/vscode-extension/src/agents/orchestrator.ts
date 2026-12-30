@@ -1,13 +1,35 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { tr, type AiEffort, type AiImage } from "@vibecode/studio-ui";
+import { captureCopyCheckpoint, restoreCopyCheckpoint, type CopyCheckpoint } from "./api-backend.ts";
 import { runProcess } from "./cli-process.ts";
 import type { CustomRoleStage } from "./custom-roles.ts";
+import { scrubHarnessOutput } from "./harness-tools.ts";
+import {
+  ArbiterTaintedCopyError,
+  MAX_ARBITER_FILES_PER_RUN,
+  resolveSemanticMergeConflicts,
+} from "./merge-arbiter.ts";
+import type {
+  LiveFeedItem,
+  LiveFeedLane,
+  LiveFeedStageId,
+  SteeringQueue,
+  SteerRoleKey,
+} from "./steering-queue.ts";
 import type { UiCheckReport } from "./ui-check.ts";
 import { findSite, type SiteSource } from "./site-server.ts";
 import type { AgentAccess, AgentBackend, AgentErrorKind, AgentResult, AgentUsage } from "./types.ts";
 import { addAgentUsage } from "./usage.ts";
-import { describeChange, pathsOverlap, type FileChange, type WorkspaceCopy } from "./workspace-copy.ts";
+import {
+  describeChange,
+  hashContent,
+  normalizeRelPath,
+  pathsOverlap,
+  type FileChange,
+  type WorkspaceCopy,
+} from "./workspace-copy.ts";
 
 /** The order of roles is fixed in code. Models only fill in each step. */
 
@@ -141,6 +163,8 @@ export interface TeamHooks {
     slot: MemberSlot,
   ): Promise<TeamMember | null>;
   onProgress(line: string): void;
+  /** Optional structured stream for the right-pane AI Live Feed & Flow Board active-stage indicator. */
+  onFeedEvent?(item: LiveFeedItem): void;
 }
 
 export interface TeamLimits {
@@ -194,6 +218,10 @@ export interface TeamRequest {
   readonly approvedScripts?: string;
   /** Optional user-defined specialist roles (presets or free-form) injected into the pipeline. */
   readonly customRoles?: readonly CustomTeamMember[];
+  /** Optional live steering / pause / single-role interrupt controller for interactive runs. */
+  readonly steering?: SteeringQueue;
+  /** When true, attempts read-only AI Semantic Merge Arbiter before falling back to sequential redo on parallel file clashes. */
+  readonly semanticMergeArbiter?: boolean;
 }
 
 export interface TeamOutcome {
@@ -216,6 +244,10 @@ export interface TeamOutcome {
   readonly costUsd?: number;
   /** Set when a later step failed but there are already changes worth keeping. */
   readonly error?: string;
+  /** True when fixRounds stopped early because consecutive rounds hit the exact same failure signature. */
+  readonly circuitBreakerTripped?: boolean;
+  /** Paths merged by the opt-in AI Semantic Merge Arbiter; always require explicit user Diff confirmation on Apply. */
+  readonly arbiterMergedPaths?: readonly string[];
 }
 
 const DECISION_SCHEMA = {
@@ -508,10 +540,109 @@ export function buildReReviewAddendum(previousIssues: readonly ReviewIssue[]): s
 /** What comes after the coding: at least the main reviewer still needs a call. */
 const CALLS_KEPT_FOR_REVIEW = 1;
 const NEAR_CALL_LIMIT = "đã gần hết số lượt gọi AI cho một yêu cầu";
+const ANSI_ESCAPE_RE = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b\[[0-9;?<>=!]*[ -/]*[@-~]|\u001b[ -/]*[0-~]/g;
+const DIAGNOSTIC_SIGNAL_RE =
+  /\b(?:error\s+TS\d+|FAIL\b|AssertionError|SyntaxError|TypeError|ReferenceError|RangeError|URIError|ERR_[A-Z0-9_]+|Exception|lỗi)\b|:\d+:\d+\s*-\s*error\b|^at\s+(?!node:|internal\/).+:\d+(?::\d+)?\)?$|^(?:expected|actual|received)\b|^[+-](?![+-]{2}\s)(?!\s*actual\s+-\s+expected\b)\s*\S|\bexpect\(.*\)\.(?:to|not)\b/i;
+
+export interface FailureSignatureInput {
+  readonly copyDir: string;
+  readonly failedCheck?: CheckResult;
+  readonly seriousIssues?: readonly ReviewIssue[];
+}
+
+function escapeRegExp(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Normalizes check failure output or review diagnostic text by stripping volatile per-run tokens
+ * (ANSI codes, timestamps, test durations, PIDs, ephemeral ports, workspace-copy paths, and hex addresses).
+ */
+export function normalizeFailureDiagnostic(text: string, copyDir: string): string {
+  let out = text
+    .replace(ANSI_ESCAPE_RE, "")
+    .replaceAll("\r\n", "\n")
+    .replace(/\bfile:\/\/\/+(?=[A-Za-z]:)/gi, "")
+    .replace(/\bfile:\/\/(?=\/)/gi, "");
+  const dirVariants = new Set<string>();
+  const addDirForms = (base: string) => {
+    const winDir = base.replaceAll("/", "\\");
+    const posixDir = base.replaceAll("\\", "/");
+    dirVariants.add(base);
+    dirVariants.add(winDir);
+    dirVariants.add(posixDir);
+    dirVariants.add(winDir.replaceAll("\\", "\\\\"));
+  };
+  if (copyDir.trim()) {
+    addDirForms(copyDir);
+    try {
+      addDirForms(fs.realpathSync(copyDir));
+    } catch {
+      // Copy directory may not exist in pure unit tests.
+    }
+  }
+  for (const variant of [...dirVariants].sort((a, b) => b.length - a.length)) {
+    if (variant.length > 1) {
+      out = out.replace(new RegExp(escapeRegExp(variant), "gi"), "<workspace>");
+    }
+  }
+  return out
+    .replace(/vibecode-(?:copy|agent|images|w1b|test)-[A-Za-z0-9_-]+/gi, "<tmp>")
+    .replace(/\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\b/g, "<time>")
+    .replace(/\b\d{1,2}:\d{2}:\d{2}(?:\.\d+)?\b/g, "<time>")
+    .replace(/\bduration_ms\s*:\s*\d+(?:\.\d+)?/gi, "duration_ms: <dur>")
+    .replace(/\b\d+(?:\.\d+)?\s*(?:ms|s|sec|seconds)\b/gi, "<dur>")
+    .replace(/\b(?:pid|port)\s*[:=#]?\s*\d+\b/gi, "<id>")
+    .replace(/\b(?:127\.0\.0\.1|localhost):\d+\b/gi, "localhost:<port>")
+    .replace(/\b0x[0-9a-f]{6,16}\b/gi, "<hex>")
+    .replace(/\\+/g, "/")
+    .replace(/[ \t]+/g, " ")
+    .trim();
+}
+
+/**
+ * Computes a deterministic 24-hex-char SHA-256 failure signature for a round's failed check or
+ * high-severity review issues. Returns null when there is no failure.
+ */
+export function computeFailureSignature(input: FailureSignatureInput): string | null {
+  if (input.failedCheck && !input.failedCheck.passed) {
+    const cmd = input.failedCheck.command.trim();
+    const norm = normalizeFailureDiagnostic(input.failedCheck.output, input.copyDir);
+    const nonEmptyLines = norm
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const signalLines = nonEmptyLines.filter((l) => DIAGNOSTIC_SIGNAL_RE.test(l)).slice(0, 16);
+    const selected = signalLines.length > 0 ? signalLines : nonEmptyLines.slice(-6);
+    const payload = `check:${cmd}\n${selected.join("\n")}`;
+    return hashContent(Buffer.from(payload, "utf8")).slice(0, 24);
+  }
+  const serious = (input.seriousIssues ?? []).filter((i) => i.severity === "high");
+  if (serious.length > 0) {
+    const normalizedIssues = serious
+      .map((issue) => {
+        const file = normalizeRelPath(issue.file) || "general";
+        const msg = normalizeFailureDiagnostic(issue.message, input.copyDir)
+          .replace(/^\[[^\]]+\]\s*/, "")
+          .toLowerCase()
+          .slice(0, 200);
+        return `${file}:${msg}`;
+      })
+      .sort();
+    const payload = `review:\n${[...new Set(normalizedIssues)].join("\n")}`;
+    return hashContent(Buffer.from(payload, "utf8")).slice(0, 24);
+  }
+  return null;
+}
 
 class RunCancelled extends Error {}
 class ReadOnlyViolation extends Error {}
-class TaintedCopyError extends Error {}
+class TaintedCopyError extends Error {
+  constructor(message?: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "TaintedCopyError";
+  }
+}
 
 interface ParallelLaneSplit {
   readonly lane0Paths: ReadonlySet<string>;
@@ -559,10 +690,41 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
   let reviewSummary = "";
   let learned: string[] = [];
   const warnings: string[] = [];
+  const arbiterMergedPaths: string[] = Array.isArray(copy.arbiterMergedPaths)
+    ? [...copy.arbiterMergedPaths]
+    : [];
+  let circuitBreakerTripped = false;
   let replacing: Promise<unknown> = Promise.resolve();
   let declined = false;
   /** While a coder works, `changes` does not have its latest edits yet. */
   let coding = false;
+
+  const emitFeed = (partial: Omit<LiveFeedItem, "id" | "at">): void => {
+    if (!hooks.onFeedEvent) return;
+    hooks.onFeedEvent({
+      id: randomUUID(),
+      at: Date.now(),
+      ...partial,
+      text: scrubHarnessOutput(partial.text),
+      ...(partial.targetPath ? { targetPath: scrubHarnessOutput(partial.targetPath) } : {}),
+    });
+  };
+
+  const pauseGate = async (stageAfter: LiveFeedStageId): Promise<void> => {
+    if (!req.steering) return;
+    await req.steering.waitIfPaused(stageAfter, signal, (paused, st) => {
+      emitFeed({
+        stage: st,
+        lane: "shared",
+        roleLabel: "Team",
+        backendLabel: "Vibecode",
+        kind: "steer",
+        status: paused ? "paused" : "running",
+        text: paused ? tr("Đã tạm dừng sau bước hiện tại.") : tr("Đã tiếp tục lượt chạy."),
+      });
+    });
+    if (signal.aborted) throw new RunCancelled();
+  };
 
   /** Two coders can hit the same limit together. The user is asked once and both use the answer. */
   const replaceMember = (
@@ -608,6 +770,10 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       /** The run goes on without this step when its agent cannot. */
       optional?: boolean;
       instructions?: string;
+      stage?: LiveFeedStageId;
+      lane?: LiveFeedLane;
+      seatKey?: SteerRoleKey;
+      steeredNote?: string;
     } = {},
   ): Promise<AgentResult> => {
     let resume = extra.resume;
@@ -615,6 +781,17 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
     const stop = extra.signal ?? signal;
     const access: AgentAccess = extra.accessOverride ?? (role === "coder" ? "edit" : "read");
     const focusRole: TeamRole = role === "coder" && access === "read" ? "reviewer" : role;
+    const stage: LiveFeedStageId =
+      extra.stage ?? (role === "planner" ? "planner" : role === "coder" ? "coder" : "reviewer");
+    const lane: LiveFeedLane = extra.lane ?? "shared";
+    const seatKey: SteerRoleKey = extra.seatKey ?? role;
+    const targetCwd = extra.cwd ?? copy.dir;
+    const initialSteer =
+      extra.steeredNote !== undefined
+        ? extra.steeredNote
+        : (req.steering?.drainFor(role, lane === "lane-2" ? 1 : lane === "lane-1" ? 0 : undefined) ?? "");
+    const steerNotes: string[] = initialSteer ? [initialSteer] : [];
+
     for (;;) {
       if (stop.aborted) throw new RunCancelled();
       // Also when another agent takes over: an extra step must leave the review its call.
@@ -627,30 +804,132 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       const { backend, model, effort } = member;
       const before = access === "edit" ? null : fingerprint(await copy.changes());
       hooks.onProgress(`${label} · ${backend.label}`);
-      const result = await backend.run(
-        {
-          cwd: extra.cwd ?? copy.dir,
-          access,
-          instructions: [extra.instructions ?? INSTRUCTIONS[role], req.focus?.[focusRole], req.forLearner && LEARNER_FOCUS[focusRole], req.projectNotes]
-            .filter(Boolean)
-            .join("\n\n"),
-          prompt,
-          model,
-          effort,
-          // Reviewers judge the files. Some of them work at the same time in this copy, where images may be put.
-          images: role === "planner" || access === "edit" ? req.images : undefined,
-          resumeSessionId: resume,
-          outputSchema: extra.schema,
-          timeoutMs: limits.roleTimeoutMs,
-          signal: stop,
-        },
-        (event) => {
-          if (event.type === "tool") {
-            hooks.onProgress(`${label} · ${event.name}${event.target ? ` ${event.target}` : ""}`);
-          }
-        },
-      );
+      emitFeed({
+        stage,
+        lane,
+        roleLabel: label,
+        backendLabel: backend.label,
+        model,
+        kind: "stage-start",
+        status: "running",
+        text: `${label} · ${backend.label}`,
+      });
+      const roleStop = new AbortController();
+      const unregisterRole = req.steering ? req.steering.registerActiveRole(seatKey, roleStop) : () => {};
+      const combinedStop = req.steering ? AbortSignal.any([stop, roleStop.signal]) : stop;
+      const stepCheckpoint: CopyCheckpoint | null =
+        access === "edit" && req.steering ? captureCopyCheckpoint(targetCwd) : null;
+      const effectivePrompt =
+        steerNotes.length > 0
+          ? `${prompt}\n\nUser live steering instructions:\n${steerNotes.join("\n")}`
+          : prompt;
+
+      let result: AgentResult;
+      try {
+        result = await backend.run(
+          {
+            cwd: targetCwd,
+            access,
+            instructions: [extra.instructions ?? INSTRUCTIONS[role], req.focus?.[focusRole], req.forLearner && LEARNER_FOCUS[focusRole], req.projectNotes]
+              .filter(Boolean)
+              .join("\n\n"),
+            prompt: effectivePrompt,
+            model,
+            effort,
+            // Reviewers judge the files. Some of them work at the same time in this copy, where images may be put.
+            images: role === "planner" || access === "edit" ? req.images : undefined,
+            resumeSessionId: resume,
+            outputSchema: extra.schema,
+            timeoutMs: limits.roleTimeoutMs,
+            signal: combinedStop,
+          },
+          (event) => {
+            if (event.type === "tool") {
+              hooks.onProgress(`${label} · ${event.name}${event.target ? ` ${event.target}` : ""}`);
+              emitFeed({
+                stage,
+                lane,
+                roleLabel: label,
+                backendLabel: backend.label,
+                model,
+                kind: "tool",
+                status: event.status === "error" || event.status === "denied" ? event.status : "ok",
+                text: `${event.name}${event.target ? ` ${event.target}` : ""}`,
+                targetPath: event.target,
+              });
+            } else if (event.type === "thinking") {
+              emitFeed({
+                stage,
+                lane,
+                roleLabel: label,
+                backendLabel: backend.label,
+                model,
+                kind: "thinking",
+                status: "running",
+                text: event.delta,
+              });
+            } else if (event.type === "text" && !extra.schema) {
+              emitFeed({
+                stage,
+                lane,
+                roleLabel: label,
+                backendLabel: backend.label,
+                model,
+                kind: "text",
+                status: "running",
+                text: event.delta,
+              });
+            }
+          },
+        );
+      } finally {
+        unregisterRole();
+      }
       noteResultUsage(result);
+
+      // Single-role live steering interrupt (parent signal was NOT aborted): restore checkpoint & re-run role.
+      if (roleStop.signal.aborted && !stop.aborted) {
+        if (access === "edit") {
+          let restored = false;
+          if (stepCheckpoint) {
+            try {
+              restored = restoreCopyCheckpoint(targetCwd, stepCheckpoint);
+            } catch {
+              restored = false;
+            }
+          }
+          if (!restored || result.taintedCopy) {
+            throw new TaintedCopyError(
+              tr("Không khôi phục sạch bản sao sau khi ngắt vai đang sửa tệp. Đã dừng lượt chạy để bảo vệ dự án."),
+            );
+          }
+        } else {
+          if (result.taintedCopy) {
+            throw new TaintedCopyError(result.errorMessage ?? tr`${backend.label} bị lỗi.`);
+          }
+          if (before !== null && fingerprint(await copy.changes()) !== before) {
+            throw new ReadOnlyViolation(
+              tr`${backend.label} đã sửa tệp trong khi chỉ được phép đọc. Đã dừng lượt chạy.`,
+            );
+          }
+        }
+        const intNote = req.steering?.consumeInterruptNote(seatKey);
+        if (intNote) steerNotes.push(`- ${intNote}`);
+        resume = undefined;
+        hooks.onProgress(tr`${label} · chạy lại theo chỉ dẫn mới`);
+        emitFeed({
+          stage,
+          lane,
+          roleLabel: label,
+          backendLabel: backend.label,
+          model,
+          kind: "steer",
+          status: "running",
+          text: intNote || tr("Đã ngắt để chạy lại theo chỉ dẫn mới."),
+        });
+        continue;
+      }
+
       if (result.taintedCopy) {
         throw new TaintedCopyError(result.errorMessage ?? tr`${backend.label} bị lỗi.`);
       }
@@ -669,6 +948,15 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       const kind = result.errorKind ?? "other";
       if (kind === "other") throw new Error(message);
       await replaceMember(role, member, kind, message, extra.optional ?? false);
+      emitFeed({
+        stage,
+        lane,
+        roleLabel: label,
+        backendLabel: (extra.useSecondaryCoder ? (secondaryCoder ?? members.coder) : members[role]).backend.label,
+        kind: "stand-in",
+        status: "running",
+        text: tr`${label} · chuyển sang AI dự phòng`,
+      });
       resume = undefined; // Sessions belong to one agent.
     }
   };
@@ -780,6 +1068,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
 
     const beforeMap = new Map((await copy.changes()).map((c) => [c.path, changeToken(c)]));
     const elsewhere = "Another coder is doing these steps right now in a separate copy. Leave them alone:";
+    const parallelSteer = req.steering?.drainForParallelCoders() ?? { lane0: "", lane1: "" };
     const fork = await copy.fork(signal);
     let lane0Paths = new Set<string>();
     try {
@@ -790,6 +1079,10 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
           label: laneLabel(lane),
           useSecondaryCoder: lane === 1,
           signal: AbortSignal.any([signal, stop.signal]),
+          stage: "coder",
+          lane: lane === 0 ? "lane-1" : "lane-2",
+          seatKey: lane === 0 ? "coder-1" : "coder-2",
+          steeredNote: lane === 0 ? parallelSteer.lane0 : parallelSteer.lane1,
         });
       };
       const first = work(0, copy.dir).catch((err: unknown) => {
@@ -813,8 +1106,68 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       const lane1ForkPaths = changedSince(await fork.changes(), beforeMap);
       const clashes = await copy.merge(fork);
       if (clashes.length === 0) {
+        emitFeed({
+          stage: "merge",
+          lane: "shared",
+          roleLabel: "Merge",
+          backendLabel: "merge3",
+          kind: "stage-start",
+          status: "ok",
+          text: tr("Đã gộp sạch thay đổi từ 2 nhánh viết song song."),
+        });
         return { lane0Paths, lane1Paths: lane1ForkPaths };
       }
+
+      const uniqueClashCount = new Set(clashes.map(normalizeRelPath).filter(Boolean)).size;
+      const availableArbiterBudget = limits.agentCalls - CALLS_KEPT_FOR_REVIEW - 1 - agentCalls;
+      if (
+        req.semanticMergeArbiter &&
+        uniqueClashCount > 0 &&
+        uniqueClashCount <= MAX_ARBITER_FILES_PER_RUN &&
+        availableArbiterBudget >= uniqueClashCount
+      ) {
+        hooks.onProgress(tr`Đang nhờ Trọng tài AI gộp xung đột trên ${clashes.slice(0, 3).join(", ")}`);
+        const arbiterOut = await resolveSemanticMergeConflicts({
+          copy,
+          fork,
+          clashes,
+          arbiter: members.reviewer,
+          taskSummary: current.summary,
+          signal,
+          timeoutMs: limits.roleTimeoutMs,
+          maxCalls: uniqueClashCount,
+        });
+        agentCalls += arbiterOut.callsUsed;
+        if (arbiterOut.usage) {
+          if (!arbiterOut.usage.local) sawNonLocal = true;
+          totalUsage = addAgentUsage(totalUsage, arbiterOut.usage);
+          if (sawNonLocal && totalUsage?.local) {
+            const { local: _local, ...rest } = totalUsage;
+            totalUsage = rest;
+          }
+        }
+        if (typeof arbiterOut.costUsd === "number" && Number.isFinite(arbiterOut.costUsd) && arbiterOut.costUsd >= 0) {
+          totalCostUsd = (totalCostUsd ?? 0) + arbiterOut.costUsd;
+        }
+        if (arbiterOut.ok) {
+          copy.noteArbiterMergedPaths?.(arbiterOut.mergedPaths);
+          for (const p of arbiterOut.mergedPaths) {
+            if (!arbiterMergedPaths.includes(p)) arbiterMergedPaths.push(p);
+          }
+          emitFeed({
+            stage: "merge",
+            lane: "shared",
+            roleLabel: "Merge Arbiter",
+            backendLabel: members.reviewer.backend.label,
+            model: members.reviewer.model,
+            kind: "stage-start",
+            status: "ok",
+            text: tr`Trọng tài AI đã gộp ${arbiterOut.mergedPaths.join(", ")} (cần bạn xem Diff trước khi áp dụng).`,
+          });
+          return { lane0Paths, lane1Paths: lane1ForkPaths };
+        }
+      }
+
       hooks.onProgress(tr`Hai người cùng sửa ${clashes.slice(0, 3).join(", ")}. Đang làm lại phần thứ hai`);
     } finally {
       await fork.dispose().catch(() => {});
@@ -855,14 +1208,22 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
     return results;
   };
 
-  const outcome = (status: TeamOutcome["status"]): TeamOutcome => ({
-    status, plan, decision, changes, checks, issues, reviewSummary, learned, agentCalls,
-    checkedScripts: scriptsOf(copy.readCopied("package.json")),
-    checkedSite: findSite(copy.dir),
-    ...(warnings.length > 0 ? { warnings } : {}),
-    ...(totalUsage ? { usage: totalUsage } : {}),
-    ...(totalCostUsd !== undefined ? { costUsd: totalCostUsd } : {}),
-  });
+  const outcome = (status: TeamOutcome["status"]): TeamOutcome => {
+    const changedPathSet = new Set(changes.map((c) => normalizeRelPath(c.path)));
+    const retainedArbiterPaths = arbiterMergedPaths.filter((p) =>
+      changedPathSet.has(normalizeRelPath(p)),
+    );
+    return {
+      status, plan, decision, changes, checks, issues, reviewSummary, learned, agentCalls,
+      checkedScripts: scriptsOf(copy.readCopied("package.json")),
+      checkedSite: findSite(copy.dir),
+      ...(warnings.length > 0 ? { warnings } : {}),
+      ...(totalUsage ? { usage: totalUsage } : {}),
+      ...(totalCostUsd !== undefined ? { costUsd: totalCostUsd } : {}),
+      ...(circuitBreakerTripped ? { circuitBreakerTripped: true } : {}),
+      ...(retainedArbiterPaths.length > 0 ? { arbiterMergedPaths: [...retainedArbiterPaths] } : {}),
+    };
+  };
 
   try {
     // 0a. Optional Decision Gate inspects existing reusable modules and potential conflicts before planning.
@@ -880,6 +1241,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
           label: tr("Kiểm tra trước khi làm"),
           optional: true,
           instructions: DECISION_INSTRUCTIONS,
+          stage: "decision-gate",
         });
         const parsed = readDecision(rawDecision.structured);
         if (parsed.conflicts.length > 0) {
@@ -890,6 +1252,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
           decision = { ...parsed, resolution: "none" };
         }
       });
+      await pauseGate("decision-gate");
     }
     const decisionBlock = decision ? formatDecisionBlock(decision) : "";
 
@@ -904,6 +1267,9 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
         const text = (await callCustomRole(custom, briefPrompt)).text.trim();
         if (text) preBriefs.push(`### ${custom.name}\n${text}`);
       });
+    }
+    if (customRoles.some((r) => r.stage === "before-plan")) {
+      await pauseGate("before-plan");
     }
     const briefBlock = preBriefs.length > 0 ? `\n\nSpecialist briefs:\n${preBriefs.join("\n\n")}` : "";
 
@@ -927,6 +1293,7 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       }
       planPrompt = `${request}\n\nPrevious plan:\n${formatPlan(current)}\n\nThe user wants this changed:\n${planChoice.feedback}`;
     }
+    await pauseGate("planner");
 
     const task = `User request:\n${req.prompt}${decisionBlock}${briefBlock}\n\nApproved plan:\n${formatPlan(plan)}`;
     let approvedScripts = req.approvedScripts ?? scriptsOf(copy.readCopied("package.json"));
@@ -935,6 +1302,70 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
     let feedback = "";
     let lastSetupResults: CheckResult[] = [];
     let previousSerious: readonly ReviewIssue[] = [];
+    let lastFailureSig: string | null = null;
+    let identicalHits = 0;
+    let pivotedOnIdenticalFailure = false;
+    let useAlternateCoderForNextFix = false;
+    let warnAntiLoopOnNextFix = false;
+
+    const handleFailureSignature = (sig: string | null, canContinueFix: boolean, needsReviewCallAfterFix: boolean): "continue" | "trip" => {
+      warnAntiLoopOnNextFix = false;
+      if (!sig) {
+        lastFailureSig = null;
+        identicalHits = 0;
+        return "continue";
+      }
+      if (sig === lastFailureSig) identicalHits++;
+      else {
+        lastFailureSig = sig;
+        identicalHits = 1;
+      }
+      // identicalHits === 1: initial round failure (0 fix rounds attempted yet).
+      if (identicalHits < 2) return "continue";
+
+      // identicalHits === 2: 1st fix round failed with the exact same signature -> warn anti-loop & pivot if secondaryCoder exists.
+      if (identicalHits === 2) {
+        warnAntiLoopOnNextFix = true;
+        const hasDistinctSecondary = Boolean(secondaryCoder && secondaryCoder.backend.id !== members.coder.backend.id);
+        const enoughCalls = needsReviewCallAfterFix
+          ? agentCalls < limits.agentCalls - CALLS_KEPT_FOR_REVIEW
+          : agentCalls < limits.agentCalls - 1;
+        if (!pivotedOnIdenticalFailure && hasDistinctSecondary && canContinueFix && enoughCalls) {
+          pivotedOnIdenticalFailure = true;
+          useAlternateCoderForNextFix = true;
+          coderSession = undefined;
+          const pivotMsg = tr("Cùng một lỗi lặp lại sau lượt sửa đầu — chuyển cho AI viết code thứ hai đổi hướng xử lý");
+          hooks.onProgress(pivotMsg);
+          emitFeed({
+            stage: "coder",
+            lane: "shared",
+            roleLabel: tr(ROLE_NAMES.coder),
+            backendLabel: secondaryCoder!.backend.label,
+            model: secondaryCoder!.model,
+            kind: "stand-in",
+            status: "running",
+            text: pivotMsg,
+          });
+        }
+        return "continue";
+      }
+
+      // identicalHits >= 3: 2 consecutive fix rounds failed with the exact same signature -> trip circuit breaker!
+      circuitBreakerTripped = true;
+      const tripWarning = tr("Đã dừng vòng tự sửa sớm vì cùng một lỗi xuất hiện liên tiếp mà chưa đổi được hướng giải quyết.");
+      if (!warnings.includes(tripWarning)) warnings.push(tripWarning);
+      hooks.onProgress(tripWarning);
+      emitFeed({
+        stage: "done",
+        lane: "shared",
+        roleLabel: "Circuit-Breaker",
+        backendLabel: "Vibecode",
+        kind: "warning",
+        status: "error",
+        text: tripWarning,
+      });
+      return "trip";
+    };
 
     // 2. Code, check and review, with a shared number of fix rounds.
     for (let fixes = 0; ; fixes++) {
@@ -943,18 +1374,25 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
       if (fixes === 0 && plan.lanes) {
         parallelSplit = await codeInParallel(task, plan, plan.lanes);
       } else {
+        const useAlt = useAlternateCoderForNextFix;
+        useAlternateCoderForNextFix = false;
+        const activeCoderMember = useAlt ? (secondaryCoder ?? members.coder) : members.coder;
         const coded = await callRole(
           "coder",
           feedback
             ? `${task}\n\nYour changes are already in this folder (${changes.map((c) => c.path).join(", ")}). Fix these problems:\n${feedback}`
             : task,
-          { resume: coderBackend === members.coder.backend.id ? coderSession : undefined },
+          {
+            useSecondaryCoder: useAlt,
+            resume: !useAlt && coderBackend === activeCoderMember.backend.id ? coderSession : undefined,
+          },
         );
         coderSession = coded.sessionId;
-        coderBackend = members.coder.backend.id;
+        coderBackend = activeCoderMember.backend.id;
       }
       changes = await copy.changes();
       coding = false;
+      await pauseGate("coder");
       const afterCodeNotes: string[] = [];
       for (const custom of customRoles.filter((r) => r.stage === "after-code")) {
         if (custom.access === "edit") coding = true;
@@ -1026,9 +1464,29 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
           }));
         }
         const failed = checks.find((c) => !c.passed);
-        if (failed && allowed && canFix) {
-          feedback = `The command \`${failed.command}\` failed:\n${failed.output}`;
-          continue;
+        for (const chk of checks) {
+          emitFeed({
+            stage: "checks",
+            lane: "shared",
+            roleLabel: tr("Kiểm tra"),
+            backendLabel: "Shell (Copy)",
+            kind: "check",
+            status: chk.passed ? "ok" : "error",
+            text: `${chk.command} (${chk.passed ? "OK" : "FAIL"})`,
+          });
+        }
+        await pauseGate("checks");
+        if (failed && allowed) {
+          const checkSig = computeFailureSignature({ copyDir: copy.dir, failedCheck: failed });
+          const cbAction = handleFailureSignature(checkSig, canFix, false);
+          if (cbAction === "trip") return outcome("done");
+          if (canFix) {
+            const antiLoopPrefix = warnAntiLoopOnNextFix
+              ? "CIRCUIT-BREAKER NOTICE: Two consecutive attempts failed with the exact same error below. Do NOT repeat minor tweaks to the same lines; inspect the root cause and fix the underlying contract.\n\n"
+              : "";
+            feedback = `${antiLoopPrefix}The command \`${failed.command}\` failed:\n${failed.output}`;
+            continue;
+          }
         }
       }
 
@@ -1134,12 +1592,23 @@ export async function runTeam(req: TeamRequest): Promise<TeamOutcome> {
         }, 0);
       }
       const serious = issues.filter((i) => i.severity === "high");
+      await pauseGate("reviewer");
+      if (serious.length === 0) return outcome("done");
+      const reviewSig = computeFailureSignature({ copyDir: copy.dir, seriousIssues: serious });
+      const cbReviewAction = handleFailureSignature(reviewSig, canFix, true);
+      if (cbReviewAction === "trip") return outcome("done");
       // The extra reviews may have used calls since then. A fix takes one, and its review another.
-      if (serious.length === 0 || !canFix || agentCalls >= limits.agentCalls - CALLS_KEPT_FOR_REVIEW) return outcome("done");
+      if (!canFix || agentCalls >= limits.agentCalls - CALLS_KEPT_FOR_REVIEW) return outcome("done");
       previousSerious = serious;
-      feedback = serious.map((i) => `- ${i.file}: ${i.message}`).join("\n");
+      const antiLoopReviewPrefix = warnAntiLoopOnNextFix
+        ? "CIRCUIT-BREAKER NOTICE: Two consecutive attempts left the exact same high-severity issues unresolved. Re-examine the root cause instead of repeating the previous patch.\n\n"
+        : "";
+      feedback = `${antiLoopReviewPrefix}${serious.map((i) => `- ${i.file}: ${i.message}`).join("\n")}`;
     }
   } catch (err) {
+    if (err instanceof ArbiterTaintedCopyError) {
+      throw new TaintedCopyError(err.message, { cause: err.cause ?? err });
+    }
     if (err instanceof ReadOnlyViolation || err instanceof TaintedCopyError) throw err;
     if (coding) {
       // Keep what the coder did so far. Earlier checks and reviews do not describe it.

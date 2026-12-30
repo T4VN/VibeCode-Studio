@@ -99,7 +99,10 @@ test("alwaysAsks covers secrets, self-running configs, AI instructions, memory a
 test("keys of common services are found, and hidden from an AI", () => {
   // Put together here, so that no text in this file looks like a key.
   const keys = [
-    ["sk", "live", "a1".repeat(12)].join("_"), ["gsk", "b2".repeat(24)].join("_"), ["hf", "c3".repeat(17)].join("_"),
+    ["sk", "live", "a1".repeat(12)].join("_"), ["sk", "live", "a1".repeat(12)].join("-"),
+    ["sk", "test", "a1".repeat(12)].join("-"), ["rk", "live", "a1".repeat(12)].join("-"),
+    ["sk", "test", "abcdefghijklmnopqrst"].join("_"),
+    ["gsk", "b2".repeat(24)].join("_"), ["hf", "c3".repeat(17)].join("_"),
     ["npm", "d4".repeat(18)].join("_"), ["glpat", "e5".repeat(10)].join("-"), ["xai", "f6".repeat(30)].join("-"),
     ["sk", "or", "v1", "a7".repeat(32)].join("-"), ["SG", "b8".repeat(11), "c9".repeat(21)].join("."),
   ];
@@ -108,7 +111,17 @@ test("keys of common services are found, and hidden from an AI", () => {
     const hidden = hideSecrets(`const k = "${key}"; run();`);
     assert.ok(!hidden.includes(key) && hidden.endsWith('"; run();'), hidden);
   }
-  assert.deepEqual(scanFilesForLeakedSecrets([{ path: "a.js", content: 'const k = "sk_test_x"; npm_config_cache; hf_hub' }]), []);
+  assert.deepEqual(
+    scanFilesForLeakedSecrets([
+      {
+        path: "a.js",
+        content:
+          'const k = "sk_test_x"; const h = "sk-test-short"; const slug = "sk-test-internationalization"; const rkSlug = "rk-live-configurationcheck"; npm_config_cache; hf_hub',
+      },
+    ]),
+    [],
+  );
+  assert.equal(hideSecrets("workflow sk-test-internationalization"), "workflow sk-test-internationalization");
 });
 
 const jwt = (payload: object) =>
@@ -169,6 +182,20 @@ test("the whole private key is hidden, not only its first line", () => {
     assert.doesNotMatch(hidden, /MIIE|PRIVATE KEY-----/);
     if (key.includes(end)) assert.match(hidden, /NEXT=1/);
   }
+});
+
+test("Round-3 CWE-200: hideSecrets always masks local/Docker database URIs while preserving Stripe slug exemption", () => {
+  const dockerUri = "postgres://app:s3cr3tPass@db:5432/app";
+  const localUri = "postgres://app:s3cr3tPass@localhost:5432/app";
+  // scanFilesForLeakedSecrets keeps its localhost/Docker-service exemption:
+  assert.deepEqual(scanFilesForLeakedSecrets([{ path: "dev.ts", content: `${dockerUri}\n${localUri}` }]), []);
+  // hideSecrets MUST mask both passwords so they are never sent to AI prompts/logs:
+  assert.doesNotMatch(hideSecrets(dockerUri), /s3cr3tPass/);
+  assert.match(hideSecrets(dockerUri), /\[Database Connection URI hidden\]/);
+  assert.doesNotMatch(hideSecrets(localUri), /s3cr3tPass/);
+  assert.match(hideSecrets(localUri), /\[Database Connection URI hidden\]/);
+  // Stripe plain lowercase hyphenated slug exemption still applies in hideSecrets:
+  assert.equal(hideSecrets("const id = 'sk-test-internationalization';"), "const id = 'sk-test-internationalization';");
 });
 
 test("grep finds the same new keys as the app", (t) => {

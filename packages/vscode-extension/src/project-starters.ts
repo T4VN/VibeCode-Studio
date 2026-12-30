@@ -94,10 +94,23 @@ export class ProjectStarters {
   }
 
   async #pick(): Promise<StarterId | undefined> {
-    const picked = await vscode.window.showQuickPick(
-      listStarters().map(({ id, title, hint }) => ({ id, label: title, detail: hint })),
-      { title: tr("Tạo ứng dụng mới") },
-    );
+    const all = listStarters();
+    const groups: readonly { readonly category: "basic" | "team" | "fde"; readonly heading: string }[] = [
+      { category: "basic", heading: tr("Mẫu cơ bản") },
+      { category: "team", heading: tr("Không gian nhóm tự chủ") },
+      { category: "fde", heading: tr("Mẫu thực chiến FDE") },
+    ];
+    const separatorKind = vscode.QuickPickItemKind?.Separator ?? -1;
+    const items: Array<vscode.QuickPickItem & { readonly id?: StarterId }> = [];
+    for (const group of groups) {
+      const matching = all.filter((s) => (s.category ?? "basic") === group.category);
+      if (matching.length === 0) continue;
+      items.push({ label: group.heading, kind: separatorKind });
+      for (const { id, title, hint } of matching) {
+        items.push({ id, label: title, detail: hint });
+      }
+    }
+    const picked = await vscode.window.showQuickPick(items, { title: tr("Tạo ứng dụng mới") });
     return picked?.id;
   }
 

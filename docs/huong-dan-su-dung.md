@@ -40,13 +40,16 @@ Không cần đăng nhập tài khoản T4VN để dùng AI.
 
 ![Màn hình chào mừng với ba chế độ Teach, Vibe và FDE cùng nút chọn ngôn ngữ](images/huong-dan/chao-mung-3-che-do.png)
 
-Khi chưa mở dự án, hoặc thư mục còn trống, tab **Trợ lý** hiện **Tạo ứng dụng mới**: ở chế độ **Teach** và **Vibe** bạn thấy 3 mẫu web phổ thông, còn khi chuyển sang chế độ **FDE** (hoặc mở trong **FDE Workbench**) bạn thấy 3 mẫu thực chiến FDE:
+Khi chưa mở dự án, hoặc thư mục còn trống, tab **Trợ lý** hiện **Tạo ứng dụng mới**: ở chế độ **Teach** và **Vibe** bạn thấy 3 mẫu web phổ thông, bên dưới có nhóm **Không gian nhóm tự chủ** (chạy ngay trên tài khoản Cloudflare Workers + D1 của bạn, kèm sẵn quy trình `.n8n.json` và bộ Eval mẫu), còn khi chuyển sang chế độ **FDE** (hoặc mở trong **FDE Workbench**) bạn thấy thêm 3 mẫu thực chiến FDE:
 
 | Mẫu | Có gì |
 |---|---|
 | **Trang giới thiệu** | HTML, CSS và JS thuần, có giao diện sáng và tối |
 | **Web app React** | React, TypeScript và Vite. Cần Node.js và cài thư viện một lần |
 | **Cửa hàng online** | Sản phẩm mẫu, giỏ hàng tính tiền và khung các trang chính sách |
+| **Lịch nội dung & phân công nhóm** *(Không gian nhóm)* | Bảng kế hoạch bài viết 4 cột lưu trên Cloudflare D1 (tự lùi về dữ liệu mẫu khi chạy thử trên máy) + đồng bộ webhook n8n |
+| **Bảng chốt thiết kế & phương án** *(Không gian nhóm)* | So sánh phương án, bình chọn và khóa quyết định của nhóm bằng `TEAM_PASSCODE` trên Cloudflare D1 |
+| **Trang sự kiện & gom câu hỏi Q&A** *(Không gian nhóm)* | Biểu mẫu đăng ký tham dự, bình chọn câu hỏi trực tiếp trên Cloudflare D1 và đồng bộ n8n |
 | **RAG Chatbot tài liệu nội bộ** *(FDE)* | Giao diện hỏi đáp tài liệu mẫu kèm bộ kiểm thử Golden Dataset `.eval.json` |
 | **Tự động hóa Hybrid (0-token)** *(FDE)* | Form tiếp nhận nối Cloudflare Worker `/api/intake` (`cf dev`) và quy trình n8n mẫu |
 | **Cổng vận hành nội bộ — Ops Portal** *(FDE)* | Bảng theo dõi tác vụ nội bộ, dữ liệu mẫu và bài kiểm thử Eval cục bộ |
@@ -248,6 +251,7 @@ Khi AI đang làm, nút gửi đổi thành nút **Dừng** (hình vuông). Bấ
 - Trong danh sách, chữ **chưa áp dụng tệp** cho biết cuộc đó còn thay đổi đang chờ bạn. Chấm màu ở biểu tượng đồng hồ báo có cuộc khác cần để ý.
 - App giữ tối đa 30 cuộc gần nhất của mỗi dự án, trong khoảng 2 MB. Cuộc cũ nhất tự rời danh sách trước, và mỗi cuộc giữ 40 tin gần nhất.
 - **Quay lại bước trước:** bấm mũi tên cong trên tin nhắn của bạn. Tin đó và mọi thứ sau nó rời khỏi chat, chữ trở về ô nhập để bạn sửa. Nếu sau đó đã áp dụng tệp, app hỏi có khôi phục tệp luôn không. Cách này vẫn dùng được sau khi mở lại app, trừ tệp chứa khóa bí mật và tệp lớn hơn 5 MB.
+- **Nén gọn hội thoại dài (`/compact`):** khi cuộc trò chuyện đã dài và tốn nhiều token, gõ `/compact` trong ô chat. App tóm tắt các tin nhắn cũ (đã che sạch khóa bí mật hai chiều), giữ nguyên các tin gần nhất, giữ nguyên thẻ cuộc họp **Meeting** đang chờ chốt cùng toàn bộ khả năng **Hoàn tác** của những tệp bạn đã áp dụng trước đó, và đặt lại phiên nối tiếp của CLI để lượt sau nhẹ và nhanh hơn.
 
 ### Gửi kèm ảnh và tệp
 
@@ -273,7 +277,7 @@ Khi bạn đang dùng chương trình khác, app báo qua thông báo của máy
 |---|---|
 | **Plan only** | Xem dự án và viết kế hoạch, không đề xuất tệp. Ưng thì bấm **Làm theo kế hoạch này** |
 | **Ask me** (mặc định) | Đề xuất tệp để bạn xem và tự bấm áp dụng |
-| **Accept edits** | Áp dụng ngay khi trả lời xong, có nút **Hoàn tác**. Tệp thường chứa khóa bí mật, tệp có thể tự chạy lệnh (như `.vscode/tasks.json`, `.github/workflows/*`) và tệp ghi chú / quy tắc cho AI (`.vibecode/memory.md`, `.vibecode/workflows/*`, `AGENTS.md`, `CLAUDE.md`, `.cursorrules`…) vẫn luôn chờ bạn bấm |
+| **Accept edits** | Áp dụng ngay khi trả lời xong, có nút **Hoàn tác**. Tệp thường chứa khóa bí mật, tệp có thể tự chạy lệnh (như `.vscode/tasks.json`, `.github/workflows/*`), tệp đặc tả / mẫu đặc tả / hooks / Eval (`.vibecode/specs/*`, `.vibecode/spec-templates/*`, `.vibecode/hooks.json`, `.vibecode/evals/*`), tệp ghi chú / quy tắc cho AI (`.vibecode/memory.md`, `.vibecode/workflows/*`, `AGENTS.md`, `CLAUDE.md`, `.cursorrules`…) và tệp do AI Trọng tài gộp vẫn luôn chờ bạn bấm |
 
 Lựa chọn này dành cho Chat và chế độ **Solo** của tab Đặc tả. Chế độ **Meeting**, Team và Autopilot luôn chờ bạn bấm **Áp dụng**.
 
@@ -285,7 +289,7 @@ Sau khi bạn bấm **Áp dụng** hoặc **Áp dụng tất cả**, app có th�
 - Khi bạn tự bấm áp dụng đủ các tệp của tin nhắn, lệnh đã chọn chạy ngay mà không khóa ô nhập chat; bấm **Dừng kiểm tra** nếu muốn dừng. Với tệp do **Accept edits** tự ghi hoặc khi bạn mới áp dụng một phần, thẻ dừng ở nút **Chạy kiểm tra** để chờ bạn bấm.
 - Nếu có chạy bộ **AI Eval**, thẻ hiện rõ số bộ, số ca đạt/tổng, độ trễ P95, số ca hồi quy và chi phí ước tính; khi có ca Eval chưa đạt, thẻ báo lỗi kèm nút **Mở FDE Workbench** và **Chạy kiểm tra**. Nếu lệnh dòng lệnh báo lỗi, thẻ hiện dòng lỗi chính kèm nút **Nhờ AI sửa**. Nếu `package.json` hoặc cách mở trang web thay đổi so với lần bạn duyệt trước đó, app hỏi lại (**Chạy và lưu duyệt** hoặc **Bỏ qua lần này**). Khi **Xem thử** đang chạy sẵn cùng thư mục, **UI Check** mở ngay địa chỉ đó mà không bật thêm máy chủ thứ hai.
 
-### Quy trình riêng (`/tên-riêng`)
+### Quy trình riêng (`/tên-riêng`), Vibecode Powers và Event Hooks
 
 Nếu có những yêu cầu dài bạn hay gõ lặp lại (như kiểm tra trước khi tạo PR, rà soát bản dịch, viết test theo chuẩn riêng), hãy biến chúng thành lệnh `/tên-riêng`:
 
@@ -293,6 +297,9 @@ Nếu có những yêu cầu dài bạn hay gõ lặp lại (như kiểm tra tr�
 2. Chọn nơi lưu: **Dự án này (.vibecode/workflows)** để đi cùng mã nguồn, hoặc **Máy này (dùng cho mọi dự án)**.
 3. Đặt tên lệnh không dấu (ví dụ `kiem-tra-pr`) và tiêu đề ngắn, rồi viết yêu cầu chi tiết trong tệp `.md` vừa mở và lưu lại. Nếu viết `$ARGUMENTS` trong tệp, phần chữ bạn gõ thêm sau `/kiem-tra-pr ...` sẽ được chèn vào đúng chỗ đó.
 4. Từ lần sau, gõ `/kiem-tra-pr` trong ô chat (có thể gõ kèm `@tệp` phía sau) rồi nhấn `Enter`. Muốn sửa hoặc xóa, chọn **Quản lý quy trình riêng** (**Mở tệp để sửa** hoặc **Xóa quy trình**). App không gửi tệp quy trình nếu phát hiện có khóa bí mật bên trong.
+
+- **Vibecode Powers (tự gợi ý theo tệp hoặc từ khóa):** nếu bạn thêm phần đầu YAML ngắn ở đầu tệp `.vibecode/workflows/<tên>.md` (gồm `title`, `triggers: [".sql", "d1"]`, `mcp: ["id-mcp-da-bat"]`, `autoActivate: true` hoặc `false`), khi bạn mở tệp khớp hoặc hỏi đúng chủ đề đó, một nhãn Power nhỏ sẽ hiện ngay phía trên ô chat (bấm ✕ để tắt cho lượt này, hoặc bấm `+` để bật Power gợi ý). Các máy chủ MCP đặt chế độ **Theo Power** trong **FDE Workbench** chỉ được nạp đúng vào những lượt có Power gọi tên chúng, giúp tiết kiệm token ở các lượt chat thường.
+- **Event Hooks cục bộ an toàn (`.vibecode/hooks.json`, tắt sẵn):** khi bạn chủ động bật `vibecode.hooks.enabled` trong cài đặt chung (hoặc chạy lệnh `/` > **Tự kiểm tra khi lưu hoặc commit (Hooks)**) trong thư mục đã tin cậy, dự án có thể khai báo kiểm tra tự động khi lưu tệp (`onSave`), khi đánh dấu xong một việc trong đặc tả (`onTaskDone`), hoặc trước khi nhờ AI viết lời commit (`onBeforeCommit`, cũng có thể chạy tay bằng **Chạy kiểm tra trước khi commit**). Hook chạy lệnh kiểm tra (`check`) luôn đối chiếu đúng danh sách lệnh và `package.json` bạn đã duyệt (0 tốn token AI); Hook nhắc AI rà soát khi lưu tệp (`onSave` + `prompt`) chỉ hiện thẻ gợi ý 1-click (**0 token** cho tới khi bạn bấm) và luôn đề xuất thay đổi ở chế độ **Ask me**.
 
 ### Token, chi phí ước tính và hạn mức
 
@@ -319,6 +326,7 @@ Vào **Cài đặt > Đội AI** (hoặc mở menu **Chat / Team / Autopilot** d
 
 ![Bàn phân vai AI mở ở khung bên phải với khay AI đã kết nối, các làn viết code song song và AI dự phòng](images/huong-dan/ban-phan-vai-ai.png)
 
+- **Chuyển giữa Bảng cột và Sơ đồ luồng (`Flow ↔ Board`):** ngay trên thanh đầu của **Bàn phân vai AI**, bấm chuyển giữa **Bảng cột** và **Sơ đồ luồng**. Ở chế độ **Sơ đồ luồng**, toàn bộ quy trình `Họp đặc tả → Cổng quyết định → Lập kế hoạch → Viết code 1 / 2 → Gộp & Sau viết code → Chạy kiểm tra → Kiểm tra & Rà soát → Xem Diff & Áp dụng` hiện thành sơ đồ đường ống trực quan (có thu phóng `75% | 100% | Vừa khung`, kéo nền dịch chuyển, bấm vào chặng bất kỳ để mở ngăn chỉnh sửa trượt bên phải, nhấn `Esc` lần đầu để đóng ngăn chỉnh sửa và lần hai để đóng bàn). Khi đội AI đang chạy, chặng hiện tại tự sáng mạch trực tiếp trên sơ đồ.
 - **Kéo thả hoặc bấm chọn:** kéo thẻ từ khay **AI đã kết nối** thả vào ghế **Lập kế hoạch** (*Họp: Sản phẩm*), **Làn 1 (Viết code chính)** (*Họp: Kỹ thuật*), **Làn 2 (Người viết thứ hai)** hoặc **Rà soát** (*Họp: Rủi ro*), hoặc bấm thẳng vào ghế để chọn AI và model (như **Claude Code · Opus 5.6** hoặc **Giống AI trả lời**). Danh sách chỉ hiện AI đã đăng nhập hoặc đã có API key.
 - **Các công tắc theo từng chặng:** **Kiểm tra xung đột và dùng lại code** ở chặng 1, **Cho hai người viết code cùng lúc** ở chặng 3, **Hai người viết kiểm tra chéo** và **UI Check bằng trình duyệt ẩn** ([xem bên dưới](#ui-check-mở-thử-web), tắt sẵn) ở chặng 4.
 - **Chuyên gia thêm:** bấm hoặc kéo thẻ chuyên gia có sẵn, hoặc bấm **Tạo vai trò mới** (**Lưu vai trò**). Dùng chuột kéo hoặc nhấn `Alt + phím mũi tên` để đổi chặng và thứ tự; chỉ chặng **3. Viết code** mới mở quyền **Được sửa tệp**, hai chặng còn lại tự khóa ở **Chỉ đọc**.
@@ -347,7 +355,8 @@ Mọi thay đổi trên **Bàn phân vai AI** tự lưu ngay và báo **Đã lư
 
 ![Chọn lệnh kiểm tra kết quả](images/huong-dan/team-chon-lenh.png)
 
-**Bước 4.** Theo dõi tiến độ. Nếu kiểm tra hoặc review chưa đạt, coder được sửa thêm tối đa hai vòng. Mỗi lần chạy dùng tối đa 8 lượt gọi agent.
+**Bước 4.** Theo dõi tiến độ và điều hướng trực tiếp ở **Bảng trực tiếp AI (`/live-feed`)**. Nếu kiểm tra hoặc review chưa đạt, coder được sửa thêm tối đa hai vòng (nếu hai vòng liên tiếp vấp đúng cùng một chữ ký lỗi y hệt, cầu dao **Circuit-Breaker** sẽ tự đổi sang Coder dự phòng một lần hoặc dừng sớm để không đốt hạn mức vô ích). Mỗi lần chạy dùng tối đa 8 lượt gọi agent.
+- Ngay trên thẻ tiến độ ở cột trái (hoặc gõ `/live-feed`), bấm **Bảng trực tiếp AI** để mở khung theo dõi rộng rãi bên phải: xem trực tiếp dòng suy nghĩ (`thinking`) và thao tác công cụ của hai làn `Coder 1` // `Coder 2`, bấm vào tên tệp đang sửa để xem bản so sánh chỉ-đọc không khóa tệp, bấm **Tạm dừng sau bước này**, gửi thêm chỉ dẫn bổ sung cho vai sắp chạy (`@planner`, `@lane-1`, `@lane-2`, `@reviewer`), ngắt riêng một vai để làm lại trên bản sao sạch, hoặc trao đổi bàn tròn chỉ-đọc với 3 góc nhìn `@product`, `@tech`, `@risk` rồi bấm một nút để đưa kết luận vào chỉ dẫn bước tới.
 
 ![Tiến độ của đội](images/huong-dan/team-dang-chay.png)
 
@@ -355,7 +364,7 @@ Mọi thay đổi trên **Bàn phân vai AI** tự lưu ngay và báo **Đã lư
 
 ![Kết quả chờ áp dụng](images/huong-dan/team-ket-qua.png)
 
-**Bước 6.** Xem **Xem khác biệt**, rồi bấm **Áp dụng** hoặc **Áp dụng tất cả**.
+**Bước 6.** Xem **Xem khác biệt**, rồi bấm **Áp dụng** hoặc **Áp dụng tất cả**. Khi bạn bật hai người viết code song song (`Coder 1` và `Coder 2`) kèm tùy chọn `vibecode.agents.semanticMergeArbiter`, nếu hai làn sửa đụng cùng một đoạn trên tệp văn bản không chứa khóa bí mật từ `128 KB` trở xuống, AI trọng tài chỉ-đọc có thể gộp ngữ nghĩa hai làn (giữ nguyên mọi vùng không xung đột), gắn huy hiệu **Đã gộp bằng AI — hãy xem Diff** và luôn chờ bạn tự tay xem lại rồi bấm **Áp dụng**.
 
 ![Sau khi áp dụng, nút Hoàn tác hiện ra](images/huong-dan/team-da-apply.png)
 
@@ -485,7 +494,7 @@ Hợp với tính năng lớn, khi bạn muốn thống nhất yêu cầu trư�
 
 ![Tab Đặc tả](images/huong-dan/tab-spec.png)
 
-Bấm **Tạo đặc tả mới** để tạo ba file trong `.vibecode/specs`:
+Bấm **Tạo đặc tả mới** để tạo ba file trong `.vibecode/specs` (hoặc quản lý **nhiều bộ đặc tả song song** cho từng tính năng, bản sửa lỗi hay việc nhỏ trong các thư mục con `.vibecode/specs/<tên-slug>/` bằng menu chọn đặc tả ở đầu tab **Đặc tả** hoặc lệnh **Chọn hoặc tạo đặc tả khác** — hỗ trợ 3 kiểu mẫu: **Tính năng**, **Sửa lỗi** và **Nhanh**, tự gợi ý tên slug từ nhánh Git hiện tại):
 
 | File | Nội dung |
 |---|---|
@@ -597,7 +606,7 @@ Biểu tượng **quy trình** ở cột ngoài cùng bên trái giúp bạn ch�
 2. Chọn **Cài n8n**, **Chạy thử, không cài** hoặc **Chạy nền bằng Docker**. App cho xem lệnh trước khi chạy.
 3. Bấm **Mở n8n** để mở giao diện n8n ngay trong khung bên phải (hoặc **Mở ngoài trình duyệt** nếu muốn mở bằng Chrome/Edge), tạo tài khoản, rồi bấm **Lấy API key** để tạo key và **Nhập API key** để dán key vào app. Key lưu trong kho bí mật của hệ điều hành và chỉ dùng cho địa chỉ n8n đang đặt. Đổi địa chỉ thì cần nhập lại key.
 4. Mô tả việc cần làm (hoặc chọn mẫu thực chiến như *Báo giá BTC / Vàng → Telegram*, *Đơn hàng Form → Sheets + Telegram*, *Chatbot AI trên n8n*) và bấm **Tạo quy trình**. AI trả lời trong tab **Trợ lý**: xem lại, bấm **Áp dụng** để lưu tệp vào thư mục `workflows/`, rồi làm theo phần cấu hình AI ghi kèm.
-5. Ở mục **Quy trình trong dự án**, bấm **Sơ đồ** để xem trước luồng các bước trực quan ngay trong khung bên phải (hoặc **JSON** để xem mã tệp), rồi bấm **Đưa lên n8n** (lần sau sẽ thành **Cập nhật** trực tiếp lên đúng quy trình đã gắn). Quy trình hiện ở mục **Quy trình trên n8n**, đang tắt.
+5. Ở mục **Quy trình trong dự án**, bấm **Sơ đồ** để mở sơ đồ trực quan ngay trong khung bên phải (hoặc **JSON** để xem mã tệp). Ngay trên sơ đồ, bạn có thể **kéo thả sắp lại vị trí các bước** (hoặc nhấn `Alt + phím mũi tên`), **bật / tắt bước**, và bấm vào bước **Settings / Set** để **chỉnh nhanh tham số** rồi lưu thẳng vào tệp `.n8n.json` (giữ nguyên `Ctrl+Z` hoàn tác; các trường nhạy cảm như token/mật khẩu tự khóa `••••••` và chặn biểu thức `$env`). Nếu đã nhập API key n8n, thanh đầu sơ đồ còn đối chiếu trước cho biết **Đủ tài khoản trên n8n** hay **Thiếu tài khoản trên n8n** trước khi bạn bấm **Đưa lên n8n** / **Cập nhật** (app cũng tự quét và chặn tải lên nếu tệp `.n8n.json` vô tình chứa khóa bí mật). Quy trình mới đưa lên hiện ở mục **Quy trình trên n8n**, đang tắt.
 6. Bấm **Mở** để mở quy trình trong khung bên phải, điền các giá trị trong bước **Settings** và chọn tài khoản cho bước cần đăng nhập, rồi bấm **Bật**. Nếu sửa trực tiếp trên n8n, có thể bấm **Kéo về** để đồng bộ lại tệp trong dự án; nếu chạy thử bị lỗi, bấm **Sửa lỗi AI** để app lấy log lỗi (đã che bí mật) nhờ AI sửa. Từ lúc đó n8n tự chạy đúng giờ, miễn là n8n đang mở.
 
 **Ví dụ:** gõ "8 giờ sáng mỗi ngày, lấy tỷ giá ngoại tệ rồi cập nhật lên website của quán qua webhook". Giờ trong quy trình là giờ trên máy bạn.
@@ -616,10 +625,10 @@ n8n chạy bằng Docker từ app chỉ mở được trên máy này. Nếu b�
 
 Mở từ màn hình chào mừng (thẻ **FDE**), nút **FDE Workbench (MCP · Eval · Trace)** trong **Cài đặt > Dự án này**, menu **Vibe / Teach / FDE** dưới khung chat (**Mở FDE Workbench…**), hoặc gõ `/fde-workbench` trong ô chat:
 
-- **AI Harness & Máy chủ MCP:** bật/tắt **Vòng lặp Native Tool-Use** cho model API key / Ollama (tìm kiếm, đọc, sửa tệp trong bản sao an toàn) và tùy chọn **Đọc docs HTTPS công khai (luôn hỏi duyệt)**. Bấm **n8n Local MCP** hoặc **Thêm máy chủ MCP** để nối máy chủ MCP (`https://` hoặc `localhost`). Bearer token lưu trong kho bí mật của máy (**Đặt token**); chế độ **Hỏi mỗi lần** sẽ hỏi bạn trước mỗi lần AI gọi công cụ (Autopilot tự chạy sẽ tự từ chối các công cụ cần hỏi).
+- **AI Harness & Máy chủ MCP:** bật/tắt **Vòng lặp Native Tool-Use**, chọn chế độ **Chạy lệnh kiểm tra trong bản sao** (`Tắt` / `Hỏi duyệt từng lệnh` / `Lệnh đã duyệt (khớp package.json)` — áp dụng đồng bộ trên bản sao tạm cho cả API key / Ollama, CLI và ACP) và tùy chọn **Đọc docs HTTPS công khai (luôn hỏi duyệt)**. Bấm **n8n Local MCP** hoặc **Thêm máy chủ MCP** để nối máy chủ MCP (`https://` hoặc `localhost`); mỗi máy chủ có thêm nút **Theo Power / Luôn nạp** để chỉ nạp công cụ MCP khi có Vibecode Power gọi tới. Bearer token lưu trong kho bí mật của máy (**Đặt token**); chế độ **Hỏi mỗi lần** sẽ hỏi bạn trước mỗi lần AI gọi công cụ (Autopilot tự chạy sẽ tự từ chối các công cụ cần hỏi).
 - **Kiểm thử AI cục bộ (tương thích Promptfoo):** bấm **Tạo bộ Eval mẫu** để tạo `.vibecode/evals/sample.eval.json`, bấm **Chạy Eval** để chấm tỷ lệ đạt, độ trễ P95, chi phí và ca hồi quy (hỗ trợ cả chấm điểm tự động LLM-as-a-Judge `llm-rubric`), hoặc bấm **Xuất YAML** ra `promptfooconfig.yaml`. Bạn cũng có thể chọn bộ `AI Eval:` ngay trong **Kiểm tra sau khi áp dụng**.
 - **Nhật ký chạy cục bộ (Run Traces):** xem thời gian, số bước (spans) và lượng token của các lượt Chat, Team, Autopilot, Meeting và Eval được lưu cục bộ trong bộ nhớ vùng làm việc của VS Code (`workspaceState`, vòng đệm tối đa 25 lượt gần nhất, giữ sạch Git và không gửi dữ liệu đi đâu), hoặc bấm **Xóa nhật ký**.
-- **Mẫu khởi tạo FDE & Xuất tài liệu bàn giao:** tạo nhanh 3 mẫu FDE (**RAG Chatbot nội bộ**, **Tự động hóa Hybrid**, **Cổng vận hành (Ops)**) kèm sẵn bộ Eval mẫu, và bấm **Xuất tài liệu bàn giao** để tạo `docs/HANDOVER.md` từ cấu trúc dự án, lệnh chạy, tên biến `.env.example`, quy trình n8n và bộ Eval mà không đọc tệp bí mật.
+- **Mẫu khởi tạo FDE, Không gian nhóm & Xuất tài liệu bàn giao:** tạo nhanh 3 mẫu FDE (**RAG Chatbot nội bộ**, **Tự động hóa Hybrid**, **Cổng vận hành (Ops)**) hoặc 3 mẫu **Không gian nhóm tự chủ** trên Cloudflare Workers + D1 (**Lịch nội dung & phân công nhóm**, **Bảng chốt thiết kế & phương án**, **Trang sự kiện & gom câu hỏi Q&A**), và bấm **Xuất tài liệu bàn giao** để tạo `docs/HANDOVER.md` từ cấu trúc dự án, mục tiêu đặc tả, tiến độ Multi-Spec, lịch chạy Cron (Cloudflare, Vercel, Netlify, GitHub Actions), tên biến `.env.example`, quy trình n8n và bộ Eval mà không đọc tệp bí mật.
 
 ## 15. Git và menu chuột phải
 
@@ -691,6 +700,7 @@ Gõ `/` khi ô chat đang trống, hoặc bấm **+** rồi chọn **Tất cả 
 | Lệnh | Tác dụng |
 |---|---|
 | /remember | Ghi điều mọi AI cần nhớ về dự án này |
+| /compact | Nén gọn đoạn chat dài, giữ nguyên cuộc họp đang chờ và lịch sử Hoàn tác |
 | @ nhắc tới tệp | Chọn tệp hoặc thư mục để AI xem |
 | Gửi kèm ảnh hoặc tệp | Hoặc dán bằng Ctrl+V, kéo thả vào ô chat |
 | Chat mới | Mở tab mới, chat cũ vẫn còn |
@@ -719,6 +729,7 @@ Gõ `/` khi ô chat đang trống, hoặc bấm **+** rồi chọn **Tất cả 
 | Lệnh | Tác dụng |
 |---|---|
 | Tạo đặc tả mới | Yêu cầu, thiết kế và việc cần làm |
+| Chọn hoặc tạo đặc tả khác | Quản lý nhiều đặc tả theo tính năng hoặc lỗi cần sửa |
 | Thêm đoạn đang chọn vào đặc tả | Thành việc cần làm hoặc lỗi cần sửa |
 | Viết đặc tả từ nhánh Git | Cho phần code đã làm rồi |
 | Dùng mẫu đặc tả của riêng bạn | Đặc tả mới viết theo đề mục của bạn |
@@ -728,6 +739,7 @@ Gõ `/` khi ô chat đang trống, hoặc bấm **+** rồi chọn **Tất cả 
 | Lệnh | Tác dụng |
 |---|---|
 | Viết lời commit | AI đọc thay đổi rồi điền sẵn |
+| Chạy kiểm tra trước khi commit | Chạy các Event Hook `onBeforeCommit` trong `.vibecode/hooks.json` |
 | Viết ghi chú phát hành | Có gì mới cho người dùng, lấy từ các commit |
 | Xem thử website | Mở trang web trên máy bạn |
 | Kiểm tra website | Trang chính sách, luật và SEO |
@@ -739,7 +751,8 @@ Gõ `/` khi ô chat đang trống, hoặc bấm **+** rồi chọn **Tất cả 
 | Lệnh | Tác dụng |
 |---|---|
 | Lưu quy trình riêng (/lệnh) | Biến yêu cầu hay dùng thành lệnh `/tên-riêng` |
-| Quản lý quy trình riêng | Mở sửa hoặc xóa các lệnh `/tên-riêng` |
+| Quản lý quy trình riêng | Mở sửa hoặc xóa các lệnh `/tên-riêng` và Vibecode Powers |
+| Tự kiểm tra khi lưu hoặc commit (Hooks) | Mở và bật/tắt `.vibecode/hooks.json` cho dự án |
 | Đặt lịch cho Autopilot | AI tự làm vào giờ bạn chọn |
 | Quy trình n8n | Tạo bằng AI, đưa lên n8n và bật |
 | Lịch chạy trên mạng | Cron job trên Cloudflare, chạy cả khi tắt máy |
@@ -748,6 +761,7 @@ Gõ `/` khi ô chat đang trống, hoặc bấm **+** rồi chọn **Tất cả 
 
 | Lệnh | Tác dụng |
 |---|---|
+| Bảng trực tiếp Đội AI (`/live-feed`) | Xem luồng suy nghĩ, góp ý giữa chừng và bàn tròn `@vai-trò` |
 | Mở FDE Workbench | Quản lý MCP, chạy AI Eval và xem Run Trace |
 | Chạy kiểm thử AI (Eval) | Chạy bộ Golden Dataset `.eval.json` trong dự án |
 | Xuất tài liệu bàn giao | Tạo `docs/HANDOVER.md` từ cấu trúc dự án |

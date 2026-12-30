@@ -3,7 +3,7 @@
   "publisher": "t4vn",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "license": "MIT",
   "homepage": "https://vibecode.t4vn.com",
   "repository": {
@@ -279,6 +279,26 @@
       {
         "command": "vibecode.generateHandover",
         "title": "%cmd.generateHandover%"
+      },
+      {
+        "command": "vibecode.compactChat",
+        "title": "%cmd.compactChat%"
+      },
+      {
+        "command": "vibecode.switchSpec",
+        "title": "%cmd.switchSpec%"
+      },
+      {
+        "command": "vibecode.manageHooks",
+        "title": "%cmd.manageHooks%"
+      },
+      {
+        "command": "vibecode.runBeforeCommitHooks",
+        "title": "%cmd.runBeforeCommitHooks%"
+      },
+      {
+        "command": "vibecode.openLiveFeed",
+        "title": "%cmd.openLiveFeed%"
       }
     ],
     "menus": {
@@ -801,6 +821,34 @@
           "default": false,
           "scope": "application",
           "description": "%config.fde.enabled%"
+        },
+        "vibecode.hooks.enabled": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "%config.hooks.enabled%"
+        },
+        "vibecode.agents.commandLoopMode": {
+          "type": "string",
+          "enum": [
+            "off",
+            "ask",
+            "approved-scripts"
+          ],
+          "enumDescriptions": [
+            "%config.agents.commandLoopMode.off%",
+            "%config.agents.commandLoopMode.ask%",
+            "%config.agents.commandLoopMode.approvedScripts%"
+          ],
+          "default": "off",
+          "scope": "application",
+          "description": "%config.agents.commandLoopMode%"
+        },
+        "vibecode.agents.semanticMergeArbiter": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "%config.agents.semanticMergeArbiter%"
         }
       }
     },

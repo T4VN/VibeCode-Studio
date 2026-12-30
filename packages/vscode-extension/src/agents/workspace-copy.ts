@@ -12,12 +12,16 @@ import { merge3Text } from "./merge3.ts";
  * with and without git. Git is only used, when available, to list files exactly as it sees them.
  */
 
-const ALWAYS_SKIPPED_DIRS = new Set([
+export const WORKSPACE_COPY_ALWAYS_SKIPPED_DIRS: ReadonlySet<string> = new Set([
   ".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__", ".next", ".nuxt",
   ".turbo", ".cache", ".gradle", ".terraform", ".wrangler", ".cloudflare",
 ]);
+const ALWAYS_SKIPPED_DIRS = WORKSPACE_COPY_ALWAYS_SKIPPED_DIRS;
 /** Only skipped in projects that do not say themselves (.gitignore) what is generated. */
-const LIKELY_OUTPUT_DIRS = new Set(["dist", "build", "out", "target", "coverage", "bin", "obj"]);
+export const WORKSPACE_COPY_LIKELY_OUTPUT_DIRS: ReadonlySet<string> = new Set([
+  "dist", "build", "out", "target", "coverage", "bin", "obj",
+]);
+const LIKELY_OUTPUT_DIRS = WORKSPACE_COPY_LIKELY_OUTPUT_DIRS;
 const COPY_MARKER = "vibecode-copy.json";
 const DEFAULT_MAX_BYTES = 500 * 1024 * 1024;
 const DEFAULT_MAX_FILES = 20_000;
@@ -102,7 +106,7 @@ export function alwaysAsks(relPath: string): boolean {
     /(^|\/)\.(cursorrules|windsurfrules|clinerules)$/i.test(clean) ||
     /(^|\/)\.github\/copilot-instructions\.md$/i.test(clean) ||
     /(^|\/)promptfooconfig\.(ya?ml|json)$/i.test(clean) ||
-    /(^|\/)\.vibecode\/(memory\.md$|workflows(\/|$)|evals(\/|$))/i.test(clean)
+    /(^|\/)\.vibecode\/(memory\.md$|hooks\.json$|workflows(\/|$)|evals(\/|$)|specs(\/|$)|spec-templates(\/|$))/i.test(clean)
   );
 }
 
@@ -169,14 +173,57 @@ function parseSegment(text: string): PatternToken[] {
   });
 }
 
-interface IgnoreRule {
+function expandSingleBraceGroup(pattern: string): string[] {
+  const open = pattern.indexOf("{");
+  if (open < 0) return [pattern];
+  const close = pattern.indexOf("}", open + 1);
+  if (close < 0) return [pattern];
+  const prefix = pattern.slice(0, open);
+  const suffix = pattern.slice(close + 1);
+  const items = pattern
+    .slice(open + 1, close)
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 8);
+  return items.length > 0 ? items.map((item) => `${prefix}${item}${suffix}`) : [pattern];
+}
+
+/**
+ * Linear-time wildcard glob matcher (`*`, `**`, `?`, `[...]`, and one `{a,b}` group up to 8 choices).
+ * Never compiles untrusted unbounded regular expressions, so repository globs cannot trigger ReDoS.
+ */
+export function matchGlobPattern(relPath: string, globPattern: string): boolean {
+  const cleanPath = normalizeRelPath(relPath);
+  if (!cleanPath || cleanPath.startsWith("../") || cleanPath === "..") return false;
+  const trimmed = globPattern.trim().replaceAll("\\", "/").replace(/^\/+/, "").replace(/\/+$/, "");
+  if (!trimmed) return false;
+  for (const variant of expandSingleBraceGroup(trimmed)) {
+    const anchored = variant.includes("/");
+    try {
+      const segments = variant
+        .split("/")
+        .filter(Boolean)
+        .map((part): PatternSegment => (part === "**" ? part : parseSegment(part)));
+      if (segments.length === 0) continue;
+      if (!anchored) segments.unshift("**");
+      if (segments.at(-1) === "**") segments.push(["*"]);
+      if (matchesPath(segments, cleanPath)) return true;
+    } catch {
+      // Malformed character class in pattern fails closed.
+    }
+  }
+  return false;
+}
+
+export interface IgnoreRule {
   readonly base: string;
   readonly segments: readonly PatternSegment[];
   readonly negated: boolean;
   readonly dirOnly: boolean;
 }
 
-function parseIgnoreFile(content: string, base: string): IgnoreRule[] {
+export function parseIgnoreFile(content: string, base: string): IgnoreRule[] {
   const rules: IgnoreRule[] = [];
   for (const raw of content.split(/\r?\n/)) {
     let line = raw.replace(/(?<!\\)\s+$/, "");
@@ -204,7 +251,7 @@ function parseIgnoreFile(content: string, base: string): IgnoreRule[] {
   return rules;
 }
 
-function isIgnored(relPath: string, isDir: boolean, rules: readonly IgnoreRule[]): boolean {
+export function isIgnored(relPath: string, isDir: boolean, rules: readonly IgnoreRule[]): boolean {
   let ignored = false;
   for (const rule of rules) {
     if (rule.dirOnly && !isDir) continue;
@@ -465,6 +512,19 @@ export class WorkspaceCopy {
   readonly dir: string;
   /** Tracks which dependency manifests and setup commands were last installed inside `dir`. */
   installed: InstalledSetup | null = null;
+  readonly #arbiterMergedPaths = new Set<string>();
+
+  /** Paths merged by the AI Semantic Merge Arbiter across rounds sharing this copy. */
+  get arbiterMergedPaths(): readonly string[] {
+    return [...this.#arbiterMergedPaths];
+  }
+
+  noteArbiterMergedPaths(paths: Iterable<string>): void {
+    for (const p of paths) {
+      const clean = normalizeRelPath(p);
+      if (clean) this.#arbiterMergedPaths.add(clean);
+    }
+  }
   readonly #container: string;
   readonly #baseline: ReadonlyMap<string, BaseFile>;
   readonly #keepDirs: ReadonlySet<string>;
@@ -638,6 +698,35 @@ export class WorkspaceCopy {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
       return undefined;
     }
+  }
+
+  /**
+   * Returns the exact common baseline text at the moment `fork` was branched from `this` copy
+   * (matching the 3-way merge baseline used by `this.merge(fork)` so pre-fork edits in `this` copy
+   * are preserved), or `null` when unavailable.
+   */
+  preForkBaselineText(
+    fork: WorkspaceCopy,
+    relPath: string,
+    oursChange?: FileChange,
+    theirsChange?: FileChange,
+  ): string | null {
+    const forkBase = fork.#readForkBaseText(relPath);
+    if (typeof forkBase === "string") return forkBase;
+    if (fork.#existedAtFork !== null) {
+      if (!fork.#existedAtFork.has(relPath)) {
+        return (!oursChange || oursChange.kind === "added") && (!theirsChange || theirsChange.kind === "added")
+          ? ""
+          : null;
+      }
+      const preForkHash = fork.#forkPreHashes?.get(relPath) ?? null;
+      if (preForkHash !== null && (!oursChange || preForkHash === oursChange.baseHash)) {
+        return this.#readBaseText(relPath, preForkHash);
+      }
+      return null;
+    }
+    if (oursChange?.kind === "added" && theirsChange?.kind === "added") return "";
+    return oursChange ? this.#readBaseText(relPath, oursChange.baseHash) : null;
   }
 
   /**

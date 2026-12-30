@@ -22,11 +22,21 @@ registerHooks({
                 getConfiguration: () => ({ get: (key, fallback) => (key === "uiLanguage" ? globalThis.vibecodeTestLanguage : fallback) }),
                 findFiles: async () => [], workspaceFolders: [{ uri: { path: "/ws", fsPath: "/ws" } }], asRelativePath: String,
               },
-              Uri: { parse: (path) => ({ path }), joinPath: (uri) => uri },
+              Uri: {
+                parse: (path) => ({ path }),
+                joinPath: (uri) => uri,
+                from: (parts) => ({ ...parts, toString: () => parts.scheme + ":" + parts.path }),
+              },
               RelativePattern: class {},
+              EventEmitter: class {
+                event = () => ({ dispose() {} });
+                fire() {}
+                dispose() {}
+              },
+              ViewColumn: { Beside: 2 },
             };
             export default vscode;
-            export const { env, workspace, Uri, RelativePattern } = vscode;`)}`,
+            export const { env, workspace, Uri, RelativePattern, EventEmitter, ViewColumn } = vscode;`)}`,
           shortCircuit: true,
         }
       : next(specifier, context),
@@ -35,6 +45,7 @@ registerHooks({
 const ext = (file: string) => import(`../packages/vscode-extension/src/${file}`);
 const { buildSidebarHtml } = await ext("sidebar-webview.ts");
 const { buildTeamBoardHtml } = await ext("team-board.ts");
+const { buildLiveFeedHtml } = await ext("live-feed.ts");
 const { buildOnboardingPanelHtml } = await ext("onboarding.ts");
 const { buildFdeWorkbenchHtml } = await ext("fde/fde-workbench.ts");
 const { buildFeedbackHtml } = await ext("feedback-form.ts");
@@ -116,10 +127,12 @@ const sidebarState = {
     {
       role: "assistant",
       text: "Done",
+      compactedCount: 6,
       changes: [
         { path: "b.ts", kind: "added", content: "1", baseHash: null, binary: false },
         { path: "c.ts", kind: "deleted", content: null, baseHash: "x", binary: true },
       ],
+      arbiterMergedPaths: ["b.ts"],
       filesNotSaved: true,
       postApply: { state: "ready", checks: [] },
     },
@@ -147,6 +160,25 @@ const sidebarState = {
   showUsage: true,
   specMode: "meeting",
   workflows: [{ slug: "review-pr", title: "Review PR", scope: "project", filePath: ".vibecode/workflows/review-pr.md" }],
+  specs: [
+    { slug: "default", title: "", kind: "feature", dir: ".vibecode/specs", parts: ["requirements", "design", "tasks"], totalTasks: 4, doneTasks: 2, updatedAtMs: 1 },
+    { slug: "fix-hmac", title: "Fix HMAC check", kind: "bugfix", dir: ".vibecode/specs/fix-hmac", parts: ["requirements", "tasks"], totalTasks: 2, doneTasks: 1, updatedAtMs: 2 },
+  ],
+  activeSpecSlug: "default",
+  activePowers: [{ slug: "stripe-billing", title: "Stripe Billing", scope: "project", reason: "auto-trigger" }],
+  suggestedPowers: [{ slug: "security-audit", title: "Security Audit" }],
+  hookNotice: {
+    hookId: "lint-on-save",
+    hookName: "Lint check",
+    event: "onSave",
+    status: "prompt-ready",
+    pendingPrompt: { filePath: "src/index.ts" },
+  },
+  liveFeedSummary: {
+    stageLabel: "Coding",
+    activeCount: 2,
+    paused: true,
+  },
 };
 
 async function allPages(lang: "vi" | "en"): Promise<Map<string, string>> {
@@ -155,6 +187,7 @@ async function allPages(lang: "vi" | "en"): Promise<Map<string, string>> {
   for (const activeTab of ["vibe", "spec", "deploy", "settings"] as const)
     pages.set(`sidebar ${activeTab}`, buildSidebarHtml({ ...sidebarState, activeTab, uiLanguage: lang }));
   pages.set("sidebar spec solo", buildSidebarHtml({ ...sidebarState, activeTab: "spec", specMode: "solo", uiLanguage: lang }));
+  pages.set("sidebar fde empty", buildSidebarHtml({ ...sidebarState, activeTab: "vibe", persona: "fde", messages: [], isEmptyProject: true, uiLanguage: lang }));
   pages.set(
     "team board",
     buildTeamBoardHtml(
@@ -169,6 +202,77 @@ async function allPages(lang: "vi" | "en"): Promise<Map<string, string>> {
       lang,
     ),
   );
+  pages.set(
+    "team board flow",
+    buildTeamBoardHtml(
+      {
+        provider: sidebarState.provider as "gemini",
+        model: sidebarState.model,
+        configuredProviders: sidebarState.configuredProviders as ["gemini"],
+        cliStatuses: sidebarState.cliStatuses as never,
+        agentSettings: sidebarState.agentSettings as never,
+        agentModels: sidebarState.agentModels as never,
+        viewMode: "flow",
+        liveRun: {
+          activeStage: "coder",
+          activeLanes: ["lane-1", "lane-2"],
+          paused: false,
+          stageStates: { planner: "done", coder: "running" },
+        },
+      },
+      lang,
+    ),
+  );
+  pages.set(
+    "live feed",
+    buildLiveFeedHtml(
+      {
+        activeChatId: "c1",
+        chats: [{ id: "c1", title: "Feature chat", running: true, paused: false }],
+        stage: "coder",
+        running: true,
+        paused: false,
+        pauseRequested: false,
+        roundInfo: "1/2",
+        calls: 3,
+        items: [
+          {
+            id: "i1",
+            at: 1_800_000_000_000,
+            stage: "coder",
+            lane: "lane-1",
+            roleLabel: "Coder 1",
+            backendLabel: "Claude Code",
+            kind: "thinking",
+            text: "Checking schema constraints",
+          },
+          {
+            id: "i2",
+            at: 1_800_000_000_500,
+            stage: "coder",
+            lane: "lane-2",
+            roleLabel: "Coder 2",
+            backendLabel: "Codex",
+            kind: "file-touch",
+            text: "src/index.ts",
+            targetPath: "src/index.ts",
+            status: "ok",
+          },
+          {
+            id: "i3",
+            at: 1_800_000_001_000,
+            stage: "meeting",
+            lane: "shared",
+            roleLabel: "Engineering",
+            backendLabel: "Claude Code",
+            kind: "roundtable",
+            text: "Keep D1 queries parameterized.",
+          },
+        ],
+      },
+      lang,
+    ),
+  );
   for (const track of ["beginner", "pro", "fde"] as const) pages.set(`welcome ${track}`, buildOnboardingPanelHtml(track, lang));
   pages.set(
     "fde workbench",
@@ -176,7 +280,8 @@ async function allPages(lang: "vi" | "en"): Promise<Map<string, string>> {
       {
         nativeTools: true,
         allowWebFetch: false,
-        mcpServers: [{ id: "n8n-local", name: "n8n MCP", url: "http://127.0.0.1:5678/mcp-server/http", enabled: true, access: "ask" }],
+        commandLoopMode: "approved-scripts",
+        mcpServers: [{ id: "n8n-local", name: "n8n MCP", url: "http://127.0.0.1:5678/mcp-server/http", enabled: true, access: "ask", onDemandOnly: true }],
         mcpHasToken: { "n8n-local": true },
         evalSuites: [".vibecode/evals/sample.eval.json"],
         evalReports: {},
@@ -197,12 +302,27 @@ async function allPages(lang: "vi" | "en"): Promise<Map<string, string>> {
         settings: { timezone: "Asia/Ho_Chi_Minh" },
         nodes: [
           { id: "1", name: "Trigger", type: "n8n-nodes-base.manualTrigger", position: [0, 0] },
-          { id: "2", name: "AI", type: "@n8n/n8n-nodes-langchain.agent", position: [240, 0], credentials: { openAiApi: {} } },
+          {
+            id: "2",
+            name: "Settings",
+            type: "n8n-nodes-base.set",
+            position: [220, 0],
+            parameters: { values: { string: [{ name: "SITE_URL", value: "https://example.com" }] } },
+          },
+          { id: "3", name: "AI", type: "@n8n/n8n-nodes-langchain.agent", position: [460, 0], credentials: { openAiApi: { id: "cred-1", name: "OpenAI" } } },
         ],
-        connections: { Trigger: { main: [[{ node: "AI", type: "main", index: 0 }]] } },
+        connections: {
+          Trigger: { main: [[{ node: "Settings", type: "main", index: 0 }]] },
+          Settings: { main: [[{ node: "AI", type: "main", index: 0 }]] },
+        },
       }),
       statusMessage: "Sample status",
       pushedWorkflow: { id: "42", name: "Sample Flow" },
+      credentialAudit: {
+        checkedRemote: true,
+        missingTypes: ["openAiApi"],
+        mismatchedNodes: [],
+      },
     }),
   );
   pages.set("cron", await renderView(new VibecodeCronViewProvider(async () => {})));
@@ -227,7 +347,9 @@ test("An empty project is offered the templates, also in Teach", () => {
 });
 
 test("No page in English shows Vietnamese", async () => {
-  for (const [name, html] of await allPages("en")) {
+  const enPages = await allPages("en");
+  assert.match(enPages.get("live feed") ?? "", /Keep D1 queries parameterized\./);
+  for (const [name, html] of enPages) {
     const shown = html.replace(/<style[\s\S]*?<\/style>/g, "").replace(/(?<!:)\/\/ .*$/gm, "").replaceAll("Tiếng Việt", "");
     const left = shown.split("\n").filter((line) => VIETNAMESE.test(line)).map((line) => line.trim().slice(0, 160));
     assert.deepEqual(left, [], name);

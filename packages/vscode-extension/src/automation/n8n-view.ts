@@ -9,6 +9,7 @@ import {
   buildN8nGeneratorPrompt,
   getLatestFailedN8nExecution,
   getN8nWorkflow,
+  listN8nCredentialMetadata,
   listN8nWorkflows,
   N8nHttpError,
   n8nLinkKey,
@@ -17,9 +18,10 @@ import {
   serializeN8nKey,
   setN8nWorkflowActive,
   updateN8nWorkflow,
+  validateLocalWorkflowBeforePush,
   validateN8nBaseUrl,
-  validateN8nWorkflowJson,
   type N8nConnection,
+  type N8nCredentialListOutcome,
   type N8nWorkflowLink,
   type N8nWorkflowLinkMap,
   type N8nWorkflowSummary,
@@ -106,7 +108,20 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
       getBaseUrl: () => this.#getBaseUrl(),
       getLinkedWorkflow: (uri) => this.#getLinkForUri(uri),
       debugWorkflow: (id, name) => this.#debugWorkflowById(id, name),
+      listCredentials: () => this.#listRemoteCredentialsSafe(),
     });
+  }
+
+  async #listRemoteCredentialsSafe(): Promise<N8nCredentialListOutcome | null> {
+    const checkUrl = validateN8nBaseUrl(this.#getBaseUrl());
+    if (!checkUrl.ok) return null;
+    const apiKey = await this.#getApiKey(checkUrl.url);
+    if (!apiKey) return null;
+    try {
+      return await listN8nCredentialMetadata(checkUrl.url, apiKey);
+    } catch {
+      return null;
+    }
   }
 
   #readLinks(): N8nWorkflowLinkMap {
@@ -762,9 +777,10 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
     }
     try {
       const bytes = await vscode.workspace.fs.readFile(uri);
-      const validated = validateN8nWorkflowJson(new TextDecoder().decode(bytes));
-      if (!validated.ok) return { ok: false, error: validated.error };
+      const rawText = new TextDecoder().decode(bytes);
       const relPath = this.#relPathOf(uri);
+      const validated = validateLocalWorkflowBeforePush(relPath, rawText);
+      if (!validated.ok) return { ok: false, error: validated.error };
       const existing = this.#getLinkForUri(uri);
       let saved: N8nWorkflowSummary;
       let updated = false;
@@ -975,11 +991,13 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
     .vb-grid-2 > * { min-width: 0; }
     .vb-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; border-radius: 7px; background: var(--vb-surface-soft); border: 1px solid var(--vb-border); min-width: 0; }
     .vb-row-actions { display: flex; flex-wrap: wrap; gap: 4px; flex-shrink: 0; margin-left: auto; }
-    .vb-btn { width: 100%; min-width: 0; min-height: 30px; border-radius: 7px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-bright); cursor: pointer; font-family: inherit; font-size: 13px; font-weight: 500; padding: 6px 9px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; text-align: center; }
+    .vb-btn { width: 100%; min-width: 0; min-height: 30px; border-radius: 7px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-bright); cursor: pointer; font-family: inherit; font-size: 13px; font-weight: 500; padding: 6px 9px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; text-align: center; white-space: nowrap; }
+    .vb-btn > span { overflow: hidden; text-overflow: ellipsis; }
     .vb-btn:hover { border-color: var(--vb-accent-border); }
     .vb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent-line); color: var(--vb-on-accent); }
     .vb-btn-primary:hover { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); color: var(--vb-on-accent); }
-    .vb-btn-sm { min-width: 26px; min-height: 26px; border-radius: 6px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface); color: var(--vb-text); cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 500; padding: 4px 8px; display: inline-flex; align-items: center; justify-content: center; }
+    .vb-btn-sm { min-width: 26px; min-height: 26px; border-radius: 6px; border: 1px solid var(--vb-border-strong); background: var(--vb-surface); color: var(--vb-text); cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 500; padding: 4px 8px; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; flex-shrink: 0; }
+    .vb-chips .vb-btn-sm { white-space: normal; flex-shrink: 1; text-align: left; }
     .vb-btn-sm:hover { border-color: var(--vb-accent-border); }
     .vb-btn-sm.vb-btn-primary { background: var(--vb-accent); border-color: var(--vb-accent-line); color: var(--vb-on-accent); }
     .vb-btn-sm.vb-btn-primary:hover { background: var(--vb-accent-hover); border-color: var(--vb-accent-hover); color: var(--vb-on-accent); }

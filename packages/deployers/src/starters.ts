@@ -9,23 +9,30 @@ export type StarterId =
   | "landing"
   | "react-vite"
   | "online-shop"
+  | "team-content-planner"
+  | "team-mood-board"
+  | "team-event-hub"
   | "fde-rag-chatbot"
   | "fde-automation-hybrid"
   | "fde-ops-portal";
 export type StarterLanguage = "vi" | "en";
+export type StarterCategory = "basic" | "team" | "fde";
 
 export interface Starter {
   readonly id: StarterId;
   readonly title: string;
   readonly hint: string;
   readonly folderName: string;
-  readonly category?: "basic" | "fde";
+  readonly category?: StarterCategory;
 }
 
 export const listStarters = (): readonly Starter[] => [
   { id: "landing", title: tr("Trang giới thiệu"), hint: tr("HTML, CSS và JS gọn nhẹ, có giao diện sáng và tối."), folderName: "my-website", category: "basic" },
   { id: "react-vite", title: tr("Web app React"), hint: tr("React, TypeScript và Vite. Cần cài thư viện."), folderName: "my-app", category: "basic" },
   { id: "online-shop", title: tr("Cửa hàng online"), hint: tr("Sản phẩm, giỏ hàng và khung các trang chính sách."), folderName: "my-shop", category: "basic" },
+  { id: "team-content-planner", title: tr("Lịch nội dung & phân công nhóm"), hint: tr("Bảng kế hoạch bài viết 4 cột, lưu trên Cloudflare D1 + đồng bộ n8n."), folderName: "team-content-space", category: "team" },
+  { id: "team-mood-board", title: tr("Bảng chốt thiết kế & phương án"), hint: tr("So sánh phương án, bình chọn và khóa quyết định của nhóm trên Cloudflare D1."), folderName: "team-design-board", category: "team" },
+  { id: "team-event-hub", title: tr("Trang sự kiện & gom câu hỏi Q&A"), hint: tr("Đăng ký tham dự, bình chọn câu hỏi trực tiếp trên Cloudflare D1 và đồng bộ n8n."), folderName: "team-event-hub", category: "team" },
   { id: "fde-rag-chatbot", title: tr("RAG Chatbot tài liệu nội bộ"), hint: tr("Giao diện hỏi đáp, tài liệu mẫu và bộ kiểm thử Golden Dataset sẵn sàng."), folderName: "fde-rag-chatbot", category: "fde" },
   { id: "fde-automation-hybrid", title: tr("Tự động hóa Hybrid (0-token)"), hint: tr("Form nhận đơn, Cloudflare Worker webhook và mẫu quy trình n8n."), folderName: "fde-automation", category: "fde" },
   { id: "fde-ops-portal", title: tr("Cổng vận hành nội bộ (Ops Portal)"), hint: tr("Bảng điều khiển nội bộ, dữ liệu mẫu và bài kiểm thử Eval cục bộ."), folderName: "fde-ops-portal", category: "fde" },
@@ -35,6 +42,9 @@ export const isStarterId = (value: unknown): value is StarterId =>
   value === "landing" ||
   value === "react-vite" ||
   value === "online-shop" ||
+  value === "team-content-planner" ||
+  value === "team-mood-board" ||
+  value === "team-event-hub" ||
   value === "fde-rag-chatbot" ||
   value === "fde-automation-hybrid" ||
   value === "fde-ops-portal";
@@ -743,6 +753,9 @@ export default {
     } catch {
       return Response.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
     }
+    if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
+      return Response.json({ ok: false, error: "Invalid JSON object" }, { status: 400 });
+    }
     if (env.N8N_WEBHOOK_URL) {
       const upstream = await fetch(env.N8N_WEBHOOK_URL, {
         method: "POST",
@@ -833,11 +846,1523 @@ function fdeOpsPortal(name: string, lang: StarterLanguage): DeployFile[] {
   ];
 }
 
+const TEAM_SPACE_PASSCODE_HELPER_TS = `export function verifyTeamPasscode(request: Request, expected?: string): boolean {
+  const cleanExpected = (expected ?? "").trim();
+  if (!cleanExpected) return true;
+  const provided = (request.headers.get("x-team-passcode") ?? "").trim();
+  const enc = new TextEncoder();
+  const a = enc.encode(cleanExpected);
+  const b = enc.encode(provided);
+  const len = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+export async function readJsonObject(request: Request): Promise<Record<string, unknown> | null> {
+  try {
+    const raw: unknown = await request.json();
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+    return raw as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+`;
+
+function buildTeamSpaceInfraFiles(
+  slug: string,
+  workerModuleFile: string,
+  seedFile: string,
+): DeployFile[] {
+  return [
+    {
+      path: "package.json",
+      content: `${JSON.stringify(
+        {
+          name: slug,
+          version: "1.0.0",
+          private: true,
+          type: "module",
+          scripts: { dev: "cf dev", build: "cf build", deploy: "cf deploy" },
+          devDependencies: CF_DEV_DEPENDENCIES,
+        },
+        null,
+        2,
+      )}\n`,
+    },
+    {
+      path: "cloudflare.config.ts",
+      content: `import { bindings, defineConfig } from "cf/config";
+
+export default defineConfig({
+  worker: {
+    name: ${JSON.stringify(slug)},
+    entrypoint: "./src/index.ts",
+    compatibilityDate: "2026-12-01",
+    assets: {
+      htmlHandling: "auto-trailing-slash",
+      notFoundHandling: "single-page-application",
+      runWorkerFirst: false,
+    },
+    env: {
+      ASSETS: bindings.assets(),
+      DB: bindings.d1({ databaseName: ${JSON.stringify(`${slug}-db`)} }),
+    },
+  },
+});
+`,
+    },
+    {
+      path: "vite.config.ts",
+      content: `import fs from "node:fs";
+import { cloudflare } from "@cloudflare/vite-plugin";
+import { defineConfig, type Plugin } from "vite";
+
+const ROOT_ASSETS = ["index.html", "styles.css", "app.js", ${JSON.stringify(seedFile)}] as const;
+
+const rootAssets = (): Plugin => ({
+  name: "root-assets",
+  enforce: "post",
+  applyToEnvironment: (env) => env.name === "client",
+  generateBundle: {
+    order: "post",
+    handler(_options, bundle) {
+      for (const key of Object.keys(bundle)) delete bundle[key];
+      for (const file of ROOT_ASSETS) {
+        if (fs.existsSync(file)) {
+          this.emitFile({ type: "asset", fileName: file, source: fs.readFileSync(file) });
+        }
+      }
+    },
+  },
+});
+
+export default defineConfig({
+  publicDir: false,
+  plugins: [cloudflare(), rootAssets()],
+});
+`,
+    },
+    {
+      path: "tsconfig.json",
+      content: `${JSON.stringify(
+        {
+          compilerOptions: {
+            target: "ESNext",
+            module: "ESNext",
+            moduleResolution: "Bundler",
+            allowImportingTsExtensions: true,
+            types: ["@cloudflare/workers-types", "node"],
+            strict: true,
+            skipLibCheck: true,
+            noEmit: true,
+          },
+          include: ["src", "worker", "cloudflare.config.ts", "vite.config.ts"],
+        },
+        null,
+        2,
+      )}\n`,
+    },
+    {
+      path: "src/index.ts",
+      content: `import spaceWorker, { type Env as SpaceEnv } from "../worker/${workerModuleFile}";
+
+export interface Env extends SpaceEnv {
+  ASSETS?: { fetch(request: Request): Promise<Response> };
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith("/api/")) {
+      return spaceWorker.fetch(request, env);
+    }
+    if (env.ASSETS) {
+      return env.ASSETS.fetch(request);
+    }
+    return new Response("Not Found", { status: 404 });
+  },
+};
+`,
+    },
+  ];
+}
+
+function teamContentPlanner(name: string, slug: string, lang: StarterLanguage): DeployFile[] {
+  const t = (vi: string, en: string): string => (lang === "vi" ? vi : en);
+  const seedItems = [
+    {
+      id: "c-101",
+      title: t("Bài giới thiệu tính năng mới tháng này", "Monthly product update post"),
+      owner: "Minh",
+      dueDate: "2027-01-15",
+      stage: "draft",
+    },
+    {
+      id: "c-102",
+      title: t("Hướng dẫn khách hàng mới tự triển khai", "Self-onboarding guide for customers"),
+      owner: "Lan",
+      dueDate: "2027-01-20",
+      stage: "review",
+    },
+  ];
+
+  const body = `  <header class="wrap top">
+    <strong>${name}</strong>
+    <button class="quiet" id="theme" type="button">${t("Sáng / Tối", "Light / Dark")}</button>
+  </header>
+  <main class="wrap">
+    <section class="hero">
+      <h1>${name}</h1>
+      <p>${t("Không gian lên lịch nội dung & phân công nhóm tự chủ trên Cloudflare D1.", "Self-hosted team content calendar and task board on Cloudflare D1.")}</p>
+      <p>${blank(t("Điền tên nhóm hoặc chiến dịch của bạn", "Your team or campaign name"))}</p>
+    </section>
+    <form class="card" id="add-item" style="margin-bottom:20px">
+      <div class="cards">
+        <label>${t("Tiêu đề đầu việc", "Item title")}<br><input name="title" required style="width:100%;padding:8px;margin-top:4px" /></label>
+        <label>${t("Người phụ trách", "Assignee")}<br><input name="owner" required style="width:100%;padding:8px;margin-top:4px" /></label>
+        <label>${t("Hạn hoàn thành", "Due date")}<br><input name="dueDate" type="date" style="width:100%;padding:8px;margin-top:4px" /></label>
+        <label>${t("Mã nhóm (nếu bật TEAM_PASSCODE)", "Team passcode (if enabled)")}<br><input id="passcode" type="password" autocomplete="off" style="width:100%;padding:8px;margin-top:4px" /></label>
+      </div>
+      <div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+        <button class="button" type="submit">${t("Thêm đầu việc", "Add item")}</button>
+        <select id="stage-filter" class="quiet" aria-label="${t("Lọc trạng thái", "Filter stage")}">
+          <option value="all">${t("Tất cả trạng thái", "All stages")}</option>
+          <option value="idea">${t("Ý tưởng", "Idea")}</option>
+          <option value="draft">${t("Đang viết", "Draft")}</option>
+          <option value="review">${t("Chờ duyệt", "Review")}</option>
+          <option value="published">${t("Đã đăng", "Published")}</option>
+        </select>
+        <span id="status" role="status" aria-live="polite"></span>
+      </div>
+    </form>
+    <div id="board" class="cards"></div>
+  </main>`;
+
+  return [
+    ...buildTeamSpaceInfraFiles(slug, "board.ts", "data/seed-items.json"),
+    {
+      path: "index.html",
+      content: page({
+        lang,
+        body,
+        css: "styles.css",
+        script: "app.js",
+        title: name,
+        description: t("Lịch nội dung & phân công nhóm", "Team Content & Task Space"),
+      }),
+    },
+    { path: "styles.css", content: BASE_CSS },
+    {
+      path: "data/seed-items.json",
+      content: `${JSON.stringify(seedItems, null, 2)}\n`,
+    },
+    {
+      path: "app.js",
+      content: `const STAGES = ["idea", "draft", "review", "published"];
+const STAGE_LABELS = ${JSON.stringify({
+        idea: t("Ý tưởng", "Idea"),
+        draft: t("Đang viết", "Draft"),
+        review: t("Chờ duyệt", "Review"),
+        published: t("Đã đăng", "Published"),
+      })};
+let items = [];
+const boardEl = document.getElementById("board");
+const statusEl = document.getElementById("status");
+const filterEl = document.getElementById("stage-filter");
+const passEl = document.getElementById("passcode");
+
+document.getElementById("theme")?.addEventListener("click", () => {
+  const root = document.documentElement;
+  root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+});
+
+function nextStageOf(cur) {
+  const idx = STAGES.indexOf(cur);
+  return STAGES[(idx + 1) % STAGES.length];
+}
+
+function renderBoard() {
+  if (!boardEl) return;
+  const wanted = filterEl ? filterEl.value : "all";
+  const shown = wanted === "all" ? items : items.filter((it) => it.stage === wanted);
+  const cards = shown.map((it) => {
+    const card = document.createElement("article");
+    card.className = "card";
+    const h3 = document.createElement("h3");
+    h3.textContent = String(it.title || "");
+    const meta = document.createElement("p");
+    meta.textContent = String(it.owner || "") + (it.dueDate ? " · " + String(it.dueDate) : "");
+    const badge = document.createElement("small");
+    badge.textContent = STAGE_LABELS[it.stage] || String(it.stage || "idea");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "quiet";
+    btn.style.marginTop = "10px";
+    btn.style.display = "block";
+    const targetStage = nextStageOf(it.stage || "idea");
+    btn.textContent = ${JSON.stringify(t("Chuyển sang: ", "Move to: "))} + (STAGE_LABELS[targetStage] || targetStage);
+    btn.addEventListener("click", () => advanceStage(it.id, targetStage));
+    card.append(h3, meta, badge, btn);
+    return card;
+  });
+  boardEl.replaceChildren(...cards);
+}
+
+async function loadItems() {
+  try {
+    const res = await fetch("/api/items");
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data.items)) {
+        items = data.items;
+        renderBoard();
+        return;
+      }
+    }
+  } catch {}
+  const fallback = await fetch("data/seed-items.json").then((r) => r.json()).catch(() => []);
+  items = Array.isArray(fallback) ? fallback : [];
+  renderBoard();
+}
+
+async function advanceStage(id, stage) {
+  const headers = { "Content-Type": "application/json" };
+  if (passEl && passEl.value.trim()) headers["X-Team-Passcode"] = passEl.value.trim();
+  try {
+    const res = await fetch("/api/items/status", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ id, stage }),
+    });
+    if (res.status === 401) {
+      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Sai mã nhóm (TEAM_PASSCODE).", "Invalid team passcode."))};
+      return;
+    }
+    if (!res.ok) {
+      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa cập nhật được trạng thái (mã ", "Could not update stage (status "))} + res.status + ").";
+      return;
+    }
+    await loadItems();
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Đã cập nhật trạng thái.", "Stage updated."))};
+  } catch {
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa kết nối được máy chủ. Vui lòng thử lại.", "Could not reach server. Please try again."))};
+  }
+}
+
+filterEl?.addEventListener("change", renderBoard);
+
+document.getElementById("add-item")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const fd = new FormData(form);
+  const payload = {
+    title: String(fd.get("title") || "").trim(),
+    owner: String(fd.get("owner") || "").trim(),
+    dueDate: String(fd.get("dueDate") || "").trim(),
+  };
+  if (!payload.title) return;
+  const headers = { "Content-Type": "application/json" };
+  if (passEl && passEl.value.trim()) headers["X-Team-Passcode"] = passEl.value.trim();
+  try {
+    const res = await fetch("/api/items", {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+    if (res.status === 401) {
+      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Sai mã nhóm (TEAM_PASSCODE).", "Invalid team passcode."))};
+      return;
+    }
+    if (!res.ok) {
+      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa lưu được đầu việc (mã ", "Could not save item (status "))} + res.status + ").";
+      return;
+    }
+    form.reset();
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Đã thêm vào lịch nội dung.", "Added to content board."))};
+    await loadItems();
+  } catch {
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa kết nối được máy chủ. Nội dung bạn nhập vẫn được giữ lại.", "Could not reach server. Your draft was preserved."))};
+  }
+});
+
+loadItems();
+`,
+    },
+    {
+      path: "worker/board.ts",
+      content: `export interface D1Prepared {
+  bind(...values: unknown[]): D1Prepared;
+  all(): Promise<{ results?: Record<string, unknown>[] }>;
+  run(): Promise<unknown>;
+}
+
+export interface D1Like {
+  prepare(sql: string): D1Prepared;
+}
+
+export interface Env {
+  DB?: D1Like;
+  TEAM_PASSCODE?: string;
+  N8N_WEBHOOK_URL?: string;
+}
+
+interface ContentItem {
+  id: string;
+  title: string;
+  owner: string;
+  dueDate: string;
+  stage: string;
+}
+
+const VALID_STAGES = new Set(["idea", "draft", "review", "published"]);
+const memoryItems: ContentItem[] = ${JSON.stringify(seedItems, null, 2)};
+
+${TEAM_SPACE_PASSCODE_HELPER_TS}
+
+const CREATE_SQL =
+  "CREATE TABLE IF NOT EXISTS content_items (id TEXT PRIMARY KEY, title TEXT NOT NULL, owner TEXT NOT NULL, due_date TEXT NOT NULL, stage TEXT NOT NULL, created_at TEXT NOT NULL)";
+
+async function ensureTable(db: D1Like): Promise<void> {
+  await db.prepare(CREATE_SQL).run();
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+
+    if (request.method === "GET" && url.pathname === "/api/items") {
+      if (env.DB) {
+        await ensureTable(env.DB);
+        const out = await env.DB.prepare(
+          "SELECT id, title, owner, due_date AS dueDate, stage FROM content_items ORDER BY created_at DESC LIMIT 100",
+        ).all();
+        return Response.json({ ok: true, storage: "d1", items: out.results ?? [] });
+      }
+      return Response.json({ ok: true, storage: "memory", items: memoryItems });
+    }
+
+    if (request.method === "POST" && (url.pathname === "/api/items" || url.pathname === "/api/items/status")) {
+      if (!verifyTeamPasscode(request, env.TEAM_PASSCODE)) {
+        return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+      }
+      const body = await readJsonObject(request);
+      if (!body) {
+        return Response.json({ ok: false, error: "Invalid JSON object" }, { status: 400 });
+      }
+
+      if (url.pathname === "/api/items") {
+        const title = String(body.title ?? "").trim().slice(0, 160);
+        const owner = String(body.owner ?? "").trim().slice(0, 80);
+        const dueDate = String(body.dueDate ?? "").trim().slice(0, 32);
+        if (!title || !owner) {
+          return Response.json({ ok: false, error: "Missing title or owner" }, { status: 400 });
+        }
+        const id = "item-" + crypto.randomUUID().slice(0, 8);
+        const now = new Date().toISOString();
+        if (env.DB) {
+          await ensureTable(env.DB);
+          await env.DB.prepare(
+            "INSERT INTO content_items (id, title, owner, due_date, stage, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+          )
+            .bind(id, title, owner, dueDate, "idea", now)
+            .run();
+        } else {
+          memoryItems.unshift({ id, title, owner, dueDate, stage: "idea" });
+        }
+        return Response.json({ ok: true, id });
+      }
+
+      const id = String(body.id ?? "").trim();
+      const stage = String(body.stage ?? "").trim();
+      if (!id || !VALID_STAGES.has(stage)) {
+        return Response.json({ ok: false, error: "Invalid id or stage" }, { status: 400 });
+      }
+      if (env.DB) {
+        await ensureTable(env.DB);
+        const existing = await env.DB.prepare("SELECT id FROM content_items WHERE id = ? LIMIT 1").bind(id).all();
+        if (!existing.results?.length) {
+          return Response.json({ ok: false, error: "Item not found" }, { status: 404 });
+        }
+        await env.DB.prepare("UPDATE content_items SET stage = ? WHERE id = ?").bind(stage, id).run();
+      } else {
+        const found = memoryItems.find((it) => it.id === id);
+        if (!found) {
+          return Response.json({ ok: false, error: "Item not found" }, { status: 404 });
+        }
+        found.stage = stage;
+      }
+      if (stage === "published" && env.N8N_WEBHOOK_URL) {
+        const upstream = await fetch(env.N8N_WEBHOOK_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ event: "content.published", id, stage }),
+        });
+        if (!upstream.ok) {
+          return Response.json({ ok: false, status: upstream.status }, { status: 502 });
+        }
+      }
+      return Response.json({ ok: true, id, stage });
+    }
+
+    return new Response("Not Found", { status: 404 });
+  },
+};
+`,
+    },
+    {
+      path: "workflows/content-publish-notify.n8n.json",
+      content: `${JSON.stringify(
+        {
+          name: t("Thông báo bài đã đăng -> Telegram", "Content Published -> Telegram"),
+          settings: { timezone: "Asia/Ho_Chi_Minh" },
+          nodes: [
+            {
+              id: "1",
+              name: "Webhook",
+              type: "n8n-nodes-base.webhook",
+              position: [80, 140],
+              parameters: { path: "content-published", httpMethod: "POST" },
+            },
+            {
+              id: "2",
+              name: "Settings",
+              type: "n8n-nodes-base.set",
+              position: [340, 140],
+              parameters: {
+                assignments: {
+                  assignments: [
+                    { id: "s1", name: "channelLabel", value: "team-updates", type: "string" },
+                    { id: "s2", name: "notifyOnPublish", value: true, type: "boolean" },
+                  ],
+                },
+              },
+            },
+            {
+              id: "3",
+              name: "Telegram",
+              type: "n8n-nodes-base.telegram",
+              position: [600, 140],
+              credentials: { telegramApi: { id: "", name: "Telegram Bot" } },
+              parameters: { text: '=[{{$node["Settings"].json.channelLabel}}] Published item {{$node["Webhook"].json.body.id}}' },
+            },
+          ],
+          connections: {
+            Webhook: { main: [[{ node: "Settings", type: "main", index: 0 }]] },
+            Settings: { main: [[{ node: "Telegram", type: "main", index: 0 }]] },
+          },
+        },
+        null,
+        2,
+      )}\n`,
+    },
+    {
+      path: ".vibecode/evals/content-brief.eval.json",
+      content: `${JSON.stringify(
+        {
+          name: t("Kiểm thử tóm tắt lịch nội dung", "Content Brief Summary Eval"),
+          prompts: [
+            t(
+              "Viết tóm tắt 2 câu cho đầu việc nội dung sau bằng JSON {\"headline\": string, \"cta\": string}: {{input}}",
+              "Write a 2-sentence content brief in JSON {\"headline\": string, \"cta\": string}: {{input}}",
+            ),
+          ],
+          tests: [
+            {
+              id: "launch-post",
+              vars: {
+                input: t(
+                  "Ra mắt bảng phân công nội dung tự chủ trên Cloudflare D1 cho nhóm 10 người",
+                  "Launch self-hosted Cloudflare D1 content board for a 10-person team",
+                ),
+              },
+              assert: [{ type: "is-json" }, { type: "max-length", threshold: 500 }],
+            },
+          ],
+        },
+        null,
+        2,
+      )}\n`,
+    },
+    { path: ".env.example", content: "TEAM_PASSCODE=\nN8N_WEBHOOK_URL=\n" },
+    { path: ".gitignore", content: GITIGNORE },
+  ];
+}
+
+function teamMoodBoard(name: string, slug: string, lang: StarterLanguage): DeployFile[] {
+  const t = (vi: string, en: string): string => (lang === "vi" ? vi : en);
+  const seedCards = [
+    {
+      id: "m-1",
+      title: t("Phương án A: Giao diện xanh rừng tối giản", "Option A: Minimal Forest Emerald layout"),
+      note: t("Tập trung độ tương phản cao, 1 nút hành động chính mỗi khung.", "High contrast with a single primary CTA per card."),
+      swatch: "#1d7d4f",
+      votes: 3,
+      status: "shortlisted",
+    },
+    {
+      id: "m-2",
+      title: t("Phương án B: Bố cục tạp chí sáng rộng", "Option B: Bright editorial split grid"),
+      note: t("Phù hợp trang giới thiệu sự kiện và hồ sơ thiết kế.", "Suited for event showcases and design portfolios."),
+      swatch: "#1d5fd1",
+      votes: 2,
+      status: "proposed",
+    },
+  ];
+
+  const body = `  <header class="wrap top">
+    <strong>${name}</strong>
+    <button class="quiet" id="theme" type="button">${t("Sáng / Tối", "Light / Dark")}</button>
+  </header>
+  <main class="wrap">
+    <section class="hero">
+      <h1>${name}</h1>
+      <p>${t("Bảng so sánh phương án thiết kế, bình chọn và khóa quyết định của nhóm trên Cloudflare D1.", "Shared team design mood board for comparing options, voting, and locking decisions on Cloudflare D1.")}</p>
+      <p>${blank(t("Điền tên dự án thiết kế hoặc thương hiệu", "Your design project or brand name"))}</p>
+    </section>
+    <form class="card" id="add-card" style="margin-bottom:20px">
+      <div class="cards">
+        <label>${t("Tên phương án", "Option title")}<br><input name="title" required style="width:100%;padding:8px;margin-top:4px" /></label>
+        <label>${t("Mã màu chủ đạo", "Accent color")}<br><input name="swatch" type="color" value="#1d7d4f" style="width:100%;height:38px;padding:2px;margin-top:4px" /></label>
+        <label>${t("Ghi chú thiết kế", "Design rationale")}<br><input name="note" required style="width:100%;padding:8px;margin-top:4px" /></label>
+        <label>${t("Mã chốt phương án (TEAM_PASSCODE)", "Approval passcode (TEAM_PASSCODE)")}<br><input id="passcode" type="password" autocomplete="off" style="width:100%;padding:8px;margin-top:4px" /></label>
+      </div>
+      <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <button class="button" type="submit">${t("Đề xuất phương án", "Propose option")}</button>
+        <span id="status" role="status" aria-live="polite"></span>
+      </div>
+    </form>
+    <div id="cards" class="cards"></div>
+  </main>`;
+
+  return [
+    ...buildTeamSpaceInfraFiles(slug, "cards.ts", "data/seed-cards.json"),
+    {
+      path: "index.html",
+      content: page({
+        lang,
+        body,
+        css: "styles.css",
+        script: "app.js",
+        title: name,
+        description: t("Bảng chốt thiết kế & phương án", "Team Design & Review Board"),
+      }),
+    },
+    { path: "styles.css", content: BASE_CSS },
+    {
+      path: "data/seed-cards.json",
+      content: `${JSON.stringify(seedCards, null, 2)}\n`,
+    },
+    {
+      path: "app.js",
+      content: `const STATUS_LABELS = ${JSON.stringify({
+        proposed: t("Đang đề xuất", "Proposed"),
+        shortlisted: t("Vào vòng chọn", "Shortlisted"),
+        approved: t("Đã chốt", "Approved"),
+      })};
+let cards = [];
+const listEl = document.getElementById("cards");
+const statusEl = document.getElementById("status");
+const passEl = document.getElementById("passcode");
+
+document.getElementById("theme")?.addEventListener("click", () => {
+  const root = document.documentElement;
+  root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+});
+
+function renderCards() {
+  if (!listEl) return;
+  const nodes = cards.map((c) => {
+    const card = document.createElement("article");
+    card.className = "card";
+    const bar = document.createElement("div");
+    bar.style.height = "10px";
+    bar.style.borderRadius = "6px";
+    bar.style.marginBottom = "10px";
+    bar.style.background = /^#[0-9a-fA-F]{6}$/.test(String(c.swatch || "")) ? c.swatch : "#1d7d4f";
+    const h3 = document.createElement("h3");
+    h3.textContent = String(c.title || "");
+    const p = document.createElement("p");
+    p.textContent = String(c.note || "");
+    const meta = document.createElement("small");
+    meta.textContent = (STATUS_LABELS[c.status] || String(c.status || "proposed")) + " · " + Number(c.votes || 0) + " votes";
+    const row = document.createElement("div");
+    row.style.display = "flex";
+    row.style.gap = "8px";
+    row.style.marginTop = "12px";
+    const voteBtn = document.createElement("button");
+    voteBtn.type = "button";
+    voteBtn.className = "quiet";
+    voteBtn.textContent = "+1";
+    voteBtn.addEventListener("click", () => voteCard(c.id));
+    const lockBtn = document.createElement("button");
+    lockBtn.type = "button";
+    lockBtn.className = "quiet";
+    lockBtn.textContent = c.status === "approved" ? ${JSON.stringify(t("Mở lại", "Reopen"))} : ${JSON.stringify(t("Chốt phương án", "Approve"))};
+    lockBtn.addEventListener("click", () => lockCard(c.id, c.status === "approved" ? "shortlisted" : "approved"));
+    row.append(voteBtn, lockBtn);
+    card.append(bar, h3, p, meta, row);
+    return card;
+  });
+  listEl.replaceChildren(...nodes);
+}
+
+async function loadCards() {
+  try {
+    const res = await fetch("/api/cards");
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data.cards)) {
+        cards = data.cards;
+        renderCards();
+        return;
+      }
+    }
+  } catch {}
+  const fallback = await fetch("data/seed-cards.json").then((r) => r.json()).catch(() => []);
+  cards = Array.isArray(fallback) ? fallback : [];
+  renderCards();
+}
+
+async function voteCard(id) {
+  try {
+    const res = await fetch("/api/cards/vote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    });
+    if (!res.ok) {
+      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa ghi nhận được lượt bình chọn (mã ", "Could not record vote (status "))} + res.status + ").";
+      return;
+    }
+    await loadCards();
+  } catch {
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa kết nối được máy chủ. Vui lòng thử lại.", "Could not reach server. Please try again."))};
+  }
+}
+
+async function lockCard(id, status) {
+  const headers = { "Content-Type": "application/json" };
+  if (passEl && passEl.value.trim()) headers["X-Team-Passcode"] = passEl.value.trim();
+  try {
+    const res = await fetch("/api/cards/lock", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ id, status }),
+    });
+    if (res.status === 401) {
+      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Cần nhập đúng mã TEAM_PASSCODE để chốt phương án.", "Valid TEAM_PASSCODE required to approve options."))};
+      return;
+    }
+    if (!res.ok) {
+      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa cập nhật được quyết định (mã ", "Could not update decision (status "))} + res.status + ").";
+      return;
+    }
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Đã cập nhật quyết định.", "Decision updated."))};
+    await loadCards();
+  } catch {
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa kết nối được máy chủ. Vui lòng thử lại.", "Could not reach server. Please try again."))};
+  }
+}
+
+document.getElementById("add-card")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const fd = new FormData(form);
+  const payload = {
+    title: String(fd.get("title") || "").trim(),
+    note: String(fd.get("note") || "").trim(),
+    swatch: String(fd.get("swatch") || "#1d7d4f").trim(),
+  };
+  if (!payload.title) return;
+  const headers = { "Content-Type": "application/json" };
+  if (passEl && passEl.value.trim()) headers["X-Team-Passcode"] = passEl.value.trim();
+  try {
+    const res = await fetch("/api/cards", {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+    if (res.status === 401) {
+      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Sai mã TEAM_PASSCODE.", "Invalid TEAM_PASSCODE."))};
+      return;
+    }
+    if (!res.ok) {
+      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa lưu được phương án (mã ", "Could not save option (status "))} + res.status + ").";
+      return;
+    }
+    form.reset();
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Đã thêm phương án mới.", "Option added."))};
+    await loadCards();
+  } catch {
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa kết nối được máy chủ. Nội dung bạn nhập vẫn được giữ lại.", "Could not reach server. Your draft was preserved."))};
+  }
+});
+
+loadCards();
+`,
+    },
+    {
+      path: "worker/cards.ts",
+      content: `export interface D1Prepared {
+  bind(...values: unknown[]): D1Prepared;
+  all(): Promise<{ results?: Record<string, unknown>[] }>;
+  run(): Promise<unknown>;
+}
+
+export interface D1Like {
+  prepare(sql: string): D1Prepared;
+}
+
+export interface Env {
+  DB?: D1Like;
+  TEAM_PASSCODE?: string;
+}
+
+interface DesignCard {
+  id: string;
+  title: string;
+  note: string;
+  swatch: string;
+  votes: number;
+  status: string;
+}
+
+const VALID_STATUS = new Set(["proposed", "shortlisted", "approved"]);
+const HEX_RE = /^#[0-9a-fA-F]{6}$/;
+const memoryCards: DesignCard[] = ${JSON.stringify(seedCards, null, 2)};
+
+${TEAM_SPACE_PASSCODE_HELPER_TS}
+
+const CREATE_SQL =
+  "CREATE TABLE IF NOT EXISTS design_cards (id TEXT PRIMARY KEY, title TEXT NOT NULL, note TEXT NOT NULL, swatch TEXT NOT NULL, votes INTEGER NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL)";
+
+async function ensureTable(db: D1Like): Promise<void> {
+  await db.prepare(CREATE_SQL).run();
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+
+    if (request.method === "GET" && url.pathname === "/api/cards") {
+      if (env.DB) {
+        await ensureTable(env.DB);
+        const out = await env.DB.prepare(
+          "SELECT id, title, note, swatch, votes, status FROM design_cards ORDER BY votes DESC, created_at DESC LIMIT 100",
+        ).all();
+        return Response.json({ ok: true, storage: "d1", cards: out.results ?? [] });
+      }
+      return Response.json({ ok: true, storage: "memory", cards: memoryCards });
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/cards/vote") {
+      const body = await readJsonObject(request);
+      if (!body) {
+        return Response.json({ ok: false, error: "Invalid JSON object" }, { status: 400 });
+      }
+      const id = String(body.id ?? "").trim();
+      if (!id) return Response.json({ ok: false, error: "Missing id" }, { status: 400 });
+      if (env.DB) {
+        await ensureTable(env.DB);
+        const existing = await env.DB.prepare("SELECT id FROM design_cards WHERE id = ? LIMIT 1").bind(id).all();
+        if (!existing.results?.length) {
+          return Response.json({ ok: false, error: "Card not found" }, { status: 404 });
+        }
+        await env.DB.prepare("UPDATE design_cards SET votes = votes + 1 WHERE id = ?").bind(id).run();
+      } else {
+        const found = memoryCards.find((c) => c.id === id);
+        if (!found) {
+          return Response.json({ ok: false, error: "Card not found" }, { status: 404 });
+        }
+        found.votes += 1;
+      }
+      return Response.json({ ok: true, id });
+    }
+
+    if (request.method === "POST" && (url.pathname === "/api/cards" || url.pathname === "/api/cards/lock")) {
+      if (!verifyTeamPasscode(request, env.TEAM_PASSCODE)) {
+        return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+      }
+      const body = await readJsonObject(request);
+      if (!body) {
+        return Response.json({ ok: false, error: "Invalid JSON object" }, { status: 400 });
+      }
+
+      if (url.pathname === "/api/cards") {
+        const title = String(body.title ?? "").trim().slice(0, 140);
+        const note = String(body.note ?? "").trim().slice(0, 280);
+        const rawSwatch = String(body.swatch ?? "#1d7d4f").trim();
+        const swatch = HEX_RE.test(rawSwatch) ? rawSwatch : "#1d7d4f";
+        if (!title || !note) {
+          return Response.json({ ok: false, error: "Missing title or note" }, { status: 400 });
+        }
+        const id = "card-" + crypto.randomUUID().slice(0, 8);
+        const now = new Date().toISOString();
+        if (env.DB) {
+          await ensureTable(env.DB);
+          await env.DB.prepare(
+            "INSERT INTO design_cards (id, title, note, swatch, votes, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          )
+            .bind(id, title, note, swatch, 0, "proposed", now)
+            .run();
+        } else {
+          memoryCards.unshift({ id, title, note, swatch, votes: 0, status: "proposed" });
+        }
+        return Response.json({ ok: true, id });
+      }
+
+      const id = String(body.id ?? "").trim();
+      const status = String(body.status ?? "").trim();
+      if (!id || !VALID_STATUS.has(status)) {
+        return Response.json({ ok: false, error: "Invalid id or status" }, { status: 400 });
+      }
+      if (env.DB) {
+        await ensureTable(env.DB);
+        const existing = await env.DB.prepare("SELECT id FROM design_cards WHERE id = ? LIMIT 1").bind(id).all();
+        if (!existing.results?.length) {
+          return Response.json({ ok: false, error: "Card not found" }, { status: 404 });
+        }
+        await env.DB.prepare("UPDATE design_cards SET status = ? WHERE id = ?").bind(status, id).run();
+      } else {
+        const found = memoryCards.find((c) => c.id === id);
+        if (!found) {
+          return Response.json({ ok: false, error: "Card not found" }, { status: 404 });
+        }
+        found.status = status;
+      }
+      return Response.json({ ok: true, id, status });
+    }
+
+    return new Response("Not Found", { status: 404 });
+  },
+};
+`,
+    },
+    {
+      path: ".vibecode/evals/design-review.eval.json",
+      content: `${JSON.stringify(
+        {
+          name: t("Kiểm thử phản biện phương án thiết kế", "Design Option Critique Eval"),
+          prompts: [
+            t(
+              "Đánh giá độ rõ ràng và tương phản của phương án sau bằng JSON {\"clarity\": string, \"risk\": string}: {{input}}",
+              "Review accessibility and hierarchy of this design option in JSON {\"clarity\": string, \"risk\": string}: {{input}}",
+            ),
+          ],
+          tests: [
+            {
+              id: "single-cta-check",
+              vars: {
+                input: t(
+                  "Thẻ sản phẩm chỉ giữ 1 nút hành động chính, tỷ lệ tương phản 7:1",
+                  "Product card keeps a single primary CTA with 7:1 contrast ratio",
+                ),
+              },
+              assert: [{ type: "is-json" }, { type: "max-length", threshold: 500 }],
+            },
+          ],
+        },
+        null,
+        2,
+      )}\n`,
+    },
+    { path: ".env.example", content: "TEAM_PASSCODE=\n" },
+    { path: ".gitignore", content: GITIGNORE },
+  ];
+}
+
+function teamEventHub(name: string, slug: string, lang: StarterLanguage): DeployFile[] {
+  const t = (vi: string, en: string): string => (lang === "vi" ? vi : en);
+  const seedQuestions = [
+    {
+      id: "q-1",
+      author: "An",
+      question: t("Làm sao tự triển khai không gian nhóm lên tài khoản Cloudflare riêng?", "How do we deploy this team hub to our own Cloudflare account?"),
+      upvotes: 5,
+      answer: t("Chạy cf build rồi cf deploy ngay trong mục Đăng web.", "Run cf build and cf deploy directly from the Deploy tab."),
+    },
+    {
+      id: "q-2",
+      author: "Binh",
+      question: t("Dữ liệu câu hỏi và đăng ký lưu ở đâu?", "Where are RSVPs and live Q&A entries stored?"),
+      upvotes: 3,
+      answer: "",
+    },
+  ];
+
+  const body = `  <header class="wrap top">
+    <strong>${name}</strong>
+    <button class="quiet" id="theme" type="button">${t("Sáng / Tối", "Light / Dark")}</button>
+  </header>
+  <main class="wrap">
+    <section class="hero">
+      <h1>${name}</h1>
+      <p>${t("Trang đăng ký sự kiện & gom câu hỏi Q&A bình chọn trực tiếp trên Cloudflare D1.", "Self-hosted event RSVP and upvoted live Q&A hub on Cloudflare D1.")}</p>
+      <p>${blank(t("Điền thời gian, địa điểm hoặc link tham dự sự kiện", "Event date, venue, or livestream details"))}</p>
+    </section>
+    <div class="cards" style="margin-bottom:20px">
+      <form class="card" id="rsvp-form">
+        <h2>${t("Đăng ký tham dự", "Event RSVP")}</h2>
+        <p><label>${t("Họ và tên", "Full name")}<br><input name="attendee" required style="width:100%;padding:8px;margin-top:4px" /></label></p>
+        <p><label>${t("Ghi chú / Bộ phận", "Role or note")}<br><input name="org" style="width:100%;padding:8px;margin-top:4px" /></label></p>
+        <button class="button" type="submit">${t("Xác nhận tham dự", "Confirm RSVP")}</button>
+      </form>
+      <form class="card" id="qa-form">
+        <h2>${t("Gửi câu hỏi cho diễn giả", "Ask a Question")}</h2>
+        <p><label>${t("Tên của bạn", "Your name")}<br><input name="author" required style="width:100%;padding:8px;margin-top:4px" /></label></p>
+        <p><label>${t("Câu hỏi", "Question")}<br><textarea name="question" rows="2" required style="width:100%;padding:8px;margin-top:4px"></textarea></label></p>
+        <p><label>${t("Mã điều phối viên (TEAM_PASSCODE để trả lời)", "Moderator passcode (TEAM_PASSCODE to answer)")}<br><input id="passcode" type="password" autocomplete="off" style="width:100%;padding:8px;margin-top:4px" /></label></p>
+        <button class="button" type="submit">${t("Gửi câu hỏi", "Submit question")}</button>
+      </form>
+    </div>
+    <p id="status" role="status" aria-live="polite"></p>
+    <div id="qa-list" class="cards"></div>
+  </main>`;
+
+  return [
+    ...buildTeamSpaceInfraFiles(slug, "hub.ts", "data/seed-qa.json"),
+    {
+      path: "index.html",
+      content: page({
+        lang,
+        body,
+        css: "styles.css",
+        script: "app.js",
+        title: name,
+        description: t("Trang sự kiện & gom câu hỏi Q&A", "Event & Live Q&A Hub"),
+      }),
+    },
+    { path: "styles.css", content: BASE_CSS },
+    {
+      path: "data/seed-qa.json",
+      content: `${JSON.stringify(seedQuestions, null, 2)}\n`,
+    },
+    {
+      path: "app.js",
+      content: `let questions = [];
+let pendingRsvpId = "";
+const listEl = document.getElementById("qa-list");
+const statusEl = document.getElementById("status");
+const passEl = document.getElementById("passcode");
+
+document.getElementById("theme")?.addEventListener("click", () => {
+  const root = document.documentElement;
+  root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+});
+
+function renderQuestions() {
+  if (!listEl) return;
+  const nodes = questions.map((q) => {
+    const card = document.createElement("article");
+    card.className = "card";
+    const h3 = document.createElement("h3");
+    h3.textContent = String(q.question || "");
+    const meta = document.createElement("small");
+    meta.textContent = String(q.author || "") + " · " + Number(q.upvotes || 0) + " upvotes";
+    card.append(h3, meta);
+    if (q.answer) {
+      const ans = document.createElement("p");
+      ans.textContent = ${JSON.stringify(t("Trả lời: ", "Answer: "))} + String(q.answer);
+      card.appendChild(ans);
+    }
+    const row = document.createElement("div");
+    row.style.display = "flex";
+    row.style.flexWrap = "wrap";
+    row.style.gap = "8px";
+    row.style.marginTop = "10px";
+    row.style.alignItems = "center";
+    const upBtn = document.createElement("button");
+    upBtn.type = "button";
+    upBtn.className = "quiet";
+    upBtn.textContent = "+1";
+    upBtn.addEventListener("click", () => upvoteQuestion(q.id));
+    const ansInput = document.createElement("input");
+    ansInput.type = "text";
+    ansInput.value = String(q.answer || "");
+    ansInput.placeholder = ${JSON.stringify(t("Nhập câu trả lời điều phối viên...", "Moderator answer..."))};
+    ansInput.setAttribute("aria-label", ${JSON.stringify(t("Câu trả lời điều phối viên", "Moderator answer"))});
+    ansInput.style.flex = "1";
+    ansInput.style.minWidth = "160px";
+    ansInput.style.padding = "6px 8px";
+    const ansBtn = document.createElement("button");
+    ansBtn.type = "button";
+    ansBtn.className = "quiet";
+    ansBtn.textContent = ${JSON.stringify(t("Trả lời", "Answer"))};
+    ansBtn.addEventListener("click", () => answerQuestion(q.id, ansInput.value));
+    row.append(upBtn, ansInput, ansBtn);
+    card.appendChild(row);
+    return card;
+  });
+  listEl.replaceChildren(...nodes);
+}
+
+async function loadQuestions() {
+  try {
+    const res = await fetch("/api/questions");
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data.questions)) {
+        questions = data.questions;
+        renderQuestions();
+        return;
+      }
+    }
+  } catch {}
+  const fallback = await fetch("data/seed-qa.json").then((r) => r.json()).catch(() => []);
+  questions = Array.isArray(fallback) ? fallback : [];
+  renderQuestions();
+}
+
+async function upvoteQuestion(id) {
+  try {
+    const res = await fetch("/api/questions/upvote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    });
+    if (!res.ok) {
+      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa bình chọn được câu hỏi (mã ", "Could not upvote question (status "))} + res.status + ").";
+      return;
+    }
+    await loadQuestions();
+  } catch {
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa kết nối được máy chủ. Vui lòng thử lại.", "Could not reach server. Please try again."))};
+  }
+}
+
+async function answerQuestion(id, rawAnswer) {
+  const headers = { "Content-Type": "application/json" };
+  if (passEl && passEl.value.trim()) headers["X-Team-Passcode"] = passEl.value.trim();
+  try {
+    const res = await fetch("/api/questions/answer", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ id, answer: String(rawAnswer || "").trim() }),
+    });
+    if (res.status === 401) {
+      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Cần nhập đúng mã TEAM_PASSCODE để trả lời câu hỏi.", "Valid TEAM_PASSCODE required to answer questions."))};
+      return;
+    }
+    if (!res.ok) {
+      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa lưu được câu trả lời (mã ", "Could not save answer (status "))} + res.status + ").";
+      return;
+    }
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Đã cập nhật câu trả lời.", "Answer saved."))};
+    await loadQuestions();
+  } catch {
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa kết nối được máy chủ. Vui lòng thử lại.", "Could not reach server. Please try again."))};
+  }
+}
+
+const rsvpFormEl = document.getElementById("rsvp-form");
+rsvpFormEl?.addEventListener("input", () => {
+  pendingRsvpId = "";
+});
+rsvpFormEl?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const fd = new FormData(form);
+  const attendee = String(fd.get("attendee") || "").trim();
+  const org = String(fd.get("org") || "").trim();
+  if (!attendee) return;
+  if (!pendingRsvpId) {
+    const rand = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID().slice(0, 8) : Date.now().toString(36);
+    pendingRsvpId = "rsvp-" + rand;
+  }
+  const payload = { id: pendingRsvpId, attendee, org };
+  try {
+    const res = await fetch("/api/rsvp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa gửi được đăng ký (mã ", "RSVP failed (status "))} + res.status + ").";
+      return;
+    }
+    pendingRsvpId = "";
+    form.reset();
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Đã ghi nhận đăng ký tham dự.", "RSVP confirmed."))};
+  } catch {
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa kết nối được máy chủ để gửi đăng ký. Vui lòng thử lại.", "Network error while sending RSVP. Please try again."))};
+  }
+});
+
+document.getElementById("qa-form")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const fd = new FormData(form);
+  const payload = {
+    author: String(fd.get("author") || "").trim(),
+    question: String(fd.get("question") || "").trim(),
+  };
+  if (!payload.question) return;
+  try {
+    const res = await fetch("/api/questions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa gửi được câu hỏi (mã ", "Could not submit question (status "))} + res.status + ").";
+      return;
+    }
+    form.reset();
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Đã gửi câu hỏi.", "Question submitted."))};
+    await loadQuestions();
+  } catch {
+    if (statusEl) statusEl.textContent = ${JSON.stringify(t("Chưa kết nối được máy chủ. Câu hỏi bạn nhập vẫn được giữ lại.", "Could not reach server. Your draft question was preserved."))};
+  }
+});
+
+loadQuestions();
+`,
+    },
+    {
+      path: "worker/hub.ts",
+      content: `export interface D1Prepared {
+  bind(...values: unknown[]): D1Prepared;
+  all(): Promise<{ results?: Record<string, unknown>[] }>;
+  run(): Promise<unknown>;
+}
+
+export interface D1Like {
+  prepare(sql: string): D1Prepared;
+}
+
+export interface Env {
+  DB?: D1Like;
+  TEAM_PASSCODE?: string;
+  N8N_WEBHOOK_URL?: string;
+}
+
+interface QaItem {
+  id: string;
+  author: string;
+  question: string;
+  upvotes: number;
+  answer: string;
+}
+
+interface RsvpItem {
+  id: string;
+  attendee: string;
+  org: string;
+  createdAt: string;
+}
+
+const RSVP_ID_RE = /^rsvp-[a-zA-Z0-9_-]{4,36}$/;
+const memoryQuestions: QaItem[] = ${JSON.stringify(seedQuestions, null, 2)};
+const memoryRsvps: RsvpItem[] = [];
+
+${TEAM_SPACE_PASSCODE_HELPER_TS}
+
+const CREATE_QA_SQL =
+  "CREATE TABLE IF NOT EXISTS event_questions (id TEXT PRIMARY KEY, author TEXT NOT NULL, question TEXT NOT NULL, upvotes INTEGER NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL)";
+const CREATE_RSVP_SQL =
+  "CREATE TABLE IF NOT EXISTS event_rsvps (id TEXT PRIMARY KEY, attendee TEXT NOT NULL, org TEXT NOT NULL, created_at TEXT NOT NULL)";
+
+async function ensureTables(db: D1Like): Promise<void> {
+  await db.prepare(CREATE_QA_SQL).run();
+  await db.prepare(CREATE_RSVP_SQL).run();
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+
+    if (request.method === "GET" && url.pathname === "/api/questions") {
+      if (env.DB) {
+        await ensureTables(env.DB);
+        const out = await env.DB.prepare(
+          "SELECT id, author, question, upvotes, answer FROM event_questions ORDER BY upvotes DESC, created_at DESC LIMIT 100",
+        ).all();
+        return Response.json({ ok: true, storage: "d1", questions: out.results ?? [] });
+      }
+      return Response.json({ ok: true, storage: "memory", questions: memoryQuestions });
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/rsvps") {
+      if (!verifyTeamPasscode(request, env.TEAM_PASSCODE)) {
+        return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+      }
+      if (env.DB) {
+        await ensureTables(env.DB);
+        const out = await env.DB.prepare(
+          "SELECT id, attendee, org, created_at AS createdAt FROM event_rsvps ORDER BY created_at DESC LIMIT 100",
+        ).all();
+        return Response.json({ ok: true, storage: "d1", rsvps: out.results ?? [] });
+      }
+      return Response.json({ ok: true, storage: "memory", rsvps: memoryRsvps });
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/rsvp") {
+      const body = await readJsonObject(request);
+      if (!body) {
+        return Response.json({ ok: false, error: "Invalid JSON object" }, { status: 400 });
+      }
+      const attendee = String(body.attendee ?? "").trim().slice(0, 120);
+      const org = String(body.org ?? "").trim().slice(0, 120);
+      if (!attendee) return Response.json({ ok: false, error: "Missing attendee" }, { status: 400 });
+      const rawClientId = typeof body.id === "string" ? body.id.trim() : "";
+      const id = RSVP_ID_RE.test(rawClientId) ? rawClientId : "rsvp-" + crypto.randomUUID().slice(0, 8);
+      const now = new Date().toISOString();
+      const hasPasscodeConfigured = Boolean((env.TEAM_PASSCODE ?? "").trim());
+      const isModerator = hasPasscodeConfigured && verifyTeamPasscode(request, env.TEAM_PASSCODE);
+      if (env.DB) {
+        await ensureTables(env.DB);
+        const resolveExistingRsvp = async (): Promise<Response | null> => {
+          const existing = await env.DB!.prepare("SELECT attendee, org FROM event_rsvps WHERE id = ? LIMIT 1")
+            .bind(id)
+            .all();
+          const prev = existing.results?.[0];
+          if (!prev) return null;
+          const sameRetry = String(prev.attendee ?? "") === attendee && String(prev.org ?? "") === org;
+          if (!sameRetry) {
+            if (!isModerator) {
+              return Response.json(
+                { ok: false, error: "Moderator passcode required to modify an existing RSVP" },
+                { status: hasPasscodeConfigured ? 401 : 403 },
+              );
+            }
+            await env.DB!.prepare("UPDATE event_rsvps SET attendee = ?, org = ? WHERE id = ?")
+              .bind(attendee, org, id)
+              .run();
+          }
+          return Response.json({ ok: true, id, storage: "d1" });
+        };
+
+        const existingBefore = await env.DB.prepare("SELECT attendee, org FROM event_rsvps WHERE id = ? LIMIT 1")
+          .bind(id)
+          .all();
+        if (existingBefore.results?.[0]) {
+          const conflictRes = await resolveExistingRsvp();
+          if (conflictRes && !conflictRes.ok) return conflictRes;
+        } else {
+          try {
+            await env.DB.prepare("INSERT INTO event_rsvps (id, attendee, org, created_at) VALUES (?, ?, ?, ?)")
+              .bind(id, attendee, org, now)
+              .run();
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            if (!/UNIQUE constraint failed|PRIMARY KEY constraint failed|SQLITE_CONSTRAINT/i.test(msg)) {
+              throw err;
+            }
+            const conflictRes = await resolveExistingRsvp();
+            if (!conflictRes) throw err;
+            if (!conflictRes.ok) return conflictRes;
+          }
+        }
+      } else {
+        const existingIdx = memoryRsvps.findIndex((r) => r.id === id);
+        if (existingIdx >= 0) {
+          const prev = memoryRsvps[existingIdx];
+          const sameRetry = prev.attendee === attendee && prev.org === org;
+          if (!sameRetry) {
+            if (!isModerator) {
+              return Response.json(
+                { ok: false, error: "Moderator passcode required to modify an existing RSVP" },
+                { status: hasPasscodeConfigured ? 401 : 403 },
+              );
+            }
+            memoryRsvps[existingIdx] = { id, attendee, org, createdAt: prev.createdAt };
+          }
+        } else {
+          memoryRsvps.unshift({ id, attendee, org, createdAt: now });
+        }
+      }
+      if (env.N8N_WEBHOOK_URL) {
+        let upstream: Response;
+        try {
+          upstream = await fetch(env.N8N_WEBHOOK_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ event: "event.rsvp", id, attendee, org, receivedAt: now }),
+          });
+        } catch {
+          return Response.json({ ok: false, error: "Webhook unreachable", id }, { status: 502 });
+        }
+        if (!upstream.ok) {
+          return Response.json({ ok: false, status: upstream.status, id }, { status: 502 });
+        }
+      }
+      return Response.json({ ok: true, id, storage: env.DB ? "d1" : "memory" });
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/questions") {
+      const body = await readJsonObject(request);
+      if (!body) {
+        return Response.json({ ok: false, error: "Invalid JSON object" }, { status: 400 });
+      }
+      const author = String(body.author ?? "").trim().slice(0, 80);
+      const question = String(body.question ?? "").trim().slice(0, 320);
+      if (!author || !question) {
+        return Response.json({ ok: false, error: "Missing author or question" }, { status: 400 });
+      }
+      const id = "qa-" + crypto.randomUUID().slice(0, 8);
+      const now = new Date().toISOString();
+      if (env.DB) {
+        await ensureTables(env.DB);
+        await env.DB.prepare(
+          "INSERT INTO event_questions (id, author, question, upvotes, answer, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+          .bind(id, author, question, 0, "", now)
+          .run();
+      } else {
+        memoryQuestions.unshift({ id, author, question, upvotes: 0, answer: "" });
+      }
+      return Response.json({ ok: true, id });
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/questions/upvote") {
+      const body = await readJsonObject(request);
+      if (!body) {
+        return Response.json({ ok: false, error: "Invalid JSON object" }, { status: 400 });
+      }
+      const id = String(body.id ?? "").trim();
+      if (!id) return Response.json({ ok: false, error: "Missing id" }, { status: 400 });
+      if (env.DB) {
+        await ensureTables(env.DB);
+        const existing = await env.DB.prepare("SELECT id FROM event_questions WHERE id = ? LIMIT 1").bind(id).all();
+        if (!existing.results?.length) {
+          return Response.json({ ok: false, error: "Question not found" }, { status: 404 });
+        }
+        await env.DB.prepare("UPDATE event_questions SET upvotes = upvotes + 1 WHERE id = ?").bind(id).run();
+      } else {
+        const found = memoryQuestions.find((q) => q.id === id);
+        if (!found) {
+          return Response.json({ ok: false, error: "Question not found" }, { status: 404 });
+        }
+        found.upvotes += 1;
+      }
+      return Response.json({ ok: true, id });
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/questions/answer") {
+      if (!verifyTeamPasscode(request, env.TEAM_PASSCODE)) {
+        return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+      }
+      const body = await readJsonObject(request);
+      if (!body) {
+        return Response.json({ ok: false, error: "Invalid JSON object" }, { status: 400 });
+      }
+      const id = String(body.id ?? "").trim();
+      const answer = String(body.answer ?? "").trim().slice(0, 500);
+      if (!id) return Response.json({ ok: false, error: "Missing id" }, { status: 400 });
+      if (env.DB) {
+        await ensureTables(env.DB);
+        const existing = await env.DB.prepare("SELECT id FROM event_questions WHERE id = ? LIMIT 1").bind(id).all();
+        if (!existing.results?.length) {
+          return Response.json({ ok: false, error: "Question not found" }, { status: 404 });
+        }
+        await env.DB.prepare("UPDATE event_questions SET answer = ? WHERE id = ?").bind(answer, id).run();
+      } else {
+        const found = memoryQuestions.find((q) => q.id === id);
+        if (!found) {
+          return Response.json({ ok: false, error: "Question not found" }, { status: 404 });
+        }
+        found.answer = answer;
+      }
+      return Response.json({ ok: true, id, answer });
+    }
+
+    return new Response("Not Found", { status: 404 });
+  },
+};
+`,
+    },
+    {
+      path: "workflows/event-rsvp-sync.n8n.json",
+      content: `${JSON.stringify(
+        {
+          name: t("Đồng bộ đăng ký sự kiện -> Sheets & Telegram", "Event RSVP Sync -> Sheets & Telegram"),
+          settings: { timezone: "Asia/Ho_Chi_Minh" },
+          nodes: [
+            {
+              id: "1",
+              name: "RSVP Webhook",
+              type: "n8n-nodes-base.webhook",
+              position: [80, 160],
+              parameters: { path: "event-rsvp", httpMethod: "POST" },
+            },
+            {
+              id: "2",
+              name: "Settings",
+              type: "n8n-nodes-base.set",
+              position: [340, 160],
+              parameters: {
+                assignments: {
+                  assignments: [
+                    { id: "e1", name: "eventTitle", value: "Team Townhall", type: "string" },
+                    { id: "e2", name: "sheetTabName", value: "RSVPs", type: "string" },
+                  ],
+                },
+              },
+            },
+            {
+              id: "3",
+              name: "Telegram Notify",
+              type: "n8n-nodes-base.telegram",
+              position: [600, 160],
+              credentials: { telegramApi: { id: "", name: "Telegram Bot" } },
+              parameters: { text: '=[{{$node["Settings"].json.eventTitle}}] New RSVP: {{$node["RSVP Webhook"].json.body.attendee}}' },
+            },
+          ],
+          connections: {
+            "RSVP Webhook": { main: [[{ node: "Settings", type: "main", index: 0 }]] },
+            Settings: { main: [[{ node: "Telegram Notify", type: "main", index: 0 }]] },
+          },
+        },
+        null,
+        2,
+      )}\n`,
+    },
+    {
+      path: ".vibecode/evals/event-qa-triage.eval.json",
+      content: `${JSON.stringify(
+        {
+          name: t("Kiểm thử phân loại câu hỏi sự kiện", "Event Q&A Moderation Eval"),
+          prompts: [
+            t(
+              "Phân loại câu hỏi Q&A sự kiện sau bằng JSON {\"topic\": string, \"safeToPublish\": boolean}: {{input}}",
+              "Classify this live Q&A submission in JSON {\"topic\": string, \"safeToPublish\": boolean}: {{input}}",
+            ),
+          ],
+          tests: [
+            {
+              id: "valid-tech-question",
+              vars: {
+                input: t(
+                  "Bản tự chủ trên Cloudflare D1 có giới hạn số thành viên cùng bình chọn không?",
+                  "Does the self-hosted Cloudflare D1 hub limit concurrent team voters?",
+                ),
+              },
+              assert: [{ type: "is-json" }, { type: "icontains", value: "true" }],
+            },
+          ],
+        },
+        null,
+        2,
+      )}\n`,
+    },
+    { path: ".env.example", content: "TEAM_PASSCODE=\nN8N_WEBHOOK_URL=\n" },
+    { path: ".gitignore", content: GITIGNORE },
+  ];
+}
+
 export function buildStarterFiles(id: StarterId, projectName: string, language: StarterLanguage): DeployFile[] {
   const name = escapeText(projectName.trim().slice(0, 60) || "My project");
-  if (id === "react-vite") return reactVite(name, sanitizeProjectSlug(projectName), language);
+  const slug = sanitizeProjectSlug(projectName);
+  if (id === "react-vite") return reactVite(name, slug, language);
+  if (id === "team-content-planner") return teamContentPlanner(name, slug, language);
+  if (id === "team-mood-board") return teamMoodBoard(name, slug, language);
+  if (id === "team-event-hub") return teamEventHub(name, slug, language);
   if (id === "fde-rag-chatbot") return fdeRagChatbot(name, language);
-  if (id === "fde-automation-hybrid") return fdeAutomationHybrid(name, sanitizeProjectSlug(projectName), language);
+  if (id === "fde-automation-hybrid") return fdeAutomationHybrid(name, slug, language);
   if (id === "fde-ops-portal") return fdeOpsPortal(name, language);
   return id === "landing" ? landing(name, language) : onlineShop(name, language);
 }

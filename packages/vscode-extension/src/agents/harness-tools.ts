@@ -10,7 +10,17 @@ import { hideSecrets, tr } from "@vibecode/deployers";
 import type { AiToolDefinition } from "@vibecode/studio-ui";
 import { runProcess } from "./cli-process.ts";
 import { callMcpTool, isMcpToolReadOnly, type McpServerConfig, type McpToolInfo } from "./mcp-client.ts";
-import { decodeText, isSecretFile, listProjectFiles } from "./workspace-copy.ts";
+import type { AgentAccess, ApprovedCommandPolicy } from "./types.ts";
+import {
+  decodeText,
+  isIgnored,
+  isSecretFile,
+  listProjectFiles,
+  parseIgnoreFile,
+  WORKSPACE_COPY_ALWAYS_SKIPPED_DIRS,
+  WORKSPACE_COPY_LIKELY_OUTPUT_DIRS,
+  type IgnoreRule,
+} from "./workspace-copy.ts";
 
 export type HarnessApprovalKind = "command" | "web-fetch" | "mcp-tool";
 
@@ -34,6 +44,7 @@ export interface HarnessToolExecutionContext {
   readonly cwd: string;
   readonly access: "read" | "edit";
   readonly signal: AbortSignal;
+  readonly commandPolicy?: ApprovedCommandPolicy;
   readonly allowWebFetch?: boolean;
   readonly requestApproval?: HarnessApprovalFn;
   readonly fetchImpl?: typeof fetch;
@@ -60,7 +71,7 @@ const MAX_READ_CHARS = 24_000;
 const MAX_CMD_OUTPUT_CHARS = 8_000;
 const MAX_WEB_OUTPUT_CHARS = 16_000;
 const MAX_WEB_DOWNLOAD_BYTES = 512 * 1024;
-const MAX_WEB_REDIRECTS = 3;
+export const MAX_WEB_REDIRECTS = 3;
 const MAX_TOOL_NAME_LEN = 64;
 const REGEX_WORKER_TIMEOUT_MS = 250;
 
@@ -319,6 +330,20 @@ export function scrubHarnessOutput(text: string): string {
 
 const cleanPath = (raw: string): string => raw.trim().replaceAll("\\", "/").replace(/^\.\//, "");
 
+const WINDOWS_RESERVED_DEVICE_SEGMENT_RE =
+  /^(?:con|prn|aux|nul|com[1-9\u00b9\u00b2\u00b3]|lpt[1-9\u00b9\u00b2\u00b3])(?:\..*)?$/i;
+
+/** True when any path segment is a Windows reserved DOS/NTFS device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9). */
+export function isWindowsReservedDevicePath(rawPath: string): boolean {
+  const normalized = rawPath.trim().replaceAll("\\", "/");
+  if (!normalized) return false;
+  for (const rawSeg of normalized.split("/")) {
+    const seg = rawSeg.replace(/[. ]+$/, "");
+    if (seg && WINDOWS_RESERVED_DEVICE_SEGMENT_RE.test(seg)) return true;
+  }
+  return false;
+}
+
 function isSameExistingDiskFile(cwd: string, relA: string, relB: string): boolean {
   try {
     const fullA = path.join(cwd, relA);
@@ -355,6 +380,7 @@ function assertSafeProjectPath(cwd: string, rawRel: string): string {
     !rel ||
     path.isAbsolute(rel) ||
     /[<>:"|?*\u0000-\u001f]/.test(rel) ||
+    isWindowsReservedDevicePath(rel) ||
     segments.some((s) => !s || /^\.+$/.test(s) || /[. ]$/.test(s) || /^(\.git|git~\d+|node_modules)$/i.test(s)) ||
     isSecretFile(rel);
   if (unsafe) throw new Error(tr`Đường dẫn không được phép: ${rawRel}`);
@@ -532,7 +558,7 @@ export async function assertSafePublicHttpsUrl(
   return target.url;
 }
 
-function pinnedHttpsGet(target: ValidatedHttpsTarget, signal: AbortSignal): Promise<Response> {
+export function pinnedHttpsGet(target: ValidatedHttpsTarget, signal: AbortSignal): Promise<Response> {
   const host = target.url.hostname.replace(/^\[|\]$/g, "");
   return new Promise<Response>((resolve, reject) => {
     const req = https.request(
@@ -604,12 +630,227 @@ function htmlToCompactText(html: string): string {
     .trim();
 }
 
-function isDisallowedShellCommand(cmd: string): boolean {
+export function isDisallowedShellCommand(cmd: string): boolean {
   const trimmed = cmd.trim();
-  if (!trimmed || trimmed.length > 400) return true;
-  if (/\.env\b|id_rsa|id_ed25519|\.pem\b|\.key\b/i.test(trimmed)) return true;
+  if (!trimmed || trimmed.length > 400 || /[\r\n\u0000]/.test(trimmed)) return true;
+  if (
+    /\.env\b|\.dev\.vars\b|id_(?:rsa|dsa|ecdsa|ed25519)\b|\.(?:pem|key|p12|pfx|jks|keystore)\b|\.(?:npmrc|netrc|pypirc|pgpass|git-credentials)\b/i.test(
+      trimmed,
+    )
+  ) {
+    return true;
+  }
   if (/(?:^|\s)(?:Start-Process|nohup|sudo|su|runas)\b|(?:\s&\s*$)/i.test(trimmed)) return true;
+  if (/(?:^|[;&|]\s*)(?:git\s+push|(?:cf|wrangler|vercel|netlify)\s+deploy|npm\s+publish)\b/i.test(trimmed)) {
+    return true;
+  }
   return false;
+}
+
+/**
+ * Verifies that `cwd` is an active isolated `WorkspaceCopy` directory owned by the current process
+ * (`../vibecode-copy.json` non-symlink file with `pid === process.pid`), never the real workspace.
+ */
+export function isIsolatedWorkspaceCopy(cwd: string): boolean {
+  try {
+    const cwdStat = fs.lstatSync(cwd, { throwIfNoEntry: false });
+    if (!cwdStat || !cwdStat.isDirectory() || cwdStat.isSymbolicLink()) return false;
+    const realCwd = fs.realpathSync(cwd);
+    const markerPath = path.join(path.dirname(realCwd), "vibecode-copy.json");
+    const markerStat = fs.lstatSync(markerPath, { throwIfNoEntry: false });
+    if (!markerStat || !markerStat.isFile() || markerStat.isSymbolicLink()) return false;
+    const parsed = JSON.parse(fs.readFileSync(markerPath, "utf8")) as { pid?: unknown };
+    return typeof parsed?.pid === "number" && parsed.pid === process.pid;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Snapshot of `package.json` scripts inside `cwd`, matching `scriptsOf(copy.readCopied("package.json"))`.
+ * Returns `"__SYMLINK__"` if `package.json` is a symlink so it can never match an approved snapshot.
+ */
+export function readPackageScriptsSnapshot(cwd: string): string {
+  try {
+    const realCwd = fs.realpathSync(cwd);
+    const pkgPath = path.join(realCwd, "package.json");
+    const st = fs.lstatSync(pkgPath, { throwIfNoEntry: false });
+    if (!st) return JSON.stringify({});
+    if (st.isSymbolicLink() || !st.isFile()) return "__SYMLINK__";
+    const raw = fs.readFileSync(pkgPath, "utf8").replace(/^\uFEFF/, "");
+    const parsed = JSON.parse(raw) as unknown;
+    const rec = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+    const scripts = typeof rec.scripts === "object" && rec.scripts !== null && !Array.isArray(rec.scripts)
+      ? rec.scripts
+      : {};
+    return JSON.stringify(scripts);
+  } catch {
+    return "__INVALID_PACKAGE_JSON__";
+  }
+}
+
+/** True when a command contains no shell chaining, redirection, or subshell expansion operators. */
+export function isSingleUnchainedCommand(cmd: string): boolean {
+  const trimmed = cmd.trim();
+  return Boolean(trimmed) && !isDisallowedShellCommand(trimmed) && !/[;&|`$<>]/.test(trimmed);
+}
+
+/**
+ * Unified command authorization across API (`run_check_command`), ACP (`decidePermissionAsync`),
+ * and CLI (`backends.ts`) harnesses.
+ *
+ * Returns a deterministic fingerprint string across all included `package.json` files (empty string `""`
+ * when a non-Node workspace has zero `package.json` files), or `null` on read/walk failure (fail closed).
+ * Uses the exact same directory skip sets as `WorkspaceCopy` so real workspaces and copies match.
+ */
+export function snapshotWorkspacePackageJsonFingerprints(cwd: string): string | null {
+  const entries: string[] = [];
+  let rootReal: string;
+  try {
+    rootReal = fs.realpathSync(cwd);
+  } catch {
+    return null;
+  }
+  const hasGitignore = fs.existsSync(path.join(rootReal, ".gitignore"));
+  const walk = (dir: string, relDir: string, inherited: readonly IgnoreRule[]): boolean => {
+    let items: fs.Dirent[];
+    try {
+      items = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return false;
+    }
+    let rules = inherited;
+    if (items.some((e) => e.name === ".gitignore" && e.isFile() && !e.isSymbolicLink())) {
+      try {
+        const text = fs.readFileSync(path.join(dir, ".gitignore"), "utf8");
+        rules = [...inherited, ...parseIgnoreFile(text, relDir)];
+      } catch {
+        return false;
+      }
+    }
+    for (const item of items) {
+      if (item.isSymbolicLink()) continue;
+      const name = item.name;
+      const rel = relDir ? `${relDir}/${name}` : name;
+      if (item.isDirectory()) {
+        if (WORKSPACE_COPY_ALWAYS_SKIPPED_DIRS.has(name)) continue;
+        if (!hasGitignore && WORKSPACE_COPY_LIKELY_OUTPUT_DIRS.has(name)) continue;
+        if (isIgnored(rel, true, rules)) continue;
+        if (!walk(path.join(dir, name), rel, rules)) return false;
+      } else if (item.isFile() && name.toLowerCase() === "package.json") {
+        if (isIgnored(rel, false, rules)) continue;
+        try {
+          const hash = createHash("sha256").update(fs.readFileSync(path.join(dir, name))).digest("hex");
+          entries.push(`${rel}:${hash}`);
+        } catch {
+          return false;
+        }
+      }
+    }
+    return true;
+  };
+  if (!walk(rootReal, "", [])) return null;
+  entries.sort();
+  return entries.join("|");
+}
+
+export async function authorizeHarnessCommand(opts: {
+  readonly cwd: string;
+  readonly access: AgentAccess;
+  readonly command: string;
+  readonly policy: ApprovedCommandPolicy | undefined;
+  readonly requestApproval?: HarnessApprovalFn;
+  readonly signal: AbortSignal;
+  /** Defaults to true so commands never execute outside an isolated WorkspaceCopy. */
+  readonly requireIsolatedCopy?: boolean;
+}): Promise<{ readonly allowed: boolean; readonly reason?: string }> {
+  const command = opts.command.trim();
+  if (opts.access !== "edit") {
+    return { allowed: false, reason: "Tool run_check_command is not allowed in read-only mode." };
+  }
+  if (isDisallowedShellCommand(command)) {
+    return { allowed: false, reason: "Command rejected by safety policy." };
+  }
+  if (opts.requireIsolatedCopy !== false && !isIsolatedWorkspaceCopy(opts.cwd)) {
+    return { allowed: false, reason: "Commands may only run inside an isolated workspace copy." };
+  }
+  const mode = opts.policy?.mode ?? "off";
+  if (mode === "off") {
+    return { allowed: false, reason: "Self-test command execution is turned off." };
+  }
+
+  let driftNote = "";
+  if (mode === "approved-scripts" && opts.policy) {
+    const currentScripts = readPackageScriptsSnapshot(opts.cwd);
+    const scriptsMatch = currentScripts === opts.policy.approvedScripts;
+    const currentManifests = snapshotWorkspacePackageJsonFingerprints(opts.cwd);
+    const manifestsMatch =
+      typeof opts.policy.approvedManifests === "string" &&
+      currentManifests !== null &&
+      currentManifests === opts.policy.approvedManifests;
+    const isApprovedCmd =
+      isSingleUnchainedCommand(command) &&
+      opts.policy.approvedCommands.some((approved) => approved.trim() === command);
+    if (scriptsMatch && manifestsMatch && isApprovedCmd) {
+      return { allowed: true };
+    }
+    if (!opts.requestApproval) {
+      return {
+        allowed: false,
+        reason: !scriptsMatch
+          ? "package.json scripts changed during unattended run."
+          : !manifestsMatch
+            ? "Workspace package.json manifests changed or lack an approved fingerprint during unattended run."
+            : "Command is not in the workspace approved check list.",
+      };
+    }
+    if (!scriptsMatch || !manifestsMatch) {
+      driftNote = tr("[Cảnh báo: scripts trong package.json đã thay đổi so với bản bạn đã duyệt]");
+    }
+  }
+
+  if (!opts.requestApproval || opts.signal.aborted) {
+    return { allowed: false, reason: "Interactive command approval is unavailable." };
+  }
+
+  const previewPkgSnapshot = snapshotWorkspacePackageJsonFingerprints(opts.cwd);
+  if (previewPkgSnapshot === null) {
+    return { allowed: false, reason: "Could not read workspace package.json manifests for approval." };
+  }
+  const previewScripts = readPackageScriptsSnapshot(opts.cwd);
+  const scriptPreview = describeReferencedPackageScripts(opts.cwd, command);
+  const approvalDetail = [command, driftNote, scriptPreview].filter(Boolean).join("\n");
+  const approved = await awaitApproval(
+    {
+      cwd: opts.cwd,
+      access: opts.access,
+      signal: opts.signal,
+      requestApproval: opts.requestApproval,
+      seenFiles: new Set(),
+      projectFiles: new Set(),
+      deniedTools: [],
+      touchedFiles: new Set(),
+    },
+    {
+      kind: "command",
+      title: tr("Cho phép AI chạy lệnh kiểm tra?"),
+      detail: approvalDetail,
+    },
+  );
+  if (!approved) {
+    return { allowed: false, reason: "User declined running the command." };
+  }
+  const afterPkgSnapshot = snapshotWorkspacePackageJsonFingerprints(opts.cwd);
+  if (
+    readPackageScriptsSnapshot(opts.cwd) !== previewScripts ||
+    afterPkgSnapshot === null ||
+    afterPkgSnapshot !== previewPkgSnapshot
+  ) {
+    return { allowed: false, reason: "package.json changed while waiting for command approval." };
+  }
+  return { allowed: true };
 }
 
 function hashPlainFileSafe(rootReal: string, rel: string): string | null {
@@ -1009,20 +1250,48 @@ export async function executeHarnessTool(
         return finish({ content: "Tool run_check_command is not allowed in read-only mode.", isError: true }, "denied");
       }
       const command = typeof args.command === "string" ? args.command.trim() : "";
-      if (isDisallowedShellCommand(command)) {
-        ctx.deniedTools.push(name);
-        return finish({ content: "Command rejected by safety policy.", isError: true }, "denied", command);
-      }
-      const scriptPreview = describeReferencedPackageScripts(ctx.cwd, command);
-      const approvalDetail = scriptPreview ? `${command}\n${scriptPreview}` : command;
-      const approved = await awaitApproval(ctx, {
-        kind: "command",
-        title: tr("Cho phép AI chạy lệnh kiểm tra?"),
-        detail: approvalDetail,
-      });
-      if (!approved) {
-        ctx.deniedTools.push(name);
-        return finish({ content: "User declined running the command.", isError: true }, "denied", command);
+      if (ctx.commandPolicy !== undefined) {
+        const auth = await authorizeHarnessCommand({
+          cwd: ctx.cwd,
+          access: ctx.access,
+          command,
+          policy: ctx.commandPolicy,
+          requestApproval: ctx.requestApproval,
+          signal: ctx.signal,
+        });
+        if (!auth.allowed) {
+          ctx.deniedTools.push(name);
+          return finish(
+            { content: auth.reason ?? "Command rejected by safety policy.", isError: true },
+            "denied",
+            command,
+          );
+        }
+      } else {
+        if (isDisallowedShellCommand(command)) {
+          ctx.deniedTools.push(name);
+          return finish({ content: "Command rejected by safety policy.", isError: true }, "denied", command);
+        }
+        const previewPkgSnapshot = snapshotWorkspacePackageJsonFingerprints(ctx.cwd);
+        const previewScripts = readPackageScriptsSnapshot(ctx.cwd);
+        const scriptPreview = describeReferencedPackageScripts(ctx.cwd, command);
+        const approvalDetail = scriptPreview ? `${command}\n${scriptPreview}` : command;
+        const approved = await awaitApproval(ctx, {
+          kind: "command",
+          title: tr("Cho phép AI chạy lệnh kiểm tra?"),
+          detail: approvalDetail,
+        });
+        if (!approved) {
+          ctx.deniedTools.push(name);
+          return finish({ content: "User declined running the command.", isError: true }, "denied", command);
+        }
+        if (
+          readPackageScriptsSnapshot(ctx.cwd) !== previewScripts ||
+          snapshotWorkspacePackageJsonFingerprints(ctx.cwd) !== previewPkgSnapshot
+        ) {
+          ctx.deniedTools.push(name);
+          return finish({ content: "package.json changed while waiting for command approval.", isError: true }, "denied", command);
+        }
       }
       await ctx.onBeforeMutate?.();
       await ctx.onBeforeCommand?.();

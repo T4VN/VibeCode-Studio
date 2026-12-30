@@ -16,15 +16,18 @@ const { debFiles } = await load("package-linux.mjs");
 const { writeUpdateFeed } = await load("release-feed.mjs");
 const { resolveRelease } = await load("resolve-release.mjs");
 const {
+  allowedPackExtensionIds,
   applyWorkbenchLook,
   assertProductChecksums,
   cleanStaleBuiltinExtensions,
   extractVsixExtensionFolder,
   mergeProductJson,
   patchVscodeEngineCompatibility,
+  pruneChromiumLocales,
   rebrandDefaultThemes,
   rebrandInitialThemeSplash,
   renameInMessages,
+  shouldSkipPackVsixEntry,
   vsixFilenameToExtensionDirName,
 } = await load("assemble-distro.mjs");
 const {
@@ -44,16 +47,16 @@ function write(file: string, content: string | Buffer): void {
   fs.writeFileSync(file, content);
 }
 
-test("Unified App + Extension version is 1.5.0 across all workspace package.json files and extensions-manifest.json", (t) => {
-  assert.equal(release.APP_VERSION, "1.5.0");
-  assert.equal(release.readAppVersion(repoRoot), "1.5.0");
+test("Unified App + Extension version is 1.6.0 across all workspace package.json files and extensions-manifest.json", (t) => {
+  assert.equal(release.APP_VERSION, "1.6.0");
+  assert.equal(release.readAppVersion(repoRoot), "1.6.0");
 
   for (const relPath of WORKSPACE_PACKAGE_JSON_PATHS as string[]) {
     const fullPath = path.join(repoRoot, relPath);
     const buf = fs.readFileSync(fullPath);
     assert.equal(buf[0], 0x7b, `${relPath} must start with '{' (no UTF-8 BOM)`);
     const pkg = JSON.parse(buf.toString("utf8"));
-    assert.equal(pkg.version, "1.5.0", `Expected ${relPath} version to be 1.5.0`);
+    assert.equal(pkg.version, "1.6.0", `Expected ${relPath} version to be 1.6.0`);
   }
 
   const manifestBuf = fs.readFileSync(path.join(repoRoot, EXTENSIONS_MANIFEST_REL_PATH));
@@ -197,20 +200,20 @@ test("resolveRelease uses unified package.json version, pins upstream VSCodium t
   assert.doesNotMatch(workflow, /^\s*VIBECODE_REVISION:\s*\$\{\{\s*github\.run_number\s*\}\}\s*$/m);
 });
 
-test("mergeProductJson and patchVscodeEngineCompatibility preserve vscodeVersion 1.143.17232 for extensions while setting product.version 1.5.0", (t) => {
+test("mergeProductJson and patchVscodeEngineCompatibility preserve vscodeVersion 1.143.17232 for extensions while setting product.version 1.6.0", (t) => {
   const overrides = JSON.parse(fs.readFileSync(path.join(desktopDir, "product.overrides.json"), "utf8"));
   const freshMerged = mergeProductJson(
     { version: "1.143.17232", nameShort: "VSCodium", nameLong: "VSCodium", linkProtectionTrustedDomains: [] },
     overrides,
     undefined,
-    "1.5.0",
+    "1.6.0",
   );
-  assert.equal(freshMerged.version, "1.5.0");
+  assert.equal(freshMerged.version, "1.6.0");
   assert.equal(freshMerged.vscodeVersion, "1.143.17232");
 
   // In-place hot update on an already-assembled product.json preserves vscodeVersion while bumping version.
-  const hotUpdateMerged = mergeProductJson(freshMerged, overrides, undefined, { appVersion: "1.5.0" });
-  assert.equal(hotUpdateMerged.version, "1.5.0");
+  const hotUpdateMerged = mergeProductJson(freshMerged, overrides, undefined, { appVersion: "1.6.0" });
+  assert.equal(hotUpdateMerged.version, "1.6.0");
   assert.equal(hotUpdateMerged.vscodeVersion, "1.143.17232");
 
   const dir = tempDir(t);
@@ -606,7 +609,7 @@ test("Mac metadata in an extension is left out, VSIX folder names strip version/
 
   const manifest = JSON.parse(fs.readFileSync(path.join(desktopDir, "extensions-manifest.json"), "utf8"));
   assert.equal(manifest.builtin?.[0]?.id, "t4vn.vibecode-studio");
-  assert.equal(manifest.builtin?.[0]?.vsixPath, "../../packages/vscode-extension/build/vibecode-studio-1.5.0.vsix");
+  assert.equal(manifest.builtin?.[0]?.vsixPath, "../../packages/vscode-extension/build/vibecode-studio-1.6.0.vsix");
 
   write(path.join(dir, "app", "extensions", "t4vn.vibecode-legacy", "package.json"), "{}");
   write(path.join(dir, "app", "extensions", "muhammad-sammy.csharp-11.10.5", "package.json"), "{}");
@@ -860,4 +863,84 @@ test("Windows installer registers AppUserModelId with DisplayName, IconUri, and 
   assert.match(iss, /ValueName:\s*"DisplayName";\s*ValueData:\s*"\{#AppName\}";\s*Flags:\s*uninsdeletekey/);
   assert.match(iss, /ValueName:\s*"IconUri";\s*ValueData:\s*"\{app\}\\resources\\app\\extensions\\t4vn\.vibecode-studio\\media\\icon\.png"/);
   assert.match(iss, /ValueName:\s*"ShowInSettings";\s*ValueData:\s*"1"/);
+  assert.match(iss, /^Compression=lzma2\/ultra64$/m);
+  assert.match(iss, /^LZMADictionarySize=65536$/m);
+  assert.match(iss, /^LZMANumBlockThreads=2$/m);
+  assert.match(iss, /Type:\s*filesandordirs;\s*Name:\s*"\{app\}\\locales"/);
+});
+
+test("Desktop slimming invariants: manifest cap/exclusions, stale pack cleanup, locale pruning, and VSIX dev-junk filter", (t) => {
+  // 1. extensions-manifest.json keeps <= 6 Open VSX packs and excludes heavy 1-click extensions
+  const manifest = JSON.parse(fs.readFileSync(path.join(desktopDir, "extensions-manifest.json"), "utf8"));
+  const allowedPacks: Set<string> = allowedPackExtensionIds(manifest);
+  assert.ok(allowedPacks.size <= 6, `Expected <= 6 bundled Open VSX packs, got ${allowedPacks.size}`);
+  for (const excluded of [
+    "muhammad-sammy.csharp",
+    "rust-lang.rust-analyzer",
+    "ms-python.python",
+    "detachhead.basedpyright",
+    "charliermarsh.ruff",
+    "vadimcn.vscode-lldb",
+    "eamodio.gitlens",
+    "ritwickdey.LiveServer",
+  ]) {
+    assert.equal(allowedPacks.has(excluded), false, `${excluded} must stay 1-click installable, not bundled`);
+  }
+  assert.deepEqual(manifest.packs["teach-lang"], []);
+
+  // 2. cleanStaleBuiltinExtensions removes unallowed third-party packs while keeping builtin, ms-vscode.*, and dotless built-ins
+  const dir = tempDir(t);
+  const appRoot = path.join(dir, "app");
+  for (const ext of [
+    "t4vn.vibecode-studio",
+    "usernamehw.errorlens",
+    "muhammad-sammy.csharp",
+    "ms-vscode.js-debug",
+    "theme-defaults",
+    "git",
+    "markdown-language-features",
+  ]) {
+    write(path.join(appRoot, "extensions", ext, "package.json"), "{}");
+  }
+  cleanStaleBuiltinExtensions(appRoot, "t4vn.vibecode-studio", allowedPacks);
+  assert.equal(fs.existsSync(path.join(appRoot, "extensions", "muhammad-sammy.csharp")), false);
+  for (const kept of [
+    "t4vn.vibecode-studio",
+    "usernamehw.errorlens",
+    "ms-vscode.js-debug",
+    "theme-defaults",
+    "git",
+    "markdown-language-features",
+  ]) {
+    assert.equal(fs.existsSync(path.join(appRoot, "extensions", kept)), true, `Expected ${kept} to be preserved`);
+  }
+
+  // 3. pruneChromiumLocales prunes win32/linux locales (keeping en-US/en-GB/vi), skips darwin, and throws if en-US.pak missing
+  for (const platform of ["win32-x64", "linux-x64"]) {
+    const out = path.join(dir, platform);
+    for (const pak of ["en-US.pak", "en-GB.pak", "vi.pak", "fr.pak", "ja.pak", "de.pak"]) {
+      write(path.join(out, "locales", pak), "pak");
+    }
+    const removed = pruneChromiumLocales(out, platform);
+    assert.equal(removed, 3);
+    assert.deepEqual(fs.readdirSync(path.join(out, "locales")).sort(), ["en-GB.pak", "en-US.pak", "vi.pak"]);
+  }
+  const missingFallbackDir = path.join(dir, "win32-missing");
+  write(path.join(missingFallbackDir, "locales", "fr.pak"), "pak");
+  assert.throws(() => pruneChromiumLocales(missingFallbackDir, "win32-x64"), /en-US\.pak/);
+
+  const macOut = path.join(dir, "darwin-arm64");
+  write(path.join(macOut, "locales", "fr.pak"), "pak");
+  assert.equal(pruneChromiumLocales(macOut, "darwin-arm64"), 0);
+  assert.equal(fs.existsSync(path.join(macOut, "locales", "fr.pak")), true);
+
+  // 4. shouldSkipPackVsixEntry skips dev sourcemaps/tests/changelogs on third-party packs, never legal files or isBuiltin
+  assert.equal(shouldSkipPackVsixEntry("dist/server.js.map", false), true);
+  assert.equal(shouldSkipPackVsixEntry("CHANGELOG.md", false), true);
+  assert.equal(shouldSkipPackVsixEntry("test/fixture.js", false), true);
+  assert.equal(shouldSkipPackVsixEntry("LICENSE", false), false);
+  assert.equal(shouldSkipPackVsixEntry("LICENSE.txt", false), false);
+  assert.equal(shouldSkipPackVsixEntry("ThirdPartyNotices.txt", false), false);
+  assert.equal(shouldSkipPackVsixEntry("dist/server.js.map", true), false);
+  assert.equal(shouldSkipPackVsixEntry("CHANGELOG.md", true), false);
 });

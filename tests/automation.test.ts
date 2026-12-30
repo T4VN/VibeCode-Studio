@@ -12,10 +12,12 @@ import {
   extractCrons,
 } from "../packages/vscode-extension/src/automation/cron-templates.ts";
 import {
+  auditWorkflowCredentials,
   buildN8nDebugPrompt,
   buildN8nGeneratorPrompt,
   getLatestFailedN8nExecution,
   getN8nWorkflow,
+  listN8nCredentialMetadata,
   listN8nWorkflows,
   N8nHttpError,
   n8nLinkKey,
@@ -24,10 +26,12 @@ import {
   serializeN8nKey,
   setN8nWorkflowActive,
   updateN8nWorkflow,
+  validateLocalWorkflowBeforePush,
   validateN8nBaseUrl,
   validateN8nWorkflowJson,
 } from "../packages/vscode-extension/src/automation/n8n-client.ts";
 import {
+  applyN8nQuickEditPatch,
   buildN8nPreviewHtml,
   parseN8nWorkflowGraph,
 } from "../packages/vscode-extension/src/automation/n8n-preview-graph.ts";
@@ -472,4 +476,557 @@ test("n8n Phase 1 closed loop: PUT update, GET pull, failed execution redaction 
   assert.match(prompt, /<vibe-file path="workflows\/btc\.n8n\.json">/);
   assert.match(prompt, /Send Telegram/);
   assert.doesNotMatch(prompt, /AAH-example-bot-token/);
+});
+
+test("n8n Quick-Edit: negative-origin position stability, auto-layout crystallization, disabled toggle & CRLF preservation", () => {
+  const rawObj = {
+    name: "Negative Origin Flow",
+    meta: { instanceId: "keep-me" },
+    nodes: [
+      {
+        id: "n1",
+        name: "Trigger",
+        type: "n8n-nodes-base.webhook",
+        typeVersion: 2,
+        webhookId: "wh-123",
+        position: [-320, 140],
+        parameters: { path: "orders" },
+      },
+      {
+        id: "n2",
+        name: "Settings",
+        type: "n8n-nodes-base.set",
+        typeVersion: 3.4,
+        position: [120, 140],
+        parameters: {},
+      },
+    ],
+    connections: {
+      Trigger: { main: [[{ node: "Settings", type: "main", index: 0 }]] },
+    },
+    settings: { timezone: "Asia/Ho_Chi_Minh" },
+  };
+  const crlfJson = `${JSON.stringify(rawObj, null, 2).replaceAll("\n", "\r\n")}\r\n`;
+
+  const parsed1 = parseN8nWorkflowGraph(crlfJson);
+  assert.equal(parsed1.ok, true);
+  if (!parsed1.ok) return;
+  assert.equal(parsed1.graph.usedRawPositions, true);
+  const n2StageBefore = parsed1.graph.nodes[1];
+
+  // Move only n2 by +50px horizontally on stage
+  const moved = applyN8nQuickEditPatch(crlfJson, {
+    kind: "moveNode",
+    nodeId: "n2",
+    stageX: n2StageBefore.x + 50,
+    stageY: n2StageBefore.y,
+  });
+  assert.equal(moved.ok, true);
+  if (!moved.ok) return;
+  assert.equal(moved.changed, true);
+  assert.ok(moved.nextText.includes("\r\n"), "preserves CRLF");
+
+  const updatedRoot = JSON.parse(moved.nextText);
+  assert.deepEqual(updatedRoot.nodes[0].position, [-320, 140], "untouched node keeps exact negative raw coordinates");
+  assert.deepEqual(updatedRoot.nodes[1].position, [170, 140], "dragged node shifts by +50 in raw coordinate space");
+  assert.equal(updatedRoot.nodes[0].webhookId, "wh-123");
+  assert.equal(updatedRoot.nodes[1].typeVersion, 3.4);
+  assert.deepEqual(updatedRoot.meta, { instanceId: "keep-me" });
+
+  // Re-parse verifies zero coordinate drift
+  const parsed2 = parseN8nWorkflowGraph(moved.nextText);
+  assert.equal(parsed2.ok, true);
+  if (!parsed2.ok) return;
+  assert.equal(parsed2.graph.nodes[1].x - parsed2.graph.nodes[0].x, 490);
+
+  // First drag on auto-laid-out workflow crystallizes positions for all nodes
+  const autoRaw = JSON.stringify({
+    name: "No Pos",
+    nodes: [
+      { id: "a", name: "Start", type: "n8n-nodes-base.manualTrigger" },
+      { id: "b", name: "Next", type: "n8n-nodes-base.noOp" },
+    ],
+    connections: { Start: { main: [[{ node: "Next", type: "main", index: 0 }]] } },
+  });
+  const autoMoved = applyN8nQuickEditPatch(autoRaw, { kind: "moveNode", nodeId: "b", stageX: 400, stageY: 180 });
+  assert.equal(autoMoved.ok, true);
+  if (!autoMoved.ok) return;
+  const autoObj = JSON.parse(autoMoved.nextText);
+  assert.ok(Array.isArray(autoObj.nodes[0].position) && autoObj.nodes[0].position.length === 2);
+  assert.deepEqual(autoObj.nodes[1].position, [400, 180]);
+
+  // Toggle disabled true -> false deletes key cleanly
+  const disOn = applyN8nQuickEditPatch(moved.nextText, { kind: "toggleNodeDisabled", nodeId: "n2", disabled: true });
+  assert.equal(disOn.ok, true);
+  if (!disOn.ok) return;
+  assert.equal(JSON.parse(disOn.nextText).nodes[1].disabled, true);
+
+  const disOff = applyN8nQuickEditPatch(disOn.nextText, { kind: "toggleNodeDisabled", nodeId: "n2", disabled: false });
+  assert.equal(disOff.ok, true);
+  if (!disOff.ok) return;
+  assert.equal("disabled" in JSON.parse(disOff.nextText).nodes[1], false);
+});
+
+test("n8n Quick-Edit Settings editor: supports v3 assignments, v1/v2 values & flat params, blocks secrets & $env", () => {
+  const v3Flow = JSON.stringify({
+    name: "Settings v3",
+    nodes: [
+      {
+        id: "s3",
+        name: "Settings",
+        type: "n8n-nodes-base.set",
+        position: [100, 100],
+        parameters: {
+          assignments: {
+            assignments: [
+              { id: "1", name: "channelName", value: "general", type: "string" },
+              { id: "2", name: "thresholdPct", value: 2.5, type: "number" },
+              { id: "3", name: "dryRun", value: false, type: "boolean" },
+              { id: "4", name: "apiToken", value: "old-placeholder", type: "string" },
+            ],
+          },
+        },
+      },
+      {
+        id: "h1",
+        name: "Fetch Price",
+        type: "n8n-nodes-base.httpRequest",
+        position: [360, 100],
+        parameters: { method: "GET" },
+      },
+    ],
+    connections: {},
+  });
+
+  const parsed = parseN8nWorkflowGraph(v3Flow);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const settingsNode = parsed.graph.nodes[0];
+  assert.equal(settingsNode.editableSettings.length, 4);
+  const locked = settingsNode.editableSettings.find((f) => f.key === "apiToken")!;
+  assert.equal(locked.lockedSecret, true);
+  assert.equal(locked.value, "");
+
+  const okV3 = applyN8nQuickEditPatch(v3Flow, {
+    kind: "updateSettingsParams",
+    nodeId: "s3",
+    updates: [
+      { key: "channelName", value: "ops-alerts" },
+      { key: "thresholdPct", value: 5 },
+      { key: "dryRun", value: true },
+    ],
+  });
+  assert.equal(okV3.ok, true);
+  if (!okV3.ok) return;
+  const savedAssignments = JSON.parse(okV3.nextText).nodes[0].parameters.assignments.assignments;
+  assert.equal(savedAssignments[0].value, "ops-alerts");
+  assert.equal(savedAssignments[1].value, 5);
+  assert.equal(savedAssignments[2].value, true);
+
+  // Format B (v1/v2 values) & Format C (flat parameters)
+  const v1AndFlatFlow = JSON.stringify({
+    name: "Legacy & Flat",
+    nodes: [
+      {
+        id: "s1",
+        name: "Set Vars",
+        type: "n8n-nodes-base.set",
+        position: [80, 80],
+        parameters: {
+          values: {
+            string: [{ name: "sheetTab", value: "Orders" }],
+            number: [{ name: "maxRows", value: 20 }],
+            boolean: [{ name: "enabled", value: true }],
+          },
+          customNote: "hello",
+        },
+      },
+    ],
+    connections: {},
+  });
+  const okV1 = applyN8nQuickEditPatch(v1AndFlatFlow, {
+    kind: "updateSettingsParams",
+    nodeId: "s1",
+    updates: [
+      { key: "sheetTab", value: "PaidOrders" },
+      { key: "maxRows", value: 50 },
+      { key: "enabled", value: false },
+      { key: "customNote", value: "updated" },
+    ],
+  });
+  assert.equal(okV1.ok, true);
+  if (!okV1.ok) return;
+  const p1 = JSON.parse(okV1.nextText).nodes[0].parameters;
+  assert.equal(p1.values.string[0].value, "PaidOrders");
+  assert.equal(p1.values.number[0].value, 50);
+  assert.equal(p1.values.boolean[0].value, false);
+  assert.equal(p1.customNote, "updated");
+
+  // Reject non-Settings node
+  assert.equal(
+    applyN8nQuickEditPatch(v3Flow, {
+      kind: "updateSettingsParams",
+      nodeId: "h1",
+      updates: [{ key: "method", value: "POST" }],
+    }).ok,
+    false,
+  );
+
+  // Reject secret field names, leaked secret values, and $env expressions
+  assert.equal(
+    applyN8nQuickEditPatch(v3Flow, {
+      kind: "updateSettingsParams",
+      nodeId: "s3",
+      updates: [{ key: "apiToken", value: "plain" }],
+    }).ok,
+    false,
+  );
+  for (const badVal of [
+    "sk-proj-abcdefghijklmnopqrstuvwxyz123456",
+    "123456789:AAH-example-bot-token-0123456789012345",
+    "postgres://admin:supersecretpw@db.example.com:5432/prod",
+    "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+    "={{ $env.TELEGRAM_TOKEN }}",
+    "$env.INTERNAL_SECRET",
+  ]) {
+    const res = applyN8nQuickEditPatch(v3Flow, {
+      kind: "updateSettingsParams",
+      nodeId: "s3",
+      updates: [{ key: "channelName", value: badVal }],
+    });
+    assert.equal(res.ok, false, `must block ${badVal}`);
+  }
+
+  // Pre-push secret scan blocks uploading workflow JSON containing hardcoded keys
+  const dirtyUpload = validateLocalWorkflowBeforePush(
+    "workflows/dirty.n8n.json",
+    JSON.stringify({
+      name: "Dirty",
+      nodes: [{ id: "1", name: "Set", type: "n8n-nodes-base.set", parameters: { note: "sk-proj-abcdefghijklmnopqrstuvwxyz123456" } }],
+      connections: {},
+    }),
+  );
+  assert.equal(dirtyUpload.ok, false);
+});
+
+test("n8n proactive credential metadata check: whitelists {id,name,type}, degrades on 405 & audits missing/mismatched nodes", async () => {
+  const creds = await listN8nCredentialMetadata(
+    "http://localhost:5678",
+    "k1",
+    (async (url, init) => {
+      assert.equal(String(url), "http://localhost:5678/api/v1/credentials?limit=100");
+      assert.equal(init?.redirect, "manual");
+      return Response.json({
+        data: [
+          {
+            id: "cred-tg-1",
+            name: "Ops Telegram",
+            type: "telegramApi",
+            data: { accessToken: "123456789:AAH-never-keep-this-token-012345678901" },
+          },
+        ],
+      });
+    }) as typeof fetch,
+  );
+  assert.equal(creds.supported, true);
+  assert.equal(creds.items.length, 1);
+  assert.deepEqual(creds.items[0], { id: "cred-tg-1", name: "Ops Telegram", type: "telegramApi" });
+  assert.equal("data" in (creds.items[0] as unknown as Record<string, unknown>), false);
+
+  // Community edition returning 405 Method Not Allowed degrades gracefully without throwing
+  for (const status of [403, 404, 405]) {
+    const unsupported = await listN8nCredentialMetadata(
+      "http://localhost:5678",
+      "k1",
+      (async () => Response.json({ message: "Method Not Allowed" }, { status })) as typeof fetch,
+    );
+    assert.deepEqual(unsupported, { supported: false, items: [] });
+  }
+
+  const wfText = JSON.stringify({
+    name: "Cred Audit Flow",
+    nodes: [
+      {
+        id: "1",
+        name: "Telegram Ok",
+        type: "n8n-nodes-base.telegram",
+        position: [80, 80],
+        credentials: { telegramApi: { id: "cred-tg-1", name: "Ops Telegram" } },
+      },
+      {
+        id: "2",
+        name: "Telegram Imported",
+        type: "n8n-nodes-base.telegram",
+        position: [340, 80],
+        credentials: { telegramApi: { id: "foreign-id-99", name: "Other Machine Bot" } },
+      },
+      {
+        id: "3",
+        name: "Google Sheets",
+        type: "n8n-nodes-base.googleSheets",
+        position: [600, 80],
+        credentials: { googleSheetsOAuth2Api: { id: "", name: "Sheets" } },
+      },
+    ],
+    connections: {},
+  });
+  const parsed = parseN8nWorkflowGraph(wfText);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+
+  const audit = auditWorkflowCredentials(parsed.graph.nodes, creds);
+  assert.equal(audit.checkedRemote, true);
+  assert.deepEqual(audit.readyTypes, ["telegramApi"]);
+  assert.deepEqual(audit.missingTypes, ["googleSheetsOAuth2Api"]);
+  assert.deepEqual(audit.mismatchedNodes, [
+    { nodeName: "Telegram Imported", credType: "telegramApi", expectedName: "Other Machine Bot" },
+  ]);
+
+  const missingHtml = buildN8nPreviewHtml({
+    fileLabel: "workflows/cred.n8n.json",
+    rawText: wfText,
+    credentialAudit: audit,
+  });
+  assert.match(missingHtml, /Thiếu 2 tài khoản trên n8n/);
+
+  const allReadyAudit = auditWorkflowCredentials([parsed.graph.nodes[0]], creds);
+  const readyHtml = buildN8nPreviewHtml({
+    fileLabel: "workflows/cred.n8n.json",
+    rawText: JSON.stringify({
+      name: "Ready Flow",
+      nodes: [
+        {
+          id: "1",
+          name: "Telegram Ok",
+          type: "n8n-nodes-base.telegram",
+          position: [80, 80],
+          credentials: { telegramApi: { id: "cred-tg-1", name: "Ops Telegram" } },
+        },
+      ],
+      connections: {},
+    }),
+    credentialAudit: allReadyAudit,
+  });
+  assert.match(readyHtml, /Đủ 1 tài khoản trên n8n/);
+  const primaryMatches = readyHtml.match(/class="[^"]*\bvb-btn-primary\b[^"]*"/g) ?? [];
+  assert.equal(primaryMatches.length, 1, "at most 1 primary button on preview page");
+});
+
+test("n8n Round-1 regressions: cursor pagination & truncated suppression, queued negative-origin moves, and read-only expression/object Settings fields", async () => {
+  // 1. #55: nextCursor pagination across pages + truncated flag suppresses false missing warnings
+  const seenUrls: string[] = [];
+  const pagedCreds = await listN8nCredentialMetadata(
+    "http://localhost:5678",
+    "k1",
+    (async (url) => {
+      const u = String(url);
+      seenUrls.push(u);
+      if (!u.includes("cursor=")) {
+        return Response.json({
+          data: [{ id: "c1", name: "Bot 1", type: "telegramApi" }],
+          nextCursor: "cur-page-2",
+        });
+      }
+      return Response.json({
+        data: [{ id: "c2", name: "Sheets Prod", type: "googleSheetsOAuth2Api" }],
+      });
+    }) as typeof fetch,
+  );
+  assert.deepEqual(seenUrls, [
+    "http://localhost:5678/api/v1/credentials?limit=100",
+    "http://localhost:5678/api/v1/credentials?limit=100&cursor=cur-page-2",
+  ]);
+  assert.equal(pagedCreds.items.length, 2);
+  assert.equal(pagedCreds.truncated, undefined);
+
+  // When truncated after page cap, missing types/IDs on unindexed pages must not raise false alarms
+  const cappedCreds = await listN8nCredentialMetadata(
+    "http://localhost:5678",
+    "k1",
+    (async (_url) =>
+      Response.json({
+        data: [{ id: "c1", name: "Bot 1", type: "telegramApi" }],
+        nextCursor: `cursor-${Math.random()}`,
+      })) as typeof fetch,
+  );
+  assert.equal(cappedCreds.truncated, true);
+  const parsedTrunc = parseN8nWorkflowGraph(
+    JSON.stringify({
+      name: "Trunc Flow",
+      nodes: [
+        {
+          id: "1",
+          name: "Sheets",
+          type: "n8n-nodes-base.googleSheets",
+          position: [80, 80],
+          credentials: { googleSheetsOAuth2Api: { id: "c-page-25", name: "Sheets Page 25" } },
+        },
+      ],
+      connections: {},
+    }),
+  );
+  assert.equal(parsedTrunc.ok, true);
+  if (!parsedTrunc.ok) return;
+  const truncAudit = auditWorkflowCredentials(parsedTrunc.graph.nodes, cappedCreds);
+  assert.equal(truncAudit.checkedRemote, false, "unseen credentials on truncated list remain unchecked");
+  assert.deepEqual(truncAudit.missingTypes, []);
+  assert.deepEqual(truncAudit.mismatchedNodes, []);
+  const truncHtml = buildN8nPreviewHtml({
+    fileLabel: "workflows/trunc.n8n.json",
+    rawText: JSON.stringify({
+      name: "Trunc Flow",
+      nodes: [
+        {
+          id: "1",
+          name: "Sheets",
+          type: "n8n-nodes-base.googleSheets",
+          position: [80, 80],
+          credentials: { googleSheetsOAuth2Api: { id: "c-page-25", name: "Sheets Page 25" } },
+        },
+      ],
+      connections: {},
+    }),
+    credentialAudit: truncAudit,
+  });
+  assert.match(truncHtml, /Cần 1 tài khoản/);
+  assert.doesNotMatch(truncHtml, /Đủ 1 tài khoản trên n8n/);
+
+  // R2-#11: Repeated non-empty nextCursor sets truncated: true so uncollected credentials are not treated as missing
+  const repeatedCursorCreds = await listN8nCredentialMetadata(
+    "http://localhost:5678",
+    "k1",
+    (async () =>
+      Response.json({
+        data: [{ id: "c1", name: "Bot 1", type: "telegramApi" }],
+        nextCursor: "stuck-cursor-1",
+      })) as typeof fetch,
+  );
+  assert.equal(repeatedCursorCreds.truncated, true);
+  const repeatedAudit = auditWorkflowCredentials(parsedTrunc.graph.nodes, repeatedCursorCreds);
+  assert.equal(repeatedAudit.checkedRemote, false);
+  assert.deepEqual(repeatedAudit.missingTypes, []);
+
+  // R2-#1: Workflow named sk-test-internationalization passes n8n pre-push secret scan while real Stripe keys stay blocked
+  const benignSlugCheck = validateLocalWorkflowBeforePush(
+    "workflows/i18n.n8n.json",
+    JSON.stringify({
+      name: "sk-test-internationalization",
+      nodes: [{ id: "1", name: "Start", type: "n8n-nodes-base.manualTrigger" }],
+      connections: {},
+    }),
+  );
+  assert.equal(benignSlugCheck.ok, true);
+  const realStripeCheck = validateLocalWorkflowBeforePush(
+    "workflows/stripe.n8n.json",
+    JSON.stringify({
+      name: "Stripe",
+      nodes: [{ id: "1", name: "Set", type: "n8n-nodes-base.set", parameters: { key: ["sk", "live", "a1".repeat(12)].join("_") } }],
+      connections: {},
+    }),
+  );
+  assert.equal(realStripeCheck.ok, false);
+
+  // 2. #56: Back-to-back queued moves where move 1 shifts minRawX/minRawY must preserve move 2's raw coordinates
+  const twoNegFlow = JSON.stringify({
+    name: "Queued Drag",
+    nodes: [
+      { id: "n1", name: "Leftmost", type: "n8n-nodes-base.webhook", position: [-400, 100], parameters: {} },
+      { id: "n2", name: "Second", type: "n8n-nodes-base.set", position: [0, 100], parameters: {} },
+    ],
+    connections: {},
+  });
+  const initialGraph = parseN8nWorkflowGraph(twoNegFlow);
+  assert.equal(initialGraph.ok, true);
+  if (!initialGraph.ok) return;
+  const originOffset = initialGraph.graph.originOffset;
+
+  // Move 1 drags leftmost node n1 rightwards to rawX = -100 (changing minRawX from -400 to -100!)
+  const move1 = applyN8nQuickEditPatch(twoNegFlow, {
+    kind: "moveNode",
+    nodeId: "n1",
+    stageX: -100 + originOffset.x,
+    stageY: 100 + originOffset.y,
+    rawX: -100,
+    rawY: 100,
+    originOffset,
+  });
+  assert.equal(move1.ok, true);
+  if (!move1.ok) return;
+
+  // Move 2 was queued from the pre-rehydrate webview using the original originOffset & rawX = 120
+  const move2 = applyN8nQuickEditPatch(move1.nextText, {
+    kind: "moveNode",
+    nodeId: "n2",
+    stageX: 120 + originOffset.x,
+    stageY: 140 + originOffset.y,
+    rawX: 120,
+    rawY: 140,
+    originOffset,
+  });
+  assert.equal(move2.ok, true);
+  if (!move2.ok) return;
+  const afterBoth = JSON.parse(move2.nextText);
+  assert.deepEqual(afterBoth.nodes[0].position, [-100, 100]);
+  assert.deepEqual(afterBoth.nodes[1].position, [120, 140], "second queued drag lands on exact raw coordinates without double-shift");
+
+  // 3. #57: Expressions (=...) and object/array values in Settings are readOnly and untouched by sibling saves
+  const exprSettingsFlow = JSON.stringify({
+    name: "Settings With Expression",
+    nodes: [
+      {
+        id: "s1",
+        name: "Settings",
+        type: "n8n-nodes-base.set",
+        position: [100, 100],
+        parameters: {
+          assignments: {
+            assignments: [
+              { id: "1", name: "channelLabel", value: "ops", type: "string" },
+              { id: "2", name: "dynamicTitle", value: "={{ $json.body.title }}", type: "string" },
+              { id: "3", name: "metaObj", value: { nested: true }, type: "object" },
+            ],
+          },
+        },
+      },
+    ],
+    connections: {},
+  });
+  const parsedExpr = parseN8nWorkflowGraph(exprSettingsFlow);
+  assert.equal(parsedExpr.ok, true);
+  if (!parsedExpr.ok) return;
+  const fields = parsedExpr.graph.nodes[0].editableSettings;
+  assert.equal(fields.find((f) => f.key === "channelLabel")?.readOnly, undefined);
+  assert.equal(fields.find((f) => f.key === "dynamicTitle")?.readOnly, true);
+  assert.equal(fields.find((f) => f.key === "metaObj")?.readOnly, true);
+
+  // Saving only dirty literal field preserves expression and object siblings verbatim
+  const savedSibling = applyN8nQuickEditPatch(exprSettingsFlow, {
+    kind: "updateSettingsParams",
+    nodeId: "s1",
+    updates: [{ key: "channelLabel", value: "engineering" }],
+  });
+  assert.equal(savedSibling.ok, true);
+  if (!savedSibling.ok) return;
+  const nextAssigns = JSON.parse(savedSibling.nextText).nodes[0].parameters.assignments.assignments;
+  assert.equal(nextAssigns[0].value, "engineering");
+  assert.equal(nextAssigns[1].value, "={{ $json.body.title }}");
+  assert.deepEqual(nextAssigns[2].value, { nested: true });
+
+  // Attempting to overwrite a read-only expression or object field via Quick-Edit is rejected
+  assert.equal(
+    applyN8nQuickEditPatch(exprSettingsFlow, {
+      kind: "updateSettingsParams",
+      nodeId: "s1",
+      updates: [{ key: "dynamicTitle", value: "literal-overwrite" }],
+    }).ok,
+    false,
+  );
+  assert.equal(
+    applyN8nQuickEditPatch(exprSettingsFlow, {
+      kind: "updateSettingsParams",
+      nodeId: "s1",
+      updates: [{ key: "metaObj", value: "[object Object]" }],
+    }).ok,
+    false,
+  );
 });

@@ -111,5 +111,16 @@
   "config.agents.nativeTools": "Bật bộ công cụ gọi hàm gốc (read_file, edit_file, grep_search, MCP) cho vai trò dùng BYOK/Ollama.",
   "config.agents.allowWebFetch": "Cho phép AI đọc tài liệu HTTPS công khai dạng chỉ đọc (luôn hỏi duyệt trước).",
   "config.mcp.servers": "Danh sách máy chủ MCP được cấp phép trong FDE Workbench.",
-  "config.fde.enabled": "Bật bộ công cụ FDE Workbench (MCP, Eval, Run Trace, Bàn giao) cho thư mục này."
+  "config.fde.enabled": "Bật bộ công cụ FDE Workbench (MCP, Eval, Run Trace, Bàn giao) cho thư mục này.",
+  "cmd.compactChat": "Vibecode: Nén cuộc trò chuyện (/compact)",
+  "cmd.switchSpec": "Vibecode: Chọn hoặc tạo đặc tả dự án",
+  "cmd.manageHooks": "Vibecode: Thiết lập tự kiểm tra khi lưu hoặc commit (Hooks)",
+  "cmd.runBeforeCommitHooks": "Vibecode: Chạy kiểm tra trước khi commit",
+  "cmd.openLiveFeed": "Vibecode: Mở bảng trực tiếp Đội AI (Live Feed)",
+  "config.hooks.enabled": "Bật Event Hooks cục bộ (.vibecode/hooks.json) cho dự án đã tin cậy. Không tự gọi AI tốn token khi lưu tệp.",
+  "config.agents.commandLoopMode": "Cho phép vai trò viết code chạy lệnh kiểm tra hoặc test ngay trong bản sao tạm trước khi gửi duyệt.",
+  "config.agents.commandLoopMode.off": "Tắt — chỉ kiểm tra sau khi vai trò viết xong (mặc định an toàn).",
+  "config.agents.commandLoopMode.ask": "Hỏi duyệt từng lệnh 1 lần trong hộp thoại.",
+  "config.agents.commandLoopMode.approvedScripts": "Tự chạy các lệnh đã được bạn duyệt cho thư mục này khi package.json chưa bị sửa.",
+  "config.agents.semanticMergeArbiter": "Khi hai vai trò viết code song song đụng cùng tệp và không tự gộp 3 chiều được, nhờ AI thứ ba gộp có kiểm tra neo (luôn chờ bạn tự bấm Áp dụng)."
 }

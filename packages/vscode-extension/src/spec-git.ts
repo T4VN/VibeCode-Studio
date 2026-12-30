@@ -3,8 +3,15 @@ import { tr } from "@vibecode/studio-ui";
 import { findOnPath } from "./agents/cli-locator.ts";
 import { runProcess } from "./agents/cli-process.ts";
 import { isSecretFile } from "./agents/workspace-copy.ts";
+import { slugifySpecName } from "./specs.ts";
 
 /** What Git knows about the project, as text for the AI. Reads only. */
+
+/** Suggests a valid Multi-Spec slug derived from a Git branch name (e.g. "feat/checkout-v2" -> "checkout-v2"). */
+export function suggestSpecSlugFromBranch(branchName: string): string {
+  const stripped = branchName.trim().replace(/^(?:refs\/(?:heads|remotes\/[^/]+)\/)?/, "");
+  return slugifySpecName(stripped) || "branch-spec";
+}
 
 const MAX_DIFF_CHARS = 60_000;
 const MAX_LOG_CHARS = 30_000;

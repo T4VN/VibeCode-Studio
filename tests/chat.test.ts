@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** VS Code with real files, for whole conversations with a pretended AI. */
 const noop = () => ({ dispose() {} });
-const uri = (fsPath: string) => ({ scheme: "file", fsPath, path: fsPath, toString: () => fsPath });
+const uri = (fsPath: string) => ({ scheme: "file", fsPath, path: fsPath.replaceAll("\\", "/"), toString: () => fsPath });
 type Uri = ReturnType<typeof uri>;
 interface Edit { ops: (() => void)[] }
 
@@ -28,14 +28,23 @@ const mock: Record<string, unknown> = {
   Range: class {},
   WorkspaceEdit: class {
     ops: (() => void)[] = [];
-    createFile(at: Uri, opts: { contents: Uint8Array }) {
+    createFile(at: Uri, opts?: { contents?: Uint8Array; ignoreIfExists?: boolean }) {
       this.ops.push(() => {
+        if (opts?.ignoreIfExists && fs.existsSync(at.fsPath)) return;
         fs.mkdirSync(path.dirname(at.fsPath), { recursive: true });
-        fs.writeFileSync(at.fsPath, opts.contents);
+        fs.writeFileSync(at.fsPath, opts?.contents ?? "");
       });
     }
     replace(at: Uri, _range: unknown, text: string) {
-      this.ops.push(() => Object.assign(docs.findLast((d) => d.uri.fsPath === at.fsPath) ?? {}, { text, isDirty: true }));
+      this.ops.push(() => {
+        const existing = docs.findLast((d) => d.uri.fsPath === at.fsPath);
+        if (existing) {
+          Object.assign(existing, { text, isDirty: true });
+        } else {
+          fs.mkdirSync(path.dirname(at.fsPath), { recursive: true });
+          fs.writeFileSync(at.fsPath, text, "utf8");
+        }
+      });
     }
   },
   EventEmitter: class { event = noop; fire() {} dispose() {} },
@@ -1659,4 +1668,112 @@ test("Chat Round-2 guards: multibyte fileBases budget, open gitignored file appl
   (await app.call(callsBeforeCliFail + 1)).end("pong");
   const evalRes = await evalPromise;
   assert.equal(evalRes.passed, 1, "Authorized api-custom in vibecode.agents.fallback succeeds");
+});
+
+test("Wave 3B: /compact, compactedCount & arbiterMergedPaths persistence, Powers injection, and Multi-Spec switching", async (t) => {
+  const { deserializeChatHistory } = await import(`${SRC}/chat-session.ts`);
+  const { ACTIVE_SPEC_STORAGE_KEY } = await import(`${SRC}/specs.ts`);
+
+  // 1. Storage round-trip preserves compactedCount and arbiterMergedPaths cleanly
+  const serialized = serializeChatHistoryForStorage([
+    {
+      role: "system",
+      text: "Summary of 6 earlier messages",
+      compactedCount: 6,
+      applied: ["src/app.ts"],
+    } as never,
+    {
+      role: "assistant",
+      text: "Team output",
+      changes: [
+        {
+          path: "src/shared.ts",
+          kind: "modified",
+          content: "export const x = 1;\n",
+          binary: false,
+          baseHash: null,
+        },
+      ],
+      arbiterMergedPaths: ["src/shared.ts"],
+    } as never,
+  ]);
+  const restored = deserializeChatHistory(JSON.parse(JSON.stringify(serialized))) as Array<{
+    compactedCount?: number;
+    arbiterMergedPaths?: readonly string[];
+  }>;
+  assert.equal(restored.length, 2);
+  assert.equal(restored[0].compactedCount, 6);
+  assert.deepEqual(restored[1].arbiterMergedPaths, ["src/shared.ts"]);
+
+  // 2. End-to-end /compact + Powers + Multi-Spec in VibecodeSidebarProvider
+  const app = await start(t, {
+    "src/note.ts": "export const v = 0;\n",
+    ".vibecode/workflows/ts-strict.md": [
+      "---",
+      "title: Strict TS Power",
+      'triggers: ["typescript", ".ts"]',
+      "autoActivate: true",
+      "---",
+      "Always prefer readonly interfaces and explicit return types.",
+    ].join("\n"),
+  });
+
+  // Auto-triggered Power injects into systemPrompt when prompt matches trigger
+  app.post({ type: "sendPrompt", prompt: "Update typescript types in note" });
+  const firstCall = await app.call(1);
+  assert.match(firstCall.system, /<active-power name="ts-strict" scope="project">/);
+  firstCall.end(`Done!\n${vibeFile("src/note.ts", "export const v = 1;\n")}`);
+  await app.idle();
+
+  // Apply proposed file from message 1 so Undo exists before /compact
+  const applyMatch = /data-action="applyFile" data-msg="(\d+)" data-file="0"/.exec(app.chatText());
+  assert.ok(applyMatch, "Expected applyFile button on first assistant message");
+  app.post({ type: "applyAll", msgIndex: Number(applyMatch[1]) });
+  await until("src/note.ts applied", () => app.read("src/note.ts") === "export const v = 1;\n");
+
+  // Dismissing the power suppresses it from the next turn; enabling it brings it back
+  app.post({ type: "dismissPower", slug: "ts-strict" });
+  await new Promise((r) => setTimeout(r, 20));
+  app.post({ type: "sendPrompt", prompt: "Second typescript question" });
+  const secondCall = await app.call(2);
+  assert.doesNotMatch(secondCall.system, /<active-power name="ts-strict"/);
+  secondCall.end("Second answer.");
+  await app.idle();
+
+  app.post({ type: "enableSuggestedPower", slug: "ts-strict" });
+  await new Promise((r) => setTimeout(r, 20));
+  app.post({ type: "sendPrompt", prompt: "Third message" });
+  const thirdCall = await app.call(3);
+  assert.match(thirdCall.system, /<active-power name="ts-strict"/, "Pinned power injects even without trigger word");
+  thirdCall.end("Third answer.");
+  await app.idle();
+
+  app.post({ type: "sendPrompt", prompt: "Fourth message" });
+  (await app.call(4)).end("Fourth answer.");
+  await app.idle();
+
+  // We now have 8 messages (>= 6). Send /compact!
+  app.post({ type: "sendPrompt", prompt: "/compact" });
+  const summaryCall = await app.call(5);
+  summaryCall.end("- Updated src/note.ts to v = 1\n- Verified strict TS rules");
+  await until("compaction toast shown", () => warnings.some((w) => /Đã nén gọn/.test(w)));
+
+  // Undo on the compacted summary message still restores src/note.ts!
+  app.post({ type: "undoChanges", msgIndex: 0 });
+  await until("src/note.ts restored after compaction undo", () => app.read("src/note.ts") === "export const v = 0;\n");
+
+  // Subsequent turn receives the compacted summary in conversation history
+  app.post({ type: "sendPrompt", prompt: "What did we change earlier?" });
+  const postCompactCall = await app.call(6);
+  assert.match(postCompactCall.prompt, /Summary of 4 earlier messages:/);
+  assert.match(postCompactCall.prompt, /Updated src\/note\.ts to v = 1/);
+  postCompactCall.end("We updated src/note.ts.");
+  await app.idle();
+
+  // Multi-Spec createSpec & switchSpec actions
+  app.post({ type: "createSpec", kind: "bugfix", title: "Fix Login Redirect" });
+  await until("named bugfix spec created", () => app.read(".vibecode/specs/fix-login-redirect/spec.json") !== null);
+  assert.equal(app.store.get(ACTIVE_SPEC_STORAGE_KEY), "fix-login-redirect");
+  const specMetaJson = JSON.parse(app.read(".vibecode/specs/fix-login-redirect/spec.json") ?? "{}");
+  assert.equal(specMetaJson.kind, "bugfix");
 });
