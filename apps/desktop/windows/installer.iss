@@ -25,10 +25,11 @@ RestartApplications=no
 SetupIconFile={#IconFile}
 UninstallDisplayIcon={app}\{#ExeName}
 WizardStyle=modern
-Compression=lzma2/normal
+Compression=lzma2/ultra64
 SolidCompression=yes
+LZMADictionarySize=65536
 LZMAUseSeparateProcess=yes
-LZMANumBlockThreads=4
+LZMANumBlockThreads=2
 SourceDir={#AppDir}
 OutputDir={#OutDir}
 OutputBaseFilename={#OutName}
@@ -38,6 +39,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 ; Remove program files from the previous version so that nothing stale is loaded after an update.
 [InstallDelete]
+Type: filesandordirs; Name: "{app}\locales"
 Type: filesandordirs; Name: "{app}\resources\app\out"
 Type: filesandordirs; Name: "{app}\resources\app\extensions"
 Type: filesandordirs; Name: "{app}\resources\app\node_modules"

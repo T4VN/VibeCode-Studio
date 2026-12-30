@@ -166,21 +166,64 @@ function readZipEntries(zipBuf) {
  */
 const isMacMetadata = (entryPath) => /(^|\/)(__MACOSX\/|\._)/.test(entryPath);
 
+const PRUNABLE_PACK_VSIX_ENTRY_RE =
+  /(?:\.(?:js|mjs|cjs|css|d\.ts)\.map$|(?:^|\/)(?:test|tests|__tests__|__mocks__)\/|(?:^|\/)(?:CHANGELOG|HISTORY|CONTRIBUTING)\.md$)/i;
+const PRESERVED_LEGAL_FILE_RE = /(?:^|\/)(?:LICENSE|LICENCE|NOTICE|COPYING|PATENTS|ThirdPartyNotices)/i;
+const KEPT_CHROMIUM_LOCALES = new Set(["en-US.pak", "en-GB.pak", "vi.pak"]);
+
+export function shouldSkipPackVsixEntry(relPath, isBuiltin = false) {
+  if (isBuiltin) return false;
+  const norm = relPath.replaceAll("\\", "/");
+  if (PRESERVED_LEGAL_FILE_RE.test(norm)) return false;
+  return PRUNABLE_PACK_VSIX_ENTRY_RE.test(norm);
+}
+
+export function allowedPackExtensionIds(manifest) {
+  return new Set(Object.values(manifest?.packs ?? {}).flat().filter(Boolean));
+}
+
 export function vsixFilenameToExtensionDirName(file) {
   return file.replace(/-(?:\d+\.\d+\.\d+.*|latest)\.vsix$/i, "");
 }
 
-export function cleanStaleBuiltinExtensions(appRoot, currentBuiltinId) {
+export function cleanStaleBuiltinExtensions(appRoot, currentBuiltinId, allowedPackIds = null) {
   const extensionsDir = path.join(appRoot, "extensions");
   if (!fs.existsSync(extensionsDir)) return;
   for (const entry of fs.readdirSync(extensionsDir)) {
-    if (
-      (entry.startsWith("t4vn.vibecode-") && entry !== currentBuiltinId) ||
-      /^[^/\\]+\.[^/\\]+-\d+\.\d+\.\d+/.test(entry)
-    ) {
+    const isLegacyVibecode = entry.startsWith("t4vn.vibecode-") && entry !== currentBuiltinId;
+    const isVersionedDir = /^[^/\\]+\.[^/\\]+-\d+\.\d+\.\d+/.test(entry);
+    // Built-in Code-OSS extensions have plain names without a publisher dot (except ms-vscode.*).
+    const isThirdPartyPublisherDir =
+      entry !== currentBuiltinId &&
+      !entry.startsWith("ms-vscode.") &&
+      /^[^/\\]+\.[^/\\]+$/.test(entry);
+    const isRemovedPackExt =
+      allowedPackIds instanceof Set && isThirdPartyPublisherDir && !allowedPackIds.has(entry);
+
+    if (isLegacyVibecode || isVersionedDir || isRemovedPackExt) {
       fs.rmSync(path.join(extensionsDir, entry), { recursive: true, force: true });
     }
   }
+}
+
+/**
+ * Strips unused Chromium UI locale packs on Windows and Linux (-44.8 MiB), keeping English and Vietnamese.
+ * Never touches macOS (`darwin-*`), where `.lproj` folders live inside the signed Electron Framework bundle.
+ */
+export function pruneChromiumLocales(outDir, platform) {
+  if (!platform.startsWith("win32-") && !platform.startsWith("linux-")) return 0;
+  const localesDir = path.join(outDir, "locales");
+  if (!fs.existsSync(localesDir)) return 0;
+  if (!fs.existsSync(path.join(localesDir, "en-US.pak"))) {
+    throw new Error(`Refusing to prune ${localesDir}: fallback en-US.pak was not found.`);
+  }
+  let removed = 0;
+  for (const file of fs.readdirSync(localesDir)) {
+    if (!file.endsWith(".pak") || KEPT_CHROMIUM_LOCALES.has(file)) continue;
+    fs.rmSync(path.join(localesDir, file), { force: true });
+    removed++;
+  }
+  return removed;
 }
 
 export function extractVsixExtensionFolder(vsixPath, destExtensionDir, isBuiltin = false) {
@@ -206,6 +249,7 @@ export function extractVsixExtensionFolder(vsixPath, destExtensionDir, isBuiltin
     if (!entryPath.startsWith("extension/") || isMacMetadata(entryPath)) continue;
     const rel = entryPath.slice("extension/".length);
     if (!rel || rel.includes("..")) continue;
+    if (shouldSkipPackVsixEntry(rel, isBuiltin)) continue;
     const outPath = path.join(destExtensionDir, rel);
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
     fs.writeFileSync(outPath, data);
@@ -1105,7 +1149,8 @@ async function assemblePlatformDistro(platform, packageZip) {
 
   const builtin = manifest.builtin[0];
   const vsixPath = path.resolve(DESKTOP_DIR, builtin.vsixPath);
-  cleanStaleBuiltinExtensions(appRoot, builtin.id);
+  const allowedPacks = allowedPackExtensionIds(manifest);
+  cleanStaleBuiltinExtensions(appRoot, builtin.id, allowedPacks);
   const builtinDir = path.join(appRoot, "extensions", builtin.id);
   fs.rmSync(builtinDir, { recursive: true, force: true });
   extractVsixExtensionFolder(vsixPath, builtinDir, true);
@@ -1131,6 +1176,7 @@ async function assemblePlatformDistro(platform, packageZip) {
     for (const file of fs.readdirSync(vsixDir)) {
       if (!file.endsWith(".vsix")) continue;
       const extDirName = vsixFilenameToExtensionDirName(file);
+      if (!allowedPacks.has(extDirName)) continue;
       const fullPath = path.join(vsixDir, file);
       const mtimeMs = fs.statSync(fullPath).mtimeMs;
       const prev = latestVsixByExt.get(extDirName);
@@ -1152,6 +1198,7 @@ async function assemblePlatformDistro(platform, packageZip) {
   }
 
   fs.writeFileSync(path.join(outDir, "default-settings.json"), JSON.stringify(settings, null, 2));
+  pruneChromiumLocales(outDir, platform);
 
   if (inPlaceHotUpdate) {
     console.log(
