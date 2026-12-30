@@ -18,6 +18,14 @@ const SVG_TARGETS = [
 
 const VSCODE_EXT_MEDIA_DIR = path.join(ROOT, "packages", "vscode-extension", "media");
 const DESKTOP_BRANDING_DIR = path.join(ROOT, "apps", "desktop", "branding");
+const MSIX_ASSETS_DIR = path.join(ROOT, "apps", "desktop", "windows", "msix-assets");
+
+const MSIX_TARGETS = [
+  { key: "msix-50", file: "StoreLogo.png", width: 50, height: 50 },
+  { key: "msix-44", file: "Square44x44Logo.png", width: 44, height: 44 },
+  { key: "msix-150", file: "Square150x150Logo.png", width: 150, height: 150 },
+  { key: "msix-310x150", file: "Wide310x150Logo.png", width: 310, height: 150, iconSize: 120 },
+];
 
 /** The branch alone, in the colour of the text around it, for places too small for the full tile. */
 function buildMarkSvg(logoSvg) {
@@ -73,7 +81,7 @@ async function waitForJson(url, timeoutMs = 15000) {
   throw new Error(`Timed out waiting for CDP at ${url}`);
 }
 
-async function rasterizeViaBrowser(browserPath, svgContent, sizes) {
+async function rasterizeViaBrowser(browserPath, svgContent, targets) {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "vs-logo-cdp-"));
   const port = 19333;
   const proc = spawn(
@@ -90,8 +98,11 @@ async function rasterizeViaBrowser(browserPath, svgContent, sizes) {
   );
 
   try {
-    const targets = await waitForJson(`http://127.0.0.1:${port}/json/list`);
-    const pageTarget = targets.find((t) => t.type === "page") ?? targets[0];
+    const targetsJson = targets.map((t) =>
+      typeof t === "number" ? { key: String(t), width: t, height: t, iconSize: t } : { iconSize: Math.min(t.width, t.height), ...t },
+    );
+    const cdpTargets = await waitForJson(`http://127.0.0.1:${port}/json/list`);
+    const pageTarget = cdpTargets.find((t) => t.type === "page") ?? cdpTargets[0];
     if (!pageTarget?.webSocketDebuggerUrl) {
       throw new Error("No CDP page target found.");
     }
@@ -125,14 +136,16 @@ async function rasterizeViaBrowser(browserPath, svgContent, sizes) {
       img.src = url;
       await new Promise((res, rej) => { img.onload = res; img.onerror = rej; });
       const out = {};
-      for (const size of ${JSON.stringify(sizes)}) {
+      for (const t of ${JSON.stringify(targetsJson)}) {
         const c = document.createElement("canvas");
-        c.width = size;
-        c.height = size;
+        c.width = t.width;
+        c.height = t.height;
         const ctx = c.getContext("2d");
-        ctx.clearRect(0, 0, size, size);
-        ctx.drawImage(img, 0, 0, size, size);
-        out[size] = c.toDataURL("image/png").split(",")[1];
+        ctx.clearRect(0, 0, t.width, t.height);
+        const dx = Math.round((t.width - t.iconSize) / 2);
+        const dy = Math.round((t.height - t.iconSize) / 2);
+        ctx.drawImage(img, dx, dy, t.iconSize, t.iconSize);
+        out[t.key] = c.toDataURL("image/png").split(",")[1];
       }
       return out;
     })()`;
@@ -146,8 +159,8 @@ async function rasterizeViaBrowser(browserPath, svgContent, sizes) {
 
     const b64Map = evalRes.result.value;
     const out = {};
-    for (const size of sizes) {
-      out[size] = Buffer.from(b64Map[size], "base64");
+    for (const t of targetsJson) {
+      out[t.key] = Buffer.from(b64Map[t.key], "base64");
     }
     return out;
   } finally {
@@ -178,12 +191,12 @@ function pngChunk(type, data) {
   return Buffer.concat([len, tag, data, crc]);
 }
 
-function renderFallbackPng(size) {
-  const raw = Buffer.alloc(size * (1 + size * 4));
-  for (let y = 0; y < size; y++) {
-    const rowStart = y * (1 + size * 4);
+function renderFallbackPng(width, height = width) {
+  const raw = Buffer.alloc(height * (1 + width * 4));
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * (1 + width * 4);
     raw[rowStart] = 0;
-    for (let x = 0; x < size; x++) {
+    for (let x = 0; x < width; x++) {
       const px = rowStart + 1 + x * 4;
       raw[px] = 27;
       raw[px + 1] = 96;
@@ -192,8 +205,8 @@ function renderFallbackPng(size) {
     }
   }
   const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(size, 0);
-  ihdr.writeUInt32BE(size, 4);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
   ihdr[8] = 8;
   ihdr[9] = 6;
   return Buffer.concat([
@@ -271,17 +284,14 @@ async function main() {
   }
 
   const browser = findBrowserBinary();
+  const baseSizes = [32, 128, 256, 512, 1024];
   let pngMap;
   if (browser) {
-    pngMap = await rasterizeViaBrowser(browser, svgContent, [32, 128, 256, 512, 1024]);
+    pngMap = await rasterizeViaBrowser(browser, svgContent, [...baseSizes, ...MSIX_TARGETS]);
   } else {
-    pngMap = {
-      32: renderFallbackPng(32),
-      128: renderFallbackPng(128),
-      256: renderFallbackPng(256),
-      512: renderFallbackPng(512),
-      1024: renderFallbackPng(1024),
-    };
+    pngMap = {};
+    for (const size of baseSizes) pngMap[size] = renderFallbackPng(size);
+    for (const t of MSIX_TARGETS) pngMap[t.key] = renderFallbackPng(t.width, t.height);
   }
 
   fs.writeFileSync(path.join(VSCODE_EXT_MEDIA_DIR, "icon.png"), pngMap[128]);
@@ -297,8 +307,13 @@ async function main() {
 
   fs.writeFileSync(path.join(DESKTOP_BRANDING_DIR, "icon.icns"), buildIcnsFromPngs(pngMap));
 
+  fs.mkdirSync(MSIX_ASSETS_DIR, { recursive: true });
+  for (const t of MSIX_TARGETS) {
+    fs.writeFileSync(path.join(MSIX_ASSETS_DIR, t.file), pngMap[t.key]);
+  }
+
   console.log(
-    `Logo synced (${browser ? "browser-rasterized" : "fallback-png"}): ext/desktop SVG + logo-preview.html + extension icon.png + desktop branding PNG/ICO/ICNS.`,
+    `Logo synced (${browser ? "browser-rasterized" : "fallback-png"}): ext/desktop SVG + logo-preview.html + extension icon.png + desktop branding PNG/ICO/ICNS + MSIX assets.`,
   );
 }
 

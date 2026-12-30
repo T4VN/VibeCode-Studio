@@ -73,6 +73,7 @@ export function suggestNextPatchVersion(version) {
 
 export const assetNames = {
   windowsSetup: (version) => `Vibecode-Studio-Setup-x64-${version}.exe`,
+  windowsMsix: (version) => `Vibecode-Studio-Store-x64-${version}.msix`,
   linuxDeb: (version) => `Vibecode-Studio-linux-x64-${version}.deb`,
   macDmg: (arch, version) => `Vibecode-Studio-macOS-${arch}-${version}.dmg`,
   macZip: (arch, version) => `Vibecode-Studio-darwin-${arch}-${version}.zip`,

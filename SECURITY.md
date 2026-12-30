@@ -35,3 +35,12 @@ If you discover a security vulnerability in **Vibecode Studio**, please do **not
    - `LiveFeedPanel` caps per-chat stream buffers in RAM only (`200` items / `256 KiB`), strips `<vibe-file>` code bodies and raw `outputSchema` JSON, scrubs stream chunks via `O(N)` `scrubHarnessOutput()` + `hideSecrets()` + `noteHoldsSecret()`, and opens copy diffs strictly via read-only `vibecode-copy-preview:` snapshots. `runRoundtableTurn()` runs strictly `access: "read"` (verifying workspace copy fingerprint) with at most 1 reply per addressed role per user turn.
    - Optional Semantic Merge Arbiter (`vibecode.agents.semanticMergeArbiter`, `"scope": "application"`, default `false`) runs strictly `access: "read"` with zero tools/MCP/web, refuses `isSecretFile()`, `alwaysAsks()`, binaries, files `> 128 KiB`, and leaked secrets, mathematically verifies every non-conflict span is preserved verbatim (`verifyNonConflictAnchorsPreserved()`), and forces manual Diff confirmation (`arbiterMergedPaths`) even under *Accept edits*.
    - `n8n` Quick-Edit masks sensitive parameter names as `••••••`, blocks `$env` expressions and leaked secrets on local edits and before `POST`/`PUT` uploads, and whitelists strictly `{ id, name, type }` from `GET /api/v1/credentials`. Self-hosted Team Space templates use parameterized `?` + `.bind()` D1 SQL, zero `.innerHTML`, and constant-time `TEAM_PASSCODE` checks on customer-owned Cloudflare Workers + D1.
+
+## Code Signing Policy
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- **Signing Scope:** Windows release binaries (`Vibecode.exe` and `Vibecode-Studio-Setup-x64-*.exe`) built exclusively from public GitHub Actions workflows (`.github/workflows/release-desktop.yml`) in `T4VN/VibeCode-Studio`.
+- **Team Roles:** Approvers, Reviewers, and Authors are the `T4VN/VibeCode-Studio` repository maintainers (GitHub `@thientu995` and designated T4VN maintainers). No private code-signing keys are ever stored in Git or on developer machines.
+- **Privacy:** Vibecode Studio collects zero telemetry and does not transmit user code, chats, or API keys to T4VN servers. See [vibecode.t4vn.com](https://vibecode.t4vn.com) and the security guarantees above.
+

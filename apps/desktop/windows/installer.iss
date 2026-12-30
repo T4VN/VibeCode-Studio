@@ -23,6 +23,7 @@ SetupMutex={#MutexName}setup
 CloseApplications=force
 RestartApplications=no
 SetupIconFile={#IconFile}
+UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#ExeName}
 WizardStyle=modern
 Compression=lzma2/ultra64
