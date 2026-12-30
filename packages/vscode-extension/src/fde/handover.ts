@@ -106,32 +106,53 @@ function listWorkflowSummaries(root: string): { file: string; name: string; node
   return out;
 }
 
-function stripJsCommentsPreservingStrings(source: string, blankTemplates = false): string {
+function stripJsCommentsPreservingStrings(source: string, blankUnsafeTemplates = false): string {
   let out = "";
-  let quote: '"' | "'" | "`" | null = null;
+  let quote: '"' | "'" | null = null;
   for (let i = 0; i < source.length; i++) {
     const ch = source[i];
     if (quote) {
       if (ch === "\\" && i + 1 < source.length) {
-        if (blankTemplates && quote === "`") {
-          out += source[i + 1] === "\n" ? " \n" : "  ";
-        } else {
-          out += ch + source[i + 1];
-        }
+        out += ch + source[i + 1];
         i += 1;
       } else if (ch === quote) {
-        out += blankTemplates && quote === "`" ? " " : ch;
+        out += ch;
         quote = null;
-      } else if (blankTemplates && quote === "`") {
-        out += ch === "\n" ? "\n" : " ";
       } else {
         out += ch;
       }
       continue;
     }
-    if (ch === '"' || ch === "'" || ch === "`") {
-      out += blankTemplates && ch === "`" ? " " : ch;
+    if (ch === '"' || ch === "'") {
+      out += ch;
       quote = ch;
+    } else if (ch === "`") {
+      let end = i + 1;
+      let hasInterpolation = false;
+      let hasNewline = false;
+      while (end < source.length) {
+        const tc = source[end];
+        if (tc === "\\" && end + 1 < source.length) {
+          if (source[end + 1] === "\n") hasNewline = true;
+          end += 2;
+          continue;
+        }
+        if (tc === "$" && source[end + 1] === "{") {
+          hasInterpolation = true;
+        }
+        if (tc === "\n" || tc === "\r") hasNewline = true;
+        if (tc === "`") break;
+        end += 1;
+      }
+      const literal = source.slice(i, end < source.length ? end + 1 : end);
+      const inner = literal.slice(1, literal.endsWith("`") ? -1 : undefined);
+      const looksLikeCodeExample = /\b(?:crons|triggers|schedule)\s*[:(]/.test(inner);
+      if (blankUnsafeTemplates && (hasInterpolation || hasNewline || looksLikeCodeExample)) {
+        out += literal.replace(/[^\n]/g, " ");
+      } else {
+        out += literal;
+      }
+      i = end;
     } else if (ch === "/" && source[i + 1] === "/") {
       i += 2;
       while (i < source.length && source[i] !== "\n") i += 1;
@@ -257,18 +278,18 @@ export function extractCrons(root: string): CronHandoverEntry[] {
       if (!text) continue;
       const cleaned = stripJsCommentsPreservingStrings(text, true);
       const exportedConfigMatch =
-        /\bexport\s+(?:const|let|var)\s+config\b[^=\r\n]{0,80}=\s*\{[\s\S]{0,600}?\bschedule\s*:\s*["']([^"'\r\n]{3,120})["']/.exec(
+        /\bexport\s+(?:const|let|var)\s+config\b[^=\r\n]{0,80}=\s*\{[\s\S]{0,600}?\bschedule\s*:\s*["'`]([^"'`\r\n]{3,120})["'`]/.exec(
           cleaned,
         ) ??
-        /\b(?:module\.)?exports\.config\s*=\s*\{[\s\S]{0,600}?\bschedule\s*:\s*["']([^"'\r\n]{3,120})["']/.exec(
+        /\b(?:module\.)?exports\.config\s*=\s*\{[\s\S]{0,600}?\bschedule\s*:\s*["'`]([^"'`\r\n]{3,120})["'`]/.exec(
           cleaned,
         );
       const exportedCallMatch =
-        /\b(?:export\s+default|(?:module\.)?exports\.handler\s*=|export\s+(?:const|let|var)\s+handler\s*=)\s*schedule\s*\(\s*["']([^"'\r\n]{3,120})["']/.exec(
+        /\b(?:export\s+default|(?:module\.)?exports\.handler\s*=|export\s+(?:const|let|var)\s+handler\s*=)\s*schedule\s*\(\s*["'`]([^"'`\r\n]{3,120})["'`]/.exec(
           cleaned,
         );
-      const fallbackConfigMatch = /\bschedule\s*:\s*["']([^"'\r\n]{3,120})["']/.exec(cleaned);
-      const fallbackCallMatch = /\bschedule\s*\(\s*["']([^"'\r\n]{3,120})["']/.exec(cleaned);
+      const fallbackConfigMatch = /\bschedule\s*:\s*["'`]([^"'`\r\n]{3,120})["'`]/.exec(cleaned);
+      const fallbackCallMatch = /\bschedule\s*\(\s*["'`]([^"'`\r\n]{3,120})["'`]/.exec(cleaned);
       const schedule = (
         exportedConfigMatch?.[1] ??
         exportedCallMatch?.[1] ??
@@ -310,9 +331,9 @@ export function extractCrons(root: string): CronHandoverEntry[] {
       let inScheduleBlock = false;
       let scheduleIndent = -1;
       let blockScalarIndent: number | null = null;
+      const wfSchedules: string[] = [];
 
       for (const rawLine of lines) {
-        if (out.length >= MAX_CRON_ENTRIES) break;
         const trimmed = rawLine.trim();
         if (!trimmed || trimmed.startsWith("#")) continue;
         const indent = rawLine.length - rawLine.replace(/^[ \t]+/, "").length;
@@ -354,12 +375,15 @@ export function extractCrons(root: string): CronHandoverEntry[] {
           continue;
         }
 
-        if (inScheduleBlock && indent <= scheduleIndent) {
+        if (
+          inScheduleBlock &&
+          (indent < scheduleIndent || (indent === scheduleIndent && !trimmed.startsWith("-")))
+        ) {
           inScheduleBlock = false;
         }
 
         if (!inScheduleBlock) {
-          if (/^[ \t]+schedule[ \t]*:(?:[ \t]*(?:#.*)?)?$/.test(rawLine)) {
+          if (/^[ \t]+(?:schedule|"schedule"|'schedule')[ \t]*:(?:[ \t]*(?:#.*)?)?$/.test(rawLine)) {
             inScheduleBlock = true;
             scheduleIndent = indent;
           }
@@ -372,10 +396,13 @@ export function extractCrons(root: string): CronHandoverEntry[] {
           );
         if (cronMatch) {
           const schedule = (cronMatch[1] ?? cronMatch[2] ?? cronMatch[3] ?? "").trim();
-          if (schedule) {
-            out.push({ provider: "github-actions", file: relFile, schedule, target: wfTitle });
-          }
+          if (schedule) wfSchedules.push(schedule);
         }
+      }
+
+      for (const schedule of wfSchedules) {
+        if (out.length >= MAX_CRON_ENTRIES) break;
+        out.push({ provider: "github-actions", file: relFile, schedule, target: wfTitle });
       }
     }
   }

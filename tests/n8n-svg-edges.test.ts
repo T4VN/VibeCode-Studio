@@ -15,7 +15,7 @@ registerHooks({
       : next(name, ctx),
 });
 
-const { buildN8nPreviewHtml, buildN8nPreviewHydrateModel } = await import(
+const { applyN8nQuickEditPatch, buildN8nPreviewHtml, buildN8nPreviewHydrateModel } = await import(
   "../packages/vscode-extension/src/automation/n8n-preview-graph.ts"
 );
 
@@ -109,9 +109,156 @@ test("n8n SVG connection lines use CSS classes with pageColorsCss() tokens and z
   assert.ok(scriptMatch);
   assert.doesNotThrow(() => new vm.Script(scriptMatch[1]));
 
-  // Round-3: initial serializedModel includes usedRawPositions & originOffset, and moveNode always sends originOffset
+  // Round-3 & Round-4: initial serializedModel includes usedRawPositions & originOffset;
+  // execute BOTH pointer-drag and keyboard Alt+Arrow moveNode handlers in generated script (usedRawPositions: false)
+  // and verify applyN8nQuickEditPatch yields identical saved B coordinates ([336, 56]) for queued moves vs moving B alone.
   assert.match(html, /"usedRawPositions":true/);
   assert.match(html, /"originOffset":\{"x":/);
-  const moveNodeBlocks = [...html.matchAll(/kind:\s*"moveNode"[\s\S]{0,220}originOffset:\s*origin/g)];
-  assert.equal(moveNodeBlocks.length, 2, "Both pointer-drag and keyboard Alt+Arrow moveNode handlers must include originOffset unconditionally");
+
+  const unpositionedJson = JSON.stringify({
+    name: "Unpositioned Two-Node Flow",
+    nodes: [
+      { id: "A", name: "Node A", type: "n8n-nodes-base.webhook", typeVersion: 2, parameters: {} },
+      { id: "B", name: "Node B", type: "n8n-nodes-base.telegram", typeVersion: 1, parameters: {} },
+    ],
+    connections: {
+      "Node A": { main: [[{ node: "Node B", type: "main", index: 0 }]] },
+    },
+  });
+  const unposHtml = buildN8nPreviewHtml({ fileLabel: "workflows/unpos.n8n.json", rawText: unpositionedJson });
+  assert.match(unposHtml, /"usedRawPositions":false/);
+  const unposScript = /<script[^>]*>([\s\S]*?)<\/script>/.exec(unposHtml)?.[1];
+  assert.ok(unposScript);
+
+  // Build minimal DOM harness to execute the generated webview script and fire pointer-drag + Alt+Arrow events
+  const postedPatches: Array<{ type: string; patch?: Record<string, unknown> }> = [];
+  type Listener = (ev: Record<string, unknown>) => void;
+  const makeEl = (dataset: Record<string, string> = {}) => {
+    const listeners = new Map<string, Listener[]>();
+    const classes = new Set<string>();
+    return {
+      dataset,
+      style: {} as Record<string, string>,
+      hidden: false,
+      textContent: "",
+      classList: {
+        add: (c: string) => classes.add(c),
+        remove: (c: string) => classes.delete(c),
+        toggle: (c: string, force?: boolean) => (force === false ? classes.delete(c) : classes.add(c)),
+        contains: (c: string) => classes.has(c),
+      },
+      addEventListener: (type: string, fn: Listener) => {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      dispatch: (type: string, ev: Record<string, unknown>) => {
+        for (const fn of listeners.get(type) ?? []) fn(ev);
+      },
+      setAttribute: () => {},
+      getAttribute: () => null,
+      setPointerCapture: () => {},
+      getBoundingClientRect: () => ({ width: 800, height: 600, left: 0, top: 0 }),
+      querySelectorAll: () => [],
+      querySelector: () => null,
+      replaceChildren: () => {},
+    };
+  };
+  const nodeAEl = makeEl({ nodeId: "A" });
+  const nodeBEl = makeEl({ nodeId: "B" });
+  const stageEl = makeEl();
+  const viewportEl = makeEl();
+  const edgesSvgEl = makeEl();
+  const byId: Record<string, ReturnType<typeof makeEl>> = {
+    stage: stageEl,
+    viewport: viewportEl,
+    edges: edgesSvgEl,
+    inspector: makeEl(),
+    "ins-body": makeEl(),
+    "ins-close": makeEl(),
+    "zoom-label": makeEl(),
+  };
+  const sandbox = {
+    window: {
+      __vbVscodeApi: { postMessage: (m: { type: string; patch?: Record<string, unknown> }) => postedPatches.push(m) },
+      addEventListener: () => {},
+    },
+    document: {
+      getElementById: (id: string) => byId[id] ?? null,
+      querySelectorAll: (sel: string) => (sel === ".n8n-node" ? [nodeAEl, nodeBEl] : []),
+      querySelector: () => null,
+      createRange: () => ({ createContextualFragment: () => ({}) }),
+    },
+    Math,
+    JSON,
+    Number,
+    String,
+    Array,
+    Map,
+    Set,
+    Object,
+    parseInt,
+    isNaN,
+    CSS: { escape: (s: string) => s },
+    requestAnimationFrame: (cb: () => void) => cb(),
+    setTimeout: (cb: () => void) => { cb(); return 0; },
+    clearTimeout: () => {},
+  };
+  vm.runInNewContext(unposScript, sandbox);
+
+  // 1) Pointer-drag Node A by +20px X (scale is 1 before fit or we read stageX/stageY delta)
+  nodeAEl.dispatch("pointerdown", { button: 0, pointerId: 1, clientX: 100, clientY: 100, stopPropagation: () => {}, target: {} });
+  nodeAEl.dispatch("pointermove", { clientX: 120, clientY: 100 });
+  nodeAEl.dispatch("pointerup", {});
+
+  // 2) Keyboard Alt+ArrowRight on Node B (+20px X)
+  nodeBEl.dispatch("keydown", { altKey: true, shiftKey: false, key: "ArrowRight", preventDefault: () => {} });
+
+  const movePatches = postedPatches.filter((m) => m.type === "quickEditPatch" && m.patch?.kind === "moveNode");
+  assert.equal(movePatches.length, 2, "Expected both pointer-drag (A) and keyboard Alt+Arrow (B) moveNode patches");
+  for (const mp of movePatches) {
+    assert.ok(mp.patch?.originOffset && typeof (mp.patch.originOffset as { x?: unknown }).x === "number", "moveNode patch must include originOffset");
+  }
+
+  // Feed queued moves (A +20x then B +20x) vs moving B alone (+20x) through applyN8nQuickEditPatch
+  const model = buildN8nPreviewHydrateModel({ fileLabel: "workflows/unpos.n8n.json", rawText: unpositionedJson });
+  assert.equal(model.ok, true);
+  if (!model.ok) return;
+  const nodeAModel = model.model.nodes.find((n) => n.id === "A")!;
+  const nodeBModel = model.model.nodes.find((n) => n.id === "B")!;
+  const origin = model.model.originOffset;
+
+  const afterA = applyN8nQuickEditPatch(unpositionedJson, {
+    kind: "moveNode",
+    nodeId: "A",
+    stageX: nodeAModel.x + 20,
+    stageY: nodeAModel.y,
+    originOffset: origin,
+  });
+  assert.equal(afterA.ok, true);
+  if (!afterA.ok) return;
+  const afterAB = applyN8nQuickEditPatch(afterA.nextText, {
+    kind: "moveNode",
+    nodeId: "B",
+    stageX: nodeBModel.x + 20,
+    stageY: nodeBModel.y,
+    originOffset: origin,
+  });
+  assert.equal(afterAB.ok, true);
+  if (!afterAB.ok) return;
+
+  const afterBOnly = applyN8nQuickEditPatch(unpositionedJson, {
+    kind: "moveNode",
+    nodeId: "B",
+    stageX: nodeBModel.x + 20,
+    stageY: nodeBModel.y,
+    originOffset: origin,
+  });
+  assert.equal(afterBOnly.ok, true);
+  if (!afterBOnly.ok) return;
+
+  const posBQueued = (JSON.parse(afterAB.nextText).nodes as Array<{ id: string; position?: [number, number] }>).find((n) => n.id === "B")?.position;
+  const posBOnly = (JSON.parse(afterBOnly.nextText).nodes as Array<{ id: string; position?: [number, number] }>).find((n) => n.id === "B")?.position;
+  assert.deepEqual(posBQueued, [336, 56]);
+  assert.deepEqual(posBOnly, [336, 56]);
 });

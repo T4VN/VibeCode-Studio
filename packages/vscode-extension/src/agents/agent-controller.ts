@@ -709,7 +709,9 @@ export class AgentController {
         mode: loopMode,
         approvedCommands: savedChecks?.commands ?? [],
         approvedScripts: savedChecks?.approvedScripts ?? "",
-        ...(savedChecks?.approvedManifests ? { approvedManifests: savedChecks.approvedManifests } : {}),
+        ...(typeof savedChecks?.approvedManifests === "string"
+          ? { approvedManifests: savedChecks.approvedManifests }
+          : {}),
       };
       const activePowerMcpIds = runOpts?.activePowerMcpIds ?? [];
       let mcpServers: readonly AgentMcpServerGrant[];

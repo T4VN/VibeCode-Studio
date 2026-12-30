@@ -11,7 +11,13 @@ import type { AiToolDefinition } from "@vibecode/studio-ui";
 import { runProcess } from "./cli-process.ts";
 import { callMcpTool, isMcpToolReadOnly, type McpServerConfig, type McpToolInfo } from "./mcp-client.ts";
 import type { AgentAccess, ApprovedCommandPolicy } from "./types.ts";
-import { decodeText, isSecretFile, listProjectFiles } from "./workspace-copy.ts";
+import {
+  decodeText,
+  isSecretFile,
+  listProjectFiles,
+  WORKSPACE_COPY_ALWAYS_SKIPPED_DIRS,
+  WORKSPACE_COPY_LIKELY_OUTPUT_DIRS,
+} from "./workspace-copy.ts";
 
 export type HarnessApprovalKind = "command" | "web-fetch" | "mcp-tool";
 
@@ -691,42 +697,48 @@ export function isSingleUnchainedCommand(cmd: string): boolean {
 /**
  * Unified command authorization across API (`run_check_command`), ACP (`decidePermissionAsync`),
  * and CLI (`backends.ts`) harnesses.
+ *
+ * Returns a deterministic fingerprint string across all included `package.json` files (empty string `""`
+ * when a non-Node workspace has zero `package.json` files), or `null` on read/walk failure (fail closed).
+ * Uses the exact same directory skip sets as `WorkspaceCopy` so real workspaces and copies match.
  */
-export function snapshotWorkspacePackageJsonFingerprints(cwd: string): string {
+export function snapshotWorkspacePackageJsonFingerprints(cwd: string): string | null {
   const entries: string[] = [];
   let rootReal: string;
   try {
     rootReal = fs.realpathSync(cwd);
   } catch {
-    return "";
+    return null;
   }
-  const walk = (dir: string, relDir: string, depth: number): void => {
-    if (depth > 5) return;
+  const hasGitignore = fs.existsSync(path.join(rootReal, ".gitignore"));
+  const walk = (dir: string, relDir: string): boolean => {
     let items: fs.Dirent[];
     try {
       items = fs.readdirSync(dir, { withFileTypes: true });
     } catch {
-      return;
+      return false;
     }
     for (const item of items) {
       if (item.isSymbolicLink()) continue;
       const name = item.name;
-      if (name === "node_modules" || name === ".git") continue;
-      const rel = relDir ? `${relDir}/${name}` : name;
-      const full = path.join(dir, name);
       if (item.isDirectory()) {
-        walk(full, rel, depth + 1);
+        if (WORKSPACE_COPY_ALWAYS_SKIPPED_DIRS.has(name)) continue;
+        if (!hasGitignore && WORKSPACE_COPY_LIKELY_OUTPUT_DIRS.has(name)) continue;
+        const rel = relDir ? `${relDir}/${name}` : name;
+        if (!walk(path.join(dir, name), rel)) return false;
       } else if (item.isFile() && name.toLowerCase() === "package.json") {
+        const rel = relDir ? `${relDir}/${name}` : name;
         try {
-          const hash = createHash("sha256").update(fs.readFileSync(full)).digest("hex");
+          const hash = createHash("sha256").update(fs.readFileSync(path.join(dir, name))).digest("hex");
           entries.push(`${rel}:${hash}`);
         } catch {
-          entries.push(`${rel}:unreadable`);
+          return false;
         }
       }
     }
+    return true;
   };
-  walk(rootReal, "", 0);
+  if (!walk(rootReal, "")) return null;
   entries.sort();
   return entries.join("|");
 }
@@ -760,9 +772,11 @@ export async function authorizeHarnessCommand(opts: {
   if (mode === "approved-scripts" && opts.policy) {
     const currentScripts = readPackageScriptsSnapshot(opts.cwd);
     const scriptsMatch = currentScripts === opts.policy.approvedScripts;
-    const manifestsProvided = typeof opts.policy.approvedManifests === "string" && opts.policy.approvedManifests.length > 0;
+    const currentManifests = snapshotWorkspacePackageJsonFingerprints(opts.cwd);
     const manifestsMatch =
-      manifestsProvided && snapshotWorkspacePackageJsonFingerprints(opts.cwd) === opts.policy.approvedManifests;
+      typeof opts.policy.approvedManifests === "string" &&
+      currentManifests !== null &&
+      currentManifests === opts.policy.approvedManifests;
     const isApprovedCmd =
       isSingleUnchainedCommand(command) &&
       opts.policy.approvedCommands.some((approved) => approved.trim() === command);
@@ -789,6 +803,9 @@ export async function authorizeHarnessCommand(opts: {
   }
 
   const previewPkgSnapshot = snapshotWorkspacePackageJsonFingerprints(opts.cwd);
+  if (previewPkgSnapshot === null) {
+    return { allowed: false, reason: "Could not read workspace package.json manifests for approval." };
+  }
   const previewScripts = readPackageScriptsSnapshot(opts.cwd);
   const scriptPreview = describeReferencedPackageScripts(opts.cwd, command);
   const approvalDetail = [command, driftNote, scriptPreview].filter(Boolean).join("\n");
@@ -812,9 +829,11 @@ export async function authorizeHarnessCommand(opts: {
   if (!approved) {
     return { allowed: false, reason: "User declined running the command." };
   }
+  const afterPkgSnapshot = snapshotWorkspacePackageJsonFingerprints(opts.cwd);
   if (
     readPackageScriptsSnapshot(opts.cwd) !== previewScripts ||
-    snapshotWorkspacePackageJsonFingerprints(opts.cwd) !== previewPkgSnapshot
+    afterPkgSnapshot === null ||
+    afterPkgSnapshot !== previewPkgSnapshot
   ) {
     return { allowed: false, reason: "package.json changed while waiting for command approval." };
   }

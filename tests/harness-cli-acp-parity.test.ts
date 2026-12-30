@@ -243,7 +243,7 @@ test("isIsolatedWorkspaceCopy & authorizeHarnessCommand: enforces copy PID, appr
   assert.equal(isIsolatedWorkspaceCopy(copy.dir), true);
 
   const approvedScripts = readPackageScriptsSnapshot(copy.dir);
-  const approvedManifests = snapshotWorkspacePackageJsonFingerprints(copy.dir);
+  const approvedManifests = snapshotWorkspacePackageJsonFingerprints(copy.dir) ?? undefined;
   const policy: ApprovedCommandPolicy = {
     mode: "approved-scripts",
     approvedCommands: ["npm test"],
@@ -374,6 +374,60 @@ test("isIsolatedWorkspaceCopy & authorizeHarnessCommand: enforces copy PID, appr
     ).allowed,
     false,
   );
+
+  // 7. Round-4: skipped build dirs (.next/package.json) match WorkspaceCopy; depth > 5 manifests are detected;
+  //    non-Node empty-manifest ("") workspaces succeed unattended while unreadable/missing root returns null (fail closed).
+  fs.mkdirSync(path.join(realWorkspace, ".next"), { recursive: true });
+  fs.writeFileSync(path.join(realWorkspace, ".next", "package.json"), JSON.stringify({ name: "ignored-next" }));
+  const deepDir = path.join(realWorkspace, "a", "b", "c", "d", "e", "f", "g");
+  fs.mkdirSync(deepDir, { recursive: true });
+  fs.writeFileSync(path.join(deepDir, "package.json"), JSON.stringify({ name: "deep-pkg", scripts: { test: "echo ok" } }));
+  const copy2 = await WorkspaceCopy.create({ root: realWorkspace, baseDir: copiesBase });
+  t.after(() => copy2.dispose());
+  const realFp = snapshotWorkspacePackageJsonFingerprints(realWorkspace);
+  const copyFp = snapshotWorkspacePackageJsonFingerprints(copy2.dir);
+  assert.ok(typeof realFp === "string" && realFp.includes("a/b/c/d/e/f/g/package.json"), "Depth > 5 manifest must be fingerprinted");
+  assert.equal(realFp, copyFp, ".next/package.json skipped identically in real workspace and WorkspaceCopy");
+  assert.equal(snapshotWorkspacePackageJsonFingerprints(path.join(realWorkspace, "does-not-exist-dir")), null, "Missing root must return null");
+
+  // Non-Node project (0 package.json files -> approvedManifests: "") succeeds unattended in both harness and CLI!
+  const pyWorkspace = makeTempDir(t, "vibecode-py-ws-");
+  fs.writeFileSync(path.join(pyWorkspace, "test_app.py"), "def test_ok(): assert True\n");
+  const pyCopy = await WorkspaceCopy.create({ root: pyWorkspace, baseDir: copiesBase });
+  t.after(() => pyCopy.dispose());
+  const pyManifests = snapshotWorkspacePackageJsonFingerprints(pyWorkspace);
+  assert.equal(pyManifests, "");
+  const pyPolicy: ApprovedCommandPolicy = {
+    mode: "approved-scripts",
+    approvedCommands: ["pytest"],
+    approvedScripts: readPackageScriptsSnapshot(pyWorkspace),
+    approvedManifests: pyManifests,
+  };
+  assert.equal(
+    (
+      await authorizeHarnessCommand({
+        cwd: pyCopy.dir,
+        access: "edit",
+        command: "pytest",
+        policy: pyPolicy,
+        signal,
+      })
+    ).allowed,
+    true,
+    "Non-Node workspace with empty manifest string '' must allow unattended approved command",
+  );
+  assert.deepEqual(
+    resolveApprovedCliCommands({
+      cwd: pyCopy.dir,
+      access: "edit",
+      instructions: "",
+      prompt: "",
+      timeoutMs: 5_000,
+      signal,
+      commandPolicy: pyPolicy,
+    }),
+    ["pytest"],
+  );
 });
 
 test("ACP async permission gate, HTTP MCP pass-through, allowWebFetch SSRF block, and thought chunks", async (t) => {
@@ -388,7 +442,7 @@ test("ACP async permission gate, HTTP MCP pass-through, allowWebFetch SSRF block
   const copy = await WorkspaceCopy.create({ root: realWorkspace, baseDir: copiesBase });
   t.after(() => copy.dispose());
   const approvedScripts = readPackageScriptsSnapshot(copy.dir);
-  const approvedManifests = snapshotWorkspacePackageJsonFingerprints(copy.dir);
+  const approvedManifests = snapshotWorkspacePackageJsonFingerprints(copy.dir) ?? undefined;
 
   const mcpConfigs = sanitizeMcpServers([
     { id: "docs-read", name: "Docs MCP", url: "https://mcp.example.com/http", enabled: true, access: "read", onDemandOnly: true },
@@ -650,7 +704,7 @@ test("CLI backends: Claude Code temp 0o600 --mcp-config outside WorkspaceCopy, p
   const copy = await WorkspaceCopy.create({ root: realWorkspace, baseDir: copiesBase });
   t.after(() => copy.dispose());
   const approvedScripts = readPackageScriptsSnapshot(copy.dir);
-  const approvedManifests = snapshotWorkspacePackageJsonFingerprints(copy.dir);
+  const approvedManifests = snapshotWorkspacePackageJsonFingerprints(copy.dir) ?? undefined;
 
   // (#19) Spin up a real loopback HTTP MCP server with access: "read" exposing BOTH a read-only tool
   // (`search_docs`) AND a destructive tool (`delete_item`), plus a second unreachable read server!
@@ -885,7 +939,7 @@ test("Codex & Antigravity CLI thinking events and ACP taintedCopy rollback on mi
   const copy = await WorkspaceCopy.create({ root: realWorkspace, baseDir: copiesBase });
   t.after(() => copy.dispose());
   const approvedScripts = readPackageScriptsSnapshot(copy.dir);
-  const approvedManifests = snapshotWorkspacePackageJsonFingerprints(copy.dir);
+  const approvedManifests = snapshotWorkspacePackageJsonFingerprints(copy.dir) ?? undefined;
 
   const fakeDir = makeTempDir(t, "vibecode-fake-cli2-");
 

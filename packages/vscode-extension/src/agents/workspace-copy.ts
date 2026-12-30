@@ -12,12 +12,16 @@ import { merge3Text } from "./merge3.ts";
  * with and without git. Git is only used, when available, to list files exactly as it sees them.
  */
 
-const ALWAYS_SKIPPED_DIRS = new Set([
+export const WORKSPACE_COPY_ALWAYS_SKIPPED_DIRS: ReadonlySet<string> = new Set([
   ".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__", ".next", ".nuxt",
   ".turbo", ".cache", ".gradle", ".terraform", ".wrangler", ".cloudflare",
 ]);
+const ALWAYS_SKIPPED_DIRS = WORKSPACE_COPY_ALWAYS_SKIPPED_DIRS;
 /** Only skipped in projects that do not say themselves (.gitignore) what is generated. */
-const LIKELY_OUTPUT_DIRS = new Set(["dist", "build", "out", "target", "coverage", "bin", "obj"]);
+export const WORKSPACE_COPY_LIKELY_OUTPUT_DIRS: ReadonlySet<string> = new Set([
+  "dist", "build", "out", "target", "coverage", "bin", "obj",
+]);
+const LIKELY_OUTPUT_DIRS = WORKSPACE_COPY_LIKELY_OUTPUT_DIRS;
 const COPY_MARKER = "vibecode-copy.json";
 const DEFAULT_MAX_BYTES = 500 * 1024 * 1024;
 const DEFAULT_MAX_FILES = 20_000;

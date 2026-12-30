@@ -1081,6 +1081,42 @@ test("Handover Runbook v2: extractCrons across 4 providers, Multi-Spec progress 
     assert.equal(hardenedCrons.some((c) => c.file === ".github/workflows/deploy-with-script.yml" && c.schedule === "15 2 * * *"), true);
     assert.equal(hardenedCrons.some((c) => c.schedule === "44 4 * * *" || c.schedule === "59 23 * * *"), false, "YAML block scalar run: | lines must not be extracted as cron");
 
+    // 3c. Round-4 extractCrons edge cases:
+    // - Static backtick template strings (without ${...}/newlines/code examples) work in Cloudflare & Netlify
+    // - GitHub Actions: same-indent `- cron:` under quoted `'schedule':`, plus `name:` appearing below `on:`
+    fs.writeFileSync(
+      path.join(dir, "cloudflare.config.ts"),
+      [
+        'const docs = `example triggers: { crons: ["9 9 * * *"] }`;',
+        'export default { name: "tpl-worker", triggers: { crons: [`12 6 * * *`] } };',
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(dir, "netlify", "functions", "tpl-netlify.ts"),
+      'export const config = { schedule: `45 5 * * *` };\nexport default async () => new Response("ok");\n',
+    );
+    fs.writeFileSync(
+      path.join(dir, ".github", "workflows", "nightly-bottom-name.yml"),
+      [
+        "on:",
+        "  'schedule':",
+        '  - cron: "0 3 * * *"',
+        "name: Nightly Sweep",
+        "jobs:",
+        "  sweep:",
+        "    runs-on: ubuntu-latest",
+      ].join("\n"),
+    );
+    const r4Crons = extractCrons(dir);
+    assert.equal(r4Crons.some((c) => c.provider === "cloudflare" && c.schedule === "12 6 * * *"), true, "Static backtick Cloudflare cron must be extracted");
+    assert.equal(r4Crons.some((c) => c.schedule === "9 9 * * *"), false, "Example template string must stay excluded");
+    assert.equal(r4Crons.some((c) => c.file === "netlify/functions/tpl-netlify.ts" && c.schedule === "45 5 * * *"), true, "Static backtick Netlify cron must be extracted");
+    assert.equal(
+      r4Crons.some((c) => c.file === ".github/workflows/nightly-bottom-name.yml" && c.schedule === "0 3 * * *" && c.target === "Nightly Sweep"),
+      true,
+      "Same-indent - cron under quoted 'schedule': with bottom name: must resolve Nightly Sweep",
+    );
+
     // 4. (#13) Workspace where .vibecode is a regular file still generates docs/HANDOVER.md without throwing ENOTDIR
     const fileVibeDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-handover-filevibe-"));
     try {

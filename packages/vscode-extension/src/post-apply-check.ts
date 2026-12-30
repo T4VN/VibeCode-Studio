@@ -166,15 +166,13 @@ export function readPostApplyConfig(state: Pick<vscode.Memento, "get"> | undefin
   const commands = raw.commands.map((c) => (c as string).trim());
   const evalSuites = sanitizeEvalSuiteList(raw.evalSuites);
   const approvedManifests =
-    typeof raw.approvedManifests === "string" && raw.approvedManifests.length > 0
-      ? raw.approvedManifests
-      : undefined;
+    typeof raw.approvedManifests === "string" ? raw.approvedManifests : undefined;
   if (commands.length === 0 && site === null && (!evalSuites || evalSuites.length === 0)) return null;
   return {
     commands,
     site,
     approvedScripts: raw.approvedScripts,
-    ...(approvedManifests ? { approvedManifests } : {}),
+    ...(approvedManifests !== undefined ? { approvedManifests } : {}),
     ...(evalSuites && evalSuites.length > 0 ? { evalSuites } : {}),
   };
 }
@@ -196,14 +194,12 @@ export async function savePostApplyConfig(
       : undefined;
   const hasEvals = Boolean(evalSuites && evalSuites.length > 0);
   const approvedManifests =
-    typeof config.approvedManifests === "string" && config.approvedManifests.length > 0
-      ? config.approvedManifests
-      : undefined;
+    typeof config.approvedManifests === "string" ? config.approvedManifests : undefined;
   await state.update(POST_APPLY_STORAGE_KEY, {
     commands,
     site: config.site,
     approvedScripts: config.approvedScripts,
-    ...(approvedManifests ? { approvedManifests } : {}),
+    ...(approvedManifests !== undefined ? { approvedManifests } : {}),
     ...(hasEvals ? { evalSuites } : {}),
   });
 }
@@ -284,7 +280,8 @@ export async function pickPostApplyChecks(
 ): Promise<PostApplyConfig | null> {
   // Snapshot before opening the dialog: scripts changed while it is open were not seen by the user.
   const approvedScripts = scriptsOf(readPackageJson(root));
-  const approvedManifests = snapshotWorkspacePackageJsonFingerprints(root);
+  const rawManifests = snapshotWorkspacePackageJsonFingerprints(root);
+  const approvedManifests = rawManifests !== null ? rawManifests : undefined;
   const suggested = suggestPostApplyChecks(root);
   const site = findSite(root);
   const evals = discoverEvalSuites(root);
@@ -310,7 +307,14 @@ export async function pickPostApplyChecks(
       site,
     });
   }
-  if (items.length === 0) return { commands: [], site: null, approvedScripts, approvedManifests };
+  if (items.length === 0) {
+    return {
+      commands: [],
+      site: null,
+      approvedScripts,
+      ...(approvedManifests !== undefined ? { approvedManifests } : {}),
+    };
+  }
   const picked = await askInTurn(() =>
     vscode.window.showQuickPick(items, {
       canPickMany: true,
@@ -325,7 +329,7 @@ export async function pickPostApplyChecks(
     commands: picked.filter((p) => !p.site && !p.evalPath).map((p) => p.label),
     site: picked.find((p) => p.site)?.site ?? null,
     approvedScripts,
-    approvedManifests,
+    ...(approvedManifests !== undefined ? { approvedManifests } : {}),
     ...(evalSuites.length > 0 ? { evalSuites } : {}),
   };
 }
@@ -409,7 +413,13 @@ export async function runPostApplyCheck(opts: RunPostApplyCheckOptions): Promise
 
   let skipChangedSite = false;
 
-  if (usesPackageScripts && currentScripts !== activeConfig.approvedScripts) {
+  const currentManifests = usesPackageScripts ? snapshotWorkspacePackageJsonFingerprints(opts.root) : null;
+  const manifestsDrifted =
+    usesPackageScripts &&
+    typeof activeConfig.approvedManifests === "string" &&
+    (currentManifests === null || currentManifests !== activeConfig.approvedManifests);
+
+  if (usesPackageScripts && (currentScripts !== activeConfig.approvedScripts || manifestsDrifted)) {
     const commandsToShow = [
       ...activeConfig.commands,
       ...(!existingOrigin && candidateSite?.kind === "dev" ? [candidateSite.command] : []),
@@ -432,10 +442,11 @@ export async function runPostApplyCheck(opts: RunPostApplyCheckOptions): Promise
         checks: [],
       };
     }
+    const refreshedManifests = snapshotWorkspacePackageJsonFingerprints(opts.root);
     activeConfig = {
       ...activeConfig,
       approvedScripts: currentScripts,
-      approvedManifests: snapshotWorkspacePackageJsonFingerprints(opts.root),
+      ...(refreshedManifests !== null ? { approvedManifests: refreshedManifests } : {}),
       ...(siteChanged && currentSite ? { site: currentSite } : {}),
     };
     await opts.onApproveConfig?.(activeConfig);
@@ -488,7 +499,11 @@ export async function runPostApplyCheck(opts: RunPostApplyCheckOptions): Promise
     if (isPackageManagerCommand(command)) {
       const latestPkg = readPackageJson(opts.root);
       const latestScripts = scriptsOf(latestPkg);
-      if (latestScripts !== activeConfig.approvedScripts) {
+      const latestManifests = snapshotWorkspacePackageJsonFingerprints(opts.root);
+      const stepManifestsDrifted =
+        typeof activeConfig.approvedManifests === "string" &&
+        (latestManifests === null || latestManifests !== activeConfig.approvedManifests);
+      if (latestScripts !== activeConfig.approvedScripts || stepManifestsDrifted) {
         const approveBtn = tr("Chạy và lưu duyệt");
         const skipBtn = tr("Bỏ qua lần này");
         const answer = await askInTurn(() =>
@@ -507,10 +522,11 @@ export async function runPostApplyCheck(opts: RunPostApplyCheckOptions): Promise
           completed.push({ command, result: "not-started" });
           break;
         }
+        const approvedAfterConfirm = snapshotWorkspacePackageJsonFingerprints(opts.root);
         activeConfig = {
           ...activeConfig,
           approvedScripts: latestScripts,
-          approvedManifests: snapshotWorkspacePackageJsonFingerprints(opts.root),
+          ...(approvedAfterConfirm !== null ? { approvedManifests: approvedAfterConfirm } : {}),
         };
         await opts.onApproveConfig?.(activeConfig);
       }

@@ -223,6 +223,15 @@ export function planChatCompaction<M extends CompactableMessage>(
 
     const memUndo = chat.undo.get(msg);
     const diskUndo = chat.savedUndo.get(msg);
+    const existingByPath = new Map(mergedInMemoryUndo.map((e) => [e.path, e]));
+    const currentMemPaths = new Set((memUndo ?? []).map((e) => e.path));
+    if (diskUndo) {
+      for (const skippedPath of diskUndo.skipped) {
+        if (!existingByPath.has(skippedPath) && !currentMemPaths.has(skippedPath)) {
+          lostInitialBaseline.add(skippedPath);
+        }
+      }
+    }
     if (memUndo && memUndo.length > 0) {
       const eligibleMem = memUndo.filter((e) => !lostInitialBaseline.has(e.path));
       if (eligibleMem.length > 0) {
@@ -233,10 +242,6 @@ export function planChatCompaction<M extends CompactableMessage>(
         if (freshlySaved) savedUndoList.push(freshlySaved);
       }
     } else if (diskUndo) {
-      const existingByPath = new Map(mergedInMemoryUndo.map((e) => [e.path, e]));
-      for (const skippedPath of diskUndo.skipped) {
-        if (!existingByPath.has(skippedPath)) lostInitialBaseline.add(skippedPath);
-      }
       if (undoStore?.load) {
         const loaded = undoStore.load(diskUndo);
         for (const lostPath of loaded.lost) {

@@ -288,6 +288,30 @@ test("Round-3 /compact: permanently keeps earlier skipped paths and aborts clean
   if (!planned.ok) assert.equal(planned.reason, "undo-limit");
   assert.equal(chat.messages.length, 7);
   assert.ok(chat.savedUndo.has(msgs[1]!), "Original savedUndo must remain untouched on undo-limit abort");
+
+  // Round-4 Major #3: diskUndo.skipped must block later intermediate RAM baselines even when turn 1 also had RAM undo for other files
+  const msgsR4: TestMsg[] = Array.from({ length: 7 }, (_, i) => ({
+    id: `r4-${i}`,
+    role: i % 2 === 0 ? "user" : "assistant",
+    text: `Turn ${i}`,
+  }));
+  const chatR4 = createFakeChat(msgsR4);
+  chatR4.undo.set(msgsR4[1]!, [{ path: "small.ts", before: Buffer.from("v0"), afterHash: hashContent(Buffer.from("v1")) }]);
+  chatR4.savedUndo.set(msgsR4[1]!, {
+    entries: [{ path: "small.ts", beforeHash: hashContent(Buffer.from("v0")), beforeBytes: 2, afterHash: hashContent(Buffer.from("v1")) }],
+    skipped: ["large.bin"],
+  });
+  // Later turn has RAM undo for large.bin (an intermediate baseline after the skipped edit)
+  chatR4.undo.set(msgsR4[2]!, [{ path: "large.bin", before: Buffer.from("intermediate"), afterHash: hashContent(Buffer.from("v2")) }]);
+  const planR4 = planChatCompaction(chatR4);
+  assert.equal(planR4.ok, true);
+  if (!planR4.ok) return;
+  assert.deepEqual(
+    planR4.plan.mergedInMemoryUndo.map((e) => e.path),
+    ["small.ts"],
+    "Later RAM intermediate baseline for a previously skipped path must be excluded",
+  );
+  assert.deepEqual(planR4.plan.mergedSavedUndo?.skipped, ["large.bin"]);
 });
 
 test("/compact chronological disk+RAM Undo merge (#27), forgotten savedUndo authority (#28), 48k single-entry cap (#29), and mid-summarizer mutation guard (#30)", async (t: TestContext) => {

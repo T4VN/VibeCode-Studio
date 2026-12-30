@@ -136,7 +136,8 @@ export function resolveApprovedCliCommands(req: AgentRunRequest): string[] {
   if (!isIsolatedWorkspaceCopy(req.cwd)) return [];
   if (readPackageScriptsSnapshot(req.cwd) !== req.commandPolicy.approvedScripts) return [];
   const approvedManifests = req.commandPolicy.approvedManifests;
-  if (!approvedManifests || snapshotWorkspacePackageJsonFingerprints(req.cwd) !== approvedManifests) {
+  const currentManifests = snapshotWorkspacePackageJsonFingerprints(req.cwd);
+  if (typeof approvedManifests !== "string" || currentManifests === null || currentManifests !== approvedManifests) {
     return [];
   }
   return req.commandPolicy.approvedCommands

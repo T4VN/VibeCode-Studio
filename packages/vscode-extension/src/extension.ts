@@ -3657,6 +3657,9 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
               await savePostApplyConfig(this.#workspaceState, {
                 ...base,
                 approvedScripts: updated.approvedScripts,
+                ...(typeof updated.approvedManifests === "string"
+                  ? { approvedManifests: updated.approvedManifests }
+                  : {}),
                 ...(config.site !== null || updated.site !== null ? { site: updated.site } : {}),
               });
             },
