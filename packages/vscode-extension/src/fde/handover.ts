@@ -106,25 +106,31 @@ function listWorkflowSummaries(root: string): { file: string; name: string; node
   return out;
 }
 
-function stripJsCommentsPreservingStrings(source: string): string {
+function stripJsCommentsPreservingStrings(source: string, blankTemplates = false): string {
   let out = "";
   let quote: '"' | "'" | "`" | null = null;
   for (let i = 0; i < source.length; i++) {
     const ch = source[i];
     if (quote) {
       if (ch === "\\" && i + 1 < source.length) {
-        out += ch + source[i + 1];
+        if (blankTemplates && quote === "`") {
+          out += source[i + 1] === "\n" ? " \n" : "  ";
+        } else {
+          out += ch + source[i + 1];
+        }
         i += 1;
       } else if (ch === quote) {
-        out += ch;
+        out += blankTemplates && quote === "`" ? " " : ch;
         quote = null;
+      } else if (blankTemplates && quote === "`") {
+        out += ch === "\n" ? "\n" : " ";
       } else {
         out += ch;
       }
       continue;
     }
     if (ch === '"' || ch === "'" || ch === "`") {
-      out += ch;
+      out += blankTemplates && ch === "`" ? " " : ch;
       quote = ch;
     } else if (ch === "/" && source[i + 1] === "/") {
       i += 2;
@@ -146,7 +152,7 @@ function stripJsCommentsPreservingStrings(source: string): string {
 }
 
 function extractCloudflareCronsFromText(text: string, relFile: string, out: CronHandoverEntry[]): void {
-  const cleaned = stripJsCommentsPreservingStrings(text);
+  const cleaned = stripJsCommentsPreservingStrings(text, true);
   const nameMatch = /\bname\s*:\s*["'`]([^"'`\r\n]{1,80})["'`]/.exec(cleaned);
   const target = nameMatch?.[1] ?? relFile;
   const seen = new Set<string>();
@@ -249,10 +255,27 @@ export function extractCrons(root: string): CronHandoverEntry[] {
       if (isSecretFile(relFile)) continue;
       const text = readSafeText(path.join(netlifyFnDir, name));
       if (!text) continue;
-      const cleaned = stripJsCommentsPreservingStrings(text);
-      const configMatch = /\bschedule\s*:\s*["'`]([^"'`\r\n]{3,120})["'`]/.exec(cleaned);
-      const callMatch = /\bschedule\s*\(\s*["'`]([^"'`\r\n]{3,120})["'`]/.exec(cleaned);
-      const schedule = (configMatch?.[1] ?? callMatch?.[1] ?? "").trim();
+      const cleaned = stripJsCommentsPreservingStrings(text, true);
+      const exportedConfigMatch =
+        /\bexport\s+(?:const|let|var)\s+config\b[^=\r\n]{0,80}=\s*\{[\s\S]{0,600}?\bschedule\s*:\s*["']([^"'\r\n]{3,120})["']/.exec(
+          cleaned,
+        ) ??
+        /\b(?:module\.)?exports\.config\s*=\s*\{[\s\S]{0,600}?\bschedule\s*:\s*["']([^"'\r\n]{3,120})["']/.exec(
+          cleaned,
+        );
+      const exportedCallMatch =
+        /\b(?:export\s+default|(?:module\.)?exports\.handler\s*=|export\s+(?:const|let|var)\s+handler\s*=)\s*schedule\s*\(\s*["']([^"'\r\n]{3,120})["']/.exec(
+          cleaned,
+        );
+      const fallbackConfigMatch = /\bschedule\s*:\s*["']([^"'\r\n]{3,120})["']/.exec(cleaned);
+      const fallbackCallMatch = /\bschedule\s*\(\s*["']([^"'\r\n]{3,120})["']/.exec(cleaned);
+      const schedule = (
+        exportedConfigMatch?.[1] ??
+        exportedCallMatch?.[1] ??
+        fallbackConfigMatch?.[1] ??
+        fallbackCallMatch?.[1] ??
+        ""
+      ).trim();
       if (schedule) {
         out.push({
           provider: "netlify",
@@ -280,14 +303,79 @@ export function extractCrons(root: string): CronHandoverEntry[] {
       const relFile = `.github/workflows/${name}`;
       const text = readSafeText(path.join(ghWfDir, name));
       if (!text) continue;
-      const wfTitle = /^\s*name\s*:\s*["']?([^"'#\r\n]{1,80})["']?\s*$/m.exec(text)?.[1]?.trim() || name;
-      for (const m of text.matchAll(
-        /^\s*-\s*cron\s*:\s*(?:"([^"\r\n]{3,120})"|'([^'\r\n]{3,120})'|([^#'"\r\n]{3,120}))(?:\s*(?:#.*)?)?$/gm,
-      )) {
-        const schedule = (m[1] ?? m[2] ?? m[3] ?? "").trim();
-        if (!schedule) continue;
-        out.push({ provider: "github-actions", file: relFile, schedule, target: wfTitle });
+      const lines = text.split(/\r?\n/);
+      let wfTitle = name;
+      let inOnBlock = false;
+      let onIndent = -1;
+      let inScheduleBlock = false;
+      let scheduleIndent = -1;
+      let blockScalarIndent: number | null = null;
+
+      for (const rawLine of lines) {
         if (out.length >= MAX_CRON_ENTRIES) break;
+        const trimmed = rawLine.trim();
+        if (!trimmed || trimmed.startsWith("#")) continue;
+        const indent = rawLine.length - rawLine.replace(/^[ \t]+/, "").length;
+
+        if (blockScalarIndent !== null) {
+          if (indent > blockScalarIndent) continue;
+          blockScalarIndent = null;
+        }
+
+        if (indent === 0) {
+          const titleMatch = /^name[ \t]*:[ \t]*(?:"([^"\r\n]{1,80})"|'([^'\r\n]{1,80})'|([^#'"\r\n]{1,80}))[ \t]*(?:#.*)?$/.exec(
+            rawLine,
+          );
+          if (titleMatch) {
+            const candidate = (titleMatch[1] ?? titleMatch[2] ?? titleMatch[3] ?? "").trim();
+            if (candidate) wfTitle = candidate;
+          }
+          if (/^(?:on|"on"|'on')[ \t]*:(?:[ \t]*(?:#.*)?)?$/.test(rawLine)) {
+            inOnBlock = true;
+            onIndent = 0;
+            inScheduleBlock = false;
+            scheduleIndent = -1;
+            continue;
+          }
+          inOnBlock = false;
+          inScheduleBlock = false;
+        }
+
+        // Detect YAML block scalars (`|`, `>`, `|-`, `>+`, etc.) so embedded scripts/heredocs are skipped.
+        if (/:[ \t]*[|>][+-]?[0-9]?[ \t]*(?:#.*)?$/.test(trimmed)) {
+          blockScalarIndent = indent;
+          continue;
+        }
+
+        if (!inOnBlock) continue;
+        if (indent <= onIndent) {
+          inOnBlock = false;
+          inScheduleBlock = false;
+          continue;
+        }
+
+        if (inScheduleBlock && indent <= scheduleIndent) {
+          inScheduleBlock = false;
+        }
+
+        if (!inScheduleBlock) {
+          if (/^[ \t]+schedule[ \t]*:(?:[ \t]*(?:#.*)?)?$/.test(rawLine)) {
+            inScheduleBlock = true;
+            scheduleIndent = indent;
+          }
+          continue;
+        }
+
+        const cronMatch =
+          /^[ \t]+-[ \t]+cron[ \t]*:[ \t]*(?:"([^"\r\n]{3,120})"|'([^'\r\n]{3,120})'|([^#'"\r\n]{3,120}))[ \t]*(?:#.*)?$/.exec(
+            rawLine,
+          );
+        if (cronMatch) {
+          const schedule = (cronMatch[1] ?? cronMatch[2] ?? cronMatch[3] ?? "").trim();
+          if (schedule) {
+            out.push({ provider: "github-actions", file: relFile, schedule, target: wfTitle });
+          }
+        }
       }
     }
   }

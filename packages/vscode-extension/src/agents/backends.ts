@@ -12,6 +12,7 @@ import {
   isSingleUnchainedCommand,
   readPackageScriptsSnapshot,
   scrubHarnessOutput,
+  snapshotWorkspacePackageJsonFingerprints,
 } from "./harness-tools.ts";
 import { filterMcpGrantsForTurn, isMcpToolReadOnly, listMcpTools } from "./mcp-client.ts";
 import { isAcpAgentId } from "./types.ts";
@@ -134,6 +135,10 @@ export function resolveApprovedCliCommands(req: AgentRunRequest): string[] {
   if (req.access !== "edit" || req.commandPolicy?.mode !== "approved-scripts") return [];
   if (!isIsolatedWorkspaceCopy(req.cwd)) return [];
   if (readPackageScriptsSnapshot(req.cwd) !== req.commandPolicy.approvedScripts) return [];
+  const approvedManifests = req.commandPolicy.approvedManifests;
+  if (!approvedManifests || snapshotWorkspacePackageJsonFingerprints(req.cwd) !== approvedManifests) {
+    return [];
+  }
   return req.commandPolicy.approvedCommands
     .map((c) => c.trim())
     .filter((c) => isSingleUnchainedCommand(c));

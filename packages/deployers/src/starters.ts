@@ -2115,11 +2115,12 @@ export default {
       const isModerator = hasPasscodeConfigured && verifyTeamPasscode(request, env.TEAM_PASSCODE);
       if (env.DB) {
         await ensureTables(env.DB);
-        const existing = await env.DB.prepare("SELECT attendee, org FROM event_rsvps WHERE id = ? LIMIT 1")
-          .bind(id)
-          .all();
-        const prev = existing.results?.[0];
-        if (prev) {
+        const resolveExistingRsvp = async (): Promise<Response | null> => {
+          const existing = await env.DB!.prepare("SELECT attendee, org FROM event_rsvps WHERE id = ? LIMIT 1")
+            .bind(id)
+            .all();
+          const prev = existing.results?.[0];
+          if (!prev) return null;
           const sameRetry = String(prev.attendee ?? "") === attendee && String(prev.org ?? "") === org;
           if (!sameRetry) {
             if (!isModerator) {
@@ -2128,14 +2129,33 @@ export default {
                 { status: hasPasscodeConfigured ? 401 : 403 },
               );
             }
-            await env.DB.prepare("UPDATE event_rsvps SET attendee = ?, org = ? WHERE id = ?")
+            await env.DB!.prepare("UPDATE event_rsvps SET attendee = ?, org = ? WHERE id = ?")
               .bind(attendee, org, id)
               .run();
           }
+          return Response.json({ ok: true, id, storage: "d1" });
+        };
+
+        const existingBefore = await env.DB.prepare("SELECT attendee, org FROM event_rsvps WHERE id = ? LIMIT 1")
+          .bind(id)
+          .all();
+        if (existingBefore.results?.[0]) {
+          const conflictRes = await resolveExistingRsvp();
+          if (conflictRes && !conflictRes.ok) return conflictRes;
         } else {
-          await env.DB.prepare("INSERT INTO event_rsvps (id, attendee, org, created_at) VALUES (?, ?, ?, ?)")
-            .bind(id, attendee, org, now)
-            .run();
+          try {
+            await env.DB.prepare("INSERT INTO event_rsvps (id, attendee, org, created_at) VALUES (?, ?, ?, ?)")
+              .bind(id, attendee, org, now)
+              .run();
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            if (!/UNIQUE constraint failed|PRIMARY KEY constraint failed|SQLITE_CONSTRAINT/i.test(msg)) {
+              throw err;
+            }
+            const conflictRes = await resolveExistingRsvp();
+            if (!conflictRes) throw err;
+            if (!conflictRes.ok) return conflictRes;
+          }
         }
       } else {
         const existingIdx = memoryRsvps.findIndex((r) => r.id === id);

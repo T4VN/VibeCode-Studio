@@ -242,8 +242,6 @@ export function buildOnboardingPanelHtml(
     font-weight: 600;
     color: var(--vb-on-accent);
     background: var(--vb-accent);
-    white-space: nowrap;
-    flex-shrink: 0;
   }
   .track-card:not(.is-active) .mode-now { display: none; }
   .mode-fillet { position: absolute; left: 100%; bottom: 0; width: 15px; height: 15px; overflow: visible; pointer-events: none; }

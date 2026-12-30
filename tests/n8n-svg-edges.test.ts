@@ -108,4 +108,10 @@ test("n8n SVG connection lines use CSS classes with pageColorsCss() tokens and z
   const scriptMatch = /<script[^>]*>([\s\S]*?)<\/script>/.exec(html);
   assert.ok(scriptMatch);
   assert.doesNotThrow(() => new vm.Script(scriptMatch[1]));
+
+  // Round-3: initial serializedModel includes usedRawPositions & originOffset, and moveNode always sends originOffset
+  assert.match(html, /"usedRawPositions":true/);
+  assert.match(html, /"originOffset":\{"x":/);
+  const moveNodeBlocks = [...html.matchAll(/kind:\s*"moveNode"[\s\S]{0,220}originOffset:\s*origin/g)];
+  assert.equal(moveNodeBlocks.length, 2, "Both pointer-drag and keyboard Alt+Arrow moveNode handlers must include originOffset unconditionally");
 });

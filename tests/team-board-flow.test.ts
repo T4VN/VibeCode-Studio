@@ -742,6 +742,7 @@ test("UI polish invariants: vertical popover menus, nowrap pills/buttons, and 0 
 
   const welcomeHtml = buildOnboardingPanelHtml("fde", "vi");
   assert.doesNotMatch(welcomeHtml, /(?:stroke|fill)="var\(/);
-  assert.match(welcomeHtml, /\.mode-now\s*\{[^}]*white-space:\s*nowrap/);
+  assert.doesNotMatch(welcomeHtml, /\.mode-now\s*\{[^}]*white-space:\s*nowrap/);
+  assert.doesNotMatch(welcomeHtml, /\.mode-now\s*\{[^}]*flex-shrink:\s*0/);
   assert.match(welcomeHtml, /\.track-pill\s*\{[^}]*white-space:\s*nowrap/);
 });

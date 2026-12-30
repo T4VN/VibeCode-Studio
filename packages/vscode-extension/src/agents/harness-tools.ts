@@ -760,10 +760,13 @@ export async function authorizeHarnessCommand(opts: {
   if (mode === "approved-scripts" && opts.policy) {
     const currentScripts = readPackageScriptsSnapshot(opts.cwd);
     const scriptsMatch = currentScripts === opts.policy.approvedScripts;
+    const manifestsProvided = typeof opts.policy.approvedManifests === "string" && opts.policy.approvedManifests.length > 0;
+    const manifestsMatch =
+      manifestsProvided && snapshotWorkspacePackageJsonFingerprints(opts.cwd) === opts.policy.approvedManifests;
     const isApprovedCmd =
       isSingleUnchainedCommand(command) &&
       opts.policy.approvedCommands.some((approved) => approved.trim() === command);
-    if (scriptsMatch && isApprovedCmd) {
+    if (scriptsMatch && manifestsMatch && isApprovedCmd) {
       return { allowed: true };
     }
     if (!opts.requestApproval) {
@@ -771,10 +774,12 @@ export async function authorizeHarnessCommand(opts: {
         allowed: false,
         reason: !scriptsMatch
           ? "package.json scripts changed during unattended run."
-          : "Command is not in the workspace approved check list.",
+          : !manifestsMatch
+            ? "Workspace package.json manifests changed or lack an approved fingerprint during unattended run."
+            : "Command is not in the workspace approved check list.",
       };
     }
-    if (!scriptsMatch) {
+    if (!scriptsMatch || !manifestsMatch) {
       driftNote = tr("[Cảnh báo: scripts trong package.json đã thay đổi so với bản bạn đã duyệt]");
     }
   }

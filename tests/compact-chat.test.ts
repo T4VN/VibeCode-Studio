@@ -252,6 +252,44 @@ test("/compact enforces busy/short/unapplied guards and 2-way secret scrubbing",
   );
 });
 
+test("Round-3 /compact: permanently keeps earlier skipped paths and aborts cleanly on SavedUndo listChars overflow", async () => {
+  const { mergeSavedUndos, mergeSavedUndosDetailed } = await import(
+    "../packages/vscode-extension/src/compact-chat.ts"
+  );
+  // Major A: path in `skipped` on turn 1 stays skipped even if turn 2 has an intermediate baseline for it
+  const merged = mergeSavedUndos([
+    { entries: [{ path: "other.ts", beforeHash: "h0", beforeBytes: 10, afterHash: "h1" }], skipped: ["big.bin"] },
+    { entries: [{ path: "big.bin", beforeHash: "h1", beforeBytes: 20, afterHash: "h2" }], skipped: [] },
+  ]);
+  assert.ok(merged);
+  assert.deepEqual(merged.entries.map((e) => e.path), ["other.ts"]);
+  assert.deepEqual(merged.skipped, ["big.bin"]);
+
+  // Major B: overflow returns overflow: true and planChatCompaction aborts with reason "undo-limit" instead of dropping Undo
+  const hugeEntries = Array.from({ length: 1_500 }, (_, i) => ({
+    path: `src/nested/very-long-directory-name/file-${i}.ts`,
+    beforeHash: "a".repeat(64),
+    beforeBytes: 1024,
+    afterHash: "b".repeat(64),
+  }));
+  const detailed = mergeSavedUndosDetailed([{ entries: hugeEntries, skipped: [] }]);
+  assert.equal(detailed.overflow, true);
+  assert.equal(detailed.savedUndo, null);
+
+  const msgs: TestMsg[] = Array.from({ length: 7 }, (_, i) => ({
+    id: `m-${i}`,
+    role: i % 2 === 0 ? "user" : "assistant",
+    text: `Turn ${i}`,
+  }));
+  const chat = createFakeChat(msgs);
+  chat.savedUndo.set(msgs[1]!, { entries: hugeEntries, skipped: [] });
+  const planned = planChatCompaction(chat);
+  assert.equal(planned.ok, false);
+  if (!planned.ok) assert.equal(planned.reason, "undo-limit");
+  assert.equal(chat.messages.length, 7);
+  assert.ok(chat.savedUndo.has(msgs[1]!), "Original savedUndo must remain untouched on undo-limit abort");
+});
+
 test("/compact chronological disk+RAM Undo merge (#27), forgotten savedUndo authority (#28), 48k single-entry cap (#29), and mid-summarizer mutation guard (#30)", async (t: TestContext) => {
   const storageDir = fs.mkdtempSync(path.join(os.tmpdir(), "vb-compact-r1-"));
   t.after(() => fs.rmSync(storageDir, { recursive: true, force: true }));

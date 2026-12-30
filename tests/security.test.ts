@@ -184,6 +184,20 @@ test("the whole private key is hidden, not only its first line", () => {
   }
 });
 
+test("Round-3 CWE-200: hideSecrets always masks local/Docker database URIs while preserving Stripe slug exemption", () => {
+  const dockerUri = "postgres://app:s3cr3tPass@db:5432/app";
+  const localUri = "postgres://app:s3cr3tPass@localhost:5432/app";
+  // scanFilesForLeakedSecrets keeps its localhost/Docker-service exemption:
+  assert.deepEqual(scanFilesForLeakedSecrets([{ path: "dev.ts", content: `${dockerUri}\n${localUri}` }]), []);
+  // hideSecrets MUST mask both passwords so they are never sent to AI prompts/logs:
+  assert.doesNotMatch(hideSecrets(dockerUri), /s3cr3tPass/);
+  assert.match(hideSecrets(dockerUri), /\[Database Connection URI hidden\]/);
+  assert.doesNotMatch(hideSecrets(localUri), /s3cr3tPass/);
+  assert.match(hideSecrets(localUri), /\[Database Connection URI hidden\]/);
+  // Stripe plain lowercase hyphenated slug exemption still applies in hideSecrets:
+  assert.equal(hideSecrets("const id = 'sk-test-internationalization';"), "const id = 'sk-test-internationalization';");
+});
+
 test("grep finds the same new keys as the app", (t) => {
   // It has no list of examples, but must not stop at public keys.
   const lines = [...newKeys.map(([, key]) => key), ...notKeys.slice(-4)];

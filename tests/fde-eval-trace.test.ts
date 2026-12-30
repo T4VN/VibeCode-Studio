@@ -1038,6 +1038,49 @@ test("Handover Runbook v2: extractCrons across 4 providers, Multi-Spec progress 
     assert.match(genRunbook.content, /\*\*cloudflare\*\* \(`workers\/gen-cron\/cloudflare\.config\.ts`\): `5 3 \* \* \*` → gen-cron/);
     assert.doesNotMatch(genRunbook.content, /cron-commented\.ts/);
 
+    // 3b. Round-3 extractCrons hardening:
+    // - Cloudflare template literals blanked out
+    // - Netlify prefers exported config/handler schedule over local helper object
+    // - GitHub Actions line-by-line O(N) scanner only extracts under top-level on: -> schedule: and ignores run: | scripts
+    fs.writeFileSync(
+      path.join(dir, "cloudflare.config.ts"),
+      [
+        'const docs = `example triggers: { crons: ["9 9 * * *"] }`;',
+        'export default { name: "omni-main", triggers: { crons: ["0 * * * *"] } };',
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(dir, "netlify", "functions", "exported-wins.ts"),
+      [
+        'const defaults = { schedule: "11 11 * * *" };',
+        'export const config = { schedule: "30 4 * * *" };',
+        'export default async () => new Response("ok");',
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(dir, ".github", "workflows", "deploy-with-script.yml"),
+      [
+        "name: Deploy Pipeline",
+        "on:",
+        "  schedule:",
+        '    - cron: "15 2 * * *"',
+        "jobs:",
+        "  build:",
+        "    runs-on: ubuntu-latest",
+        "    steps:",
+        "      - name: Print fake cron",
+        "        run: |",
+        '          echo "- cron: \\"59 23 * * *\\""',
+        '          - cron: "44 4 * * *"',
+      ].join("\n"),
+    );
+    const hardenedCrons = extractCrons(dir);
+    assert.equal(hardenedCrons.some((c) => c.schedule === "9 9 * * *"), false, "Template literal crons must be ignored");
+    assert.equal(hardenedCrons.some((c) => c.file === "netlify/functions/exported-wins.ts" && c.schedule === "30 4 * * *"), true);
+    assert.equal(hardenedCrons.some((c) => c.schedule === "11 11 * * *"), false, "Local defaults.schedule must not beat export const config");
+    assert.equal(hardenedCrons.some((c) => c.file === ".github/workflows/deploy-with-script.yml" && c.schedule === "15 2 * * *"), true);
+    assert.equal(hardenedCrons.some((c) => c.schedule === "44 4 * * *" || c.schedule === "59 23 * * *"), false, "YAML block scalar run: | lines must not be extracted as cron");
+
     // 4. (#13) Workspace where .vibecode is a regular file still generates docs/HANDOVER.md without throwing ENOTDIR
     const fileVibeDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-handover-filevibe-"));
     try {

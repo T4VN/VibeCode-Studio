@@ -4116,24 +4116,30 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     }
   }
 
+  #enrichTurnWithPowers(base: Turn, promptText: string, explicitWorkflowSlug: string | null = null): Turn {
+    const powerMatches = this.#computePowers(promptText, explicitWorkflowSlug);
+    const activePowerMcpIds = [...new Set(powerMatches.active.flatMap((p) => p.activeMcpServerIds))];
+    const powersPrompt = buildActivePowersPrompt(powerMatches.active);
+    return {
+      ...base,
+      ...(explicitWorkflowSlug ? { explicitWorkflowSlug } : {}),
+      ...(activePowerMcpIds.length > 0 ? { activePowerMcpIds } : {}),
+      ...(powersPrompt ? { powersPrompt } : {}),
+    };
+  }
+
   async #answer(sent: Turn): Promise<void> {
     const { chat } = sent;
     const note = /^\/remember\s+([\s\S]+)/i.exec(sent.prompt)?.[1];
     if (note) return this.#remember(chat, note);
 
     const matchedWorkflow = matchWorkflowCommand(sent.prompt, this.#loadWorkflows());
-    const powerMatches = this.#computePowers(
-      matchedWorkflow ? matchedWorkflow.extraText : sent.prompt,
-      matchedWorkflow?.workflow.slug ?? null,
-    );
-    const activePowerMcpIds = [...new Set(powerMatches.active.flatMap((p) => p.activeMcpServerIds))];
-    const powersPrompt = buildActivePowersPrompt(powerMatches.active);
-    const withPowers = (base: Turn): Turn => ({
-      ...base,
-      ...(matchedWorkflow ? { explicitWorkflowSlug: matchedWorkflow.workflow.slug } : {}),
-      ...(activePowerMcpIds.length > 0 ? { activePowerMcpIds } : {}),
-      ...(powersPrompt ? { powersPrompt } : {}),
-    });
+    const withPowers = (base: Turn): Turn =>
+      this.#enrichTurnWithPowers(
+        base,
+        matchedWorkflow ? matchedWorkflow.extraText : sent.prompt,
+        matchedWorkflow?.workflow.slug ?? null,
+      );
 
     if (matchedWorkflow) {
       const expandedPrompt = buildWorkflowTurnPrompt(
@@ -4577,7 +4583,13 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
           await this.#run(
             chat,
             { text: tr("Chốt thành đặc tả."), spec: true, specMode: "meeting", ...recordSpecMeta },
-            (turn) => this.#runWriteMeetingSpec(turn, target, record, decisions),
+            (turn) =>
+              this.#runWriteMeetingSpec(
+                this.#enrichTurnWithPowers(turn, record.request),
+                target,
+                record,
+                decisions,
+              ),
           );
           break;
         }
@@ -4591,12 +4603,15 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
             chat,
             { text: shownText, spec: true, specMode: "meeting", ...recordSpecMeta },
             (turn) =>
-              this.#runMeetingRound(turn, {
-                round: record.round + 1,
-                requestText: record.request,
-                previous: { record, decisions },
-                previousMessage: target,
-              }),
+              this.#runMeetingRound(
+                this.#enrichTurnWithPowers(turn, [record.request, decisions.note].filter(Boolean).join("\n")),
+                {
+                  round: record.round + 1,
+                  requestText: record.request,
+                  previous: { record, decisions },
+                  previousMessage: target,
+                },
+              ),
           );
           break;
         }
@@ -4604,7 +4619,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
           chat,
           { text: tr("Thử lại tổng hợp."), spec: true, specMode: "meeting", ...recordSpecMeta },
           (turn) =>
-            this.#runMeetingRound(turn, {
+            this.#runMeetingRound(this.#enrichTurnWithPowers(turn, record.request), {
               round: record.round,
               requestText: record.request,
               existingOpinions: record.opinions,

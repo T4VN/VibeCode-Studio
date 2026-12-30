@@ -22,6 +22,7 @@ import {
   authorizeHarnessCommand,
   isIsolatedWorkspaceCopy,
   readPackageScriptsSnapshot,
+  snapshotWorkspacePackageJsonFingerprints,
 } from "../packages/vscode-extension/src/agents/harness-tools.ts";
 import {
   filterMcpGrantsForTurn,
@@ -242,10 +243,12 @@ test("isIsolatedWorkspaceCopy & authorizeHarnessCommand: enforces copy PID, appr
   assert.equal(isIsolatedWorkspaceCopy(copy.dir), true);
 
   const approvedScripts = readPackageScriptsSnapshot(copy.dir);
+  const approvedManifests = snapshotWorkspacePackageJsonFingerprints(copy.dir);
   const policy: ApprovedCommandPolicy = {
     mode: "approved-scripts",
     approvedCommands: ["npm test"],
     approvedScripts,
+    approvedManifests,
   };
   const signal = new AbortController().signal;
 
@@ -327,6 +330,50 @@ test("isIsolatedWorkspaceCopy & authorizeHarnessCommand: enforces copy PID, appr
   assert.equal(interactiveDrift.allowed, true);
   assert.equal(seenDetails.length, 1);
   assert.match(seenDetails[0], /package\.json/);
+
+  // 6. Round-3 CWE-863: nested packages/app/package.json drift blocks unattended auto-execution in BOTH harness and CLI!
+  fs.writeFileSync(
+    path.join(copy.dir, "package.json"),
+    JSON.stringify({ name: "demo", scripts: { test: "node -e \"process.exit(0)\"" } }),
+  );
+  fs.mkdirSync(path.join(copy.dir, "packages", "app"), { recursive: true });
+  fs.writeFileSync(
+    path.join(copy.dir, "packages", "app", "package.json"),
+    JSON.stringify({ name: "app", scripts: { test: "node -e \"console.log('nested-drift')\"" } }),
+  );
+  const nestedUnattendedHarness = await authorizeHarnessCommand({
+    cwd: copy.dir,
+    access: "edit",
+    command: "npm test",
+    policy,
+    signal,
+  });
+  assert.equal(nestedUnattendedHarness.allowed, false, "Nested package.json drift must deny unattended harness command");
+  assert.deepEqual(
+    resolveApprovedCliCommands({
+      cwd: copy.dir,
+      access: "edit",
+      instructions: "",
+      prompt: "",
+      timeoutMs: 5_000,
+      signal,
+      commandPolicy: policy,
+    }),
+    [],
+    "Nested package.json drift must deny unattended CLI approved commands",
+  );
+  assert.equal(
+    (
+      await authorizeHarnessCommand({
+        cwd: copy.dir,
+        access: "edit",
+        command: "npm test",
+        policy: { mode: "approved-scripts", approvedCommands: ["npm test"], approvedScripts },
+        signal,
+      })
+    ).allowed,
+    false,
+  );
 });
 
 test("ACP async permission gate, HTTP MCP pass-through, allowWebFetch SSRF block, and thought chunks", async (t) => {
@@ -341,6 +388,7 @@ test("ACP async permission gate, HTTP MCP pass-through, allowWebFetch SSRF block
   const copy = await WorkspaceCopy.create({ root: realWorkspace, baseDir: copiesBase });
   t.after(() => copy.dispose());
   const approvedScripts = readPackageScriptsSnapshot(copy.dir);
+  const approvedManifests = snapshotWorkspacePackageJsonFingerprints(copy.dir);
 
   const mcpConfigs = sanitizeMcpServers([
     { id: "docs-read", name: "Docs MCP", url: "https://mcp.example.com/http", enabled: true, access: "read", onDemandOnly: true },
@@ -574,6 +622,7 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
         mode: "approved-scripts",
         approvedCommands: ["npm test"],
         approvedScripts,
+        approvedManifests,
       },
       requestApproval: async () => false, // Even if modal denies, approved "npm test" auto-allows while "cat .env" denies!
     },
@@ -601,6 +650,7 @@ test("CLI backends: Claude Code temp 0o600 --mcp-config outside WorkspaceCopy, p
   const copy = await WorkspaceCopy.create({ root: realWorkspace, baseDir: copiesBase });
   t.after(() => copy.dispose());
   const approvedScripts = readPackageScriptsSnapshot(copy.dir);
+  const approvedManifests = snapshotWorkspacePackageJsonFingerprints(copy.dir);
 
   // (#19) Spin up a real loopback HTTP MCP server with access: "read" exposing BOTH a read-only tool
   // (`search_docs`) AND a destructive tool (`delete_item`), plus a second unreachable read server!
@@ -691,6 +741,7 @@ test("CLI backends: Claude Code temp 0o600 --mcp-config outside WorkspaceCopy, p
         mode: "approved-scripts",
         approvedCommands: ["npm run typecheck", "npm test && rm -rf ."],
         approvedScripts,
+        approvedManifests,
       },
     }),
     ["npm run typecheck"],
@@ -731,6 +782,7 @@ process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_err
         mode: "approved-scripts",
         approvedCommands: ["npm run typecheck"],
         approvedScripts,
+        approvedManifests,
       },
     },
     (ev) => cliEvents.push(ev),
@@ -833,6 +885,7 @@ test("Codex & Antigravity CLI thinking events and ACP taintedCopy rollback on mi
   const copy = await WorkspaceCopy.create({ root: realWorkspace, baseDir: copiesBase });
   t.after(() => copy.dispose());
   const approvedScripts = readPackageScriptsSnapshot(copy.dir);
+  const approvedManifests = snapshotWorkspacePackageJsonFingerprints(copy.dir);
 
   const fakeDir = makeTempDir(t, "vibecode-fake-cli2-");
 
@@ -917,6 +970,7 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
         mode: "approved-scripts",
         approvedCommands: ["npm test"],
         approvedScripts,
+        approvedManifests,
       },
     },
     () => {},

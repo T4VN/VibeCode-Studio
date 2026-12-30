@@ -1056,6 +1056,8 @@ export function buildN8nPreviewHtml(opts: N8nPreviewRenderOptions): string {
     edges: model.edges,
     nodeW: N8N_NODE_W,
     nodeH: N8N_NODE_H,
+    usedRawPositions: model.usedRawPositions,
+    originOffset: model.originOffset,
   }).replace(/</g, "\\u003c");
 
   return `<!DOCTYPE html>
@@ -1616,8 +1618,9 @@ export function buildN8nPreviewHtml(opts: N8nPreviewRenderOptions): string {
                     nodeId: finishedId,
                     stageX: node.x,
                     stageY: node.y,
+                    originOffset: origin,
                     ...(data.usedRawPositions
-                      ? { rawX: Math.round(node.x + origin.x), rawY: Math.round(node.y + origin.y), originOffset: origin }
+                      ? { rawX: Math.round(node.x + origin.x), rawY: Math.round(node.y + origin.y) }
                       : {}),
                   },
                 });
@@ -1664,8 +1667,9 @@ export function buildN8nPreviewHtml(opts: N8nPreviewRenderOptions): string {
                 nodeId: id,
                 stageX: node.x,
                 stageY: node.y,
+                originOffset: origin,
                 ...(data.usedRawPositions
-                  ? { rawX: Math.round(node.x + origin.x), rawY: Math.round(node.y + origin.y), originOffset: origin }
+                  ? { rawX: Math.round(node.x + origin.x), rawY: Math.round(node.y + origin.y) }
                   : {}),
               },
             });

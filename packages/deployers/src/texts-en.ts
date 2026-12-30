@@ -2404,4 +2404,6 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "The workflow file is outside the open project folder.",
   "Đã lưu thay đổi vào tệp quy trình.":
     "Saved changes to the workflow file.",
+  "Không thể nén vì lịch sử Hoàn tác của các lượt cũ vượt quá giới hạn lưu trữ.":
+    "Cannot compact because the Undo history from older turns exceeds the storage limit.",
 };

@@ -64,20 +64,35 @@ export interface CompactChatPlan<M extends CompactableMessage = CompactableMessa
 
 export type PlanCompactOutcome<M extends CompactableMessage = CompactableMessage> =
   | { readonly ok: true; readonly plan: CompactChatPlan<M> }
-  | { readonly ok: false; readonly reason: "busy" | "too-short"; readonly message: string };
+  | { readonly ok: false; readonly reason: "busy" | "too-short" | "undo-limit"; readonly message: string };
 
 /**
  * Merges disk-persisted `SavedUndo` records chronologically (keeping the first `beforeHash`/`beforeBytes`
  * and latest `afterHash` per path) so `UndoStore.prune()` continues referencing every needed blob hash.
+ * If a path was already marked `skipped` before any baseline was captured for it, it stays permanently
+ * in `skipped` and later intermediate baselines for that path are ignored.
+ * Returns `null` when `undos` is empty or when merged metadata exceeds `UNDO_LIMITS.listChars`
+ * (callers that need to distinguish empty vs overflow should use `mergeSavedUndosDetailed()`).
  */
-export function mergeSavedUndos(undos: readonly SavedUndo[]): SavedUndo | null {
-  if (undos.length === 0) return null;
+export function mergeSavedUndosDetailed(undos: readonly SavedUndo[]): {
+  readonly savedUndo: SavedUndo | null;
+  readonly overflow: boolean;
+} {
+  if (undos.length === 0) return { savedUndo: null, overflow: false };
   const byPath = new Map<string, SavedUndoEntry>();
-  const skippedSet = new Set<string>();
+  const permanentlySkipped = new Set<string>();
+  const otherSkipped = new Set<string>();
 
   for (const undo of undos) {
-    for (const s of undo.skipped) skippedSet.add(s);
+    for (const s of undo.skipped) {
+      if (!byPath.has(s)) {
+        permanentlySkipped.add(s);
+      } else {
+        otherSkipped.add(s);
+      }
+    }
     for (const entry of undo.entries) {
+      if (permanentlySkipped.has(entry.path)) continue;
       const first = byPath.get(entry.path);
       if (first) {
         byPath.set(entry.path, {
@@ -93,12 +108,23 @@ export function mergeSavedUndos(undos: readonly SavedUndo[]): SavedUndo | null {
   }
 
   const entries = [...byPath.values()];
-  if (entries.length === 0) return null;
-  const combined: SavedUndo = {
-    entries,
-    skipped: [...skippedSet].filter((p) => !byPath.has(p)),
-  };
-  return JSON.stringify(combined).length <= UNDO_LIMITS.listChars ? combined : null;
+  const skipped = [...new Set([...permanentlySkipped, ...otherSkipped])].filter((p) => !byPath.has(p));
+  if (entries.length === 0 && skipped.length === 0) {
+    return { savedUndo: null, overflow: false };
+  }
+  const combined: SavedUndo = { entries, skipped };
+  try {
+    if (JSON.stringify(combined).length > UNDO_LIMITS.listChars) {
+      return { savedUndo: null, overflow: true };
+    }
+  } catch {
+    return { savedUndo: null, overflow: true };
+  }
+  return { savedUndo: combined, overflow: false };
+}
+
+export function mergeSavedUndos(undos: readonly SavedUndo[]): SavedUndo | null {
+  return mergeSavedUndosDetailed(undos).savedUndo;
 }
 
 export function scrubCompactText(rawText: string): string {
@@ -266,7 +292,15 @@ export function planChatCompaction<M extends CompactableMessage>(
     }
   }
 
-  const mergedSavedUndo = mergeSavedUndos(savedUndoList);
+  const mergedSavedOutcome = mergeSavedUndosDetailed(savedUndoList);
+  if (mergedSavedOutcome.overflow) {
+    return {
+      ok: false,
+      reason: "undo-limit",
+      message: tr("Không thể nén vì lịch sử Hoàn tác của các lượt cũ vượt quá giới hạn lưu trữ."),
+    };
+  }
+  const mergedSavedUndo = mergedSavedOutcome.savedUndo;
 
   return {
     ok: true,
@@ -410,7 +444,7 @@ export type ExecuteCompactOutcome<M extends CompactableMessage = CompactableMess
     }
   | {
       readonly ok: false;
-      readonly reason: "busy" | "too-short" | "cancelled";
+      readonly reason: "busy" | "too-short" | "cancelled" | "undo-limit";
       readonly message?: string;
     };
 
