@@ -4,7 +4,8 @@ Bản Desktop phát hành qua **GitHub Releases**, không qua Microsoft Store ha
 
 | Nền tảng / Gói | Tệp đính kèm trên GitHub Release | Tự cập nhật |
 |---|---|---|
-| Windows x64 | `Vibecode-Studio-Setup-x64-<version>.exe` | Có |
+| Windows x64 (Installer) | `Vibecode-Studio-Setup-x64-<version>.exe` | Có |
+| Windows x64 (Microsoft Store) | `Vibecode-Studio-Store-x64-<version>.msix` | Qua Microsoft Store |
 | macOS Apple Silicon | `Vibecode-Studio-macOS-arm64-<version>.dmg` | Có |
 | Ubuntu, Debian x64 | `Vibecode-Studio-linux-x64-<version>.deb` | Chỉ báo có bản mới |
 | VS Code / Open VSX | `vibecode-studio-<version>.vsix` | Qua Marketplace |
@@ -67,13 +68,24 @@ Dự án tuân thủ chính sách ký mã nguồn mở tại [`SECURITY.md#code-
 
 Khi đủ 4 secret, workflow `Release Desktop IDE` tự động nộp file `Vibecode-Studio-Setup-x64-<version>.exe` lên SignPath, kiểm tra chữ ký Authenticode (`Valid`), rồi đưa bản đã ký vào bản nháp Release. Khi thiếu secret (ví dụ trên fork hoặc build thử), workflow hiện thông báo và tiếp tục đóng gói bản chưa ký như bình thường.
 
-## Phát hành lên Microsoft Store (Win32 `.exe`, $0)
+## Phát hành lên Microsoft Store (Win32 `.exe` hoặc `.msix`, $0)
 
 1. Đăng ký tài khoản **Individual Developer ($0)** tại [storedeveloper.microsoft.com](https://storedeveloper.microsoft.com) (không tốn phí đăng ký).
-2. Chọn tạo ứng dụng **Win32 (EXE)** và trỏ trực tiếp tới URL tải về `Vibecode-Studio-Setup-x64-<version>.exe` đã ký từ GitHub Releases.
-3. Cấu hình cờ kiểm duyệt cho bộ cài Inno Setup:
-   - **Cài đặt im lặng (Silent install):** `/VERYSILENT /NORESTART /SP-` (không tự mở app nhờ `skipifsilent`).
-   - **Gỡ cài đặt im lặng (Silent uninstall):** `/VERYSILENT /NORESTART`.
+2. **Cách 1 — Gói `.msix` (Microsoft tự ký miễn phí $0, không cần chứng chỉ riêng):**
+   - Trong Partner Center -> **Product management -> Product Identity**, lấy 3 giá trị và thêm vào GitHub -> Settings -> Secrets and variables -> Actions (tùy chọn; nếu bỏ trống, CI dùng mặc định `T4VN.VibecodeStudio` / `CN=T4VN` / `T4VN`):
+
+| Secret (tùy chọn) | Giá trị từ Partner Center -> Product Identity |
+|---|---|
+| `MSIX_IDENTITY_NAME` | Package/Identity/Name (ví dụ `T4VN.VibecodeStudio`) |
+| `MSIX_PUBLISHER` | Package/Identity/Publisher (ví dụ `CN=XXXXXXXX-...`) |
+| `MSIX_PUBLISHER_DISPLAY_NAME` | Package/Properties/PublisherDisplayName (ví dụ `T4VN`) |
+
+   - Tải tệp `Vibecode-Studio-Store-x64-<version>.msix` từ bản nháp Release và nộp trực tiếp lên Partner Center. Gói `.msix` tự động gỡ `updateUrl` khỏi `product.json` để tránh xung đột với cơ chế cập nhật của Microsoft Store.
+3. **Cách 2 — Gói Win32 `.exe`:**
+   - Chọn tạo ứng dụng **Win32 (EXE)** và trỏ trực tiếp tới URL tải về `Vibecode-Studio-Setup-x64-<version>.exe` đã ký từ GitHub Releases.
+   - Cấu hình cờ kiểm duyệt cho bộ cài Inno Setup:
+     - **Cài đặt im lặng (Silent install):** `/VERYSILENT /NORESTART /SP-` (không tự mở app nhờ `skipifsilent`).
+     - **Gỡ cài đặt im lặng (Silent uninstall):** `/VERYSILENT /NORESTART`.
 
 ## Quy trình phát hành
 
@@ -112,7 +124,11 @@ npm run build:desktop
 npm run package:windows --workspace=@vibecode/desktop
 ```
 
-Cần [Inno Setup 6](https://jrsoftware.org/isdl.php). Trên Ubuntu hoặc Debian, tạo gói `.deb` bằng:
+Cần [Inno Setup 6](https://jrsoftware.org/isdl.php). Để đóng gói thêm tệp Microsoft Store `.msix` trên máy Windows (cần Windows 10/11 SDK có `makeappx.exe`):
+
+```powershell
+npm run package:msix --workspace=@vibecode/desktop
+``` Trên Ubuntu hoặc Debian, tạo gói `.deb` bằng:
 
 ```bash
 npm run package:linux --workspace=@vibecode/desktop

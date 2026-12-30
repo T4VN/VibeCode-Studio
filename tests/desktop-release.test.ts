@@ -13,6 +13,12 @@ const load = (rel: string) => import(new URL(`../apps/desktop/scripts/${rel}`, i
 const release = await load("lib/release.mjs");
 const macos = await load("lib/macos-bundle.mjs");
 const { debFiles } = await load("package-linux.mjs");
+const {
+  findMakeAppx,
+  renderAppxManifest,
+  stripStoreSelfUpdate,
+  toMsixVersion,
+} = await load("package-msix.mjs");
 const { writeUpdateFeed } = await load("release-feed.mjs");
 const { resolveRelease } = await load("resolve-release.mjs");
 const {
@@ -896,6 +902,84 @@ test("SignPath Foundation OSS code signing policy and opt-in GitHub Actions work
   assert.match(workflow, /uses:\s*signpath\/github-action-submit-signing-request@v3/);
   assert.match(workflow, /Get-AuthenticodeSignature/);
   assert.match(workflow, /\$sig\.Status\s*-ne\s*"Valid"/);
+});
+
+test("Microsoft Store .msix helpers, manifest template, visual PNG dimensions, and CI workflow step", (t) => {
+  // 1. toMsixVersion validates numeric major.minor.patch and converts to 4-part MSIX version
+  assert.equal(toMsixVersion("1.6.0"), "1.6.0.0");
+  assert.equal(toMsixVersion("2.10.3"), "2.10.3.0");
+  assert.throws(() => toMsixVersion("1.6.0-beta"), /Invalid semver/);
+  assert.throws(() => toMsixVersion("1.6"), /Invalid semver/);
+  assert.throws(() => toMsixVersion("1.6.70000"), /out of range/);
+
+  // 2. stripStoreSelfUpdate removes updateUrl without mutating input, while preserving quality/nameShort/extensionsGallery
+  const originalProduct = {
+    nameShort: "Vibecode Studio",
+    quality: "stable",
+    updateUrl: "https://raw.githubusercontent.com/T4VN/VibeCode-Studio/desktop-updates",
+    extensionsGallery: { serviceUrl: "https://open-vsx.org/vscode/gallery" },
+  };
+  const storeProduct = stripStoreSelfUpdate(originalProduct);
+  assert.equal("updateUrl" in storeProduct, false);
+  assert.equal(storeProduct.quality, "stable");
+  assert.equal(storeProduct.nameShort, "Vibecode Studio");
+  assert.deepEqual(storeProduct.extensionsGallery, originalProduct.extensionsGallery);
+  assert.equal(originalProduct.updateUrl, "https://raw.githubusercontent.com/T4VN/VibeCode-Studio/desktop-updates");
+
+  // 3. renderAppxManifest escapes XML special chars, declares required capabilities/aliases/protocols, and leaves 0 {{...}}
+  const template = fs.readFileSync(path.join(desktopDir, "windows", "AppxManifest.xml.template"), "utf8");
+  const rendered = renderAppxManifest(template, {
+    identityName: "T4VN.VibecodeStudio",
+    publisher: 'CN=T4VN & Partners <Dev> "Quoted"',
+    msixVersion: toMsixVersion("1.6.0"),
+    displayName: "Vibecode Studio",
+    publisherDisplayName: "T4VN & Co",
+  });
+  assert.doesNotMatch(rendered, /\{\{[^}]+\}\}/);
+  assert.ok(rendered.includes('Name="T4VN.VibecodeStudio"'));
+  assert.ok(rendered.includes('Publisher="CN=T4VN &amp; Partners &lt;Dev&gt; &quot;Quoted&quot;"'));
+  assert.ok(rendered.includes("<PublisherDisplayName>T4VN &amp; Co</PublisherDisplayName>"));
+  assert.ok(rendered.includes('Version="1.6.0.0"'));
+  assert.ok(rendered.includes('EntryPoint="Windows.FullTrustApplication"'));
+  assert.ok(rendered.includes('Executable="app\\Vibecode.exe"'));
+  assert.ok(rendered.includes('<rescap:Capability Name="runFullTrust" />'));
+  assert.ok(rendered.includes('<uap5:ExecutionAlias Alias="vibecode.exe" />'));
+  assert.ok(rendered.includes('<uap:Protocol Name="vibecode">'));
+  assert.throws(() => renderAppxManifest("<x>{{UNKNOWN_KEY}}</x>", { version: "1.6.0" }), /Unreplaced placeholder/);
+
+  // 4. findMakeAppx picks the highest Windows SDK version first
+  const sdkDir = tempDir(t);
+  write(path.join(sdkDir, "10.0.19041.0", "x64", "makeappx.exe"), "old");
+  write(path.join(sdkDir, "10.0.26100.0", "x64", "makeappx.exe"), "new");
+  assert.equal(
+    findMakeAppx({ env: { PATH: "" }, kitsRoot: sdkDir }),
+    path.join(sdkDir, "10.0.26100.0", "x64", "makeappx.exe"),
+  );
+
+  // 5. All 4 Microsoft Store MSIX PNG assets exist with exact pixel dimensions
+  const expectedAssets: Array<[string, number, number]> = [
+    ["StoreLogo.png", 50, 50],
+    ["Square44x44Logo.png", 44, 44],
+    ["Square150x150Logo.png", 150, 150],
+    ["Wide310x150Logo.png", 310, 150],
+  ];
+  for (const [file, expectedWidth, expectedHeight] of expectedAssets) {
+    const fullPath = path.join(desktopDir, "windows", "msix-assets", file);
+    assert.ok(fs.existsSync(fullPath), `Missing MSIX asset: ${file}`);
+    const png = fs.readFileSync(fullPath);
+    assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10], `${file} must be a valid PNG`);
+    assert.equal(png.readUInt32BE(16), expectedWidth, `${file} width mismatch`);
+    assert.equal(png.readUInt32BE(20), expectedHeight, `${file} height mismatch`);
+  }
+
+  // 6. release-desktop.yml wires the parallel .msix build with optional Partner Center secrets
+  const workflow = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "release-desktop.yml"), "utf8");
+  assert.match(workflow, /name:\s*Package Windows Microsoft Store \.msix/);
+  assert.match(workflow, /npm run package:msix --workspace=@vibecode\/desktop/);
+  assert.ok(workflow.includes("MSIX_IDENTITY_NAME: ${{ secrets.MSIX_IDENTITY_NAME }}"));
+  assert.ok(workflow.includes("MSIX_PUBLISHER: ${{ secrets.MSIX_PUBLISHER }}"));
+  assert.ok(workflow.includes("MSIX_PUBLISHER_DISPLAY_NAME: ${{ secrets.MSIX_PUBLISHER_DISPLAY_NAME }}"));
+  assert.equal(release.assetNames.windowsMsix("1.6.0"), "Vibecode-Studio-Store-x64-1.6.0.msix");
 });
 
 test("Desktop slimming invariants: manifest cap/exclusions, stale pack cleanup, locale pruning, and VSIX dev-junk filter", (t) => {

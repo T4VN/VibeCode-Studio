@@ -145,6 +145,14 @@ jobs:
         if: runner.os == 'Windows' && env.HAS_SIGNPATH_SIGNING != 'true'
         run: echo "::notice::SignPath secrets are not set, so the Windows installer is packaged unsigned."
 
+      - name: Package Windows Microsoft Store .msix
+        if: runner.os == 'Windows'
+        run: npm run package:msix --workspace=@vibecode/desktop
+        env:
+          MSIX_IDENTITY_NAME: ${{ secrets.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ secrets.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ secrets.MSIX_PUBLISHER_DISPLAY_NAME }}
+
       - name: Package Linux .deb
         if: runner.os == 'Linux'
         run: npm run package:linux --workspace=@vibecode/desktop
