@@ -479,6 +479,8 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "Sign-in was not valid. Go back to Vibecode and try again.",
   "Đã đăng nhập. Bạn có thể đóng tab này và quay lại Vibecode.":
     "Signed in. You can close this tab and go back to Vibecode.",
+  "Địa chỉ máy chủ tài khoản đã đổi. Hãy đăng nhập lại.":
+    "The address of the account server has changed. Sign in again.",
   "Đăng nhập T4VN quá 120 giây. Hãy thử lại.":
     "T4VN sign-in took longer than 120 seconds. Try again.",
   "Đăng nhập không hợp lệ. Hãy thử lại.":
@@ -587,6 +589,8 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "The workflow file has no connections.",
   "Địa chỉ n8n chuyển hướng sang nơi khác nên app không gửi API key. Hãy nhập đúng địa chỉ cuối cùng.":
     "The n8n address redirects somewhere else, so the app did not send the API key. Enter the final address.",
+  "n8n chưa trả lời sau {0} giây. Hãy kiểm tra n8n rồi thử lại.":
+    "n8n has not answered after {0} seconds. Check n8n, then try again.",
   "n8n báo lỗi HTTP {0}: {1}":
     "n8n reported HTTP {0}: {1}",
   "n8n trả về dữ liệu không đúng dạng.":

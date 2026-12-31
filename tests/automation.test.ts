@@ -88,7 +88,7 @@ test("n8n REST helpers send X-N8N-API-KEY and parse workflow responses", async (
     const url = String(input);
     const headers = (init?.headers ?? {}) as Record<string, string>;
     calls.push({ url, method: init?.method ?? "GET", key: headers["X-N8N-API-KEY"] ?? null });
-    if (url.endsWith("/api/v1/workflows?limit=25")) {
+    if (url.endsWith("/api/v1/workflows?limit=100")) {
       return Response.json({ data: [{ id: "w1", name: "Daily Blog", active: true }] });
     }
     if (url.endsWith("/api/v1/workflows")) {
@@ -1029,4 +1029,34 @@ test("n8n Round-1 regressions: cursor pagination & truncated suppression, queued
     }).ok,
     false,
   );
+});
+
+test("n8n: reads every page of workflows, and stops waiting for a server that does not answer", async () => {
+  const urls: string[] = [];
+  const paged = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    assert.ok(init?.signal instanceof AbortSignal);
+    const url = new URL(String(input));
+    urls.push(url.search);
+    const page = Number(url.searchParams.get("cursor")?.slice(1) ?? 0);
+    return Response.json({
+      data: Array.from({ length: 100 }, (_, i) => ({ id: `w${page * 100 + i}`, name: "W" })),
+      nextCursor: page < 2 ? `c${page + 1}` : null,
+    });
+  }) as typeof fetch;
+  const all = await listN8nWorkflows("http://localhost:5678", "k", paged);
+  assert.equal(all.length, 300);
+  assert.deepEqual(urls, ["?limit=100", "?limit=100&cursor=c1", "?limit=100&cursor=c2"]);
+
+  let calls = 0;
+  const looping = (async () => {
+    calls++;
+    return Response.json({ data: [{ id: "w1", name: "W" }], nextCursor: "same" });
+  }) as typeof fetch;
+  assert.equal((await listN8nWorkflows("http://localhost:5678", "k", looping)).length, 1);
+  assert.equal(calls, 2);
+
+  const silent = (async () => {
+    throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+  }) as typeof fetch;
+  await assert.rejects(listN8nWorkflows("http://localhost:5678", "k", silent), /chưa trả lời sau 30 giây/);
 });

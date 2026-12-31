@@ -769,3 +769,34 @@ test("Hooks Round-1 hardening: beginSaveSuppression, multi-hook onSave (#9), pos
   assert.deepEqual(batchExecuted, ["npm run step1"], "(#35) Drifted second command must never execute without re-approval");
   assert.deepEqual(batchOut, { ran: true, passed: false });
 });
+
+test("Hooks: a check command with quotes really runs, and its failure stops the commit", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-hook-quotes-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, ".vibecode"));
+  fs.writeFileSync(path.join(root, "package.json"), "{}");
+  const runs = async (command: string) => {
+    fs.writeFileSync(
+      path.join(root, ".vibecode", "hooks.json"),
+      JSON.stringify({
+        version: 1,
+        hooks: [{ id: "check", name: "Check", enabled: true, event: "onBeforeCommit", action: { kind: "check", commands: [command] } }],
+      }),
+    );
+    let approved: ApprovedHookCommandsRecord | null = null;
+    // No runShellCommand: this is about the real one.
+    const manager = new HookManager({
+      isHooksEnabled: () => true,
+      isWorkspaceTrusted: () => true,
+      getHookApproved: () => approved,
+      saveHookApproved: (record) => void (approved = record),
+      requestCommandApproval: async () => "allow",
+    });
+    const { ran, passed } = await manager.handleBeforeCommit(root);
+    manager.dispose();
+    return { ran, passed };
+  };
+  assert.deepEqual(await runs('node -e "process.exit(3)"'), { ran: true, passed: false });
+  assert.deepEqual(await runs(`node -e "require('fs').writeFileSync('ran.txt', 'a b')"`), { ran: true, passed: true });
+  assert.equal(fs.readFileSync(path.join(root, "ran.txt"), "utf8"), "a b");
+});

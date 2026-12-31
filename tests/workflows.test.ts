@@ -409,3 +409,23 @@ test("workflows: YAML frontmatter metadata is stripped from prompt body while ra
   assert.throws(() => buildWorkflowTurnPrompt(leakedHeader, ""), /khóa bí mật/);
   assert.equal(parseWorkflowFrontmatter("Plain markdown").frontmatter.autoActivate, false);
 });
+
+test("usage: Claude prices follow the official model names and the length of the prompt", () => {
+  const million = (model: string) => estimateApiCostUsd("claude", model, { inputTokens: 1_000_000, outputTokens: 1_000_000 });
+  for (const [model, usd] of [
+    ["claude-fable-5-2", 48], ["claude-fable-5-1", 60], ["claude-fable-5", 60],
+    ["claude-opus-5-6", 24], ["claude-opus-5", 30], ["claude-opus-4-8", 30], ["claude-opus-4-7", 30],
+    ["claude-sonnet-5-6", 12], ["claude-sonnet-5", 12], ["claude-haiku-5-5", 3],
+  ] as const) {
+    assert.equal(million(model), usd, model);
+  }
+  assert.equal(million("claude-fable-5-6"), null, "no such model");
+
+  const haiku = (inputTokens: number, cachedInputTokens = 0) =>
+    estimateApiCostUsd("claude", "claude-haiku-5-5", { inputTokens, cachedInputTokens, outputTokens: 10_000 }) ?? 0;
+  const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} is not ${b}`);
+  near(haiku(100_000), 0.015);
+  near(haiku(200_000), 0.125);
+  // The cached part counts for the length.
+  near(haiku(200_000, 150_000), 0.0575);
+});

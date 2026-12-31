@@ -38,19 +38,29 @@ const MODEL_PRICES: Readonly<Record<string, readonly [number, number, number]>> 
   "gpt-6-astra": [10.00, 50.00, 1.00],
   "gpt-4o": [2.50, 10.00, 1.25],
   "gpt-4o-mini": [0.15, 0.60, 0.075],
-  // Anthropic Claude
+  // Anthropic Claude (compared on 2026-12-31)
   "claude-haiku-5-5": [0.10, 0.50, 0.01],
   "claude-sonnet-5-6": [2.00, 10.00, 0.10],
   "claude-sonnet-5-5": [2.00, 10.00, 0.10],
   "claude-opus-5-6": [4.00, 20.00, 0.20],
   "claude-opus-5-5": [4.00, 20.00, 0.20],
-  "claude-fable": [8.00, 40.00, 0.20],
-  "claude-fable-5-6": [8.00, 40.00, 0.20],
+  "claude-opus-5": [5.00, 25.00, 0.50],
+  "claude-opus-4-8": [5.00, 25.00, 0.50],
+  "claude-opus-4-7": [5.00, 25.00, 0.50],
+  "claude-sonnet-5": [2.00, 10.00, 0.20],
+  "claude-fable-5-2": [8.00, 40.00, 0.20],
+  "claude-fable-5-1": [10.00, 50.00, 0.25],
+  "claude-fable-5": [10.00, 50.00, 1.00],
   "claude-haiku-4-5": [1.00, 5.00, 0.10],
   "claude-sonnet-4-5": [3.00, 15.00, 0.30],
   "claude-sonnet-4-6": [3.00, 15.00, 0.30],
   "claude-opus-4-5": [5.00, 25.00, 0.50],
   "claude-opus-4-6": [5.00, 25.00, 0.50],
+};
+
+/** Models that cost more for the whole request when its prompt, with the cached part, is longer than this. */
+const LONG_PROMPT_PRICES: Readonly<Record<string, { readonly over: number; readonly rates: readonly [number, number, number] }>> = {
+  "claude-haiku-5-5": { over: 100_000, rates: [0.50, 2.50, 0.05] },
 };
 
 export function addAgentUsage(a?: AgentUsage, b?: AgentUsage): AgentUsage | undefined {
@@ -76,13 +86,15 @@ function normalizeModelPriceKey(model: string): string {
     .replace(/-(?:20\d{2})(?:-\d{2}-\d{2}|\d{4})$/, "");
 }
 
+/** For one request: the price can depend on its length, so add up costs and not tokens. */
 export function estimateApiCostUsd(provider: AiProviderId, model: string, usage: AgentUsage): number | null {
   if (provider === "custom" || usage.local) return null;
   const key = normalizeModelPriceKey(model);
   const rates = MODEL_PRICES[key];
   if (!rates) return null;
-  const [inRate, outRate, cacheRate] = rates;
   const totalIn = Math.max(0, usage.inputTokens);
+  const long = LONG_PROMPT_PRICES[key];
+  const [inRate, outRate, cacheRate] = long && totalIn > long.over ? long.rates : rates;
   const cached = Math.min(Math.max(0, usage.cachedInputTokens ?? 0), totalIn);
   const uncached = Math.max(0, totalIn - cached);
   const out = Math.max(0, usage.outputTokens);

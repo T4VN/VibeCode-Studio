@@ -347,16 +347,16 @@ export interface HookManagerDeps {
 }
 
 async function defaultRunShellCommand(root: string, command: string, signal: AbortSignal): Promise<HookShellResult> {
-  const shell = process.platform === "win32" ? process.env.ComSpec || "cmd.exe" : "/bin/sh";
-  const args = process.platform === "win32" ? ["/d", "/s", "/c", command] : ["-c", command];
   let output = "";
   const append = (chunk: string): void => {
     output += chunk;
     if (output.length > MAX_RAW_CHARS) output = output.slice(-MAX_RAW_CHARS);
   };
   const res = await runProcess({
-    command: shell,
-    args,
+    command,
+    args: [],
+    // Node.js quotes the command for cmd.exe. Quoted by hand, one with quotes did nothing and still counted as passed.
+    shell: true,
     cwd: root,
     timeoutMs: DEFAULT_HOOK_TIMEOUT_MS,
     signal,

@@ -42,7 +42,10 @@ class WorkspaceEdit {
 }
 
 const mock = {
-  Uri: { file: (fsPath: string) => ({ scheme: "file", fsPath }) },
+  Uri: {
+    file: (fsPath: string) => ({ scheme: "file", fsPath }),
+    parse: (text: string) => ({ scheme: "https", fsPath: text }),
+  },
   Range: class {},
   WorkspaceEdit,
   EventEmitter: class {
@@ -52,7 +55,7 @@ const mock = {
   },
   StatusBarAlignment: { Right: 2 },
   ViewColumn: { Active: -1 },
-  env: { language: "vi" },
+  env: { language: "vi", uriScheme: "vibecode", openExternal: async (_uri: Uri) => true },
   window: {
     showWarningMessage: async () => {
       whileAsking();
@@ -398,4 +401,47 @@ test("WorkspaceCopy.fork & merge Round-3: refuses stale real-project baseline wh
   const clashes = await parent.merge(child);
   assert.deepEqual(clashes, ["big.ts"]);
   assert.equal(fs.readFileSync(path.join(parent.dir, "big.ts"), "utf8"), parentWanted);
+});
+
+test("Sign-in: a second click shows the same sign-in again, and nobody is left waiting", async (t) => {
+  const opened: URL[] = [];
+  mock.env.openExternal = async (uri) => {
+    opened.push(new URL(uri.fsPath));
+    return true;
+  };
+  const realFetch = globalThis.fetch;
+  let accepts = true;
+  globalThis.fetch = async () =>
+    accepts ? Response.json({ access_token: "tok", user: { sub: "u1" } }) : new Response("", { status: 400 });
+  const auth = new T4vnVscodeAuth();
+  t.after(() => {
+    globalThis.fetch = realFetch;
+    accountOrigin = "";
+    auth.dispose();
+  });
+  const pageOpened = async (count: number) => {
+    for (let i = 0; i < 200 && opened.length < count; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(opened.length, count);
+    return opened[count - 1].searchParams.get("state");
+  };
+  const answerWith = (state: string | null) =>
+    auth.handleUri({ path: "/auth-callback", query: `code=c&state=${state}` } as unknown as Parameters<typeof auth.handleUri>[0]);
+
+  accountOrigin = "";
+  const first = auth.login();
+  const state = await pageOpened(1);
+  const second = auth.login();
+  assert.equal(await pageOpened(2), state);
+  await answerWith(state);
+  assert.deepEqual((await Promise.all([first, second])).map((s) => s.sub), ["u1", "u1"]);
+
+  // Another account server cannot share the sign-in, so the first one ends.
+  const old = assert.rejects(auth.login(), /đã đổi/);
+  await pageOpened(3);
+  accountOrigin = "https://other.example.com";
+  const refused = assert.rejects(auth.login(), /từ chối đăng nhập \(400\)/);
+  await old;
+  accepts = false;
+  await answerWith(await pageOpened(4));
+  await refused;
 });

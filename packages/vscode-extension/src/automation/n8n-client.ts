@@ -182,6 +182,8 @@ function toWorkflowSummary(item: unknown): N8nWorkflowSummary | null {
   return { id, name, active, updatedAt };
 }
 
+const REQUEST_TIMEOUT_MS = 30_000;
+
 async function n8nFetch(
   url: string,
   apiKey: string,
@@ -193,12 +195,19 @@ async function n8nFetch(
     ...(init.body ? { "Content-Type": "application/json" } : {}),
     ...(apiKey.trim() ? { "X-N8N-API-KEY": apiKey.trim() } : {}),
   };
-  // Followed by itself, a redirect would hand the API key to whatever address it names.
-  const res = await fetchImpl(url, { ...init, headers, redirect: "manual" });
+  let res: Response;
+  let text: string;
+  try {
+    // Followed by itself, a redirect would hand the API key to whatever address it names.
+    res = await fetchImpl(url, { ...init, headers, redirect: "manual", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    text = await res.text();
+  } catch (err) {
+    if ((err as Error | null)?.name !== "TimeoutError") throw err;
+    throw new Error(tr`n8n chưa trả lời sau ${REQUEST_TIMEOUT_MS / 1_000} giây. Hãy kiểm tra n8n rồi thử lại.`);
+  }
   if (res.status >= 300 && res.status < 400) {
     throw new Error(tr("Địa chỉ n8n chuyển hướng sang nơi khác nên app không gửi API key. Hãy nhập đúng địa chỉ cuối cùng."));
   }
-  const text = await res.text();
   if (res.status === 401) throw new Error(tr("n8n không nhận API key này. Hãy tạo key mới trong n8n rồi nhập lại."));
   if (!res.ok) {
     const missing = [...text.matchAll(/Node \\"(.+?)\\":(?:\\n)+\s*- Missing required credential/g)].map((m) => m[1]);
@@ -210,19 +219,42 @@ async function n8nFetch(
   return text ? (JSON.parse(text) as unknown) : {};
 }
 
+const PAGE_SIZE = 100;
+const MAX_PAGES = 20;
+
+/** Follows `nextCursor`. `truncated` means that n8n has more than was read. */
+async function listAllPages<T extends { readonly id: string }>(
+  endpoint: string,
+  apiKey: string,
+  read: (item: unknown) => T | null,
+  fetchImpl: typeof fetch,
+): Promise<{ readonly items: T[]; readonly truncated: boolean }> {
+  const items = new Map<string, T>();
+  const seenCursors = new Set<string>();
+  let cursor = "";
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const url = `${endpoint}?limit=${PAGE_SIZE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+    const data = await n8nFetch(url, apiKey, { method: "GET" }, fetchImpl);
+    const body = (typeof data === "object" && data !== null ? data : {}) as Record<string, unknown>;
+    const rows: unknown[] = Array.isArray(body.data) ? body.data : Array.isArray(data) ? data : [];
+    for (const row of rows) {
+      const item = read(row);
+      if (item && !items.has(item.id)) items.set(item.id, item);
+    }
+    cursor = typeof body.nextCursor === "string" ? body.nextCursor.trim() : "";
+    if (!cursor) return { items: [...items.values()], truncated: false };
+    if (seenCursors.has(cursor)) break;
+    seenCursors.add(cursor);
+  }
+  return { items: [...items.values()], truncated: true };
+}
+
 export async function listN8nWorkflows(
   baseUrl: string,
   apiKey: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<N8nWorkflowSummary[]> {
-  const data = await n8nFetch(`${baseUrl}/api/v1/workflows?limit=25`, apiKey, { method: "GET" }, fetchImpl);
-  const items =
-    typeof data === "object" && data !== null && Array.isArray((data as Record<string, unknown>).data)
-      ? ((data as Record<string, unknown>).data as unknown[])
-      : Array.isArray(data)
-        ? data
-        : [];
-  return items.map(toWorkflowSummary).filter((w): w is N8nWorkflowSummary => w !== null);
+  return (await listAllPages(`${baseUrl}/api/v1/workflows`, apiKey, toWorkflowSummary, fetchImpl)).items;
 }
 
 function toCredentialMeta(item: unknown): N8nRemoteCredentialMeta | null {
@@ -236,63 +268,17 @@ function toCredentialMeta(item: unknown): N8nRemoteCredentialMeta | null {
   return { id, name, type };
 }
 
-const MAX_CREDENTIAL_PAGES = 20;
-
 export async function listN8nCredentialMetadata(
   baseUrl: string,
   apiKey: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<N8nCredentialListOutcome> {
   try {
-    const collected: N8nRemoteCredentialMeta[] = [];
-    const seenIds = new Set<string>();
-    const seenCursors = new Set<string>();
-    let cursor = "";
-    let truncated = false;
-
-    for (let page = 0; page < MAX_CREDENTIAL_PAGES; page++) {
-      const url = cursor
-        ? `${baseUrl}/api/v1/credentials?limit=100&cursor=${encodeURIComponent(cursor)}`
-        : `${baseUrl}/api/v1/credentials?limit=100`;
-      const data = await n8nFetch(url, apiKey, { method: "GET" }, fetchImpl);
-      const rawItems =
-        typeof data === "object" && data !== null && Array.isArray((data as Record<string, unknown>).data)
-          ? ((data as Record<string, unknown>).data as unknown[])
-          : Array.isArray(data)
-            ? data
-            : [];
-      for (const raw of rawItems) {
-        const meta = toCredentialMeta(raw);
-        if (meta && !seenIds.has(meta.id)) {
-          seenIds.add(meta.id);
-          collected.push(meta);
-        }
-      }
-      const nextCursor =
-        typeof data === "object" &&
-        data !== null &&
-        typeof (data as Record<string, unknown>).nextCursor === "string"
-          ? ((data as Record<string, unknown>).nextCursor as string).trim()
-          : "";
-      if (!nextCursor) {
-        cursor = "";
-        break;
-      }
-      if (seenCursors.has(nextCursor)) {
-        truncated = true;
-        cursor = "";
-        break;
-      }
-      seenCursors.add(nextCursor);
-      cursor = nextCursor;
-      if (page === MAX_CREDENTIAL_PAGES - 1) {
-        truncated = true;
-      }
-    }
+    const { items, truncated } = await listAllPages(`${baseUrl}/api/v1/credentials`, apiKey, toCredentialMeta, fetchImpl);
 
     return {
       supported: true,
-      items: collected,
+      items,
       ...(truncated ? { truncated: true } : {}),
     };
   } catch (err) {

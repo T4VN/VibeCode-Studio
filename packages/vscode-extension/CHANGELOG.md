@@ -2,6 +2,15 @@
 
 All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code extension are documented in this file.
 
+## [1.6.2] - 2026-12-31
+
+### Fixed
+- **Event Hooks on Windows:** A `check` command with double quotes did not run but still counted as passed, so an `onBeforeCommit` hook could let broken code through. It now runs like the other check commands.
+- **MCP tools:** A tool may now take 4 minutes instead of 15 seconds (connecting keeps 15 seconds). After a timeout the AI is told that the tool may still have finished, so that it does not repeat the action.
+- **Claude cost estimates:** Added Fable 5.2, 5.1 and 5, Opus 5, 4.8 and 4.7, and Sonnet 5, removed a model that does not exist, and added the higher Haiku 5.5 price for prompts over 100,000 tokens. Costs are now added up per request.
+- **n8n:** The list shows all workflows (up to 2,000) instead of the first 25, and a server that does not answer gives an error after 30 seconds.
+- **T4VN sign-in:** Clicking sign in again while the page is open continues the same sign-in instead of leaving the first one waiting forever. A sign-in that the server refuses through the app link now shows its error right away.
+
 ## [1.6.1] - 2026-12-30
 
 ### Added

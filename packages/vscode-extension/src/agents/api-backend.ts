@@ -568,12 +568,16 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
       const deniedTools: string[] = [];
       const base = { deniedTools };
       let totalUsage: AgentUsage | undefined;
+      let totalCostUsd: number | undefined;
       const effectiveModel = req.model ?? DEFAULT_AI_MODELS[opts.provider];
+      const addUsage = (usage: AgentUsage): void => {
+        totalUsage = addAgentUsage(totalUsage, usage);
+        const cost = estimateApiCostUsd(opts.provider, effectiveModel, usage);
+        if (cost !== null) totalCostUsd = (totalCostUsd ?? 0) + cost;
+      };
       const withUsage = (result: AgentResult): AgentResult => {
         if (!totalUsage) return result;
-        const costUsd = totalUsage.local
-          ? undefined
-          : (estimateApiCostUsd(opts.provider, effectiveModel, totalUsage) ?? undefined);
+        const costUsd = totalUsage.local ? undefined : totalCostUsd;
         return {
           ...result,
           usage: totalUsage,
@@ -614,7 +618,7 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
               onToken: (delta) => onEvent({ type: "text", delta }),
               onThinking: (delta) => onEvent({ type: "thinking", delta }),
               onUsage: (u) => {
-                totalUsage = addAgentUsage(totalUsage, u);
+                addUsage(u);
               },
               onFinish: (reason) => {
                 finish = reason;
@@ -755,7 +759,7 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
                 throw err;
               }
 
-              if (res.usage) totalUsage = addAgentUsage(totalUsage, res.usage);
+              if (res.usage) addUsage(res.usage);
               if (res.finishReason === "length") {
                 throw new ApiAgentError(
                   ranCheckCommand
@@ -883,7 +887,7 @@ export function createApiBackend(opts: ApiBackendOptions): AgentBackend {
             onToken: (delta) => onEvent({ type: "text", delta }),
             onThinking: (delta) => onEvent({ type: "thinking", delta }),
             onUsage: (u) => {
-              totalUsage = addAgentUsage(totalUsage, u);
+              addUsage(u);
             },
             onFinish: (reason) => {
               finish = reason;

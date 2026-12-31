@@ -14,6 +14,8 @@ interface PendingPkceAuth {
   reject: (err: Error) => void;
   server?: http.Server;
   timer?: ReturnType<typeof setTimeout>;
+  /** What every caller waits for while this sign-in is open. */
+  session?: Promise<T4vnUserSession>;
 }
 
 function base64Url(bytes: Uint8Array): string {
@@ -101,14 +103,21 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
 
   async login(): Promise<T4vnUserSession> {
     const origin = this.getAccountOrigin();
-    this.cleanupPending();
+    const open = this.#pending;
+    if (open?.session && open.origin === origin) {
+      // The user may have closed the page: show it again, for the same sign-in.
+      this.startTimer(open);
+      await this.openAuthorizeUrl(open);
+      return open.session;
+    }
+    this.failPending(new Error(tr("Địa chỉ máy chủ tài khoản đã đổi. Hãy đăng nhập lại.")));
 
     const verifier = base64Url(randomBytes(32));
     const challenge = base64Url(createHash("sha256").update(verifier).digest());
     const state = base64Url(randomBytes(16));
     const loopbackRedirect = "http://127.0.0.1:49155/callback";
 
-    return new Promise<T4vnUserSession>((resolve, reject) => {
+    const session = new Promise<T4vnUserSession>((resolve, reject) => {
       const pending: PendingPkceAuth = {
         origin,
         state,
@@ -146,9 +155,7 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
       });
 
       pending.server = server;
-      pending.timer = setTimeout(() => {
-        this.failPending(new Error(tr("Đăng nhập T4VN quá 120 giây. Hãy thử lại.")));
-      }, 120_000);
+      this.startTimer(pending);
 
       server.on("error", () => {
         // If port 49155 is busy, fall back to VS Code UriHandler callback.
@@ -161,6 +168,15 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
         void this.openAuthorizeUrl(pending);
       });
     });
+    if (this.#pending) this.#pending.session = session;
+    return session;
+  }
+
+  private startTimer(pending: PendingPkceAuth): void {
+    clearTimeout(pending.timer);
+    pending.timer = setTimeout(() => {
+      this.failPending(new Error(tr("Đăng nhập T4VN quá 120 giây. Hãy thử lại.")));
+    }, 120_000);
   }
 
   private async openAuthorizeUrl(pending: PendingPkceAuth): Promise<void> {
@@ -186,7 +202,11 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
       this.failPending(new Error(tr("Đăng nhập không hợp lệ. Hãy thử lại.")));
       return;
     }
-    await this.completeCodeExchange(code, this.#pending.verifier, this.#pending.redirectUri);
+    try {
+      await this.completeCodeExchange(code, this.#pending.verifier, this.#pending.redirectUri);
+    } catch (err) {
+      this.failPending(err instanceof Error ? err : new Error(String(err)));
+    }
   }
 
   private async completeCodeExchange(
