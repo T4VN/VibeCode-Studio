@@ -88,7 +88,7 @@ test("n8n REST helpers send X-N8N-API-KEY and parse workflow responses", async (
     const url = String(input);
     const headers = (init?.headers ?? {}) as Record<string, string>;
     calls.push({ url, method: init?.method ?? "GET", key: headers["X-N8N-API-KEY"] ?? null });
-    if (url.endsWith("/api/v1/workflows?limit=25")) {
+    if (url.endsWith("/api/v1/workflows?limit=100")) {
       return Response.json({ data: [{ id: "w1", name: "Daily Blog", active: true }] });
     }
     if (url.endsWith("/api/v1/workflows")) {
@@ -1029,4 +1029,70 @@ test("n8n Round-1 regressions: cursor pagination & truncated suppression, queued
     }).ok,
     false,
   );
+});
+
+test("n8n: reads every page of workflows, and stops waiting for a server that does not answer", async (t) => {
+  const urls: string[] = [];
+  const paged = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    assert.ok(init?.signal instanceof AbortSignal);
+    const url = new URL(String(input));
+    urls.push(url.search);
+    const page = Number(url.searchParams.get("cursor")?.slice(1) ?? 0);
+    return Response.json({
+      data: Array.from({ length: 100 }, (_, i) => ({ id: `w${page * 100 + i}`, name: "W" })),
+      nextCursor: page < 2 ? `c${page + 1}` : null,
+    });
+  }) as typeof fetch;
+  const all = await listN8nWorkflows("http://localhost:5678", "k", paged);
+  assert.equal(all.length, 300);
+  assert.deepEqual(urls, ["?limit=100", "?limit=100&cursor=c1", "?limit=100&cursor=c2"]);
+
+  let calls = 0;
+  const looping = (async () => {
+    calls++;
+    return Response.json({ data: [{ id: "w1", name: "W" }], nextCursor: "same" });
+  }) as typeof fetch;
+  assert.equal((await listN8nWorkflows("http://localhost:5678", "k", looping)).length, 1);
+  assert.equal(calls, 2);
+
+  const limits: number[] = [];
+  const realTimeout = AbortSignal.timeout;
+  AbortSignal.timeout = (ms) => {
+    limits.push(ms);
+    return realTimeout.call(AbortSignal, 20);
+  };
+  t.after(() => {
+    AbortSignal.timeout = realTimeout;
+  });
+  const keys: (string | undefined)[] = [];
+  const silent = ((_url, init) => {
+    keys.push((init?.headers as Record<string, string>)["Idempotency-Key"]);
+    return new Promise((_resolve, reject) => {
+      // The timer of AbortSignal.timeout alone does not keep Node.js running.
+      const alive = setTimeout(() => {}, 5_000);
+      init!.signal!.addEventListener("abort", () => {
+        clearTimeout(alive);
+        reject(init!.signal!.reason);
+      });
+    });
+  }) as typeof fetch;
+  await assert.rejects(listN8nWorkflows("http://localhost:5678", "k", silent), /30 giây\. Hãy kiểm tra/);
+  assert.deepEqual(limits, [30_000]);
+
+  // An upload that got no answer can have worked: trying again sends the same key.
+  const upload = (name: string, file: string, fetchImpl: typeof fetch) =>
+    pushN8nWorkflow("http://localhost:5678", "k", { name, nodes: [], connections: {} }, fetchImpl, file);
+  const answers = (async (_url, init) => {
+    keys.push((init?.headers as Record<string, string>)["Idempotency-Key"]);
+    return Response.json({ id: "w1", name: "A" });
+  }) as typeof fetch;
+  keys.length = 0;
+  await assert.rejects(upload("A", "a.n8n.json", silent), /có thể đã nhận thay đổi/);
+  await upload("A", "a.n8n.json", answers);
+  await upload("A", "a.n8n.json", answers);
+  await upload("A", "b.n8n.json", answers);
+  await upload("B", "a.n8n.json", answers);
+  assert.match(keys[0] ?? "", /^[\w-]{36}$/);
+  assert.equal(keys[1], keys[0]);
+  assert.equal(new Set(keys).size, 4, "a new upload, file or content has its own key");
 });

@@ -33,6 +33,9 @@ export interface McpRequestOptions {
 }
 
 const MAX_MCP_OUTPUT_BYTES = 16 * 1024;
+const RPC_TIMEOUT_MS = 15_000;
+/** A tool can run a whole workflow. Shorter than the 5 minutes after which Node.js itself gives up. */
+export const MCP_TOOL_TIMEOUT_MS = 4 * 60_000;
 const MCP_TOKEN_PREFIX = "vibecode.mcp.token.";
 
 const READ_PREFIX_RE = /^(get|list|read|search|find|describe|inspect|query|status|health|schema|view|fetch|check)[_-]?/i;
@@ -294,7 +297,7 @@ async function rpcCall(
   opts: McpRequestOptions,
 ): Promise<{ result: Record<string, unknown>; sessionId?: string }> {
   const fetchImpl = opts.fetchImpl ?? ((input, init) => fetch(input, init));
-  const timeout = AbortSignal.timeout(opts.timeoutMs ?? 15_000);
+  const timeout = AbortSignal.timeout(opts.timeoutMs ?? RPC_TIMEOUT_MS);
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -342,7 +345,7 @@ async function initializeMcp(
   );
 
   const fetchImpl = opts.fetchImpl ?? ((input, init) => fetch(input, init));
-  const timeout = AbortSignal.timeout(opts.timeoutMs ?? 15_000);
+  const timeout = AbortSignal.timeout(opts.timeoutMs ?? RPC_TIMEOUT_MS);
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -399,6 +402,7 @@ export async function listMcpTools(
   return tools;
 }
 
+/** `timeoutMs` is for the tool itself. Connecting always has the short limit. */
 export async function callMcpTool(
   server: McpServerConfig,
   token: string | undefined,
@@ -407,15 +411,22 @@ export async function callMcpTool(
   opts: McpRequestOptions = {},
 ): Promise<{ output: string; isError: boolean }> {
   const url = parseMcpServerUrl(server.url);
-  const sessionId = await initializeMcp(url, token, opts);
+  const sessionId = await initializeMcp(url, token, { ...opts, timeoutMs: RPC_TIMEOUT_MS });
+  const timeoutMs = opts.timeoutMs ?? MCP_TOOL_TIMEOUT_MS;
   const { result } = await rpcCall(
     url,
     token,
     "tools/call",
     { name: toolName, arguments: args },
     sessionId,
-    opts,
-  );
+    { ...opts, timeoutMs },
+  ).catch((err: unknown) => {
+    if (opts.signal?.aborted || (err as Error | null)?.name !== "TimeoutError") throw err;
+    // For the AI: calling again could do the same thing twice.
+    throw new Error(
+      `The MCP tool did not answer within ${Math.round(timeoutMs / 1_000)} seconds. It may still be running or already be done. Do not call it again before checking its result.`,
+    );
+  });
   const isError = Boolean(result.isError);
   const content = Array.isArray(result.content) ? result.content : [];
   const parts = content

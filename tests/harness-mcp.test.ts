@@ -20,6 +20,7 @@ import {
 } from "../packages/vscode-extension/src/agents/harness-tools.ts";
 import {
   callMcpTool,
+  MCP_TOOL_TIMEOUT_MS,
   createN8nLocalMcpPreset,
   deleteMcpToken,
   isMcpToolReadOnly,
@@ -2007,4 +2008,69 @@ test("PR #27 Round-4 hardening: unread .gitignore file protection, unclosed-quot
     fs.rmSync(copiesBase, { recursive: true, force: true });
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("MCP: a tool gets longer than connecting, and a timeout warns the AI not to call it again", async (t) => {
+  const server: McpServerConfig = { id: "s1", name: "Slow", url: "https://mcp.example.com", enabled: true, access: "ask" };
+  const limits: number[] = [];
+  const realTimeout = AbortSignal.timeout;
+  AbortSignal.timeout = (ms) => {
+    limits.push(ms);
+    return realTimeout.call(AbortSignal, ms);
+  };
+  t.after(() => {
+    AbortSignal.timeout = realTimeout;
+  });
+  let slow = false;
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    const { method } = JSON.parse(String(init?.body)) as { method: string };
+    if (method === "tools/call" && slow) {
+      const signal = init!.signal!;
+      return new Promise((_resolve, reject) => {
+        // The timer of AbortSignal.timeout alone does not keep Node.js running.
+        const alive = setTimeout(() => {}, 5_000);
+        signal.addEventListener("abort", () => {
+          clearTimeout(alive);
+          reject(signal.reason);
+        });
+      });
+    }
+    return Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "done" }] } });
+  };
+  assert.equal((await callMcpTool(server, undefined, "run", {}, { fetchImpl })).output, "done");
+  assert.deepEqual(limits, [15_000, 15_000, MCP_TOOL_TIMEOUT_MS]);
+  assert.ok(MCP_TOOL_TIMEOUT_MS > 60_000 && MCP_TOOL_TIMEOUT_MS < 300_000);
+
+  slow = true;
+  await assert.rejects(callMcpTool(server, undefined, "run", {}, { fetchImpl, timeoutMs: 30 }), /Do not call it again/);
+
+  const stop = new AbortController();
+  const stopped = callMcpTool(server, undefined, "run", {}, { fetchImpl, signal: stop.signal });
+  setTimeout(() => stop.abort(), 30);
+  await assert.rejects(stopped, { name: "AbortError" });
+});
+
+test("API agent: the cost is added up per request, because a long prompt has another price", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vibecode-api-cost-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let turn = 0;
+  const backend = createApiBackend({
+    provider: "claude",
+    getKey: async () => "sk-ant-test",
+    nativeTools: true,
+    fetchImpl: async () =>
+      Response.json({
+        ...(++turn === 1
+          ? { content: [{ type: "tool_use", id: "tu1", name: "list_files", input: {} }], stop_reason: "tool_use" }
+          : { content: [{ type: "text", text: "Done." }], stop_reason: "end_turn" }),
+        usage: { input_tokens: 60_000, output_tokens: 0 },
+      }),
+  });
+  const res = await backend.run(
+    { cwd: dir, access: "read", instructions: "", prompt: "List", model: "claude-haiku-5-5", timeoutMs: 10_000, signal: new AbortController().signal },
+    () => {},
+  );
+  assert.equal(res.usage?.inputTokens, 120_000);
+  // Two short requests: 120k * $0.10/1M. As one long request it would be five times that.
+  assert.ok(Math.abs((res.costUsd ?? 0) - 0.012) < 1e-9, String(res.costUsd));
 });

@@ -64,6 +64,9 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
+# Plans and builds that stay on this computer
+/nocommit/
+
 # OS & Editor files
 .DS_Store
 Thumbs.db

@@ -2420,7 +2420,7 @@ test("OnboardingPanel revives persisted tabs, disposes completed/duplicate zombi
   const pkgJson = JSON.parse((await import("node:fs")).readFileSync(path.resolve("packages/vscode-extension/package.json"), "utf8"));
   const nlsVi = JSON.parse((await import("node:fs")).readFileSync(path.resolve("packages/vscode-extension/package.nls.vi.json"), "utf8"));
   const nlsEn = JSON.parse((await import("node:fs")).readFileSync(path.resolve("packages/vscode-extension/package.nls.json"), "utf8"));
-  assert.equal(pkgJson.version, "1.6.1");
+  assert.equal(pkgJson.version, "1.6.2");
   assert.ok(pkgJson.contributes.commands.some((c: { command: string }) => c.command === "vibecode.switchLanguage"));
   assert.ok(pkgJson.contributes.menus["view/title"].some((m: { command: string }) => m.command === "vibecode.switchLanguage"));
   for (const cmdId of [
