@@ -591,6 +591,8 @@ export const ENGLISH_TEXTS: Readonly<Record<string, string>> = {
     "The n8n address redirects somewhere else, so the app did not send the API key. Enter the final address.",
   "n8n chưa trả lời sau {0} giây. Hãy kiểm tra n8n rồi thử lại.":
     "n8n has not answered after {0} seconds. Check n8n, then try again.",
+  "n8n chưa trả lời sau {0} giây, nhưng có thể đã nhận thay đổi. Hãy xem lại trên n8n trước khi thử lại.":
+    "n8n has not answered after {0} seconds, but may have received the change. Check it in n8n before you try again.",
   "n8n báo lỗi HTTP {0}: {1}":
     "n8n reported HTTP {0}: {1}",
   "n8n trả về dữ liệu không đúng dạng.":

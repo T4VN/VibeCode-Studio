@@ -790,13 +790,13 @@ export class VibecodeN8nViewProvider implements vscode.WebviewViewProvider {
           updated = true;
         } catch (err) {
           if (err instanceof N8nHttpError && err.status === 404) {
-            saved = await pushN8nWorkflow(checkUrl.url, apiKey, validated.payload);
+            saved = await pushN8nWorkflow(checkUrl.url, apiKey, validated.payload, fetch, relPath);
           } else {
             throw err;
           }
         }
       } else {
-        saved = await pushN8nWorkflow(checkUrl.url, apiKey, validated.payload);
+        saved = await pushN8nWorkflow(checkUrl.url, apiKey, validated.payload, fetch, relPath);
       }
       await this.#saveLink(checkUrl.url, relPath, { id: saved.id, name: saved.name });
       await this.#refreshAfterChange(

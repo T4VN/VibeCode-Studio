@@ -444,4 +444,24 @@ test("Sign-in: a second click shows the same sign-in again, and nobody is left w
   accepts = false;
   await answerWith(await pageOpened(4));
   await refused;
+
+  // An answer for a sign-in that was replaced leaves the new one alone, good or bad.
+  let page = 4;
+  for (const late of [new Response("", { status: 400 }), Response.json({ access_token: "old", user: { sub: "old" } })]) {
+    let respond = (_res: Response) => {};
+    globalThis.fetch = () => new Promise((resolve) => void (respond = resolve));
+    accountOrigin = "https://one.example.com";
+    const replaced = assert.rejects(auth.login(), /đã đổi/);
+    const exchange = answerWith(await pageOpened(++page));
+    accountOrigin = "https://two.example.com";
+    const current = auth.login();
+    await replaced;
+    const state = await pageOpened(++page);
+    respond(late);
+    await exchange;
+    assert.notEqual(auth.getAccessToken(), "old");
+    globalThis.fetch = async () => Response.json({ access_token: "new", user: { sub: "new" } });
+    await answerWith(state);
+    assert.equal((await current).sub, "new");
+  }
 });

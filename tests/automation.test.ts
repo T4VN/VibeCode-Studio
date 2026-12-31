@@ -1031,7 +1031,7 @@ test("n8n Round-1 regressions: cursor pagination & truncated suppression, queued
   );
 });
 
-test("n8n: reads every page of workflows, and stops waiting for a server that does not answer", async () => {
+test("n8n: reads every page of workflows, and stops waiting for a server that does not answer", async (t) => {
   const urls: string[] = [];
   const paged = (async (input: RequestInfo | URL, init?: RequestInit) => {
     assert.ok(init?.signal instanceof AbortSignal);
@@ -1055,8 +1055,44 @@ test("n8n: reads every page of workflows, and stops waiting for a server that do
   assert.equal((await listN8nWorkflows("http://localhost:5678", "k", looping)).length, 1);
   assert.equal(calls, 2);
 
-  const silent = (async () => {
-    throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+  const limits: number[] = [];
+  const realTimeout = AbortSignal.timeout;
+  AbortSignal.timeout = (ms) => {
+    limits.push(ms);
+    return realTimeout.call(AbortSignal, 20);
+  };
+  t.after(() => {
+    AbortSignal.timeout = realTimeout;
+  });
+  const keys: (string | undefined)[] = [];
+  const silent = ((_url, init) => {
+    keys.push((init?.headers as Record<string, string>)["Idempotency-Key"]);
+    return new Promise((_resolve, reject) => {
+      // The timer of AbortSignal.timeout alone does not keep Node.js running.
+      const alive = setTimeout(() => {}, 5_000);
+      init!.signal!.addEventListener("abort", () => {
+        clearTimeout(alive);
+        reject(init!.signal!.reason);
+      });
+    });
   }) as typeof fetch;
-  await assert.rejects(listN8nWorkflows("http://localhost:5678", "k", silent), /chưa trả lời sau 30 giây/);
+  await assert.rejects(listN8nWorkflows("http://localhost:5678", "k", silent), /30 giây\. Hãy kiểm tra/);
+  assert.deepEqual(limits, [30_000]);
+
+  // An upload that got no answer can have worked: trying again sends the same key.
+  const upload = (name: string, file: string, fetchImpl: typeof fetch) =>
+    pushN8nWorkflow("http://localhost:5678", "k", { name, nodes: [], connections: {} }, fetchImpl, file);
+  const answers = (async (_url, init) => {
+    keys.push((init?.headers as Record<string, string>)["Idempotency-Key"]);
+    return Response.json({ id: "w1", name: "A" });
+  }) as typeof fetch;
+  keys.length = 0;
+  await assert.rejects(upload("A", "a.n8n.json", silent), /có thể đã nhận thay đổi/);
+  await upload("A", "a.n8n.json", answers);
+  await upload("A", "a.n8n.json", answers);
+  await upload("A", "b.n8n.json", answers);
+  await upload("B", "a.n8n.json", answers);
+  assert.match(keys[0] ?? "", /^[\w-]{36}$/);
+  assert.equal(keys[1], keys[0]);
+  assert.equal(new Set(keys).size, 4, "a new upload, file or content has its own key");
 });

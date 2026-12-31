@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { tr } from "@vibecode/studio-ui";
 import { hideSecrets, scanFilesForLeakedSecrets, toSlug } from "@vibecode/deployers";
 
@@ -189,11 +190,13 @@ async function n8nFetch(
   apiKey: string,
   init: RequestInit,
   fetchImpl: typeof fetch,
+  idempotencyKey?: string,
 ): Promise<unknown> {
   const headers: Record<string, string> = {
     Accept: "application/json",
     ...(init.body ? { "Content-Type": "application/json" } : {}),
     ...(apiKey.trim() ? { "X-N8N-API-KEY": apiKey.trim() } : {}),
+    ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
   };
   let res: Response;
   let text: string;
@@ -203,7 +206,12 @@ async function n8nFetch(
     text = await res.text();
   } catch (err) {
     if ((err as Error | null)?.name !== "TimeoutError") throw err;
-    throw new Error(tr`n8n chưa trả lời sau ${REQUEST_TIMEOUT_MS / 1_000} giây. Hãy kiểm tra n8n rồi thử lại.`);
+    const seconds = REQUEST_TIMEOUT_MS / 1_000;
+    throw new Error(
+      init.method === "GET"
+        ? tr`n8n chưa trả lời sau ${seconds} giây. Hãy kiểm tra n8n rồi thử lại.`
+        : tr`n8n chưa trả lời sau ${seconds} giây, nhưng có thể đã nhận thay đổi. Hãy xem lại trên n8n trước khi thử lại.`,
+    );
   }
   if (res.status >= 300 && res.status < 400) {
     throw new Error(tr("Địa chỉ n8n chuyển hướng sang nơi khác nên app không gửi API key. Hãy nhập đúng địa chỉ cuối cùng."));
@@ -358,20 +366,29 @@ export function validateLocalWorkflowBeforePush(
   return validateN8nWorkflowJson(rawText);
 }
 
+/** The keys of uploads without a good answer yet. */
+const uploadKeys = new Map<string, string>();
+
+/**
+ * Trying a failed upload of the same file again sends the same key, so that n8n 2.45.0 and later does not
+ * create a second workflow. The key is random and not made from the content: n8n remembers it for hours, and
+ * uploading again after deleting the workflow would only return the deleted one.
+ */
 export async function pushN8nWorkflow(
   baseUrl: string,
   apiKey: string,
   workflow: N8nWorkflowPayload,
   fetchImpl: typeof fetch = fetch,
+  file = "",
 ): Promise<N8nWorkflowSummary> {
-  const data = await n8nFetch(
-    `${baseUrl}/api/v1/workflows`,
-    apiKey,
-    { method: "POST", body: JSON.stringify(workflow) },
-    fetchImpl,
-  );
+  const body = JSON.stringify(workflow);
+  const upload = createHash("sha256").update(JSON.stringify([baseUrl, file, body])).digest("hex");
+  const key = uploadKeys.get(upload) ?? randomUUID();
+  uploadKeys.set(upload, key);
+  const data = await n8nFetch(`${baseUrl}/api/v1/workflows`, apiKey, { method: "POST", body }, fetchImpl, key);
   const summary = toWorkflowSummary(data);
   if (!summary) throw new Error(tr("n8n trả về dữ liệu không đúng dạng."));
+  uploadKeys.delete(upload);
   return summary;
 }
 

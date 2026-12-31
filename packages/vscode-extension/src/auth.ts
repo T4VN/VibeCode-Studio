@@ -148,9 +148,9 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
           res.end(
             `<h3>${tr("Đã đăng nhập. Bạn có thể đóng tab này và quay lại Vibecode.")}</h3>`,
           );
-          await this.completeCodeExchange(code, pending.verifier, pending.redirectUri);
+          await this.completeCodeExchange(pending, code);
         } catch (err) {
-          this.failPending(err instanceof Error ? err : new Error(String(err)));
+          this.failPending(err instanceof Error ? err : new Error(String(err)), pending);
         }
       });
 
@@ -194,35 +194,31 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
 
   async handleUri(uri: vscode.Uri): Promise<void> {
     // The link of a system notification only brings the window to the front.
-    if (!this.#pending || uri.path === "/open") return;
+    const pending = this.#pending;
+    if (!pending || uri.path === "/open") return;
     const params = new URLSearchParams(uri.query);
     const code = params.get("code");
     const state = params.get("state");
-    if (!code || state !== this.#pending.state) {
+    if (!code || state !== pending.state) {
       this.failPending(new Error(tr("Đăng nhập không hợp lệ. Hãy thử lại.")));
       return;
     }
     try {
-      await this.completeCodeExchange(code, this.#pending.verifier, this.#pending.redirectUri);
+      await this.completeCodeExchange(pending, code);
     } catch (err) {
-      this.failPending(err instanceof Error ? err : new Error(String(err)));
+      this.failPending(err instanceof Error ? err : new Error(String(err)), pending);
     }
   }
 
-  private async completeCodeExchange(
-    code: string,
-    verifier: string,
-    redirectUri: string,
-  ): Promise<void> {
-    const pending = this.#pending;
-    if (!pending) return;
+  private async completeCodeExchange(pending: PendingPkceAuth, code: string): Promise<void> {
+    if (this.#pending !== pending) return;
 
     const body = new URLSearchParams({
       grant_type: "authorization_code",
       client_id: this.#clientId,
       code,
-      code_verifier: verifier,
-      redirect_uri: redirectUri,
+      code_verifier: pending.verifier,
+      redirect_uri: pending.redirectUri,
     });
 
     const res = await fetch(`${pending.origin}/oauth/token`, {
@@ -266,6 +262,8 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
       throw new Error(tr("Không đọc được thông tin tài khoản T4VN."));
     }
 
+    // Another sign-in can have taken its place while the server was answering.
+    if (this.#pending !== pending) return;
     this.#accessToken = payload.access_token;
     this.#sessionOrigin = pending.origin;
     this.#session = {
@@ -294,10 +292,11 @@ export class T4vnVscodeAuth implements vscode.UriHandler, vscode.Disposable {
     this.#onDidChangeEmitter.fire(null);
   }
 
-  private failPending(err: Error): void {
-    const pending = this.#pending;
+  /** Does nothing for a sign-in that another one has replaced. */
+  private failPending(err: Error, pending = this.#pending): void {
+    if (!pending || pending !== this.#pending) return;
     this.cleanupPending();
-    pending?.reject(err);
+    pending.reject(err);
   }
 
   private cleanupPending(): void {
