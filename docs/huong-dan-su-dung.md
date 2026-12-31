@@ -191,6 +191,8 @@ Mỗi CLI tự giữ phiên đăng nhập. Vibecode không đọc và không lư
 
 Grok Build, OpenCode, Kiro CLI và GitHub Copilot CLI (`copilot --acp --stdio`) kết nối qua Agent Client Protocol (ACP). Các AI này đang ở mức thử nghiệm: chúng luôn làm việc trong bản sao tạm và không được cấp terminal.
 
+Đang dùng **Cursor CLI**? Cursor CLI đã được gộp vào Grok Build, nên hãy chọn **Grok Build** trong danh sách.
+
 - **GitHub Copilot CLI & Kiro CLI:** nếu máy đã cài nhưng app chưa tự thấy, điền đường dẫn đầy đủ vào `vibecode.agents.copilotPath` (`copilot.exe` trên Windows) hoặc `vibecode.agents.kiroPath`.
 - **OpenCode trên Windows:** bấm **Cài** sẽ mở trang tải. Nếu app không tự thấy, điền đường dẫn tới `opencode.exe` vào `vibecode.agents.opencodePath`. Dự án có tệp cấu hình OpenCode riêng thì app không dùng OpenCode, vì cấu hình đó có thể cho phép chạy lệnh.
 - **AI khác:** bấm **Kết nối AI khác qua ACP**, điền đường dẫn đầy đủ của chương trình vào `vibecode.agents.acpPath` và tham số vào `vibecode.agents.acpArgs`, ví dụ `["acp"]`. Chỉ dùng chương trình bạn tin tưởng, vì nó chạy trên máy với quyền của bạn.

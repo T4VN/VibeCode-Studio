@@ -943,6 +943,9 @@ test("Microsoft Store .msix helpers, manifest template, visual PNG dimensions, a
   assert.ok(rendered.includes('EntryPoint="Windows.FullTrustApplication"'));
   assert.ok(rendered.includes('Executable="app\\Vibecode.exe"'));
   assert.ok(rendered.includes('<rescap:Capability Name="runFullTrust" />'));
+  // Real AppData files, which other programs see and which stay after uninstalling. Needs its own capability.
+  assert.ok(rendered.includes("<desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>"));
+  assert.ok(rendered.includes('<rescap:Capability Name="unvirtualizedResources" />'));
   assert.ok(rendered.includes('<uap5:ExecutionAlias Alias="vibecode.exe" />'));
   assert.ok(rendered.includes('<uap:Protocol Name="vibecode">'));
   assert.throws(() => renderAppxManifest("<x>{{UNKNOWN_KEY}}</x>", { version: "1.6.0" }), /Unreplaced placeholder/);

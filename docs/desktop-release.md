@@ -1,6 +1,6 @@
 # Phát hành Vibecode Desktop
 
-Bản Desktop phát hành qua **GitHub Releases**, không qua Microsoft Store hay Mac App Store. Mỗi đợt phát hành dùng chung một số phiên bản thống nhất với extension `t4vn.vibecode-studio` (ví dụ `1.0.1`, `1.1.0`, `1.3.0`) và đính kèm luôn file `.vsix` cùng bộ cài các hệ điều hành.
+Bản Desktop phát hành qua **GitHub Releases**. Mỗi đợt có thêm gói `.msix` để nộp lên **Microsoft Store**. Không phát hành qua Mac App Store. Mỗi đợt phát hành dùng chung một số phiên bản thống nhất với extension `t4vn.vibecode-studio` (ví dụ `1.0.1`, `1.1.0`, `1.3.0`) và đính kèm luôn file `.vsix` cùng bộ cài các hệ điều hành.
 
 | Nền tảng / Gói | Tệp đính kèm trên GitHub Release | Tự cập nhật |
 |---|---|---|
@@ -81,6 +81,14 @@ Khi đủ 4 secret, workflow `Release Desktop IDE` tự động nộp file `Vibe
 | `MSIX_PUBLISHER_DISPLAY_NAME` | Package/Properties/PublisherDisplayName (ví dụ `T4VN`) |
 
    - Tải tệp `Vibecode-Studio-Store-x64-<version>.msix` từ bản nháp Release và nộp trực tiếp lên Partner Center. Gói `.msix` tự động gỡ `updateUrl` khỏi `product.json` để tránh xung đột với cơ chế cập nhật của Microsoft Store.
+   - Gói dùng hai quyền hạn chế, Partner Center sẽ hỏi lý do khi nộp. Microsoft có thể từ chối, nên hãy ghi rõ:
+
+| Quyền | Lý do để điền (tiếng Anh) |
+|---|---|
+| `runFullTrust` | `Desktop code editor based on Code-OSS. It opens the user's projects, runs a terminal, and starts developer tools that the user installed.` |
+| `unvirtualizedResources` | `Developer tools that the user installs from the built-in terminal are stored in AppData and must also work in other programs. Settings must stay the same when the user moves between the installer version and the Store version.` |
+
+   - Nhờ `unvirtualizedResources`, app ghi thẳng vào AppData thật: dùng chung cài đặt với bản `.exe`, và công cụ cài từ terminal của app dùng được ở chương trình khác. Đổi lại, gỡ bản Store không xóa dữ liệu trong `%APPDATA%\Vibecode`, giống bản `.exe`.
 3. **Cách 2 — Gói Win32 `.exe`:**
    - Chọn tạo ứng dụng **Win32 (EXE)** và trỏ trực tiếp tới URL tải về `Vibecode-Studio-Setup-x64-<version>.exe` đã ký từ GitHub Releases.
    - Cấu hình cờ kiểm duyệt cho bộ cài Inno Setup:
@@ -128,7 +136,9 @@ Cần [Inno Setup 6](https://jrsoftware.org/isdl.php). Để đóng gói thêm t
 
 ```powershell
 npm run package:msix --workspace=@vibecode/desktop
-``` Trên Ubuntu hoặc Debian, tạo gói `.deb` bằng:
+```
+
+Trên Ubuntu hoặc Debian, tạo gói `.deb` bằng:
 
 ```bash
 npm run package:linux --workspace=@vibecode/desktop

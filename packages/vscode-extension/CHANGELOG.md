@@ -10,6 +10,7 @@ All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code 
 - **Claude cost estimates:** Added Fable 5.2, 5.1 and 5, Opus 5, 4.8 and 4.7, and Sonnet 5, removed a model that does not exist, and added the higher Haiku 5.5 price for prompts over 100,000 tokens. Costs are now added up per request.
 - **n8n:** The list shows all workflows (up to 2,000) instead of the first 25, and a server that does not answer gives an error after 30 seconds.
 - **T4VN sign-in:** Clicking sign in again while the page is open continues the same sign-in instead of leaving the first one waiting forever. A sign-in that the server refuses through the app link now shows its error right away.
+- **Microsoft Store package:** The `.msix` writes to the real AppData folder. Tools installed from its terminal work in other programs, and settings are shared with the `.exe` version.
 
 ## [1.6.1] - 2026-12-30
 
