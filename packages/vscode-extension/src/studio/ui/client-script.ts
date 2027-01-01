@@ -83,7 +83,16 @@ export const studioClientScript = (facts: object): string => `(() => {
     return form ? { fields: Object.fromEntries([...form.querySelectorAll("[name]")].map((f) => [f.name, f.value])) } : {};
   };
 
+  // What is typed goes out a moment later, but always before the button that needs it.
+  let wait, typed = null;
+  function sendTyped() {
+    clearTimeout(wait);
+    if (typed) post("typed", typed);
+    typed = null;
+  }
+
   function act(el) {
+    sendTyped();
     const { a, from, ...data } = el.dataset;
     const value = from ? byId(from)?.value ?? "" : undefined;
     if (a === "start" && !value.trim()) { byId("need-idea").hidden = false; byId("idea").focus(); return; }
@@ -110,14 +119,14 @@ export const studioClientScript = (facts: object): string => `(() => {
     else if (el.dataset.fill !== undefined) { const idea = byId("idea"); idea.value = el.dataset.fill; byId("need-idea").hidden = true; idea.focus(); }
     else if (el.dataset.a) act(el);
   });
-  let wait;
   document.addEventListener("input", (e) => {
     if (e.target === message) return grow();
     if (e.target.id === "idea") byId("need-idea").hidden = true;
     const what = e.target.dataset.typed;
     if (!what) return;
     clearTimeout(wait);
-    wait = setTimeout(() => post("typed", { what, value: e.target.value }), 200);
+    typed = { what, value: e.target.value };
+    wait = setTimeout(sendTyped, 200);
   });
   document.addEventListener("change", (e) => {
     if (e.target.dataset.change) post("change", { what: e.target.dataset.change, value: e.target.type === "checkbox" ? String(e.target.checked) : e.target.value, ...fields(e.target) });
@@ -128,7 +137,7 @@ export const studioClientScript = (facts: object): string => `(() => {
     if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
     if (e.target === message) { e.preventDefault(); byId("composer").requestSubmit(); return; }
     const action = e.target.dataset?.enter;
-    if (action) { e.preventDefault(); clearTimeout(wait); document.querySelector('#p-page [data-a="' + action + '"]')?.click(); }
+    if (action) { e.preventDefault(); document.querySelector('#p-page [data-a="' + action + '"]')?.click(); }
   });
   byId("composer").addEventListener("submit", (e) => {
     e.preventDefault();

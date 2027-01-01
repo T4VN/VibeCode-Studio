@@ -210,6 +210,20 @@ test("Pointing at the page: mouse and keys choose a place, the page notices noth
   assert.equal(await js("document.getElementById('msg').value"), "Chữ đậm Làm to hơn");
   assert.equal(await js("posted.length"), 0, "nothing was sent");
 
+  // What was typed a moment ago is there before the button does its work.
+  const live = { provider: "cloudflare", secrets: null, rules: null, step: "config", changed: 0, siteName: "moc", busy: "", outcome: null, online: null };
+  const unsure = { check: { state: "idle", stale: false, progress: "", reason: "", pages: [], findings: [] }, tests: { items: [], overall: "idle" }, live };
+  await draw({ ...view, ...unsure, screen: "live" });
+  await until("document.getElementById('site-name')");
+  await js("posted.length=0;document.getElementById('site-name').select()");
+  await tab.send("Input.insertText", { text: "quan-moc" });
+  await key("Enter");
+  await until("posted.some(m=>m.type==='deployConfig')");
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual(await js("posted.map(m=>[m.type,m.value??''].join())"), ["typed,quan-moc", "deployConfig,"]);
+  await draw(view);
+  await js("posted.length=0");
+
   // Messages that are not from the page of the project, or that nobody waits for, are thrown away.
   await js("postMessage({vb:1,code:'',type:'picked',element:{tag:'b'}},origin)");
   await new Promise((r) => setTimeout(r, 100));

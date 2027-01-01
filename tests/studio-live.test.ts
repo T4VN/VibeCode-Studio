@@ -192,6 +192,11 @@ test("GitHub Pages: the config, the repository and the commit come before the bu
   fs.writeFileSync(path.join(dir, ".env"), "KEY=1");
   assert.equal(await step(), "deploy", "nobody is asked to add a file with keys");
   assert.equal(live.actionsPage, "https://github.com/me/moc/actions");
+  git("mv", "index.html", "home.html");
+  assert.equal(await step(), "commit");
+  assert.equal(live.view(dir, undefined).changed, 1, "a file with a new name is one file");
+  git("mv", "home.html", "index.html");
+  assert.equal(await step(), "deploy");
   shell = () => ({ exitCode: 0, output: "main -> main" });
   await live.deploy();
   assert.deepEqual(live.view(dir, undefined).outcome, { state: "building", nothingNew: false });

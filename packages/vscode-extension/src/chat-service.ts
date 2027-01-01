@@ -82,9 +82,9 @@ export interface ChatServiceDeps {
   writeText(instructions: string, prompt: string, signal: AbortSignal): Promise<{ readonly text?: string }>;
   closeChatCopy(chatId: string): Promise<void>;
   specOf(root: string): { readonly slug: string; readonly kind: SpecKind };
-  /** Files that the app writes are not files that the user saves. Call the result when they are written. */
   /** Whether the open project is one that takes changes of the AI without a click. */
   autoApplies(): boolean;
+  /** Files that the app writes are not files that the user saves. Call the result when they are written. */
   suppressSaves(): () => void;
   suppressSavesFor(ms: number): void;
   /** Where the preview of this project runs, when it does. */
@@ -141,6 +141,12 @@ export class ChatService {
   /** The chat on screen. */
   get current(): ChatSession {
     return this.#current;
+  }
+
+  /** So many others are working that the chat on screen cannot start now. */
+  get isFull(): boolean {
+    const chat = this.current;
+    return !chat.isBusy && !this.compactingChats.has(chat.id) && this.all.filter((c) => c.isBusy).length >= MAX_RUNNING_CHATS;
   }
 
   /** Goes on in an empty chat. The one so far stays in the list. */
@@ -523,7 +529,7 @@ export class ChatService {
     const chat = this.current;
     const specMode: SpecRunMode = isSpec ? this.specMode : "solo";
     const isBusyOrCompacting = chat.isBusy || this.compactingChats.has(chat.id);
-    if (!isBusyOrCompacting && this.all.filter((c) => c.isBusy).length >= MAX_RUNNING_CHATS) {
+    if (this.isFull) {
       void vscode.window.showWarningMessage(
         tr`Đang có ${MAX_RUNNING_CHATS} cuộc trò chuyện cùng chạy. Hãy đợi hoặc dừng bớt một cuộc.`,
       );

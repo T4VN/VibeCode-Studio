@@ -42,9 +42,11 @@ async function readGit(root: string): Promise<GitState> {
   // A folder above can be a project of its own.
   if (!fs.existsSync(path.join(root, ".git"))) return { installed: true, repo: null, changed: 0 };
   const [remote, changes] = await Promise.all([git(root, "remote", "get-url", "origin"), git(root, "status", "--porcelain", "-z")]);
+  // A file with a new name is followed by its old name, which is not another file.
+  const entries = (changes ?? "").split("\0");
+  const files = entries.filter((line, i) => line && !(i > 0 && /^(?:[RC].|.[RC]) /.test(entries[i - 1])));
   // A file with keys is not meant for GitHub, so nobody is asked to add it.
-  const files = (changes ?? "").split("\0").filter((line) => line && !isSecretFile(line.slice(3)));
-  return { installed: true, repo: githubRepo(remote ?? ""), changed: files.length };
+  return { installed: true, repo: githubRepo(remote ?? ""), changed: files.filter((line) => !isSecretFile(line.slice(3))).length };
 }
 
 /** Whether `cf` is signed in, as it says itself. Null when it cannot tell. Only the installed one is asked, never code of the project. */

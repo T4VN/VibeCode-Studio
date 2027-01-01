@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { decodeText, isSecretFile } from "../agents/workspace-copy.ts";
+import { PLAYWRIGHT_FILE } from "../ui-testing/playwright-export.ts";
 
 const SKIPPED = new Set(["node_modules", ".git", "dist", "build", "out", "target", ".next", ".nuxt", ".venv", "venv", "__pycache__", "coverage", ".cloudflare", ".wrangler", ".vercel", ".netlify"]);
 const MAX_FILES = 300;
@@ -15,7 +16,7 @@ export function projectPrint(root: string): string {
   if (files.length >= MAX_FILES) return "";
   const hash = createHash("sha256");
   for (const file of files) {
-    if (file.startsWith(".vibecode/")) continue;
+    if (file.startsWith(".vibecode/") || file === PLAYWRIGHT_FILE) continue;
     try {
       const { size, mtimeMs } = fs.statSync(path.join(root, file));
       hash.update(`${file}\0${size}\0${mtimeMs}\n`);

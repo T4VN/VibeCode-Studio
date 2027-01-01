@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { registerHooks } from "node:module";
 import os from "node:os";
@@ -477,6 +478,12 @@ test("A Gemini key is tried before it is kept, and a CLI takes the user on as so
     assert.ok(!JSON.stringify(open.page().posted).includes(key), "and not shown");
     assert.ok(asked.length > 0 && asked.every((at) => new URL(at).host === "generativelanguage.googleapis.com"));
     ok = true;
+    const { setKey } = open.app.secrets;
+    open.app.secrets.setKey = async () => Promise.reject(new Error("no keychain"));
+    open.page().say({ type: "tryKey", value: key });
+    await until(() => open.last()!.parts["p-said"].includes("no keychain"), "says that it could not keep it");
+    assert.match(open.last()!.parts["p-page"], /<button(?![^>]*disabled)[^>]*data-a="tryKey"/, "and the user can try again");
+    open.app.secrets.setKey = setKey;
     open.page().say({ type: "tryKey", value: key });
     await until(() => open.last()!.facts.screen === "name", "goes on");
     assert.deepEqual(keys, { gemini: key });
@@ -615,6 +622,11 @@ test("Testing a page: a wrong page is found at its step, the AI only works after
     await running;
     check.projectChanged(root);
     assert.deepEqual([check.state.state, check.state.stale, kept.length], ["passed", false, 1]);
+    fs.mkdirSync(path.join(root, "tests", "e2e"), { recursive: true });
+    fs.writeFileSync(path.join(root, "tests", "e2e", "vibecode.spec.ts"), "x");
+    check.projectChanged(root);
+    assert.equal(check.state.stale, false, "the export of the tests is not a part of the page");
+    fs.rmSync(path.join(root, "tests"), { recursive: true });
     fs.writeFileSync(path.join(root, "index.html"), good);
     check.projectChanged(root);
     assert.equal(check.state.stale, true);
@@ -666,6 +678,57 @@ test("Testing a page: a wrong page is found at its step, the AI only works after
     await site.close();
     delete config.engine;
   }
+});
+
+test("Back from the editor Studio looks at Git again, and a commit made there counts", async () => {
+  const root = path.join(temp, "to-github");
+  fs.mkdirSync(path.join(root, ".github", "workflows"), { recursive: true });
+  for (const file of ["index.html", ".github/workflows/deploy.yml"]) fs.writeFileSync(path.join(root, file), "x");
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: root, stdio: "pipe" });
+  git("init", "-q");
+  git("remote", "add", "origin", "https://github.com/me/moc.git");
+  config["deploy.provider"] = "github-pages";
+  const open = startPanel(memento(), root);
+  try {
+    await open.panel.open();
+    await until(() => open.page().html, "page");
+    open.page().say({ type: "ready" });
+    open.page().say({ type: "goLive" });
+    await until(() => open.last()?.parts["p-page"].includes('data-a="toGit"'), "asks for a commit");
+    open.page().say({ type: "toGit" });
+    git("add", "-A");
+    git("commit", "-qm", "x");
+    await open.panel.open();
+    await until(() => !open.last()!.parts["p-page"].includes('data-a="toGit"'), "the commit is seen");
+    assert.match(open.last()!.parts["p-page"], /data-a="deploy"/);
+  } finally {
+    open.panel.dispose();
+    delete config["deploy.provider"];
+  }
+});
+
+test("The open project keeps its name while another one is made, and a message that cannot go out stays in the box", async () => {
+  const root = path.join(temp, "first-project");
+  fs.mkdirSync(root);
+  const open = startPanel(memento(), root, { gemini: "k" });
+  await open.app.workspaceState.update("vibecode.studio.v1", { name: "Quán Thứ Nhất" });
+  await open.panel.open();
+  await until(() => open.page().html, "page");
+  open.page().say({ type: "ready" });
+  open.page().say({ type: "start", value: "Trang sự kiện thử cà phê" });
+  await until(() => open.last()?.facts.screen === "name", "name");
+  open.page().say({ type: "goBuild" });
+  (mock.window as Record<string, unknown>).showQuickPick = async (items: { id?: string }[]) => items.find((item) => item.id === "landing");
+  open.page().say({ type: "template" });
+  await until(() => fs.existsSync(path.join(root, "index.html")), "template");
+  assert.match(fs.readFileSync(path.join(root, "index.html"), "utf8"), /Quán Thứ Nhất/);
+
+  Object.assign(open.app.chats, { isFull: true });
+  open.page().say({ type: "send", value: "đổi màu" });
+  await until(() => open.last()!.parts["p-said"].includes("cuộc trò chuyện cùng chạy"), "says why");
+  assert.deepEqual(open.sent, []);
+  assert.deepEqual(open.page().posted.filter((m) => m.type === "message"), [], "what was written is still there");
+  open.panel.dispose();
 });
 
 test("The place that the user pointed at waits with the message, also while no AI is connected", async () => {

@@ -179,6 +179,28 @@ test("A message that is sent while the AI works waits for its turn, and Stop end
   assert.equal(service.current.messages.at(-1).text, "Đã dừng trả lời.");
 });
 
+test("With too many chats at work a message stays with the user, and one for a chat that works still waits there", async () => {
+  // A chat can be stopped before its answer begins.
+  const { service } = start(async (turn) => {
+    while (!turn.signal.aborted) await new Promise((resolve) => setTimeout(resolve, 5));
+    throw new Error("aborted");
+  });
+  const running: Promise<void>[] = [];
+  for (let i = 0; i < 4; i++) {
+    assert.equal(service.isFull, false);
+    if (i > 0) await service.newChat();
+    running.push(service.send(`việc ${i}`, false));
+  }
+  assert.equal(service.isFull, false, "this one works, so a message waits for its turn");
+  await service.newChat();
+  assert.equal(service.isFull, true);
+  await service.send("thêm", false);
+  assert.deepEqual([service.current.messages.length, service.draft], [0, "thêm"]);
+  for (const chat of service.all) chat.abort?.abort();
+  await Promise.all(running);
+  assert.equal(service.isFull, false);
+});
+
 test("Files are applied and taken back through the service, and a closed chat is forgotten", async () => {
   fs.writeFileSync(path.join(root, "a.js"), "cũ\n");
   const { service, closed } = start(async (turn) => {

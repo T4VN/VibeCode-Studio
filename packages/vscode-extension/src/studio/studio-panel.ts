@@ -8,6 +8,7 @@ import { CLI_INFO } from "../agents/cli-locator.ts";
 import { API_AGENT_IDS, type ApiAgentId, type CliAgentId, isApiAgentId, isCliAgentId } from "../agents/types.ts";
 import { findSite } from "../agents/site-server.ts";
 import { alwaysAsks } from "../agents/workspace-copy.ts";
+import { MAX_RUNNING_CHATS } from "../chat-service.ts";
 import { setConfiguredDeployProvider, getConfiguredDeployProvider } from "../deploy-debug.ts";
 import { createProjectFiles } from "../diff-apply.ts";
 import { currentUiLanguage } from "../i18n.ts";
@@ -191,7 +192,11 @@ export class StudioPanel implements vscode.Disposable {
       this.#attach(
         vscode.window.createWebviewPanel(STUDIO_VIEW_TYPE, "Vibecode Studio", vscode.ViewColumn.One, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [] }),
       );
-    } else this.#panel.reveal(vscode.ViewColumn.One);
+    } else {
+      this.#panel.reveal(vscode.ViewColumn.One);
+      // The user can have made a commit or changed files in the editor meanwhile.
+      if (this.#screen === "live") void this.#live.look(openRoot()).catch((err: unknown) => this.#say(String(err)));
+    }
     await this.#save({ away: false });
     await this.#layout.enter();
   }
@@ -377,8 +382,13 @@ export class StudioPanel implements vscode.Disposable {
       this.#key = { open: true, busy: false, error: tr`Key này chưa dùng được nên app không lưu. Lý do: ${why}` };
       return this.refresh();
     }
-    await this.#app.secrets.setKey("gemini", key);
-    await this.#app.agents.chooseModel("api-gemini", model);
+    try {
+      await this.#app.secrets.setKey("gemini", key);
+      await this.#app.agents.chooseModel("api-gemini", model);
+    } catch (err) {
+      this.#key = { open: true, busy: false, error: "" };
+      throw err;
+    }
     void this.#app.page.refreshApiModels();
     this.#afterAi();
     await this.#app.page.refresh();
@@ -601,10 +611,13 @@ export class StudioPanel implements vscode.Disposable {
   }
 
   async #write(id: unknown): Promise<void> {
-    if (!isStarterId(id)) return;
+    const root = openRoot();
+    if (!isStarterId(id) || !root) return;
+    // Not `#name`: that can be the next project by now.
+    const name = this.#saved.name || path.basename(root);
     const release = this.#app.hooks.beginSaveSuppression();
     try {
-      await createProjectFiles(buildStarterFiles(id, this.#name, currentUiLanguage()));
+      await createProjectFiles(buildStarterFiles(id, name, currentUiLanguage()));
     } finally {
       release();
     }
@@ -970,6 +983,10 @@ export class StudioPanel implements vscode.Disposable {
     if (!text) return;
     const root = openRoot();
     if (!root) return this.#go("home");
+    if (this.#app.chats.isFull) {
+      if (!typed) this.#setDraft(text);
+      return this.#say(tr`Đang có ${MAX_RUNNING_CHATS} cuộc trò chuyện cùng chạy. Hãy đợi hoặc dừng bớt một cuộc.`);
+    }
     if (typed) void this.#panel?.webview.postMessage({ type: "message", text: "" });
     const why = vscode.workspace.isTrusted === false && this.#app.projects.isOurs(root) ? "trust" : (await this.#aiAnswers()) ? null : "ai";
     if (why) {
