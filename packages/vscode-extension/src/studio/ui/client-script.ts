@@ -7,6 +7,7 @@ export const studioClientScript = (facts: object): string => `(() => {
   const shown = new Map();
   const site = byId("site"), box = byId("frame-box"), message = byId("msg"), tools = byId("p-tools");
   let size = "desk", src = "", follow = false;
+  let picking = false, loaded = false, code = "", noAnswer, target = "", suggested = "";
 
   function put(id, html) {
     if (shown.get(id) === html) return;
@@ -32,12 +33,40 @@ export const studioClientScript = (facts: object): string => `(() => {
     for (const b of document.querySelectorAll("[data-size]")) b.setAttribute("aria-pressed", String(b.dataset.size === size));
   }
 
+  // The page in the frame has a script of ours that waits for this. Only that page gets it.
+  const toSite = (type) => { if (src) site.contentWindow?.postMessage({ vb: 1, code, type }, new URL(src).origin); };
+  function ask() {
+    clearTimeout(noAnswer);
+    code = [...crypto.getRandomValues(new Uint32Array(4))].join("-");
+    toSite("pick");
+    site.focus();
+    // A page can forbid scripts that are not its own. That stays as it is.
+    noAnswer = setTimeout(() => { pick(false); post("cannotPick"); }, 2000);
+  }
+  function showPick() {
+    byId("pick")?.setAttribute("aria-pressed", String(picking));
+    byId("pick-hint").hidden = !picking;
+  }
+  function pick(on, done) {
+    clearTimeout(noAnswer);
+    picking = on;
+    showPick();
+    if (!on && !done) return toSite("stop");
+    // While it loads there is nobody to answer. Then the end of that asks.
+    if (on && loaded) ask();
+  }
+  site.addEventListener("load", () => { loaded = Boolean(src); if (picking && loaded) ask(); });
+
   function apply(facts) {
     document.body.dataset.screen = facts.screen;
     byId("stop").hidden = !facts.busy;
     box.hidden = !facts.showFrame;
-    if (facts.src !== src) site.src = (src = facts.src) || "about:blank";
+    if (picking && !facts.showFrame) pick(false);
+    if (facts.src !== src) { loaded = false; site.src = (src = facts.src) || "about:blank"; }
+    if (target && !facts.target && !picking) toSite("stop");
+    target = facts.target;
     showSize();
+    showPick();
   }
 
   function openTools(open) {
@@ -58,7 +87,7 @@ export const studioClientScript = (facts: object): string => `(() => {
     const { a, from, ...data } = el.dataset;
     const value = from ? byId(from)?.value ?? "" : undefined;
     if (a === "start" && !value.trim()) { byId("need-idea").hidden = false; byId("idea").focus(); return; }
-    if (a === "reload") { site.src = src; return; }
+    if (a === "reload") { loaded = false; site.src = src; return; }
     if (tools.contains(el)) openTools(false);
     post(a, { ...data, ...(value === undefined ? {} : { value }), ...fields(el) });
   }
@@ -69,6 +98,14 @@ export const studioClientScript = (facts: object): string => `(() => {
     if (el.id === "tools-open") openTools(tools.hidden);
     else if (el.id === "tools-close") openTools(false);
     else if (el.id === "stop") post("stop");
+    else if (el.id === "pick") pick(!picking);
+    else if (el.dataset.suggest !== undefined) {
+      // What the user wrote stays. Only another suggestion takes the place of one.
+      const old = message.value === suggested ? "" : message.value.trimEnd();
+      suggested = (old && old + " ") + el.dataset.suggest;
+      message.value = suggested;
+      grow(); message.focus(); message.setSelectionRange(message.value.length, message.value.length);
+    }
     else if (el.dataset.size) { size = el.dataset.size; showSize(); }
     else if (el.dataset.fill !== undefined) { const idea = byId("idea"); idea.value = el.dataset.fill; byId("need-idea").hidden = true; idea.focus(); }
     else if (el.dataset.a) act(el);
@@ -86,6 +123,7 @@ export const studioClientScript = (facts: object): string => `(() => {
     if (e.target.dataset.change) post("change", { what: e.target.dataset.change, value: e.target.type === "checkbox" ? String(e.target.checked) : e.target.value, ...fields(e.target) });
   });
   document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && picking) { e.stopPropagation(); return pick(false); }
     if (e.key === "Escape" && !tools.hidden) { e.stopPropagation(); return openTools(false); }
     if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
     if (e.target === message) { e.preventDefault(); byId("composer").requestSubmit(); return; }
@@ -101,6 +139,14 @@ export const studioClientScript = (facts: object): string => `(() => {
   });
 
   addEventListener("message", (e) => {
+    if (e.source === site.contentWindow && src && e.origin === new URL(src).origin) {
+      const m = e.data;
+      if (!picking || m?.vb !== 1 || m.code !== code) return;
+      if (m.type === "ready") clearTimeout(noAnswer);
+      else if (m.type === "cancel") { pick(false); byId("pick")?.focus(); }
+      else if (m.type === "picked") { pick(false, true); post("picked", { element: m.element }); message.focus(); }
+      return;
+    }
     // The site in the frame, and anything in it, can send messages here too.
     if (e.origin !== window.origin) return;
     const m = e.data;

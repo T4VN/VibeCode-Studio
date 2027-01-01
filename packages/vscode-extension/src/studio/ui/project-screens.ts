@@ -7,7 +7,7 @@ import type { ChatRow, StudioView } from "./view.ts";
 /** With a project: making it and putting it online. */
 
 function chatRow(row: ChatRow, busy: boolean): string {
-  if (row.role === "user") return `<div class="you">${row.html}</div>`;
+  if (row.role === "user") return `<div class="you">${row.about ? `<div class="about">${svgIcon("pointer", 14)}<span>${escapeHtml(row.about)}</span></div>` : ""}${row.html}</div>`;
   const open = row.files.filter((file) => !file.applied);
   // The rest went in by itself, so it has to be said why these did not.
   const waits = open.length > 0 && open.every((file) => file.risky);
@@ -54,6 +54,14 @@ export const autoPart = ({ auto }: StudioView): string =>
     ? ""
     : `<button type="button" class="b quiet" data-a="auto" aria-pressed="${auto}">${svgIcon(auto ? "check" : "shield", 16)}<span>${auto ? tr("Tự áp dụng thay đổi của AI: đang bật") : tr("Tự áp dụng thay đổi của AI: đang tắt")}</span></button>`;
 
+/** The place that the user pointed at. It goes along with the next message. */
+export const targetPart = ({ target }: StudioView): string =>
+  target === null
+    ? ""
+    : `<div class="target"><div class="row spread"><span class="about">${svgIcon("pointer", 16)}<span>${tr("Chỗ cần sửa:")} ${escapeHtml(target.name)}</span></span>${iconButton("dropTarget", tr("Bỏ chọn chỗ này"), "close")}</div>${
+        target.suggestions.length ? `<div class="row">${target.suggestions.map(({ label, text }) => `<button type="button" class="b line chip" data-suggest="${escapeHtml(text)}">${escapeHtml(label)}</button>`).join("")}</div>` : ""
+      }</div>`;
+
 export function barPart(view: StudioView): string {
   const runs = view.preview.state === "running";
   const size = (id: string, label: string, icon: string): string =>
@@ -64,7 +72,8 @@ export function barPart(view: StudioView): string {
       iconButton("reload", tr("Tải lại trang"), "refresh") +
       iconButton("browser", tr("Mở trong trình duyệt"), "globe")
     : "";
-  return `<div class="row">${sizes}</div>${runs ? button("goVerify", tr("Kiểm tra xem chạy đúng chưa"), "main", {}, "arrowRight") : ""}`;
+  const pick = runs && !view.code.open ? `<button type="button" class="b line" id="pick" aria-pressed="false">${svgIcon("pointer", 18)}<span>${tr("Chỉ vào chỗ cần sửa")}</span></button>` : "";
+  return `<div class="row">${pick}${sizes}</div>${runs ? button("goVerify", tr("Kiểm tra xem chạy đúng chưa"), "main", {}, "arrowRight") : ""}`;
 }
 
 /** What is in the place of the page while there is none. Empty while the page is on screen. */

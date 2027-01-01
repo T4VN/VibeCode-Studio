@@ -46,12 +46,14 @@ function hideWord(word: string): string {
   return !isPlace(word) && looksLikeToken(word) ? "[hidden]" : word;
 }
 
-const hide = (text: string): string =>
+/** Hides keys that are known by their form, and what stands after a name such as "token". */
+export const hideNamedSecrets = (text: string): string =>
   hideSecrets(text)
     .replace(HEADER, "$1$2[hidden]")
     .replace(ASSIGNED, "$1[hidden]")
-    .replace(FLAG, "$1[hidden]")
-    .replace(/\S+/g, hideWord);
+    .replace(FLAG, "$1[hidden]");
+
+const hide = (text: string): string => hideNamedSecrets(text).replace(/\S+/g, hideWord);
 
 const plain = (text: string): string =>
   text

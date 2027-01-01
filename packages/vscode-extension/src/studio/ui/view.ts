@@ -11,6 +11,8 @@ export interface AiRow {
 }
 
 export interface ChatRow {
+  /** What the user pointed at for this message. */
+  readonly about: string;
   readonly index: number;
   readonly role: "user" | "assistant" | "system";
   readonly html: string;
@@ -83,9 +85,13 @@ export interface StudioView {
   readonly preview: {
     readonly state: "none" | "ask" | "starting" | "running" | "blocked" | "failed";
     readonly origin: string;
+    /** Where the frame finds the same page. */
+    readonly frame: string;
     /** The command that runs, or why it did not work. */
     readonly detail: string;
   };
+  /** The place on the page that the next message is about. */
+  readonly target: { readonly id: string; readonly name: string; readonly suggestions: readonly { readonly label: string; readonly text: string }[] } | null;
   readonly code: { readonly open: boolean; readonly files: readonly string[]; readonly file: string; readonly text: string | null };
   readonly check: {
     readonly state: CheckState;

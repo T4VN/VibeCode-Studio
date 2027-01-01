@@ -5,6 +5,8 @@ import * as vscode from "vscode";
 import { type SiteSource, findSite } from "../agents/site-server.ts";
 import { readScripts } from "../agents/project-checks.ts";
 import type { LivePreview } from "../live-preview.ts";
+import { pickerScript } from "./element-picker.ts";
+import { type PreviewProxy, startPreviewProxy } from "./preview-proxy.ts";
 import type { StudioView } from "./ui/view.ts";
 
 /** True when the page says that no other page may show it in a frame. Studio leaves that as it is. */
@@ -37,17 +39,20 @@ function describeCommand(root: string, { command }: Extract<SiteSource, { kind: 
 export class StudioPreview {
   readonly #site: LivePreview;
   readonly #changed: () => void;
-  state: StudioView["preview"] = { state: "none", origin: "", detail: "" };
+  state: StudioView["preview"] = { state: "none", origin: "", frame: "", detail: "" };
   #busy = false;
+  /** Stands in front of the site, so that the user can point at a place on the page. */
+  #door: { readonly to: string; readonly proxy: PreviewProxy } | null = null;
 
   constructor(site: LivePreview, changed: () => void) {
     this.#site = site;
     this.#changed = changed;
   }
 
-  #set(state: StudioView["preview"]["state"], origin = "", detail = ""): void {
+  #set(state: StudioView["preview"]["state"], origin = "", detail = "", frame = ""): void {
     const before = JSON.stringify(this.state);
-    this.state = { state, origin, detail };
+    this.state = { state, origin, frame, detail };
+    if (!frame) this.#closeDoor();
     if (JSON.stringify(this.state) !== before) this.#changed();
   }
 
@@ -89,6 +94,28 @@ export class StudioPreview {
 
   async #show(origin: string): Promise<void> {
     if (this.state.state === "running" && this.state.origin === origin) return;
-    this.#set(canBeFramed(origin) && !forbidsFrames(await readHeaders(origin)) ? "running" : "blocked", origin);
+    if (!canBeFramed(origin) || forbidsFrames(await readHeaders(origin))) return this.#set("blocked", origin);
+    this.#set("running", origin, "", await this.#openDoor(origin));
+  }
+
+  /** The address for the frame. */
+  async #openDoor(origin: string): Promise<string> {
+    if (this.#door?.to !== origin) {
+      const proxy = await startPreviewProxy(origin, pickerScript()).catch(() => null);
+      this.#closeDoor();
+      // The page is still there to look at. Only pointing at it does not work then.
+      if (!proxy) return origin;
+      this.#door = { to: origin, proxy };
+    }
+    return this.#door!.proxy.origin;
+  }
+
+  #closeDoor(): void {
+    void this.#door?.proxy.close();
+    this.#door = null;
+  }
+
+  dispose(): void {
+    this.#closeDoor();
   }
 }

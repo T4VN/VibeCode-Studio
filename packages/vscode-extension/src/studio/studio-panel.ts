@@ -20,6 +20,7 @@ import type { SidebarChatMessage } from "../sidebar-ui/types.ts";
 import { formatLiveStreamPreview } from "../sidebar-webview.ts";
 import { readSiteRules, saveSiteRules } from "../site-rules.ts";
 import { buildFixPrompt, describeTerminalFailure, sanitizeTerminalFailure } from "../terminal-failure.ts";
+import type { Attachment } from "../attachments.ts";
 import { type FlowFile, describeStep, flowFilePath } from "../ui-testing/flow-file.ts";
 import { buildFlowFixPrompt, describeFlowFix } from "../ui-testing/flow-report.ts";
 import { stepsOf } from "../ui-testing/flow-runner.ts";
@@ -29,6 +30,7 @@ import { PendingProjects, folderFor, makeFolder, projectsHome } from "./new-proj
 import { hasSecretFile, listProjectFiles, readPicture, readProjectFile } from "./project-files.ts";
 import { type SavedCheck, StudioCheck, StudioLive, overallState } from "./studio-check.ts";
 import { StudioFlows } from "./studio-flows.ts";
+import { readPicked, suggestionsFor } from "./element-picker.ts";
 import { StudioPreview } from "./studio-preview.ts";
 import { type StudioScreen, cleanIdea, cleanName, guessProjectName, holdsSecret, isProjectScreen, isStudioScreen, matchStarter } from "./studio-state.ts";
 import { buildStudioHtml, studioFacts, studioParts } from "./ui/shell.ts";
@@ -777,6 +779,15 @@ export class StudioPanel implements vscode.Disposable {
       case "browser":
         if (this.#preview.state.origin) await vscode.env.openExternal(vscode.Uri.parse(this.#preview.state.origin));
         return;
+      case "picked": {
+        const place = readPicked(msg.element);
+        if (place) this.#pointAt(place);
+        return;
+      }
+      case "dropTarget":
+        return this.#pointAt(null);
+      case "cannotPick":
+        return this.#say(tr("Trang này chưa chọn trực tiếp được. Hãy tả chỗ cần sửa bằng lời, hoặc xem trang trong trình duyệt."), "browser", tr("Mở trong trình duyệt"));
       case "toggleCode":
         this.#codeOpen = !this.#codeOpen;
         return this.refresh();
@@ -924,6 +935,20 @@ export class StudioPanel implements vscode.Disposable {
     await this.#app.chats.send(text, false);
   }
 
+  /** A message is about one place. It waits with the message, so it is still there after an AI is connected. */
+  #pointAt(place: Attachment | null): void {
+    const { chats } = this.#app;
+    const others = chats.current.attachments.filter((a) => a.kind !== "element");
+    chats.current.attachments = place ? [...others, place] : others;
+    chats.showAttachments(chats.current);
+    this.refresh();
+  }
+
+  get #target(): StudioView["target"] {
+    const place = this.#app.chats.current.attachments.find((a) => a.kind === "element");
+    return place ? { id: place.id, name: place.name, suggestions: suggestionsFor(place.look) } : null;
+  }
+
   #chatView(): StudioView["chat"] {
     const chat = this.#app.chats.current;
     const auto = this.#app.chats.permission === "accept";
@@ -932,6 +957,7 @@ export class StudioPanel implements vscode.Disposable {
       return {
         index,
         role: message.role,
+        about: message.attached?.join(", ") ?? "",
         html: message.role === "user" ? escapeHtml(message.text) : renderRichChatMarkdown(message.text),
         files: [...(message.files ?? []), ...(message.changes ?? [])].map((file) => ({ path: file.path, applied: applied.has(file.path), risky: auto && alwaysAsks(file.path) })),
       };
@@ -948,7 +974,7 @@ export class StudioPanel implements vscode.Disposable {
       asks: chat.resolvePlan ? "plan" : chat.clarify || chat.pendingMeeting ? "other" : null,
       unsent: this.#unsent,
       undoIndex: undoIndex < 0 ? null : undoIndex,
-      hint: !root || isEmptyFolder(root) ? tr("Dự án đang trống. Nhắn cho AI biết bạn muốn làm gì.") : tr("Dự án đã mở. Bạn thử bấm trên trang, rồi nhắn nếu muốn sửa gì."),
+      hint: !root || isEmptyFolder(root) ? tr("Dự án đang trống. Nhắn cho AI biết bạn muốn làm gì.") : tr("Dự án đã mở. Bạn thử bấm trên trang, rồi nhắn nếu muốn sửa gì, hoặc chỉ thẳng vào chỗ cần sửa."),
     };
   }
 
@@ -991,6 +1017,7 @@ export class StudioPanel implements vscode.Disposable {
       auto: this.#screen === "name" ? this.#auto : this.#app.projects.isOurs(root) && readAgentSettings().chatPermission === "ask" ? this.#app.projects.autoApplies(root) : null,
       chat: this.#chatView(),
       preview: this.#preview.state,
+      target: this.#target,
       code: { open: this.#codeOpen, files, file, text: file && root ? readProjectFile(root, file) : null },
       check: this.#check.state,
       tests: this.#testsView(),
@@ -1003,6 +1030,7 @@ export class StudioPanel implements vscode.Disposable {
     for (const end of this.#ends) end();
     this.#unwatch();
     this.#check.stop();
+    this.#preview.dispose();
     // The page stays: the editor brings it back, in Zen Mode, with the next start.
     this.#panel = null;
   }

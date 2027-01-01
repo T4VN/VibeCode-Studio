@@ -1,5 +1,6 @@
 export type UiIconName =
   | "sparkle"
+  | "pointer"
   | "layers"
   | "play"
   | "bug"
@@ -43,6 +44,7 @@ export type UiIconName =
   | "menu";
 
 const ICON_PATHS: Record<UiIconName, string> = {
+  pointer: '<path d="M4 4l7 17 2.5-7.5L21 11z"/>',
   sparkle:
     '<path d="M12 3l1.8 4.6L18.5 9.5l-4.7 1.9L12 16l-1.8-4.6L5.5 9.5l4.7-1.9L12 3z"/><path d="M5 17l.8 2 .2.2 2 .8-2 .8-.2.2-.8 2-.8-2-.2-.2-2-.8 2-.8.2-.2.8-2z"/>',
   layers:
