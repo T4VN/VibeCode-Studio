@@ -54,6 +54,8 @@ Khi chưa mở dự án, hoặc thư mục còn trống, tab **Trợ lý** hiệ
 | **Tự động hóa Hybrid (0-token)** *(FDE)* | Form tiếp nhận nối Cloudflare Worker `/api/intake` (`cf dev`) và quy trình n8n mẫu |
 | **Cổng vận hành nội bộ — Ops Portal** *(FDE)* | Bảng theo dõi tác vụ nội bộ, dữ liệu mẫu và bài kiểm thử Eval cục bộ |
 
+![Các mẫu dự án trong thư mục trống, gồm cả Không gian nhóm tự chủ](images/huong-dan/mau-du-an.png)
+
 Bấm một mẫu rồi chọn nơi lưu. App tạo xong thì bấm **Xem thử**. Chỗ tô vàng như `[Điền email của bạn]` là phần bạn cần tự điền. Cửa hàng là trang mẫu: đơn hàng chưa được gửi đi đâu, hãy nhờ AI nối với nơi nhận đơn của bạn. Với mẫu này, bấm **Bật quy tắc cửa hàng** nếu muốn AI làm theo các quy tắc cho web bán hàng ([mục 10](#10-quy-tắc-website-luật-chính-sách-và-seo)).
 
 ### Ví dụ: từ một lỗi nhỏ tới trang có giỏ hàng
@@ -287,6 +289,8 @@ Lựa chọn này dành cho Chat và chế độ **Solo** của tab Đặc tả.
 
 Sau khi bạn bấm **Áp dụng** hoặc **Áp dụng tất cả**, app có thể chạy ngay các lệnh kiểm tra dự án (như `npm test`, `npm run typecheck`, `cargo check`), các bộ **AI Eval cục bộ** (`.vibecode/evals/*.eval.json`, khi bật chế độ **FDE**) hoặc mở **UI Check** trên thư mục thật của bạn.
 
+![Kết quả kiểm tra hiện ngay dưới khung thay đổi vừa áp dụng](images/huong-dan/kiem-tra-sau-ap-dung.png)
+
 - Lần đầu trong một dự án có lệnh kiểm tra, một thẻ nhỏ hiện dưới câu trả lời: bấm **Chọn lệnh kiểm tra** để chọn lệnh muốn dùng cho thư mục này, hoặc bấm **Tắt** nếu không cần. Bạn cũng có thể đặt bất cứ lúc nào ở **Cài đặt > Dự án này > Chọn lệnh kiểm tra** (công tắc **Kiểm tra sau khi áp dụng**, `vibecode.postApplyCheck`).
 - Khi bạn tự bấm áp dụng đủ các tệp của tin nhắn, lệnh đã chọn chạy ngay mà không khóa ô nhập chat; bấm **Dừng kiểm tra** nếu muốn dừng. Với tệp do **Accept edits** tự ghi hoặc khi bạn mới áp dụng một phần, thẻ dừng ở nút **Chạy kiểm tra** để chờ bạn bấm.
 - Nếu có chạy bộ **AI Eval**, thẻ hiện rõ số bộ, số ca đạt/tổng, độ trễ P95, số ca hồi quy và chi phí ước tính; khi có ca Eval chưa đạt, thẻ báo lỗi kèm nút **Mở FDE Workbench** và **Chạy kiểm tra**. Nếu lệnh dòng lệnh báo lỗi, thẻ hiện dòng lỗi chính kèm nút **Nhờ AI sửa**. Nếu `package.json` hoặc cách mở trang web thay đổi so với lần bạn duyệt trước đó, app hỏi lại (**Chạy và lưu duyệt** hoặc **Bỏ qua lần này**). Khi **Xem thử** đang chạy sẵn cùng thư mục, **UI Check** mở ngay địa chỉ đó mà không bật thêm máy chủ thứ hai.
@@ -299,6 +303,8 @@ Nếu có những yêu cầu dài bạn hay gõ lặp lại (như kiểm tra tr�
 2. Chọn nơi lưu: **Dự án này (.vibecode/workflows)** để đi cùng mã nguồn, hoặc **Máy này (dùng cho mọi dự án)**.
 3. Đặt tên lệnh không dấu (ví dụ `kiem-tra-pr`) và tiêu đề ngắn, rồi viết yêu cầu chi tiết trong tệp `.md` vừa mở và lưu lại. Nếu viết `$ARGUMENTS` trong tệp, phần chữ bạn gõ thêm sau `/kiem-tra-pr ...` sẽ được chèn vào đúng chỗ đó.
 4. Từ lần sau, gõ `/kiem-tra-pr` trong ô chat (có thể gõ kèm `@tệp` phía sau) rồi nhấn `Enter`. Muốn sửa hoặc xóa, chọn **Quản lý quy trình riêng** (**Mở tệp để sửa** hoặc **Xóa quy trình**). App không gửi tệp quy trình nếu phát hiện có khóa bí mật bên trong.
+
+![Nhãn Power trên ô chat và thẻ gợi ý của Hook sau khi lưu tệp](images/huong-dan/powers-hooks.png)
 
 - **Vibecode Powers (tự gợi ý theo tệp hoặc từ khóa):** nếu bạn thêm phần đầu YAML ngắn ở đầu tệp `.vibecode/workflows/<tên>.md` (gồm `title`, `triggers: [".sql", "d1"]`, `mcp: ["id-mcp-da-bat"]`, `autoActivate: true` hoặc `false`), khi bạn mở tệp khớp hoặc hỏi đúng chủ đề đó, một nhãn Power nhỏ sẽ hiện ngay phía trên ô chat (bấm ✕ để tắt cho lượt này, hoặc bấm `+` để bật Power gợi ý). Các máy chủ MCP đặt chế độ **Theo Power** trong **FDE Workbench** chỉ được nạp đúng vào những lượt có Power gọi tên chúng, giúp tiết kiệm token ở các lượt chat thường.
 - **Event Hooks cục bộ an toàn (`.vibecode/hooks.json`, tắt sẵn):** khi bạn chủ động bật `vibecode.hooks.enabled` trong cài đặt chung (hoặc chạy lệnh `/` > **Tự kiểm tra khi lưu hoặc commit (Hooks)**) trong thư mục đã tin cậy, dự án có thể khai báo kiểm tra tự động khi lưu tệp (`onSave`), khi đánh dấu xong một việc trong đặc tả (`onTaskDone`), hoặc trước khi nhờ AI viết lời commit (`onBeforeCommit`, cũng có thể chạy tay bằng **Chạy kiểm tra trước khi commit**). Hook chạy lệnh kiểm tra (`check`) luôn đối chiếu đúng danh sách lệnh và `package.json` bạn đã duyệt (0 tốn token AI); Hook nhắc AI rà soát khi lưu tệp (`onSave` + `prompt`) chỉ hiện thẻ gợi ý 1-click (**0 token** cho tới khi bạn bấm) và luôn đề xuất thay đổi ở chế độ **Ask me**.
@@ -361,6 +367,8 @@ Mọi thay đổi trên **Bàn phân vai AI** tự lưu ngay và báo **Đã lư
 - Ngay trên thẻ tiến độ ở cột trái (hoặc gõ `/live-feed`), bấm **Bảng trực tiếp AI** để mở khung theo dõi rộng rãi bên phải: xem trực tiếp dòng suy nghĩ (`thinking`) và thao tác công cụ của hai làn `Coder 1` // `Coder 2`, bấm vào tên tệp đang sửa để xem bản so sánh chỉ-đọc không khóa tệp, bấm **Tạm dừng sau bước này**, gửi thêm chỉ dẫn bổ sung cho vai sắp chạy (`@planner`, `@lane-1`, `@lane-2`, `@reviewer`), ngắt riêng một vai để làm lại trên bản sao sạch, hoặc trao đổi bàn tròn chỉ-đọc với 3 góc nhìn `@product`, `@tech`, `@risk` rồi bấm một nút để đưa kết luận vào chỉ dẫn bước tới.
 
 ![Tiến độ của đội](images/huong-dan/team-dang-chay.png)
+
+![Bảng trực tiếp Đội AI ở bước Viết code](images/huong-dan/live-feed.png)
 
 **Bước 5.** Xem kết quả. **Kiểm tra** là kết quả các lệnh kiểm tra, **Rà soát** là nhận xét của AI rà soát.
 
