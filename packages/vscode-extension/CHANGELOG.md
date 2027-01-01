@@ -2,6 +2,17 @@
 
 All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code extension are documented in this file.
 
+## [1.6.3] - 2027-01-01
+
+### Fixed
+- **Roundtable in the AI Live Feed:** Each answer was listed twice, the second time under an internal name such as "product". It is now listed once, under the name of the role.
+- **AI Live Feed header:** Two empty labels and the **Stop**, **Pause** and **Interrupt** buttons stayed visible while nothing was running. They now show only when they can be used. A roundtable can still be stopped.
+- **Roles at work:** The card in the chat counted roles that had already finished, for example "4 roles running" while one was working.
+- **`/compact`:** The summary shows headings and lists instead of raw Markdown characters.
+
+### Changed
+- **Microsoft Store package:** The `.msix` can be installed on Windows 10 version 1903 (build 18362) or later, instead of version 2004.
+
 ## [1.6.2] - 2026-12-31
 
 ### Fixed
