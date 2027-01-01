@@ -385,7 +385,7 @@ export class SidebarMessages {
       ? msg.provider
       : getConfiguredDeployProvider();
     const spec = DEPLOY_PROVIDERS[provider];
-    const result = await initDeployConfigForProvider(provider);
+    const result = await initDeployConfigForProvider(provider, typeof msg.name === "string" ? msg.name : "");
     if (!result) return;
     const install = result.missing.length ? tr` Hãy cài thêm: npm install -D ${result.missing.join(" ")}` : "";
     const plugin = result.viteConfig

@@ -3,7 +3,7 @@
   "publisher": "t4vn",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "1.6.3",
+  "version": "2.0.0",
   "license": "MIT",
   "homepage": "https://vibecode.t4vn.com",
   "repository": {
@@ -410,7 +410,7 @@
             "studio",
             "editor"
           ],
-          "default": "editor",
+          "default": "studio",
           "scope": "application",
           "enumDescriptions": [
             "%config.startIn.studio%",

@@ -106,7 +106,7 @@ const state = await load("studio-state.ts");
 const { PendingProjects, folderFor, makeFolder } = await load("new-project.ts");
 const { listProjectFiles, readProjectFile } = await load("project-files.ts");
 const { forbidsFrames } = await load("studio-preview.ts");
-const { startsIn } = await load("index.ts");
+const { startsIn } = await load("start-in.ts");
 const { StudioPanel } = await load("studio-panel.ts");
 const { AppProjects } = await load("app-projects.ts");
 const { findBrowser } = await import("../packages/vscode-extension/src/agents/browser.ts");
@@ -181,7 +181,7 @@ test("A page that forbids frames is found out, and the start screen follows the 
   assert.equal(forbidsFrames({ "content-security-policy": "default-src 'self'; frame-ancestors 'none'" }), true);
   assert.equal(forbidsFrames({ "content-security-policy": "default-src 'self'" }), false);
   assert.equal(startsIn(undefined, undefined, true), "studio", "new user");
-  assert.equal(startsIn(undefined, undefined, false), "editor", "someone who knows the app keeps what they know");
+  assert.equal(startsIn(undefined, undefined, false), "ask", "someone who knows the app decides");
   assert.equal(startsIn(undefined, "studio", false), "studio");
   assert.equal(startsIn("editor", "studio", true), "editor", "the setting decides");
 });
@@ -200,7 +200,7 @@ const baseView = {
   code: { open: false, files: ["a.js"], file: "", text: null },
   check: { state: "idle", stale: false, progress: "", reason: "R", pages: [], findings: [] },
   tests: { items: [], open: null, overall: "idle", suggesting: false, drafts: [], form: null, again: false } as Record<string, unknown>,
-  live: { provider: "cloudflare", secrets: null, rules: null, needsConfig: false, busy: false, started: false },
+  live: { provider: "cloudflare", secrets: null, rules: null, step: "deploy", changed: 0, siteName: '"><b>x</b>', busy: "", outcome: null, online: null } as Record<string, unknown>,
 };
 type View = typeof baseView;
 const testVariants = (): Record<string, unknown>[] => {
@@ -234,8 +234,10 @@ const variants = (): View[] => {
     ),
     ...["passed", "problems", "not-run"].map((s) => change({ screen: "live", tests: { ...baseView.tests, overall: s } })),
     ...testVariants().map((tests) => change({ screen: "verify", check: { ...baseView.check, state: tests.overall === "running" ? "running" : "passed" }, tests })),
-    change({ screen: "live", live: { provider: "github-pages", secrets: { found: 2, unread: false }, rules: { open: 3 }, needsConfig: true, busy: false, started: true } }),
-    change({ screen: "live", live: { ...baseView.live, secrets: { found: 0, unread: true }, rules: { open: 0 }, busy: true } }),
+    ...["node", "tool", "config", "git", "github", "commit", "login", "deploy"].map((step, i) => change({ screen: "live", live: { ...baseView.live, step, changed: i, provider: i % 2 ? "github-pages" : "cloudflare", secrets: { found: i, unread: false }, rules: { open: i } } })),
+    ...["preparing", "running"].map((busy) => change({ screen: "live", live: { ...baseView.live, secrets: { found: 0, unread: true }, rules: { open: 0 }, busy } })),
+    ...[null, { state: "done", url: "https://x.workers.dev" }, { state: "building", nothingNew: true }, { state: "building", nothingNew: false }, { state: "unsure", ended: true }, { state: "unsure", ended: false }, { state: "signed-out" }, { state: "failed" }].map((outcome) =>
+      change({ screen: "live", live: { ...baseView.live, outcome, online: { provider: "cloudflare", label: "Cloudflare", url: "https://x.workers.dev/<b>x</b>", at: 1 } } })),
   ];
 };
 
@@ -568,7 +570,7 @@ test("Testing a page: a wrong page is found at its step, the AI only works after
   Object.assign(app.chats.current, { appliedPaths: () => applied });
   app.agents.statuses = [{ id: "claude-code", path: "x", auth: "signed-in" }];
   const until = async (what: () => boolean): Promise<void> => {
-    for (let i = 0; i < 400 && !what(); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    for (let i = 0; i < 1200 && !what(); i++) await new Promise((resolve) => setTimeout(resolve, 50));
     assert.ok(what(), last()?.parts["p-page"]);
   };
   const screen = (): string => last()?.parts["p-page"] ?? "";

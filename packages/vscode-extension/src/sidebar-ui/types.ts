@@ -170,6 +170,8 @@ export interface SidebarWebviewState {
   readonly onboarding?: OnboardingViewState;
   readonly uiLanguage?: UiLanguage;
   readonly uiLanguageSetting?: UiLanguageSetting;
+  /** What the app opens with. Not there in another editor. */
+  readonly startIn?: "studio" | "editor";
   readonly postApplyCheck?: boolean;
   readonly postApplySummary?: string;
   readonly workflows?: readonly WorkflowSummary[];

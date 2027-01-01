@@ -37,6 +37,7 @@ import {
   isSuggestMemoryEnabled,
   readActiveFilePath,
 } from "./workspace-context.ts";
+import { readStartIn } from "../studio/start-in.ts";
 
 /** The page beside the editor: which tab is open, what it shows, and when it is drawn again. */
 export class SidebarPage {
@@ -278,6 +279,7 @@ export class SidebarPage {
       onboarding,
       uiLanguage: currentUiLanguage(),
       uiLanguageSetting: readUiLanguageSetting(),
+      startIn: (this.#app.globalState && readStartIn(this.#app.globalState)) ?? undefined,
     });
   }
 

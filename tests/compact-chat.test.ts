@@ -589,6 +589,7 @@ test("Round-2 (#13, #14, #15, #17): missing intermediate before-blob afterHash r
       workspaceFolders: [{ name: "pause-demo", uri: { scheme: "file", fsPath: wsDir, path: wsDir.replaceAll("\\", "/") } }],
       textDocuments: [],
       getConfiguration: (section?: string) => ({
+        inspect: () => undefined,
         get: (key: string, fallback?: unknown) => {
           const full = section ? `${section}.${key}` : key;
           if (full === "vibecode.uiLanguage") return "en";
@@ -949,7 +950,8 @@ test("Round-2 (#13, #14, #15, #17): missing intermediate before-blob afterHash r
         .map((m) => m as { type?: string; discussing?: boolean })
         .filter((m) => m?.type === "metaPatch")
         .map((m) => m.discussing);
-    await pollUntil("Roundtable turn ended", () => discussingStates().includes(true) && discussingStates().at(-1) === false);
+    // A quick turn can start and end between two updates, so "true" is not always among the states.
+    await pollUntil("Roundtable turn ended", () => discussingStates().at(-1) === false);
     assert.equal(roundtableRequests, 1, "R2-#15: Roundtable consultation must execute while Team run is paused");
     assert.equal(warningsShown.length, 0, "Paused Team run must not show busy warning on Roundtable consultation");
 

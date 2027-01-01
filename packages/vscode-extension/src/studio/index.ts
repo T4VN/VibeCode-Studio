@@ -3,19 +3,10 @@ import type { LivePreview } from "../live-preview.ts";
 import { ONBOARDING_COMPLETED_KEY } from "../onboarding.ts";
 import type { AppParts } from "../sidebar-handlers/app-parts.ts";
 import { StudioLayout, isStudioApp } from "./layout.ts";
+import { START_KEY, askForStudio, startsIn } from "./start-in.ts";
 import { STUDIO_VIEW_TYPE, StudioPanel } from "./studio-panel.ts";
 
-/** What a new user starts in. People who have had the app for longer keep what they know. */
-const START_KEY = "vibecode.startIn.v1";
 const FIRST_LAUNCH_KEY = "vibecode.firstLaunchFocused";
-
-export type StartIn = "studio" | "editor";
-
-/** The setting decides. Without it, only someone who opens the app for the first time gets Studio. */
-export function startsIn(setting: unknown, remembered: unknown, isFirstLaunch: boolean): StartIn {
-  for (const choice of [setting, remembered]) if (choice === "studio" || choice === "editor") return choice;
-  return isFirstLaunch ? "studio" : "editor";
-}
 
 export interface Studio extends vscode.Disposable {
   open(): Promise<void>;
@@ -47,7 +38,12 @@ export function createStudio(app: AppParts, context: vscode.ExtensionContext, si
       if (!isStudioApp()) return false;
       const setting = vscode.workspace.getConfiguration("vibecode").inspect<string>("startIn")?.globalValue;
       const choice = startsIn(setting, context.globalState.get(START_KEY), !context.globalState.get<boolean>(FIRST_LAUNCH_KEY));
-      await context.globalState.update(START_KEY, choice);
+      if (choice === "ask") {
+        if (!panel.hasWork) {
+          void askForStudio(context.globalState, open).catch((err: unknown) => console.error(err));
+          return false;
+        }
+      } else await context.globalState.update(START_KEY, choice);
       // A project that Studio has just made also opens in Studio.
       if (choice !== "studio" && !panel.hasWork) return false;
       await context.globalState.update(FIRST_LAUNCH_KEY, true);

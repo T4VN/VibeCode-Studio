@@ -60,6 +60,9 @@ export function runInVibecodeTerminal(
   for (const line of typeof command === "string" ? [command] : command) term.sendText(line, true);
 }
 
+/** Puts commands on screen and runs them. Studio has one of its own, which also learns how they end. */
+export type RunCommands = (name: string, commands: readonly string[], options: { readonly cwd?: vscode.Uri; readonly env?: Record<string, string> }) => unknown;
+
 const INSTALL_CF_COMMAND = "npm install -g cf";
 
 interface CfSetup {
@@ -72,7 +75,7 @@ interface CfSetup {
  * Finds Cloudflare's `cf`. It never downloads anything without asking: neither the packages of the
  * project nor `cf` itself. Null when `cf` cannot run now.
  */
-export async function prepareCf(dir: vscode.Uri | undefined, needsPackages = true): Promise<CfSetup | null> {
+export async function prepareCf(dir: vscode.Uri | undefined, needsPackages = true, run: RunCommands = runInVibecodeTerminal): Promise<CfSetup | null> {
   // The config of the project is code, and cf runs it.
   if (vscode.workspace.isTrusted === false) {
     throw new Error(tr("Hãy xác nhận tin cậy thư mục này trước khi chạy lệnh Cloudflare."));
@@ -87,7 +90,7 @@ export async function prepareCf(dir: vscode.Uri | undefined, needsPackages = tru
       { modal: true, detail: tr`App sẽ cài công cụ chính thức của Cloudflare bằng lệnh:\n\n${INSTALL_CF_COMMAND}\n\nCài xong, hãy bấm lại nút vừa rồi.` },
       tr("Cài"),
     );
-    if (answer === tr("Cài")) runInVibecodeTerminal("Install cf", INSTALL_CF_COMMAND);
+    if (answer === tr("Cài")) await run("Install cf", [INSTALL_CF_COMMAND], {});
     return null;
   }
   let install: string | undefined;
@@ -110,10 +113,11 @@ export async function runCf(
   args: string,
   dir = vscode.workspace.workspaceFolders?.[0]?.uri,
   needsPackages = true,
+  run: RunCommands = runInVibecodeTerminal,
 ): Promise<boolean> {
-  const setup = await prepareCf(dir, needsPackages);
+  const setup = await prepareCf(dir, needsPackages, run);
   if (!setup) return false;
-  runInVibecodeTerminal(name, [...(setup.install ? [setup.install] : []), `cf ${args}`], { cwd: dir, env: setup.env });
+  await run(name, [...(setup.install ? [setup.install] : []), `cf ${args}`], { cwd: dir, env: setup.env });
   return true;
 }
 
@@ -339,12 +343,13 @@ export async function confirmDeploy(label: string): Promise<boolean> {
 /** Null when the user cancels. */
 export async function initDeployConfigForProvider(
   provider: DeployProviderId,
+  siteName = "",
 ): Promise<(CreatedFiles & { readonly missing: readonly string[]; readonly viteConfig?: string }) | null> {
   const folder = vscode.workspace.workspaceFolders?.[0];
   if (!folder) {
     throw new Error(tr("Hãy mở một thư mục trước."));
   }
-  let files = buildDeployConfigFiles(provider, folder.name);
+  let files = buildDeployConfigFiles(provider, siteName || folder.name);
   // A project with a Vite config of its own keeps it: it has the plugins of React or Vue. The one
   // that this app wrote earlier can be replaced, because it left files of plain sites out.
   const found = provider === "cloudflare" ? await findViteConfig(folder.uri) : undefined;
@@ -380,13 +385,13 @@ async function missingCfPackages(root: vscode.Uri): Promise<string[]> {
   }
 }
 
-export async function runDeployProviderLogin(provider: DeployProviderId): Promise<void> {
+export async function runDeployProviderLogin(provider: DeployProviderId, run: RunCommands = runInVibecodeTerminal): Promise<void> {
   const spec = DEPLOY_PROVIDERS[provider];
   if (provider === "cloudflare") {
-    await runCf(`Vibecode ${spec.label} Login`, "auth login", undefined, false);
+    await runCf(`Vibecode ${spec.label} Login`, "auth login", undefined, false, run);
     return;
   }
-  runInVibecodeTerminal(`Vibecode ${spec.label} Login`, spec.loginCommand);
+  await run(`Vibecode ${spec.label} Login`, [spec.loginCommand], {});
 }
 
 export async function runDeployProviderDev(provider: DeployProviderId): Promise<void> {
@@ -407,10 +412,10 @@ interface DeployPlan {
 }
 
 /** Null when something has to be set up first, which the user was told. */
-async function planDeploy(provider: DeployProviderId, dir: vscode.Uri | undefined): Promise<DeployPlan | null> {
+async function planDeploy(provider: DeployProviderId, dir: vscode.Uri | undefined, run: RunCommands): Promise<DeployPlan | null> {
   const { label, buildCommand, deployCommand } = DEPLOY_PROVIDERS[provider];
   if (provider === "cloudflare") {
-    const setup = await prepareCf(dir);
+    const setup = await prepareCf(dir, true, run);
     if (!setup) return null;
     const canBuildAhead = dir && fs.existsSync(path.join(dir.fsPath, "cloudflare.config.ts"));
     // Without the config, cf finds out by itself what the project is, and builds what it needs.
@@ -429,7 +434,7 @@ async function planDeploy(provider: DeployProviderId, dir: vscode.Uri | undefine
       { modal: true, detail: tr("Trong terminal, hãy chọn tài khoản và dự án của bạn. Chỉ cần làm một lần. Xong thì bấm Đưa lên mạng lại.") },
       link,
     );
-    if (answer === link) runInVibecodeTerminal(`Vibecode ${label} Link`, "npx vercel link", { cwd: dir });
+    if (answer === link) await run(`Vibecode ${label} Link`, ["npx vercel link"], { cwd: dir });
     return null;
   }
   // GitHub builds on its own computer, and its workflow looks for keys there.
@@ -437,27 +442,29 @@ async function planDeploy(provider: DeployProviderId, dir: vscode.Uri | undefine
 }
 
 /** Every button that puts a project online. False when nothing was started. */
-export async function deployProject(provider: DeployProviderId, name: string, dir?: vscode.Uri): Promise<boolean> {
+export async function deployProject(provider: DeployProviderId, name: string, dir?: vscode.Uri, run: RunCommands = runInVibecodeTerminal): Promise<boolean> {
   const { label } = DEPLOY_PROVIDERS[provider];
   const folder = (dir && vscode.workspace.getWorkspaceFolder(dir)) ?? vscode.workspace.workspaceFolders?.[0];
   const cwd = dir ?? folder?.uri;
   if (vscode.workspace.isTrusted === false) {
     throw new Error(tr("Hãy xác nhận tin cậy thư mục này trước khi đưa lên mạng."));
   }
-  const plan = await planDeploy(provider, cwd);
+  const plan = await planDeploy(provider, cwd, run);
   if (!plan) return false;
   for (const command of folder ? plan.build : []) {
     if (!(await runBuild(folder!, command, { cwd: cwd?.fsPath, env: plan.env }))) {
       throw new Error(tr`Build bị lỗi nên chưa đưa lên ${label}. Xem chi tiết trong terminal.`);
     }
   }
+  // Of a site without a build Vercel takes every file, and these are only for the user and their AI.
+  if (cwd && provider === "vercel") fs.rmSync(path.join(cwd.fsPath, ".vercel", "output", "static", ".vibecode"), { recursive: true, force: true });
   if (!(await confirmDeploy(label))) return false;
-  runInVibecodeTerminal(name, plan.deploy, { cwd, env: plan.env });
+  await run(name, [plan.deploy], { cwd, env: plan.env });
   return true;
 }
 
-export const runDeployProviderProd = (provider: DeployProviderId): Promise<boolean> =>
-  deployProject(provider, `Vibecode ${DEPLOY_PROVIDERS[provider].label} Deploy`);
+export const runDeployProviderProd = (provider: DeployProviderId, run?: RunCommands): Promise<boolean> =>
+  deployProject(provider, `Vibecode ${DEPLOY_PROVIDERS[provider].label} Deploy`, undefined, run);
 
 /** The project's own build, so that a key it puts into the pages is found before they go online. */
 function ownBuildCommand(dir: string, willInstall: boolean): string | undefined {

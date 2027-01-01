@@ -144,6 +144,7 @@ export function chatActionsScript(state: SidebarWebviewState, en: boolean): stri
       document.getElementById("site-rules")?.addEventListener("change", (e) => post({ type: "saveSiteRules", value: e.target.value }));
       document.getElementById("post-apply-check")?.addEventListener("change", (e) => post({ type: "setPostApplyCheck", value: e.target.value === "on" }));
       document.getElementById("suggest-memory")?.addEventListener("change", (e) => post({ type: "setSuggestMemory", value: e.target.value === "on" }));
+      document.getElementById("start-in")?.addEventListener("change", (e) => post({ type: "setStartIn", value: e.target.value }));
       document.getElementById("show-usage")?.addEventListener("change", (e) => post({ type: "setShowUsage", value: e.target.value === "on" }));
       document.getElementById("vb-deploy-provider")?.addEventListener("change", (e) => post({ type: "setDeployProvider", provider: e.target.value }));
       document.querySelectorAll("[data-ui-lang-pick]").forEach((btn) =>

@@ -357,7 +357,14 @@ export function renderSettingsTab(state: SidebarWebviewState, en: boolean): stri
                   <button type="button" class="vb-lang-pill${langSetting === "auto" ? " is-on" : ""}" data-ui-lang-pick="auto" aria-pressed="${langSetting === "auto"}" title="${en ? "Auto (English)" : "Tự động (Tiếng Việt)"}">${en ? "Auto" : "Tự động"}</button>
                 </div>
               </div>
-              <div>
+              ${state.startIn ? `<div>
+                <label for="start-in">${en ? "Open the app with" : "Mở app bằng"}</label>
+                <select id="start-in">
+                  <option value="studio" ${state.startIn === "studio" ? "selected" : ""}>${en ? "Studio, one window for everything" : "Studio, một cửa sổ cho mọi việc"}</option>
+                  <option value="editor" ${state.startIn === "editor" ? "selected" : ""}>${en ? "The full editor" : "Trình soạn thảo đầy đủ"}</option>
+                </select>
+              </div>
+              ` : ""}<div>
                 <label for="show-usage">${en ? "Show tokens, estimated cost or quota below answers" : "Hiện số token, chi phí ước tính hoặc hạn mức dưới câu trả lời"}</label>
                 <select id="show-usage">
                   <option value="on" ${state.showUsage !== false ? "selected" : ""}>${en ? "On" : "Bật"}</option>

@@ -20,7 +20,22 @@
 
 </div>
 
-![Vibecode Studio sau khi đội AI thêm giỏ hàng cho trang quán cà phê: các file đã đổi bên trái, code bên phải](docs/images/huong-dan/team-da-apply.png)
+![Studio: nhắn cho AI ở bên trái, trang đang chạy ở bên phải](docs/images/huong-dan/studio-lam.png)
+
+<sub>Câu trả lời của AI và địa chỉ trang trong ảnh là ví dụ.</sub>
+
+## Mới trong 2.0: Studio
+
+Một cửa sổ đi từ ý tưởng tới trang trên mạng, không cần biết code.
+
+1. **Nói điều bạn muốn.** Chọn AI một lần, đặt tên, trang hiện ra ngay cạnh khung chat.
+2. **Chỉ vào chỗ cần sửa.** Bấm một chỗ trên trang rồi viết điều muốn đổi.
+3. **Kiểm thử.** App tự bấm thử trang như một người dùng và chỉ ra bước bị hỏng. Kịch bản xuất được sang Playwright.
+4. **Lên mạng.** App chỉ báo xong khi thật sự có địa chỉ trang.
+
+![Bước Kiểm thử: các kịch bản đã đạt](docs/images/huong-dan/studio-kiem-thu.png)
+
+Trình soạn thảo, đội AI, Autopilot, n8n và FDE Workbench vẫn còn đủ trong **Công cụ nâng cao**. Nâng cấp từ bản 1.x thì app hỏi bạn muốn dùng giao diện nào.
 
 ## Vì sao chọn Vibecode Studio?
 
@@ -57,6 +72,13 @@ code --install-extension t4vn.vibecode-studio
 
 ## Bắt đầu
 
+1. Mở app, gõ điều bạn muốn làm rồi bấm **Bắt đầu**.
+2. Chọn AI: dùng gói sẵn có, nhập API key Gemini, hoặc bắt đầu từ mẫu khi chưa có AI.
+3. Đặt tên dự án, rồi sửa trang bằng cách nhắn hoặc chỉ vào chỗ cần đổi.
+4. Bấm **Kiểm thử**, rồi **Lên mạng**.
+
+Nếu dùng trình soạn thảo đầy đủ, hoặc extension trong VS Code:
+
 1. Mở thư mục dự án.
 2. Bấm biểu tượng cây xương rồng bên trái, hoặc nhấn `Ctrl+Alt+I`.
 3. Bấm biểu tượng bánh răng ở đầu khung để mở **Cài đặt**, rồi chọn gói AI, nhập API key hoặc dùng Ollama.
@@ -70,6 +92,7 @@ Không cần tài khoản T4VN để dùng AI.
 
 | | |
 |---|---|
+| **Studio** (bản Desktop) | Ba bước **Làm**, **Kiểm thử**, **Lên mạng** trong một cửa sổ. Chỉ vào chỗ cần sửa trên trang, thử theo kịch bản bằng trình duyệt ẩn mà không tốn lượt AI, xuất test cho Playwright |
 | **Chat & `/compact`** | Hỏi về code hoặc sửa việc nhỏ, thay đổi nào cũng có bản so sánh. Dán ảnh và tệp, nhắc tệp bằng `@`, nén gọn hội thoại dài bằng `/compact` (giữ nguyên Hoàn tác), chạy nhiều tab chat cùng lúc và gộp 3 chiều Patience an toàn (kèm **Trọng tài gộp AI** kiểm chứng neo tùy chọn) |
 | **Bạn chọn quyền của AI** | Chỉ lập kế hoạch, hỏi trước mỗi thay đổi, hoặc tự áp dụng và có nút hoàn tác. Tệp bí mật, cấu hình tự chạy, đặc tả, hooks, bộ Eval, tệp chỉ dẫn AI và tệp do AI Trọng tài gộp vẫn luôn chờ bạn bấm |
 | **Kiểm tra sau áp dụng & Hooks** | Chạy bộ lệnh test, typecheck, AI Eval cục bộ hoặc UI Check đã duyệt sau khi áp dụng tệp, kèm **Event Hooks cục bộ an toàn** tùy chọn (`.vibecode/hooks.json` khi lưu tệp, xong việc hoặc trước khi commit) |

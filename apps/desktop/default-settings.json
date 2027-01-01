@@ -2,6 +2,7 @@
   "telemetry.telemetryLevel": "off",
   "workbench.colorTheme": "Default Dark Modern",
   "window.commandCenter": false,
+  "update.showReleaseNotes": false,
   "zenMode.fullScreen": false,
   "zenMode.centerLayout": false,
   "zenMode.silentNotifications": false,

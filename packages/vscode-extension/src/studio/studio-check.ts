@@ -1,12 +1,9 @@
-import { DEPLOY_PROVIDERS, type DeployProviderId } from "@vibecode/deployers";
 import { tr } from "@vibecode/studio-ui";
 import fs from "node:fs";
 import path from "node:path";
 import { configuredBrowserPath } from "../agents/agent-controller.ts";
 import { findSite } from "../agents/site-server.ts";
 import { runUiCheck } from "../agents/ui-check.ts";
-import { getConfiguredDeployProvider, scanWorkspaceForDeploySecrets } from "../deploy-debug.ts";
-import { checkOpenSite, readSiteRules } from "../site-rules.ts";
 import type { FlowFile } from "../ui-testing/flow-file.ts";
 import { type FlowResult, runFlows } from "../ui-testing/flow-runner.ts";
 import { projectPrint } from "./project-files.ts";
@@ -154,50 +151,3 @@ export class StudioCheck {
     this.#stop?.abort();
   }
 }
-
-/** What to know before the project goes online. */
-export class StudioLive {
-  readonly #changed: () => void;
-  #secrets: StudioView["live"]["secrets"] = null;
-  #rules: StudioView["live"]["rules"] = null;
-  #run = 0;
-  busy = false;
-  started = false;
-
-  constructor(changed: () => void) {
-    this.#changed = changed;
-  }
-
-  view(root: string | undefined): StudioView["live"] {
-    const provider = getConfiguredDeployProvider();
-    return { provider, secrets: this.#secrets, rules: this.#rules, needsConfig: needsConfig(root, provider), busy: this.busy, started: this.started };
-  }
-
-  /** Reads the files of the project. Nothing leaves this computer. */
-  async look(): Promise<void> {
-    const run = ++this.#run;
-    this.#secrets = null;
-    const category = readSiteRules();
-    const [scan, site] = await Promise.all([scanWorkspaceForDeploySecrets(), category ? checkOpenSite(category) : null]);
-    if (run !== this.#run) return;
-    this.#secrets = { found: scan.findings.length, unread: scan.truncated || scan.skipped.length > 0 };
-    this.#rules = site && { open: site.findings.length };
-    this.#changed();
-  }
-
-  async do(work: () => Promise<boolean | void>): Promise<void> {
-    if (this.busy) return;
-    this.busy = true;
-    this.#changed();
-    try {
-      if ((await work()) === true) this.started = true;
-    } finally {
-      this.busy = false;
-      this.#changed();
-    }
-  }
-}
-
-/** The other places find out by themselves what the project is. GitHub only builds what its workflow says. */
-const needsConfig = (root: string | undefined, provider: DeployProviderId): boolean =>
-  provider === "github-pages" && !!root && !fs.existsSync(path.join(root, ...DEPLOY_PROVIDERS[provider].configHint.split("/")));

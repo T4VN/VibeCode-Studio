@@ -2,6 +2,22 @@
 
 All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code extension are documented in this file.
 
+## [2.0.0] - 2027-01-01
+
+### Added
+- **Studio (`vibecode.openStudio`):** One window from an idea to a page online, in three steps: **Build**, **Test** and **Deploy**. The desktop app opens with it. In VS Code, Cursor and Windsurf it opens with the command **Vibecode: Open Studio**.
+- **Connect an AI in Studio:** Choose a CLI you are signed in to, install or sign in to one, or enter a Gemini API key that is tried before it is saved. A project can also start from a template without an AI.
+- **Point at what to change:** Click a place on the running page and it goes along with your message. Works with the keyboard too.
+- **Page tests:** Steps in `.vibecode/ui-flows/*.yaml` that the app does in a hidden browser without an AI, with a picture of the last step. The AI can suggest tests and fix what failed, but cannot change the tests. They can be exported for Playwright.
+- **Deploy step by step:** Studio shows one button for what is still missing (tool, configuration, sign-in, GitHub repository, commit). It says that the page is online only when the command succeeded and printed an address of the chosen provider.
+
+### Changed
+- **After an update from 1.x** the desktop app asks once whether to use the new interface. Chats, settings and API keys stay. It can be changed under **Settings > Open the app with** (`vibecode.startIn`).
+
+### Fixed
+- **After an update,** the editor no longer opens the release notes of VS Code, which have nothing to do with this app.
+- **Vercel:** The `.vibecode` folder with notes and tests is left out of what goes online.
+
 ## [1.6.3] - 2027-01-01
 
 ### Fixed

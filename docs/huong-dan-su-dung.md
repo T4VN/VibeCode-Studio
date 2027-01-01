@@ -2,7 +2,7 @@
 
 Tài liệu này dành cho người dùng bản Desktop. Phần Vibecode trong app theo ngôn ngữ của máy: máy dùng tiếng Việt thì app hiện tiếng Việt, còn lại là tiếng Anh. Muốn đổi, vào **Cài đặt** (**Settings**) và chọn **Ngôn ngữ giao diện** (**Interface language**). Menu chung của trình soạn thảo (File, Edit...) vẫn là tiếng Anh, nên bài giữ nguyên tên để bạn dễ tìm.
 
-> Ảnh trong bài chụp từ app thật trên Windows, với dự án mẫu `quan-ca-phe`. Email trong ảnh đã đổi thành `ban@example.com`. Câu trả lời AI bạn nhận được sẽ khác.
+> Ảnh trong bài chụp từ app thật trên Windows, với dự án mẫu `quan-moc` và `quan-ca-phe`. Email, câu trả lời của AI và địa chỉ trang trong ảnh của Studio là ví dụ, nên bạn sẽ thấy khác.
 
 ## Mục lục
 
@@ -27,6 +27,66 @@ Tài liệu này dành cho người dùng bản Desktop. Phần Vibecode trong a
 19. [Gặp lỗi thì làm gì](#19-gặp-lỗi-thì-làm-gì)
 
 ## 1. Bắt đầu nhanh
+
+Từ bản 2.0.0, app mở bằng **Studio**: một cửa sổ đi từ ý tưởng tới trang trên mạng, không cần biết code. Ai quen trình soạn thảo thì vẫn dùng được như cũ.
+
+### Studio: từ ý tưởng tới trang trên mạng
+
+![Màn hình đầu của Studio: ô Bạn muốn làm gì và bốn gợi ý](images/huong-dan/studio-bat-dau.png)
+
+1. **Nói điều bạn muốn.** Gõ vào ô **Bạn muốn làm gì?** hoặc chọn một gợi ý, rồi bấm **Bắt đầu**. Có dự án rồi thì bấm **Mở dự án có sẵn**.
+2. **Chọn AI.** Chỉ làm một lần. Bấm **Dùng** ở AI đã đăng nhập, **Cài** hoặc **Đăng nhập** nếu chưa có, hoặc **Nhập API key** để dùng Gemini; app thử key trước khi lưu. Chưa có AI nào thì bấm **Dùng mẫu, chưa cần AI**.
+3. **Đặt tên dự án.** App tự tạo thư mục, bấm **Đổi chỗ** nếu muốn để nơi khác. Ô **Tự áp dụng thay đổi của AI** cho AI sửa tệp mà không chờ bạn bấm; bạn vẫn hoàn tác được.
+4. **Làm.** Trang hiện bên phải, khung chat bên trái. Nhắn điều muốn sửa, xem **Xem khác biệt** rồi bấm **Áp dụng**.
+5. **Kiểm thử.** App tự bấm thử trang như một người dùng.
+6. **Lên mạng.** Chọn nơi đặt trang rồi bấm **Đưa lên mạng**.
+
+Ba bước **Làm**, **Kiểm thử** và **Lên mạng** nằm ở giữa phía trên. Bạn đi lại tùy ý, không phải theo thứ tự.
+
+### Làm: nhắn, hoặc chỉ vào chỗ cần sửa
+
+![Bước Làm: chat bên trái, trang đang chạy bên phải](images/huong-dan/studio-lam.png)
+
+Bấm **Chỉ vào chỗ cần sửa**, rồi bấm một chỗ trên trang. Chỗ đó được gắn vào tin nhắn, kèm vài gợi ý có sẵn, để bạn chỉ cần viết "chữ to hơn" mà AI vẫn hiểu là chữ nào. Dùng bàn phím thì nhấn `Tab` để đổi chỗ, `Enter` để chọn, `Esc` để thôi. Nội dung của chỗ đó chỉ gửi cho AI khi bạn gửi tin nhắn.
+
+Các nút bên cạnh xem trang ở cỡ máy tính, cỡ điện thoại, tải lại, hoặc mở trong trình duyệt. **Xem code** cho đọc các tệp của dự án.
+
+### Kiểm thử: trang có chạy đúng không
+
+![Bước Kiểm thử: các kịch bản đã đạt](images/huong-dan/studio-kiem-thu.png)
+
+Mỗi kịch bản là một điều trang phải làm đúng, ví dụ: bấm Đặt hàng thì thấy lời cảm ơn. Bấm **Bắt đầu thử**, app mở trang bằng trình duyệt ẩn, tìm lỗi chung rồi làm từng kịch bản. Việc thử này không dùng AI. App dùng Chrome hoặc Edge có sẵn trên máy.
+
+- **Đề xuất điều cần kiểm thử:** gửi code của trang cho AI để viết kịch bản, tốn một lượt AI. Bạn xem lại rồi mới lưu.
+- **Tự viết:** chọn từng bước trong danh sách, không cần viết code.
+- **Chưa đạt:** bấm vào kịch bản để xem hỏng ở bước nào, kèm ảnh. **Nhờ AI sửa** gửi báo cáo đó cho AI; AI không được sửa kịch bản.
+- **Chưa thử được** không tính là đạt. Bấm vào để xem lý do.
+- **Xuất cho Playwright:** tạo tệp test để đội kỹ thuật chạy bằng Playwright.
+
+Kịch bản nằm trong `.vibecode/ui-flows/`, lưu cùng dự án bằng Git được.
+
+### Lên mạng: địa chỉ cho người khác xem
+
+![Bước Lên mạng: trang đã lên mạng, có địa chỉ và nút Xem trang](images/huong-dan/studio-len-mang.png)
+
+Chọn **Nơi đặt trang**. App xem máy và dự án còn thiếu gì, rồi chỉ hiện một nút cho việc tiếp theo: cài công cụ, **Tạo cấu hình**, **Đăng nhập**, cuối cùng là **Đưa lên mạng**. Với Cloudflare, bạn đặt **Tên trang** trước khi tạo cấu hình; tên này nằm trong địa chỉ.
+
+- Lệnh chạy trong terminal bên dưới. Nếu nó hỏi, hãy trả lời ở đó. Bấm **Dừng** để ngừng.
+- **Trang đã lên mạng** chỉ hiện khi lệnh chạy xong, không lỗi, và app thấy địa chỉ của đúng nơi bạn chọn. Bấm **Xem trang** hoặc **Chép địa chỉ**.
+- **Chưa xác nhận được trang đã lên mạng** nghĩa là app không chắc. Hãy đọc kết quả trong terminal.
+- **GitHub Pages** nhận trang qua Git: app dẫn bạn đưa dự án lên GitHub và lưu phần còn thiếu. GitHub còn phải dựng trang, nên hãy xem kết quả ở **Mở trang Actions**.
+
+Chưa kiểm thử vẫn đưa lên được. Trước khi đưa lên, app luôn quét khóa bí mật và hỏi lại nếu thấy ([mục 12](#12-tab-đăng-web-debug-xem-trước-đưa-lên-mạng)).
+
+### Công cụ nâng cao và giao diện cũ
+
+Nút ba gạch ở góc phải mở **Công cụ nâng cao**: đội AI, n8n, lịch chạy, FDE Workbench, **Mở trình soạn thảo** và **Mở Cài đặt**. Đang ở trình soạn thảo, bấm **Về Studio** ở góc trái dưới cùng để quay lại.
+
+Nâng cấp từ bản 1.x, app hỏi một lần: **Dùng giao diện mới** hay **Giữ giao diện cũ**. Chat, cài đặt và API key giữ nguyên dù chọn bên nào. Muốn đổi, vào **Cài đặt** và chọn **Mở app bằng**.
+
+### Dùng trình soạn thảo đầy đủ
+
+Các mục từ đây trở đi nói về trình soạn thảo đầy đủ. Từ Studio, mở nó bằng **Công cụ nâng cao > Mở trình soạn thảo**.
 
 1. Mở app, chọn **File > Open Folder** và mở thư mục dự án.
 2. Bấm biểu tượng cây xương rồng ở cột bên trái, hoặc nhấn `Ctrl+Alt+I`.
@@ -806,6 +866,9 @@ Trên macOS, `Ctrl+Alt+I` và `Ctrl+Alt+D` đổi thành `Cmd+Alt+I` và `Cmd+Al
 
 | Hiện tượng | Cách xử lý |
 |---|---|
+| Studio báo **Chưa đưa lên được** | Bấm **Xem terminal** để đọc lý do. Hay gặp nhất là chưa đăng nhập hoặc tên trang đã có người dùng |
+| Studio báo **Trang này không cho hiện trong Studio** | Trang tự chặn việc hiện trong khung. Bấm **Mở trong trình duyệt**; bước Kiểm thử vẫn chạy được |
+| Kiểm thử báo **Chưa thử được** | Bấm vào để xem lý do. Máy cần có Chrome hoặc Edge |
 | `Chưa có API key cho ...` | Bấm **Nhập API key** và chọn đúng nhà cung cấp đang dùng. Nếu máy đã đăng nhập một AI như Claude Code, app sẽ hỏi có dùng AI đó không |
 | `Chưa cài ...` | Cài CLI trong **Cài đặt**, rồi bấm **Kiểm tra** |
 | Đã cài CLI mà app không thấy | Khởi động lại app. Nếu vẫn không thấy, tìm `vibecode.agents` trong cài đặt chung và điền đường dẫn đầy đủ |

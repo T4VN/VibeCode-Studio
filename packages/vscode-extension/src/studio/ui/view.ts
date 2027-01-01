@@ -1,4 +1,5 @@
 import type { DeployProviderId, Starter } from "@vibecode/deployers";
+import type { DeployOutcome } from "../../deploy-result.ts";
 import type { FlowForm } from "../studio-flows.ts";
 import type { CheckState, StudioScreen } from "../studio-state.ts";
 
@@ -120,8 +121,14 @@ export interface StudioView {
     readonly secrets: { readonly found: number; readonly unread: boolean } | null;
     /** Null when the project has no website rules turned on. */
     readonly rules: { readonly open: number } | null;
-    readonly needsConfig: boolean;
-    readonly busy: boolean;
-    readonly started: boolean;
+    /** What the main button does: the first thing that is still missing, or the way online. */
+    readonly step: "node" | "tool" | "config" | "git" | "github" | "commit" | "login" | "deploy";
+    /** Files that are not in a commit yet. */
+    readonly changed: number;
+    readonly siteName: string;
+    /** `running`: a command is at work in the terminal. */
+    readonly busy: "" | "preparing" | "running";
+    readonly outcome: DeployOutcome | null;
+    readonly online: { readonly provider: DeployProviderId; readonly label: string; readonly url: string; readonly at: number } | null;
   };
 }

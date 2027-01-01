@@ -8,7 +8,7 @@ import { CLI_INFO } from "../agents/cli-locator.ts";
 import { API_AGENT_IDS, type ApiAgentId, type CliAgentId, isApiAgentId, isCliAgentId } from "../agents/types.ts";
 import { findSite } from "../agents/site-server.ts";
 import { alwaysAsks } from "../agents/workspace-copy.ts";
-import { runDeployProviderLogin, runDeployProviderProd, setConfiguredDeployProvider, getConfiguredDeployProvider } from "../deploy-debug.ts";
+import { setConfiguredDeployProvider, getConfiguredDeployProvider } from "../deploy-debug.ts";
 import { createProjectFiles } from "../diff-apply.ts";
 import { currentUiLanguage } from "../i18n.ts";
 import type { LivePreview } from "../live-preview.ts";
@@ -28,8 +28,9 @@ import { PLAYWRIGHT_FILE, exportPlaywright } from "../ui-testing/playwright-expo
 import { type StudioLayout, isStudioApp } from "./layout.ts";
 import { PendingProjects, folderFor, makeFolder, projectsHome } from "./new-project.ts";
 import { hasSecretFile, listProjectFiles, readPicture, readProjectFile } from "./project-files.ts";
-import { type SavedCheck, StudioCheck, StudioLive, overallState } from "./studio-check.ts";
+import { type SavedCheck, StudioCheck, overallState } from "./studio-check.ts";
 import { StudioFlows } from "./studio-flows.ts";
+import { type SavedOnline, StudioLive } from "./studio-live.ts";
 import { readPicked, suggestionsFor } from "./element-picker.ts";
 import { StudioPreview } from "./studio-preview.ts";
 import { type StudioScreen, cleanIdea, cleanName, guessProjectName, holdsSecret, isProjectScreen, isStudioScreen, matchStarter } from "./studio-state.ts";
@@ -58,6 +59,8 @@ interface Saved {
   readonly check?: SavedCheck;
   /** The user knows that tests use the real server of this project, which has keys. */
   readonly secretsOk?: boolean;
+  /** Where the last version went that is known to be online. */
+  readonly online?: SavedOnline;
 }
 
 const openRoot = (): string | undefined => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
@@ -118,7 +121,7 @@ export class StudioPanel implements vscode.Disposable {
       draw,
     );
     this.#flows = new StudioFlows(draw);
-    this.#live = new StudioLive(draw);
+    this.#live = new StudioLive(draw, (online) => this.#save({ online }));
     this.#pending = new PendingProjects(state);
     this.#starters = new ProjectStarters(state);
     this.#ends.push(
@@ -128,6 +131,8 @@ export class StudioPanel implements vscode.Disposable {
         // A CLI signs in through the browser. The user comes back from there.
         const focus = vscode.window.onDidChangeWindowState?.(({ focused }) => {
           if (focused && this.#panel && this.#screen === "connect" && Date.now() - this.#checkedAt > LOOK_AGAIN_MS) void this.#checkAis();
+          // The same for Git, GitHub and the tools of the places for a page.
+          if (focused && this.#panel && this.#screen === "live") void this.#live.lookAtTools(openRoot());
         });
         return () => focus?.dispose();
       })(),
@@ -224,7 +229,7 @@ export class StudioPanel implements vscode.Disposable {
     });
     void this.#readRecent();
     void this.resume().catch((err: unknown) => this.#say(err instanceof Error ? err.message : String(err)));
-    if (this.#screen === "live") void this.#live.look();
+    if (this.#screen === "live") void this.#live.look(root);
     this.#flows.look(root);
     if (root) this.#check.restore(root);
     this.#look();
@@ -268,7 +273,7 @@ export class StudioPanel implements vscode.Disposable {
     this.#codeOpen = false;
     this.#notice = null;
     if (isProjectScreen(screen)) void this.#save({ screen });
-    if (screen === "live") void this.#live.look().catch((err: unknown) => this.#say(String(err)));
+    if (screen === "live") void this.#live.look(openRoot()).catch((err: unknown) => this.#say(String(err)));
     if (screen === "build") this.#look();
     this.#wanted = null;
     this.#needsAi = false;
@@ -710,14 +715,16 @@ export class StudioPanel implements vscode.Disposable {
         return this.#app.page.refresh();
       case "typed":
         if (msg.what === "name") this.#name = cleanName(value);
+        if (msg.what === "siteName") this.#live.siteName = cleanName(value);
         return this.refresh();
       case "change":
         if (msg.what === "starter" && isStarterId(value)) this.#starter = value;
         if (msg.what === "stepAction") this.#flows.fill((msg.fields ?? {}) as Record<string, unknown>);
         if (msg.what === "auto") this.#auto = value === "true";
         if (msg.what === "provider" && isDeployProviderId(value)) {
-          this.#live.started = false;
           await setConfiguredDeployProvider(value);
+          this.refresh();
+          return this.#live.choose(root);
         }
         return this.refresh();
       case "otherPlace": {
@@ -845,11 +852,32 @@ export class StudioPanel implements vscode.Disposable {
       case "stopCheck":
         return this.#check.stop();
       case "deploy":
-        return this.#live.do(() => runDeployProviderProd(getConfiguredDeployProvider()));
-      case "deployConfig":
-        return this.#live.do(() => messages.deployInitConfig({ provider: getConfiguredDeployProvider() }));
+      case "deployTool":
       case "deployLogin":
-        return runDeployProviderLogin(getConfiguredDeployProvider());
+      case "deployConfig":
+        return this.#deploy(type, root);
+      case "stopDeploy":
+        return this.#live.stop();
+      case "openOnline": {
+        const url = this.#saved.online?.url;
+        return url ? void (await vscode.env.openExternal(vscode.Uri.parse(url))) : undefined;
+      }
+      case "copyOnline":
+        if (!this.#saved.online) return;
+        await vscode.env.clipboard.writeText(this.#saved.online.url);
+        return this.#say(tr("Đã chép địa chỉ trang."));
+      case "openActions":
+        return this.#live.actionsPage ? void (await vscode.env.openExternal(vscode.Uri.parse(this.#live.actionsPage))) : undefined;
+      case "getNode":
+        return void (await vscode.env.openExternal(vscode.Uri.parse("https://nodejs.org/")));
+      case "getGit":
+        return void (await vscode.env.openExternal(vscode.Uri.parse("https://git-scm.com/downloads")));
+      case "toGithub":
+        // The editor's own way: it asks for the account, the name and who can see it.
+        await run("github.publish");
+        return this.#live.lookAtTools(root);
+      case "toGit":
+        return this.#leaveFor(() => run("workbench.view.scm"));
       case "theme":
         return void (await run("workbench.action.toggleLightDarkThemes"));
       case "settings":
@@ -858,6 +886,25 @@ export class StudioPanel implements vscode.Disposable {
         return this.#leaveFor(() => undefined);
       case "tool":
         return this.#openTool(String(msg.tool ?? ""));
+    }
+  }
+
+  async #deploy(type: string, root: string | undefined): Promise<void> {
+    if (vscode.workspace.isTrusted === false) return this.#say(tr("Hãy xác nhận tin cậy thư mục này trước khi đưa lên mạng."), "trust", tr("Xem lựa chọn"));
+    this.#notice = null;
+    try {
+      if (type === "deployTool") await this.#live.install(root);
+      else if (type === "deployLogin") await this.#live.login(root);
+      else if (type === "deployConfig") {
+        await this.#live.config(() => this.#app.messages.deployInitConfig({ provider: getConfiguredDeployProvider(), name: this.#live.siteName }));
+        await this.#live.lookAtTools(root);
+      } else {
+        await this.#live.deploy();
+        // The terminal only takes room once it is known that the page is online.
+        if (isStudioApp() && this.#live.isOnline) await vscode.commands.executeCommand("workbench.action.closePanel");
+      }
+    } catch (err) {
+      return this.#say(err instanceof Error ? err.message : String(err), "terminal", tr("Xem chi tiết"));
     }
   }
 
@@ -1021,7 +1068,7 @@ export class StudioPanel implements vscode.Disposable {
       code: { open: this.#codeOpen, files, file, text: file && root ? readProjectFile(root, file) : null },
       check: this.#check.state,
       tests: this.#testsView(),
-      live: this.#live.view(root),
+      live: this.#live.view(root, this.#saved.online),
     };
   }
 

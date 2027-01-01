@@ -56,6 +56,7 @@ import { AppProjects } from "./studio/app-projects.ts";
 import { isSpecKind, isSpecPart, markTaskWithMeta, specDirOf } from "./specs.ts";
 import { buildFixPrompt, describeTerminalFailure } from "./terminal-failure.ts";
 import { guideUrl } from "./webview-ui-kit.ts";
+import { saveStartIn } from "./studio/start-in.ts";
 
 export class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
   readonly app: AppParts;
@@ -222,6 +223,11 @@ export class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         await vscode.workspace
           .getConfiguration("vibecode")
           .update("suggestMemory", Boolean(msg.value), vscode.ConfigurationTarget.Global);
+        await this.app.page.refresh();
+        break;
+      }
+      case "setStartIn": {
+        if (this.app.globalState && (msg.value === "studio" || msg.value === "editor")) await saveStartIn(this.app.globalState, msg.value);
         await this.app.page.refresh();
         break;
       }
