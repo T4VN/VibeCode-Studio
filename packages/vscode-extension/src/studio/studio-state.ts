@@ -22,6 +22,8 @@ export interface PendingProject {
   readonly folder: string;
   /** Null: the folder stays empty until the AI writes something. */
   readonly starter: StarterId | null;
+  /** The wish goes to the AI as soon as the folder is open and trusted. Otherwise it waits in the message box. */
+  readonly send: boolean;
   readonly at: number;
 }
 
@@ -84,8 +86,3 @@ export function freeFolderName(name: string, taken: (folder: string) => boolean)
 export const holdsSecret = (idea: string): boolean => scanFilesForLeakedSecrets([{ path: "idea.txt", content: idea }]).length > 0;
 
 export type CheckState = "idle" | "running" | "passed" | "problems" | "not-run";
-
-/** How far the cactus has grown. */
-export type Growth = 1 | 2 | 3;
-export const growthOf = (pageRuns: boolean, check: CheckState, stale: boolean): Growth =>
-  !pageRuns ? 1 : check === "passed" && !stale ? 3 : 2;

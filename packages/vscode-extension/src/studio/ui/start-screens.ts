@@ -29,24 +29,35 @@ const AI_STATE: Readonly<Record<AiRow["state"], () => { readonly action: string;
   missing: () => ({ action: "aiInstall", label: tr("Cài"), note: tr("Chưa cài trên máy này") }),
   "signed-out": () => ({ action: "aiLogin", label: tr("Đăng nhập"), note: tr("Chưa đăng nhập") }),
   "signed-in": () => ({ action: "aiUse", label: tr("Dùng"), note: tr("Đã đăng nhập") }),
+  ready: () => ({ action: "aiUse", label: tr("Dùng"), note: "" }),
   unknown: () => ({ action: "aiCheck", label: tr("Kiểm tra lại"), note: tr("Chưa rõ đã đăng nhập chưa") }),
 };
+
+/** A key of the user's own, tried before it is kept. */
+function keyRow({ key }: StudioView): string {
+  const about = `<div class="grow"><strong>${tr("Gemini bằng API key")}</strong><span class="muted">${tr("Key lưu trong kho khóa của máy, chỉ gửi tới Google.")}</span></div>`;
+  if (!key.open) return `<div class="ai">${about}${button("aiKey", tr("Nhập API key"))}</div>`;
+  return `<div class="ai">${about}${button("getKey", tr("Lấy key"), "line", {}, "globe")}
+<div class="field full"><label for="key">${tr("API key của Gemini")}</label><input id="key" type="password" maxlength="400" autocomplete="off" spellcheck="false" data-enter="tryKey" autofocus>
+${key.error ? notice(key.error, "bad") : ""}
+<div class="row">${key.busy ? notice(tr("Đang thử key với Google")) : button("tryKey", tr("Thử và dùng key"), "main", { from: "key" })}</div></div></div>`;
+}
 
 export function connectScreen(view: StudioView): string {
   const rows = view.ais
     .map((ai) => {
       const { action, label, note } = AI_STATE[ai.state]();
-      const end = action ? button(action, label, ai.state === "signed-in" ? "main" : "line", { ai: ai.id }) : `<span class="muted" role="status">${label}</span>`;
-      return `<div class="ai"><div class="grow"><strong>${escapeHtml(ai.name)}</strong><span class="muted">${escapeHtml(note ? `${ai.hint}. ${note}.` : ai.hint)}</span></div>${end}</div>`;
+      const end = action ? button(action, label, ai.state === "signed-in" || ai.state === "ready" ? "main" : "line", { ai: ai.id }) + (ai.state === "unknown" ? button("aiLogin", tr("Đăng nhập"), "quiet", { ai: ai.id }) : "") : `<span class="muted" role="status">${label}</span>`;
+      return `<div class="ai"><div class="grow"><strong>${escapeHtml(ai.name)}</strong><span class="muted">${escapeHtml([ai.hint, note].filter(Boolean).join(". "))}</span></div>${end}</div>`;
     })
     .join("");
   const kept = view.idea ? `<div class="kept">${svgIcon("check", 18)}<span>${tr("Đã giữ yêu cầu của bạn:")} <strong>${escapeHtml(view.idea)}</strong></span></div>` : "";
   return `<div class="col wide">
 ${kept}
-<div><h1>${tr("Chọn AI sẽ làm việc này")}</h1><p class="muted">${tr("Chỉ cần làm một lần. Đăng nhập xong, bấm Dùng để đi tiếp.")}</p></div>
+<div><h1>${tr("Chọn AI sẽ làm việc này")}</h1><p class="muted">${tr("Chỉ cần làm một lần. Kết nối xong, app tự đi tiếp.")}</p></div>
 <div class="card">${rows}
-<div class="ai"><div class="grow"><strong>${tr("Gemini, OpenAI hoặc Claude bằng API key")}</strong><span class="muted">${tr("Key lưu trong kho khóa của máy, chỉ gửi tới đúng nhà cung cấp.")}</span></div>${button("aiKey", tr("Nhập API key"))}</div>
-<div class="ai"><div class="grow"><strong>${tr("AI khác")}</strong><span class="muted">${tr("Ollama, OpenCode, Kiro, Copilot và AI của riêng bạn")}</span></div>${button("settings", tr("Mở Cài đặt"))}</div>
+${keyRow(view)}
+<div class="ai"><div class="grow"><strong>${tr("AI khác")}</strong><span class="muted">${tr("OpenAI hoặc Claude bằng API key, Ollama, OpenCode, Kiro, Copilot và AI của riêng bạn")}</span></div>${button("settings", tr("Mở Cài đặt"))}</div>
 </div>
 <div class="row spread">${view.hasFolder ? button("backToProject", tr("Quay lại"), "quiet", {}, "arrowLeft") : button("goHome", tr("Quay lại"), "quiet", {}, "arrowLeft")}
 ${view.hasFolder ? "" : button("useTemplate", tr("Dùng mẫu, chưa cần AI"), "quiet link")}</div>
@@ -59,13 +70,14 @@ export function nameScreen(view: StudioView): string {
     .join("");
   const starter = view.starters.find((s) => s.id === view.starter);
   const template = view.withAi
-    ? `<p class="muted">${tr("Thư mục mới sẽ trống. Yêu cầu của bạn nằm sẵn trong ô nhắn cho AI.")} <button type="button" class="inline" data-a="useTemplate">${tr("Bắt đầu từ mẫu có sẵn")}</button></p>`
+    ? `<p class="muted">${tr("Tạo xong, AI làm ngay theo yêu cầu của bạn.")} <button type="button" class="inline" data-a="useTemplate">${tr("Bắt đầu từ mẫu có sẵn")}</button></p>`
     : `<div class="field"><label for="starter">${tr("Mẫu có sẵn")}</label><select id="starter" data-change="starter">${options}</select><p class="muted">${escapeHtml(starter?.hint ?? "")}</p></div>`;
   return `<div class="col">
 <h1>${tr("Đặt tên cho dự án")}</h1>
 <div class="field"><label for="pname">${tr("Tên dự án")}</label><input id="pname" type="text" maxlength="60" value="${escapeHtml(view.name)}" data-typed="name" data-enter="create" autofocus>
 <p class="muted">${tr("App tự tạo thư mục:")} <span class="path">${escapeHtml(view.folder)}</span> <button type="button" class="inline" data-a="otherPlace">${tr("Đổi chỗ")}</button></p></div>
 ${template}
+<label class="check" for="auto"><input id="auto" type="checkbox" data-change="auto"${view.auto ? " checked" : ""}><span><strong>${tr("Tự áp dụng thay đổi của AI")}</strong><span class="muted">${tr("AI sửa tệp trong dự án này mà không chờ bạn bấm. Bạn vẫn hoàn tác được. Tệp có thể tự chạy lệnh trên máy luôn chờ bạn bấm.")}</span></span></label>
 <div class="row">${view.creating ? notice(tr("Đang tạo dự án")) : button("create", view.withAi ? tr("Tạo dự án") : tr("Tạo từ mẫu"), "main", { from: "pname" })}${button("goHome", tr("Quay lại"), "quiet")}</div>
 </div>`;
 }

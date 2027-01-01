@@ -236,7 +236,7 @@ export class SidebarPage {
       ecosystem,
       isBusy: chat.isBusy,
       strixOptIn: this.strixOptIn,
-      agentSettings: readAgentSettings(),
+      agentSettings: { ...readAgentSettings(), chatPermission: this.#app.chats.permission },
       cliStatuses: this.#app.agents.statuses,
       agentModels: this.#app.agents.models,
       cliUsage: this.#app.agents.dailyUsage,

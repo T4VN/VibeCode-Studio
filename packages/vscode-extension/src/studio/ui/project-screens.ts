@@ -1,8 +1,7 @@
 import { DEPLOY_PROVIDERS, DEPLOY_PROVIDER_IDS } from "@vibecode/deployers";
 import { tr } from "@vibecode/studio-ui";
 import { escapeHtml, svgIcon } from "../../webview-ui-kit.ts";
-import { growthOf } from "../studio-state.ts";
-import { button, cactus, iconButton, markLine, notice } from "./parts.ts";
+import { button, iconButton, logo, markLine, notice } from "./parts.ts";
 import type { ChatRow, StudioView } from "./view.ts";
 
 /** With a project: making it, checking it, and putting it online. */
@@ -10,10 +9,12 @@ import type { ChatRow, StudioView } from "./view.ts";
 function chatRow(row: ChatRow, busy: boolean): string {
   if (row.role === "user") return `<div class="you">${row.html}</div>`;
   const open = row.files.filter((file) => !file.applied);
+  // The rest went in by itself, so it has to be said why these did not.
+  const waits = open.length > 0 && open.every((file) => file.risky);
   const files = row.files.length
-    ? `<div class="files"><strong>${open.length ? tr`Thay đổi đề xuất: ${row.files.length} tệp` : tr`Đã áp dụng ${row.files.length} tệp`}</strong><ul>${row.files
+    ? `<div class="files"><strong>${waits ? tr`Chờ bạn bấm Áp dụng: ${open.length} tệp` : open.length ? tr`Thay đổi đề xuất: ${row.files.length} tệp` : tr`Đã áp dụng ${row.files.length} tệp`}</strong><ul>${row.files
         .map((file) => `<li>${file.applied ? svgIcon("check", 14) : '<span class="dot still"></span>'} ${escapeHtml(file.path)}</li>`)
-        .join("")}</ul>${
+        .join("")}</ul>${waits ? `<span class="muted">${tr("Tệp loại này có thể tự chạy lệnh trên máy, chứa bí mật hoặc đổi cách AI làm việc, nên app không bao giờ tự áp dụng.")}</span>` : ""}${
         open.length
           ? `<div class="row">${busy ? "" : button("apply", tr("Áp dụng"), "main", { index: row.index })}${button("diff", tr("Xem khác biệt"), "quiet", { index: row.index })}</div>`
           : ""
@@ -37,10 +38,21 @@ export function chatPart(view: StudioView): string {
     : "";
   const queued = chat.queued.map(({ id, text }) => `<div class="you wait">${tr("Chờ gửi:")} ${escapeHtml(text)}<div class="row">${chat.busy ? "" : button("sendQueued", tr("Gửi"), "line", { value: id })}${button("removeQueued", tr("Bỏ"), "quiet", { value: id })}</div></div>`).join("");
   const undo = chat.undoIndex !== null && !chat.busy ? `<div>${button("undo", tr("Hoàn tác thay đổi vừa rồi"), "quiet link", { index: chat.undoIndex }, "undo")}</div>` : "";
-  const hello = chat.rows.length || chat.busy ? "" : `<div class="ai-says">${escapeHtml(chat.hint)}</div>`;
-  const noAi = view.aiReady ? "" : `<div class="files"><strong>${tr("Chưa kết nối AI")}</strong><span class="muted">${tr("Kết nối khi bạn muốn sửa bằng lời. Xem thử, kiểm thử và lên mạng vẫn dùng được.")}</span><div class="row">${button("connect", tr("Kết nối AI"))}</div></div>`;
-  return hello + chat.rows.map((row) => chatRow(row, chat.busy)).join("") + work + waits + queued + undo + noAi;
+  const hello = chat.rows.length || chat.busy || chat.unsent ? "" : `<div class="ai-says">${escapeHtml(chat.hint)}</div>`;
+  const unsent = chat.unsent
+    ? `<div class="you wait">${tr("Chờ gửi:")} ${escapeHtml(chat.unsent.text)}</div><div class="files"><strong>${chat.unsent.why === "ai" ? tr("Chưa kết nối AI") : tr("Thư mục này chưa được tin cậy")}</strong><span class="muted">${
+        chat.unsent.why === "ai" ? tr("Kết nối xong, app tự gửi tin này.") : tr("Tin cậy thư mục xong, app tự gửi tin này.")
+      }</span><div class="row">${chat.unsent.why === "ai" ? button("connect", tr("Kết nối AI"), "main") : button("trust", tr("Xem lựa chọn"), "main")}${button("editUnsent", tr("Sửa lại tin"), "quiet")}</div></div>`
+    : "";
+  const noAi = view.aiReady || chat.unsent ? "" : `<div class="files"><strong>${tr("Chưa kết nối AI")}</strong><span class="muted">${tr("Kết nối khi bạn muốn sửa bằng lời. Xem thử, kiểm thử và lên mạng vẫn dùng được.")}</span><div class="row">${button("connect", tr("Kết nối AI"))}</div></div>`;
+  return hello + chat.rows.map((row) => chatRow(row, chat.busy)).join("") + work + waits + queued + undo + unsent + noAi;
 }
+
+/** Only in projects that Studio has made. */
+export const autoPart = ({ auto }: StudioView): string =>
+  auto === null
+    ? ""
+    : `<button type="button" class="b quiet" data-a="auto" aria-pressed="${auto}">${svgIcon(auto ? "check" : "shield", 16)}<span>${auto ? tr("Tự áp dụng thay đổi của AI: đang bật") : tr("Tự áp dụng thay đổi của AI: đang tắt")}</span></button>`;
 
 export function barPart(view: StudioView): string {
   const runs = view.preview.state === "running";
@@ -57,7 +69,7 @@ export function barPart(view: StudioView): string {
 
 /** What is in the place of the page while there is none. Empty while the page is on screen. */
 export function stagePart(view: StudioView): string {
-  const { code, preview, check } = view;
+  const { code, preview } = view;
   if (code.open) {
     const list = code.files.map((file) => `<button type="button" class="file" data-a="openCode" data-file="${escapeHtml(file)}"${file === code.file ? ' aria-current="true"' : ""}>${escapeHtml(file)}</button>`).join("");
     const body = code.file
@@ -68,7 +80,6 @@ export function stagePart(view: StudioView): string {
     return `<div class="card code"><nav aria-label="${escapeHtml(tr("Tệp của dự án"))}">${list}</nav><div class="grow"><div class="row spread head"><strong class="path">${escapeHtml(code.file)}</strong>${code.file ? button("editFile", tr("Mở trong trình soạn thảo"), "quiet", { file: code.file }) : ""}</div>${body}</div></div>`;
   }
   if (preview.state === "running") return "";
-  const grow = cactus(84, growthOf(false, check.state, check.stale));
   const [title, text, actions] =
     preview.state === "starting"
       ? [tr("Đang mở trang"), preview.detail ? tr`Đang chạy ${preview.detail}. Lần đầu có thể lâu hơn.` : "", ""]
@@ -77,13 +88,13 @@ export function stagePart(view: StudioView): string {
         : preview.state === "blocked"
           ? [tr("Trang này không cho hiện trong Studio"), tr("Trang tự chặn việc hiện trong khung của trang khác. App giữ nguyên lớp bảo vệ đó."), button("browser", tr("Mở trong trình duyệt"), "main") + button("goVerify", tr("Kiểm thử"))]
           : preview.state === "failed"
-            ? [tr("Chưa mở được trang"), preview.detail, button("runPreview", tr("Thử lại"), "main") + button("editor", tr("Xem chi tiết"), "quiet")]
+            ? [tr("Chưa mở được trang"), preview.detail, (view.chat.busy ? "" : button("fixPreview", tr("Nhờ AI sửa"), "main")) + button("runPreview", tr("Thử lại")) + button("terminal", tr("Xem chi tiết"), "quiet")]
             : [
                 view.chat.busy ? tr("AI đang làm trang") : tr("Chưa có trang để xem"),
                 view.chat.busy ? tr("Trang sẽ hiện ở đây ngay khi chạy được.") : tr("Nhắn cho AI biết bạn muốn làm gì, hoặc bắt đầu từ một mẫu."),
                 view.chat.busy ? "" : button("template", tr("Chọn mẫu có sẵn")),
               ];
-  return `<div class="card stage">${grow}<h2>${escapeHtml(title)}</h2>${text ? `<p class="muted">${escapeHtml(text)}</p>` : ""}${actions ? `<div class="row center">${actions}</div>` : ""}</div>`;
+  return `<div class="card stage">${logo(84)}<h2>${escapeHtml(title)}</h2>${text ? `<p class="muted">${escapeHtml(text)}</p>` : ""}${actions ? `<div class="row center">${actions}</div>` : ""}</div>`;
 }
 
 export function verifyScreen(view: StudioView): string {

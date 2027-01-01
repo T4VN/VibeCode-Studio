@@ -52,6 +52,7 @@ import { WorkflowHandlers } from "./sidebar-handlers/workflow-handlers.ts";
 import { agentRoot } from "./sidebar-handlers/workspace-context.ts";
 import type { SidebarTabId } from "./sidebar-webview.ts";
 import { saveSiteRegion, saveSiteRules } from "./site-rules.ts";
+import { AppProjects } from "./studio/app-projects.ts";
 import { isSpecKind, isSpecPart, markTaskWithMeta, specDirOf } from "./specs.ts";
 import { buildFixPrompt, describeTerminalFailure } from "./terminal-failure.ts";
 import { guideUrl } from "./webview-ui-kit.ts";
@@ -80,6 +81,7 @@ export class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       context.globalState,
       { secrets: context.secrets, traceStore, workspaceState },
     );
+    const projects = new AppProjects(context.globalState);
     const chats = new ChatService({
       workspaceState,
       globalState: context.globalState,
@@ -88,6 +90,7 @@ export class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       writeText: (instructions, prompt, signal) => app.turns.writeText(instructions, prompt, signal),
       closeChatCopy: (chatId) => agents.closeChatCopy(chatId),
       specOf: (root) => app.specs.activeSpecMeta(root),
+      autoApplies: () => projects.autoApplies(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath),
       suppressSaves: () => app.hooks.beginSaveSuppression(),
       suppressSavesFor: (ms) => app.hooks.manager.suppressSavesFor(ms),
       previewOrigin: async (root) => (await app.preview?.activeOriginFor(root)) ?? null,
@@ -98,6 +101,7 @@ export class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       workspaceState,
       globalState: context.globalState,
       extensionUri: context.extensionUri,
+      projects,
       userWorkflowsDir: storageDir ? path.join(storageDir, "workflows") : null,
       openOnboarding,
       auth,
@@ -504,6 +508,8 @@ export class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       case "setPermission": {
         if (!CHAT_PERMISSIONS.some((mode) => mode === msg.value)) break;
         await vscode.workspace.getConfiguration("vibecode").update("chatPermission", msg.value, vscode.ConfigurationTarget.Global);
+        // Who wants to be asked is asked, also in a project that Studio has made.
+        if (msg.value === "ask") await this.app.projects.setAutoApply(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath, false);
         await this.app.page.refresh();
         break;
       }

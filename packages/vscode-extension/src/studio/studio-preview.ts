@@ -2,7 +2,8 @@ import { tr } from "@vibecode/studio-ui";
 import http from "node:http";
 import https from "node:https";
 import * as vscode from "vscode";
-import { findSite } from "../agents/site-server.ts";
+import { type SiteSource, findSite } from "../agents/site-server.ts";
+import { readScripts } from "../agents/project-checks.ts";
 import type { LivePreview } from "../live-preview.ts";
 import type { StudioView } from "./ui/view.ts";
 
@@ -25,6 +26,12 @@ const readHeaders = (origin: string): Promise<http.IncomingHttpHeaders> =>
 
 /** The frame of the page only lets these in. */
 const canBeFramed = (origin: string): boolean => /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(origin);
+
+/** The command, with what the project has behind it: an AI can have written that. */
+function describeCommand(root: string, { command }: Extract<SiteSource, { kind: "dev" }>): string {
+  const script = command.endsWith(" run dev") ? (JSON.parse(readScripts(root) || "{}") as { dev?: string }).dev : "";
+  return script ? `${command} (${script})` : command;
+}
 
 /** The page of the open project inside Studio. */
 export class StudioPreview {
@@ -53,7 +60,13 @@ export class StudioPreview {
     if (!found) return this.#set("none");
     if (found.kind === "static") return this.run();
     // What went wrong stays on screen until the user tries again.
-    if (this.state.state !== "failed") this.#set("ask", "", found.command);
+    if (this.state.state !== "failed") this.#set("ask", "", describeCommand(root!, found));
+  }
+
+  /** The project was repaired, so the old error says nothing any more. */
+  async repaired(root: string): Promise<void> {
+    if (this.state.state === "failed") this.#set("none");
+    await this.look(root);
   }
 
   /** Starts the site, which can run a command of the project. */
@@ -66,7 +79,7 @@ export class StudioPreview {
     try {
       const origin = await this.#site.serve();
       if (origin) await this.#show(origin);
-      else this.#set(found?.kind === "dev" ? "ask" : "none", "", found?.kind === "dev" ? found.command : "");
+      else this.#set(found?.kind === "dev" ? "ask" : "none", "", root && found?.kind === "dev" ? describeCommand(root, found) : "");
     } catch (err) {
       this.#set("failed", "", err instanceof Error ? err.message : tr("Chưa mở được trang"));
     } finally {

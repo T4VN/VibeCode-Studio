@@ -107,6 +107,7 @@ function start(answer: (turn: FakeTurn) => Promise<void>) {
     writeText: async () => ({ text: "" }),
     closeChatCopy: async (id: string) => void closed.push(id),
     specOf: () => ({ slug: "shop", kind: "feature" }),
+    autoApplies: () => false,
     suppressSaves: () => () => {},
     suppressSavesFor: () => {},
     previewOrigin: async () => null,

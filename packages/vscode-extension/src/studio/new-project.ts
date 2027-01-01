@@ -66,6 +66,7 @@ export class PendingProjects {
       name: String(raw.name ?? ""),
       folder: raw.folder,
       starter: isStarterId(raw.starter) ? raw.starter : null,
+      send: raw.send === true,
       at: raw.at,
     };
     return isFresh(pending) ? pending : null;

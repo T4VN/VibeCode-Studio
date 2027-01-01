@@ -7,6 +7,7 @@ import type { ChatService } from "../chat-service.ts";
 import { VibecodeProposedContentProvider } from "../diff-apply.ts";
 import { LivePreview } from "../live-preview.ts";
 import { VscodeSecretKeyStore } from "../secrets.ts";
+import type { AppProjects } from "../studio/app-projects.ts";
 import type { EvalRunner } from "./eval-runner-handlers.ts";
 import type { FirstQuestions } from "./first-questions.ts";
 import type { HookHandlers } from "./hook-handlers.ts";
@@ -27,6 +28,8 @@ export interface AppParts {
   readonly workspaceState: vscode.Memento | undefined;
   readonly globalState: vscode.Memento | undefined;
   readonly extensionUri: vscode.Uri | undefined;
+  /** The projects that Studio has made. */
+  readonly projects: AppProjects;
   readonly userWorkflowsDir: string | null;
   readonly openOnboarding: () => void;
   readonly auth: T4vnVscodeAuth;

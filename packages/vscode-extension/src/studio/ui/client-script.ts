@@ -6,7 +6,7 @@ export const studioClientScript = (facts: object): string => `(() => {
   const post = (type, more) => host.postMessage({ ...more, type });
   const shown = new Map();
   const site = byId("site"), box = byId("frame-box"), message = byId("msg"), tools = byId("p-tools");
-  let size = "desk", src = "";
+  let size = "desk", src = "", follow = false;
 
   function put(id, html) {
     if (shown.get(id) === html) return;
@@ -19,7 +19,7 @@ export const studioClientScript = (facts: object): string => `(() => {
     const atEnd = place.scrollHeight - place.scrollTop - place.clientHeight < 60;
     place.innerHTML = html;
     for (const [name, value] of typed) { const el = byId(name); if (el) el.value = value; }
-    if (id === "p-chat" && atEnd) place.scrollTop = place.scrollHeight;
+    if (id === "p-chat" && (atEnd || follow)) { place.scrollTop = place.scrollHeight; follow = false; }
     const again = back && ((back.id && byId(back.id)) || (back.action && place.querySelector('[data-a="' + back.action + '"]')));
     if (again) {
       again.focus();
@@ -77,7 +77,7 @@ export const studioClientScript = (facts: object): string => `(() => {
     wait = setTimeout(() => post("typed", { what, value: e.target.value }), 200);
   });
   document.addEventListener("change", (e) => {
-    if (e.target.dataset.change) post("change", { what: e.target.dataset.change, value: e.target.value });
+    if (e.target.dataset.change) post("change", { what: e.target.dataset.change, value: e.target.type === "checkbox" ? String(e.target.checked) : e.target.value });
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !tools.hidden) { e.stopPropagation(); return openTools(false); }
@@ -88,7 +88,10 @@ export const studioClientScript = (facts: object): string => `(() => {
   });
   byId("composer").addEventListener("submit", (e) => {
     e.preventDefault();
-    if (message.value.trim()) post("send", { value: message.value });
+    if (!message.value.trim()) return;
+    // Wherever the user was reading, their own message is what they want to see now.
+    follow = true;
+    post("send", { value: message.value });
   });
 
   addEventListener("message", (e) => {

@@ -2,6 +2,7 @@ import path from "node:path";
 import * as vscode from "vscode";
 import { tr } from "@vibecode/studio-ui";
 import { runProcess } from "./agents/cli-process.ts";
+import { readScripts } from "./agents/project-checks.ts";
 import { answers, findSite, serveStatic, SiteNotReady, startDevServer, type RunningSite } from "./agents/site-server.ts";
 import { prepareCf } from "./deploy-debug.ts";
 import { confirmInstall, inspectPackageDependencies } from "./package-install.ts";
@@ -33,6 +34,12 @@ function reloadOnSave(dir: string, site: Awaited<ReturnType<typeof serveStatic>>
       return site.close();
     },
   };
+}
+
+/** What runs for the site. Commands of the project that changed are another thing to run. */
+function describeSite(root: string): string {
+  const found = findSite(root);
+  return JSON.stringify(found?.kind === "dev" ? [found, readScripts(root)] : [found]);
 }
 
 /** Opens the site of the open folder. One at a time, and the same one again while it still runs. */
@@ -75,9 +82,9 @@ export class LivePreview implements vscode.Disposable {
     for (const listener of this.#listeners) listener();
   }
 
-  /** False when the project has changed into another kind of site since its server started. */
+  /** False when the project is another kind of site now, or runs other commands, than when its server started. */
   isCurrent(root: string): boolean {
-    return this.#running?.what === JSON.stringify(findSite(root));
+    return this.#running?.what === describeSite(root);
   }
 
   /** The live address already serving `root`, or null when none is open for that folder. */
@@ -92,7 +99,7 @@ export class LivePreview implements vscode.Disposable {
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     if (!root) throw new Error(tr("Hãy mở một thư mục trước."));
     const found = findSite(root);
-    const what = JSON.stringify(found);
+    const what = describeSite(root);
     // A plain page that became a React project needs another server.
     if (this.#running?.root === root && (!found || this.#running.what === what) && (await answers(this.#running.site.origin))) {
       return this.#running.site.origin;

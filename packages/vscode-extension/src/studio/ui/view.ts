@@ -6,14 +6,14 @@ export interface AiRow {
   readonly id: string;
   readonly name: string;
   readonly hint: string;
-  readonly state: "checking" | "missing" | "signed-out" | "signed-in" | "unknown";
+  readonly state: "checking" | "missing" | "signed-out" | "signed-in" | "unknown" | "ready";
 }
 
 export interface ChatRow {
   readonly index: number;
   readonly role: "user" | "assistant" | "system";
   readonly html: string;
-  readonly files: readonly { readonly path: string; readonly applied: boolean }[];
+  readonly files: readonly { readonly path: string; readonly applied: boolean; readonly risky: boolean }[];
 }
 
 export interface FindingRow {
@@ -39,6 +39,10 @@ export interface StudioView {
   readonly starter: string;
   readonly starters: readonly Starter[];
   readonly withAi: boolean;
+  /** The field for a Gemini key. What is typed in it is never here. */
+  readonly key: { readonly open: boolean; readonly busy: boolean; readonly error: string };
+  /** Changes of the AI go into the project without a click. Null when that is not for this project. */
+  readonly auto: boolean | null;
   readonly creating: boolean;
   readonly chat: {
     readonly rows: readonly ChatRow[];
@@ -48,6 +52,8 @@ export interface StudioView {
     readonly queued: readonly { readonly id: string; readonly text: string }[];
     /** The AI waits for an answer that only the full chat can take. */
     readonly asks: "plan" | "other" | null;
+    /** A message that waits until an AI is connected or the folder is trusted. */
+    readonly unsent: { readonly text: string; readonly why: "ai" | "trust" } | null;
     readonly undoIndex: number | null;
     readonly hint: string;
   };

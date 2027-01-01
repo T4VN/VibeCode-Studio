@@ -217,6 +217,7 @@ export class TurnExecution {
       sent.text,
       turn.spec ? specContext(root, specSlug, specKind) : "",
       turn.powersPrompt ?? "",
+      this.#app.projects.prompt(root),
       extraContext,
     ]
       .filter(Boolean)
@@ -614,6 +615,7 @@ export class TurnExecution {
     const systemPrompt = [
       baseSystemPrompt,
       readSiteRulesPrompt(),
+      this.#app.projects.prompt(root),
       root ? readProjectRulesPrompt(root) : "",
       root ? readMemoryPrompt(root) : "",
       root && turn.spec ? specContext(root, activeSlug, activeKind) : "",

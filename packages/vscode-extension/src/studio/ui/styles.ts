@@ -34,7 +34,7 @@ ul { list-style: none; }
 .inline { border: 0; padding: 4px 2px; background: transparent; font: inherit; text-decoration: underline; cursor: pointer; }
 .note { font-size: 14px; }
 .note.warn { color: var(--vb-warn); } .note.bad { color: var(--vb-danger); }
-.cactus { flex: none; } .cactus .on { stroke: var(--vb-accent-text); } .cactus .off { stroke: var(--vb-border-strong); } .flower { fill: var(--vb-warn); }
+.logo { flex: none; color: var(--vb-accent-text); }
 .dot { display: inline-block; width: 8px; height: 8px; margin: 0 5px; border-radius: 50%; background: var(--vb-accent-text); animation: beat .7s ease-in-out infinite alternate; }
 .dot.still { animation: none; background: var(--vb-muted); }
 @keyframes beat { from { opacity: .35; } to { opacity: 1; } }
@@ -63,7 +63,8 @@ textarea::placeholder, input::placeholder { color: var(--vb-muted); opacity: 1; 
 .kept svg { flex: none; margin-top: 2px; color: var(--vb-accent-text); }
 .ai { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 14px 18px; }
 .ai + .ai { border-top: 1px solid var(--vb-border); }
-.ai .grow { display: flex; flex-direction: column; }
+.ai .grow { display: flex; flex-direction: column; } .ai .full { flex: 1 0 100%; }
+.check { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; } .check > span { display: flex; flex-direction: column; } .check input { flex: none; width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--vb-accent); }
 .field { display: flex; flex-direction: column; gap: 8px; }
 .field label { color: var(--vb-bright); font-weight: 500; }
 .field input, .field select { min-height: 48px; padding: 0 14px; border: 1px solid var(--vb-border-strong); border-radius: 12px; background: var(--vb-field); color: var(--vb-bright); font: inherit; font-size: 16px; }
@@ -79,6 +80,7 @@ textarea::placeholder, input::placeholder { color: var(--vb-muted); opacity: 1; 
 .files { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; padding: 14px; border: 1px solid var(--vb-accent-border); border-radius: 14px; background: var(--vb-accent-soft); }
 .ai-says .files ul { padding: 0; margin: 0; list-style: none; font-size: 14px; }
 .work { display: flex; flex-direction: column; gap: 4px; color: var(--vb-muted); } .work div { display: flex; gap: 10px; align-items: center; } .work .now { color: var(--vb-bright); } .work svg { flex: none; width: 18px; color: var(--vb-accent-text); }
+#p-auto { flex: none; padding: 0 12px 8px; } #p-auto:empty { display: none; } #p-auto .b { width: 100%; justify-content: flex-start; border-color: transparent; background: transparent; } #p-auto .b:hover { background: var(--vb-hover); }
 #composer { flex: none; display: flex; gap: 6px; align-items: flex-end; margin: 0 12px 12px; padding: 5px 5px 5px 14px; border: 1px solid var(--vb-border-strong); border-radius: 14px; background: var(--vb-field); }
 #composer:focus-within { border-color: var(--vb-focus); }
 #msg { flex: 1; min-width: 0; min-height: 44px; padding: 11px 0; resize: none; border: 0; outline: 0; background: transparent; color: var(--vb-bright); font: inherit; }

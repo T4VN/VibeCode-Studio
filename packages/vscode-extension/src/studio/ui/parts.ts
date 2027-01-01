@@ -1,6 +1,5 @@
 import { tr } from "@vibecode/studio-ui";
 import { type UiIconName, escapeHtml, svgIcon } from "../../webview-ui-kit.ts";
-import type { Growth } from "../studio-state.ts";
 
 export type ButtonKind = "main" | "line" | "quiet" | "quiet link";
 
@@ -20,13 +19,10 @@ export function iconButton(action: string, label: string, icon: UiIconName, attr
 
 export const notice = (text: string, kind: "warn" | "bad" | "info" = "info"): string => `<p class="note ${kind}" role="status">${escapeHtml(text)}</p>`;
 
-/** The cactus: one stem while the page is being made, more arms when it runs and when it was checked, a flower online. */
-export function cactus(size: number, growth: Growth, blooms = false): string {
-  const arm = (from: Growth): string => (growth >= from ? "on" : "off");
-  const flower = blooms ? '<g class="flower"><circle cx="32" cy="9.5" r="3.4"/><circle cx="14" cy="24" r="2.6"/><circle cx="50.5" cy="19" r="2.6"/></g>' : "";
-  return `<svg class="cactus" width="${size}" height="${size}" viewBox="8 6 48 50" fill="none" stroke-width="5.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-<path class="on" d="M31 53C31 45 33 40 33 33C33 26 30 21 32 12"/><path class="${arm(2)}" d="M31 46.5C29 39 16 40 14 27"/><path class="${arm(2)}" d="M20.5 37C23 32 22 27 21 21"/><path class="${arm(3)}" d="M33.4 37C36.5 32 49 34 50.5 22"/><path class="${arm(3)}" d="M42.5 32C41 27 42.5 22 41.5 16"/>${flower}</svg>`;
-}
+/** The logo of the app, the same lines as `apps/desktop/branding/mark.svg` in the title bar. All of it is always green. */
+export const logo = (size: number): string =>
+  `<svg class="logo" width="${size}" height="${size}" viewBox="8 8 48 48" fill="none" stroke="currentColor" stroke-width="5.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<path d="M31 53C31 45 33 40 33 33C33 26 30 21 32 12"/><path d="M31 46.5C29 39 16 40 14 27"/><path d="M20.5 37C23 32 22 27 21 21"/><path d="M33.4 37C36.5 32 49 34 50.5 22"/><path d="M42.5 32C41 27 42.5 22 41.5 16"/></svg>`;
 
 /** One line of a list with a mark in front. The mark also has a word, for those who do not see it. */
 export function markLine(mark: "ok" | "warn" | "bad" | "wait", text: string): string {

@@ -1,10 +1,13 @@
-import { buildStarterFiles, isDeployProviderId, isStarterId, listStarters } from "@vibecode/deployers";
-import { escapeHtml, renderRichChatMarkdown, tr } from "@vibecode/studio-ui";
+import { buildStarterFiles, hideSecrets, isDeployProviderId, isStarterId, listStarters } from "@vibecode/deployers";
+import { DEFAULT_AI_MODELS, escapeHtml, renderRichChatMarkdown, testAiProviderConnection, tr } from "@vibecode/studio-ui";
 import path from "node:path";
 import * as vscode from "vscode";
-import { readAgentSettings } from "../agents/agent-controller.ts";
+import { apiAgentOf, labelOf, readAgentSettings } from "../agents/agent-controller.ts";
+import { providerOf } from "../agents/agent-settings.ts";
 import { CLI_INFO } from "../agents/cli-locator.ts";
-import { type CliAgentId, isCliAgentId } from "../agents/types.ts";
+import { API_AGENT_IDS, type ApiAgentId, type CliAgentId, isApiAgentId, isCliAgentId } from "../agents/types.ts";
+import { findSite } from "../agents/site-server.ts";
+import { alwaysAsks } from "../agents/workspace-copy.ts";
 import { runDeployProviderLogin, runDeployProviderProd, setConfiguredDeployProvider, getConfiguredDeployProvider } from "../deploy-debug.ts";
 import { createProjectFiles } from "../diff-apply.ts";
 import { currentUiLanguage } from "../i18n.ts";
@@ -14,6 +17,7 @@ import type { AppParts } from "../sidebar-handlers/app-parts.ts";
 import { getConfig } from "../sidebar-handlers/workspace-context.ts";
 import { formatLiveStreamPreview } from "../sidebar-webview.ts";
 import { readSiteRules, saveSiteRules } from "../site-rules.ts";
+import { buildFixPrompt, describeTerminalFailure, sanitizeTerminalFailure } from "../terminal-failure.ts";
 import { type StudioLayout, isStudioApp } from "./layout.ts";
 import { PendingProjects, folderFor, makeFolder, projectsHome } from "./new-project.ts";
 import { listProjectFiles, readProjectFile } from "./project-files.ts";
@@ -30,6 +34,10 @@ const PROJECT_FILES = "**/*.{html,htm,css,scss,js,mjs,cjs,ts,jsx,tsx,vue,svelte,
 const NOT_PROJECT = /(^|\/)(node_modules|\.git|dist|build|out|\.next|\.nuxt|\.vibecode|\.vscode|\.cloudflare|\.wrangler|\.vercel|\.netlify)\//;
 const DRAW_MS = 40;
 const MAX_RECENT = 5;
+/** Google's own page for keys. */
+const GEMINI_KEY_PAGE = "https://aistudio.google.com/apikey";
+/** Coming back to the window many times in a row is one look at the AIs. */
+const LOOK_AGAIN_MS = 3_000;
 const FIRST_AIS = ["claude-code", "codex", "antigravity"] as const satisfies readonly CliAgentId[];
 
 interface Saved {
@@ -64,7 +72,15 @@ export class StudioPanel implements vscode.Disposable {
   #creating = false;
   #resuming = false;
   #recent: StudioView["recent"] = [];
-  #aisChecked = false;
+  #checking: Promise<void> | null = null;
+  #checkedAt = 0;
+  /** The AI that the user is installing or signing in to right now. It is used as soon as it can be. */
+  #wanted: CliAgentId | null = null;
+  /** No AI could answer when the page for connecting one came up, so the first that can takes the user on. */
+  #needsAi = false;
+  #key: StudioView["key"] = { open: false, busy: false, error: "" };
+  #unsent: StudioView["chat"]["unsent"] = null;
+  #auto = true;
   #codeOpen = false;
   #codeFile = "";
   #timer: NodeJS.Timeout | undefined;
@@ -83,6 +99,13 @@ export class StudioPanel implements vscode.Disposable {
     this.#ends.push(
       app.chats.listen(() => this.refresh()),
       site.onChange(() => this.#look()),
+      (() => {
+        // A CLI signs in through the browser. The user comes back from there.
+        const focus = vscode.window.onDidChangeWindowState?.(({ focused }) => {
+          if (focused && this.#panel && this.#screen === "connect" && Date.now() - this.#checkedAt > LOOK_AGAIN_MS) void this.#checkAis();
+        });
+        return () => focus?.dispose();
+      })(),
     );
   }
 
@@ -192,6 +215,7 @@ export class StudioPanel implements vscode.Disposable {
 
   async #draw(): Promise<void> {
     if (!this.#panel || !this.#ready) return;
+    await this.#goOn();
     const view = await this.#view();
     void this.#panel?.webview.postMessage({ type: "parts", parts: studioParts(view), facts: studioFacts(view) });
   }
@@ -212,7 +236,13 @@ export class StudioPanel implements vscode.Disposable {
     if (isProjectScreen(screen)) void this.#save({ screen });
     if (screen === "live") void this.#live.look().catch((err: unknown) => this.#say(String(err)));
     if (screen === "build") this.#look();
-    if (screen === "connect") void this.#checkAis();
+    this.#wanted = null;
+    this.#needsAi = false;
+    this.#key = { open: false, busy: false, error: "" };
+    if (screen === "connect") {
+      void this.#aiReady().then((ready) => (this.#needsAi = !ready && this.#screen === "connect"));
+      void this.#checkAis();
+    }
     this.refresh();
   }
 
@@ -231,17 +261,104 @@ export class StudioPanel implements vscode.Disposable {
     }
   }
 
-  async #checkAis(ids?: readonly CliAgentId[]): Promise<void> {
-    await this.#app.agents.refreshStatuses(ids);
-    this.#aisChecked = true;
-    this.refresh();
+  /** Two looks at the same time are one. */
+  #checkAis(ids?: readonly CliAgentId[]): Promise<void> {
+    return (this.#checking ??= this.#app.agents.refreshStatuses(ids).finally(() => {
+      this.#checking = null;
+      this.#checkedAt = Date.now();
+      this.refresh();
+    }));
   }
 
+  /** Whether the AI that is chosen now can answer. Another one that is signed in waits until the user picks it. */
   async #aiReady(): Promise<boolean> {
-    if (this.#app.agents.statuses.some((s) => Boolean(s.path) && s.auth === "signed-in")) return true;
-    if ((await this.#app.secrets.getConfiguredProviders()).length) return true;
+    const { engine } = readAgentSettings();
+    if (engine !== "api") {
+      // Not looked at yet: it is the user's choice, and it is looked at before anything is sent.
+      const known = this.#app.agents.statuses.find((s) => s.id === engine);
+      return !known || (known.path !== null && known.auth !== "signed-out");
+    }
+    const { provider } = getConfig();
     // An AI on this computer needs no key.
-    return readAgentSettings().engine === "api" && getConfig().provider === "custom";
+    if (provider === "custom" || (await this.#app.secrets.getKey(provider))) return true;
+    return (await this.#app.agents.nextFallback(new Set([apiAgentOf(provider)]))) !== null;
+  }
+
+  /** The same, but sure: the chosen AI is asked when nobody has done that yet. */
+  async #aiAnswers(): Promise<boolean> {
+    const { engine } = readAgentSettings();
+    if (engine !== "api" && !this.#app.agents.statuses.some((s) => s.id === engine)) await this.#app.agents.refreshStatuses([engine]);
+    return this.#aiReady();
+  }
+
+  /** Once an AI is connected nobody has to press anything more: the next page opens and a message that waits goes out. */
+  async #goOn(): Promise<void> {
+    const wanted = this.#wanted;
+    if (wanted && this.#app.agents.statuses.some((s) => s.id === wanted && s.path && s.auth === "signed-in")) {
+      this.#wanted = null;
+      await this.#app.agents.chooseModel(wanted, "");
+      // What is left of the terminal only says that it worked.
+      if (isStudioApp()) await vscode.commands.executeCommand("workbench.action.closePanel");
+      if (this.#screen === "connect") return this.#afterAi();
+    }
+    if (this.#screen === "connect") {
+      if (this.#needsAi && (await this.#aiReady())) this.#afterAi();
+      return;
+    }
+    if (this.#unsent?.why === "ai" && openRoot() && (await this.#aiReady())) this.#sendUnsent();
+  }
+
+  #sendUnsent(): void {
+    const waiting = this.#unsent;
+    if (!waiting) return;
+    // First of all: after this nothing can send it a second time.
+    this.#unsent = null;
+    this.#send(waiting.text, false).catch((err: unknown) => this.#say(err instanceof Error ? err.message : String(err)));
+  }
+
+  /** A key is tried first. Only one that works is kept. */
+  async #tryKey(key: string): Promise<void> {
+    if (this.#key.busy) return;
+    if (!key) {
+      this.#key = { ...this.#key, error: tr("Hãy dán key vào ô trước.") };
+      return this.refresh();
+    }
+    this.#key = { open: true, busy: true, error: "" };
+    this.refresh();
+    const { ok, message, model } = await testAiProviderConnection({ provider: "gemini", apiKey: key });
+    if (!ok) {
+      // A reply of the service can repeat the key.
+      const why = hideSecrets(message.replaceAll(key, "[hidden]")).slice(0, 300);
+      this.#key = { open: true, busy: false, error: tr`Key này chưa dùng được nên app không lưu. Lý do: ${why}` };
+      return this.refresh();
+    }
+    await this.#app.secrets.setKey("gemini", key);
+    await this.#app.agents.chooseModel("api-gemini", model);
+    void this.#app.page.refreshApiModels();
+    this.#afterAi();
+    await this.#app.page.refresh();
+  }
+
+  async #useSavedKey(id: ApiAgentId): Promise<void> {
+    const provider = providerOf(id);
+    const { provider: before, model } = getConfig();
+    // The model that is set belongs to the service that is set.
+    await this.#app.agents.chooseModel(id, before === provider ? model : DEFAULT_AI_MODELS[provider]);
+  }
+
+  /** Lets the AI repair what keeps the page from opening. Keys in the log are hidden before it gets it. */
+  async #fixPreview(): Promise<void> {
+    const root = openRoot();
+    const found = root ? findSite(root) : null;
+    const failure =
+      this.#app.page.terminalFailure ??
+      sanitizeTerminalFailure({ command: found?.kind === "dev" ? found.command : "", exitCode: null, output: this.#preview.state.detail });
+    if (!root || !failure) return;
+    if (!(await this.#aiAnswers())) return this.#say(tr("Hãy kết nối AI trước khi nhờ sửa."), "connect", tr("Kết nối AI"));
+    this.#app.page.showTerminalFailure(null);
+    await this.#app.turns.runPrompt(buildFixPrompt(failure), "vibe", describeTerminalFailure(failure));
+    const answer = this.#app.chats.current.messages.at(-1);
+    if (answer && this.#app.chats.current.appliedPaths(answer).size > 0) await this.#preview.repaired(root);
   }
 
   /** Makes the project that this folder was opened for. Also called when the user begins to trust the folder. */
@@ -251,18 +368,23 @@ export class StudioPanel implements vscode.Disposable {
     if (!pending || !root || this.#resuming) return;
     if (vscode.workspace.isTrusted === false) {
       this.#idea = pending.idea;
+      if (pending.send) this.#unsent = { text: pending.idea, why: "trust" };
       return this.#say(tr("Hãy tin cậy thư mục này để app tạo dự án ở đây."), "trust", tr("Xem lựa chọn"));
     }
     this.#resuming = true;
     try {
       // First of all: after this nothing can make it a second time.
       await this.#pending.forget();
+      this.#unsent = null;
       this.#notice = null;
       this.#name = pending.name || path.basename(root);
       await this.#save({ name: this.#name, screen: "build" });
       if (pending.starter) await this.#write(pending.starter);
-      else this.#setDraft(pending.idea);
       this.#go("build");
+      if (pending.send) {
+        this.#unsent = { text: pending.idea, why: "ai" };
+        this.#sendUnsent();
+      } else this.#setDraft(pending.idea);
       if (pending.starter === "online-shop" && !readSiteRules()) {
         this.#say(tr("Đã tạo cửa hàng. Cửa hàng ở Việt Nam cần thêm vài trang chính sách."), "shopRules", tr("Bật quy tắc cửa hàng"));
       }
@@ -273,9 +395,10 @@ export class StudioPanel implements vscode.Disposable {
 
   /** The page with the choices about trust is in front of Studio, so Studio comes back. */
   async trusted(): Promise<void> {
-    const waiting = this.hasWork;
+    const waiting = this.hasWork || this.#unsent?.why === "trust";
     try {
       await this.resume();
+      if (this.#unsent?.why === "trust") this.#sendUnsent();
     } catch (err) {
       this.#say(err instanceof Error ? err.message : String(err));
     }
@@ -346,7 +469,8 @@ export class StudioPanel implements vscode.Disposable {
         this.#starter = matchStarter(idea);
         this.#name = guessProjectName(idea);
         this.#home ||= await projectsHome();
-        this.#withAi = await this.#aiReady();
+        this.#auto = true;
+        this.#withAi = await this.#aiAnswers();
         return this.#go(this.#withAi ? "name" : "connect");
       }
       case "useTemplate":
@@ -368,21 +492,41 @@ export class StudioPanel implements vscode.Disposable {
       case "aiLogin":
       case "aiCheck":
       case "aiUse":
+        if (type === "aiUse" && isApiAgentId(msg.ai)) {
+          await this.#useSavedKey(msg.ai);
+          return this.#afterAi();
+        }
         if (!isCliAgentId(msg.ai)) return;
-        if (type === "aiInstall") return agents.install(msg.ai);
-        if (type === "aiLogin") return agents.login(msg.ai);
+        if (type === "aiInstall" || type === "aiLogin") {
+          this.#wanted = msg.ai;
+          return type === "aiInstall" ? agents.install(msg.ai) : agents.login(msg.ai);
+        }
         if (type === "aiCheck") return this.#checkAis([msg.ai]);
         await agents.chooseModel(msg.ai, "");
         return this.#afterAi();
       case "aiKey":
-        await run("vibecode.configureApiKey");
-        if (await this.#aiReady()) this.#afterAi();
-        return;
+        this.#key = { open: true, busy: false, error: "" };
+        return this.refresh();
+      case "getKey":
+        return void (await vscode.env.openExternal(vscode.Uri.parse(GEMINI_KEY_PAGE)));
+      case "tryKey":
+        return this.#tryKey(value.trim());
+      case "editUnsent": {
+        const waiting = this.#unsent;
+        this.#unsent = null;
+        if (this.hasWork) await this.#pending.forget();
+        if (waiting) this.#setDraft(waiting.text);
+        return this.refresh();
+      }
+      case "auto":
+        await this.#app.projects.setAutoApply(root, !this.#app.projects.autoApplies(root));
+        return this.#app.page.refresh();
       case "typed":
         if (msg.what === "name") this.#name = cleanName(value);
         return this.refresh();
       case "change":
         if (msg.what === "starter" && isStarterId(value)) this.#starter = value;
+        if (msg.what === "auto") this.#auto = value === "true";
         if (msg.what === "provider" && isDeployProviderId(value)) {
           this.#live.started = false;
           await setConfiguredDeployProvider(value);
@@ -440,6 +584,10 @@ export class StudioPanel implements vscode.Disposable {
         // The terminal of a server that works only takes room. After a failure it says why.
         if (isStudioApp() && this.#preview.state.state === "running") await run("workbench.action.closePanel");
         return;
+      case "fixPreview":
+        return this.#fixPreview();
+      case "terminal":
+        return void (await run("workbench.action.terminal.focus"));
       case "browser":
         if (this.#preview.state.origin) await vscode.env.openExternal(vscode.Uri.parse(this.#preview.state.origin));
         return;
@@ -503,7 +651,7 @@ export class StudioPanel implements vscode.Disposable {
   /** So that what was typed is still there in the window with the other folder. */
   async #keepIdeaFor(folder: string, idea: string): Promise<void> {
     if (!idea || holdsSecret(idea)) return;
-    await this.#pending.keep({ idea, name: path.basename(folder), folder, starter: null, at: Date.now() });
+    await this.#pending.keep({ idea, name: path.basename(folder), folder, starter: null, send: false, at: Date.now() });
   }
 
   async #create(name: string): Promise<void> {
@@ -522,7 +670,8 @@ export class StudioPanel implements vscode.Disposable {
         const why = err instanceof Error ? err.message : String(err);
         return this.#say(tr`Chưa tạo được thư mục ở đây. Hãy chọn nơi khác. (${why})`, "otherPlace", tr("Chọn nơi khác"));
       }
-      await this.#pending.keep({ idea: this.#idea, name, folder, starter: this.#withAi || !isStarterId(this.#starter) ? null : this.#starter, at: Date.now() });
+      await this.#app.projects.add(folder, this.#auto);
+      await this.#pending.keep({ idea: this.#idea, name, folder, starter: this.#withAi || !isStarterId(this.#starter) ? null : this.#starter, send: this.#withAi && this.#idea !== "", at: Date.now() });
       // A window with a project keeps it: an AI can be at work there.
       await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(folder), { forceNewWindow: openRoot() !== undefined });
       if (openRoot()) this.#go("build");
@@ -532,26 +681,33 @@ export class StudioPanel implements vscode.Disposable {
     }
   }
 
-  async #send(text: string): Promise<void> {
+  /** `typed`: it comes from the message box, which is empty after that. */
+  async #send(text: string, typed = true): Promise<void> {
     if (!text) return;
-    if (!openRoot()) return this.#go("home");
-    if (!this.#aisChecked && !(await this.#aiReady())) await this.#checkAis();
-    if (!(await this.#aiReady())) return this.#say(tr("Hãy kết nối AI trước khi nhắn. Chữ bạn gõ vẫn còn trong ô."), "connect", tr("Kết nối AI"));
+    const root = openRoot();
+    if (!root) return this.#go("home");
+    if (typed) void this.#panel?.webview.postMessage({ type: "message", text: "" });
+    const why = vscode.workspace.isTrusted === false && this.#app.projects.isOurs(root) ? "trust" : (await this.#aiAnswers()) ? null : "ai";
+    if (why) {
+      // It stays in the chat with a button, and goes out by itself when the button has done its work.
+      this.#unsent = { text: this.#unsent ? `${this.#unsent.text}\n\n${text}` : text, why };
+      return this.refresh();
+    }
     this.#notice = null;
-    void this.#panel?.webview.postMessage({ type: "message", text: "" });
     await this.#app.chats.attaching;
     await this.#app.chats.send(text, false);
   }
 
   #chatView(): StudioView["chat"] {
     const chat = this.#app.chats.current;
+    const auto = this.#app.chats.permission === "accept";
     const rows = chat.messages.map((message, index): ChatRow => {
       const applied = chat.appliedPaths(message);
       return {
         index,
         role: message.role,
         html: message.role === "user" ? escapeHtml(message.text) : renderRichChatMarkdown(message.text),
-        files: [...(message.files ?? []), ...(message.changes ?? [])].map((file) => ({ path: file.path, applied: applied.has(file.path) })),
+        files: [...(message.files ?? []), ...(message.changes ?? [])].map((file) => ({ path: file.path, applied: applied.has(file.path), risky: auto && alwaysAsks(file.path) })),
       };
     });
     const undoIndex = chat.messages.findLastIndex((message) => chat.canUndo(message) && chat.appliedPaths(message).size > 0);
@@ -564,21 +720,25 @@ export class StudioPanel implements vscode.Disposable {
       queued: chat.queue.map(({ id, text }) => ({ id, text })),
       // Dialogs of the editor are on screen by themselves, so they need nothing here.
       asks: chat.resolvePlan ? "plan" : chat.clarify || chat.pendingMeeting ? "other" : null,
+      unsent: this.#unsent,
       undoIndex: undoIndex < 0 ? null : undoIndex,
       hint: !root || isEmptyFolder(root) ? tr("Dự án đang trống. Nhắn cho AI biết bạn muốn làm gì.") : tr("Dự án đã mở. Bạn thử bấm trên trang, rồi nhắn nếu muốn sửa gì."),
     };
   }
 
-  #aiRows(): AiRow[] {
+  async #aiRows(): Promise<AiRow[]> {
     const hints: Record<(typeof FIRST_AIS)[number], string> = {
       "claude-code": tr("Dùng gói Claude bạn đang có"),
       codex: tr("Dùng gói ChatGPT bạn đang có"),
       antigravity: tr("Dùng tài khoản Google bạn đang có"),
     };
-    return FIRST_AIS.map((id): AiRow => {
+    const saved = await this.#app.secrets.getConfiguredProviders();
+    const keys = API_AGENT_IDS.filter((id) => id !== "api-custom" && saved.includes(providerOf(id)));
+    const clis = FIRST_AIS.map((id): AiRow => {
       const known = this.#app.agents.statuses.find((s) => s.id === id);
       return { id, name: CLI_INFO[id].label, hint: hints[id], state: !known ? "checking" : !known.path ? "missing" : known.auth };
     });
+    return [...clis, ...keys.map((id): AiRow => ({ id, name: labelOf(id), hint: tr("Dùng API key đã lưu trên máy này"), state: "ready" }))];
   }
 
   async #view(): Promise<StudioView> {
@@ -594,13 +754,15 @@ export class StudioPanel implements vscode.Disposable {
       idea: this.#idea,
       recent: this.#recent,
       aiReady: await this.#aiReady(),
-      ais: this.#aiRows(),
+      ais: this.#screen === "connect" ? await this.#aiRows() : [],
       name: this.#name,
       folder: this.#home && this.#screen === "name" ? folderFor(this.#home, this.#name) : "",
       starter: this.#starter,
       starters: listStarters(),
       withAi: this.#withAi,
       creating: this.#creating,
+      key: this.#key,
+      auto: this.#screen === "name" ? this.#auto : this.#app.projects.isOurs(root) && readAgentSettings().chatPermission === "ask" ? this.#app.projects.autoApplies(root) : null,
       chat: this.#chatView(),
       preview: this.#preview.state,
       code: { open: this.#codeOpen, files, file, text: file && root ? readProjectFile(root, file) : null },

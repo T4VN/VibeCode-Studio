@@ -81,6 +81,8 @@ export interface ChatServiceDeps {
   closeChatCopy(chatId: string): Promise<void>;
   specOf(root: string): { readonly slug: string; readonly kind: SpecKind };
   /** Files that the app writes are not files that the user saves. Call the result when they are written. */
+  /** Whether the open project is one that takes changes of the AI without a click. */
+  autoApplies(): boolean;
   suppressSaves(): () => void;
   suppressSavesFor(ms: number): void;
   /** Where the preview of this project runs, when it does. */
@@ -448,7 +450,7 @@ export class ChatService {
         ...(initialSpecSlug ? { specSlug: initialSpecSlug } : {}),
         ...(initialSpecKind ? { specKind: initialSpecKind } : {}),
         meetingDecisions: message.meetingDecisions,
-        permission: message.permissionOverride ?? readAgentSettings().chatPermission ?? "ask",
+        permission: message.permissionOverride ?? this.permission,
         ...(message.forceCommandLoopOff ? { forceCommandLoopOff: true } : {}),
         steering,
         onFeedItem,
@@ -542,6 +544,12 @@ export class ChatService {
       return;
     }
     await this.run(chat, { ...message, meetingDecisions }, (turn) => this.#deps.answer(turn));
+  }
+
+  /** What the AI may do with files here. Studio's own projects can take changes without a click. */
+  get permission(): ChatPermission {
+    const chosen = readAgentSettings().chatPermission ?? "ask";
+    return chosen === "ask" && this.#deps.autoApplies() ? "accept" : chosen;
   }
 
   stop(): void {
