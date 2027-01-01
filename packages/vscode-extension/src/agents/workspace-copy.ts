@@ -106,7 +106,7 @@ export function alwaysAsks(relPath: string): boolean {
     /(^|\/)\.(cursorrules|windsurfrules|clinerules)$/i.test(clean) ||
     /(^|\/)\.github\/copilot-instructions\.md$/i.test(clean) ||
     /(^|\/)promptfooconfig\.(ya?ml|json)$/i.test(clean) ||
-    /(^|\/)\.vibecode\/(memory\.md$|hooks\.json$|workflows(\/|$)|evals(\/|$)|specs(\/|$)|spec-templates(\/|$))/i.test(clean)
+    /(^|\/)\.vibecode\/(memory\.md$|hooks\.json$|workflows(\/|$)|evals(\/|$)|specs(\/|$)|spec-templates(\/|$)|ui-flows(\/|$))/i.test(clean)
   );
 }
 

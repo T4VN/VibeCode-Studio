@@ -299,7 +299,7 @@ function showProducts() {
     const card = make("article", "", { className: "card" });
     const picture = make("div", product.icon, { className: "picture" });
     picture.setAttribute("aria-hidden", "true");
-    const add = make("button", "${t("Thêm vào giỏ", "Add to cart")}", { type: "button", className: "button" });
+    const add = make("button", "${t("Thêm vào giỏ", "Add to cart")}", { type: "button", className: "button", ariaLabel: "${t("Thêm vào giỏ", "Add to cart")}: " + product.name });
     add.onclick = () => change(product.id, 1);
     card.append(picture, make("h3", product.name), make("p", money.format(product.price)), add);
     return card;

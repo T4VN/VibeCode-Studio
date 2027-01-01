@@ -1,4 +1,4 @@
-import { buildStarterFiles, hideSecrets, isDeployProviderId, isStarterId, listStarters } from "@vibecode/deployers";
+import { UI_FLOW_DIR, buildStarterFiles, hideSecrets, isDeployProviderId, isStarterId, listStarters } from "@vibecode/deployers";
 import { DEFAULT_AI_MODELS, escapeHtml, renderRichChatMarkdown, testAiProviderConnection, tr } from "@vibecode/studio-ui";
 import path from "node:path";
 import * as vscode from "vscode";
@@ -14,18 +14,25 @@ import { currentUiLanguage } from "../i18n.ts";
 import type { LivePreview } from "../live-preview.ts";
 import { ProjectStarters, isEmptyFolder } from "../project-starters.ts";
 import type { AppParts } from "../sidebar-handlers/app-parts.ts";
-import { getConfig } from "../sidebar-handlers/workspace-context.ts";
+import { readPostApplyConfig, savePostApplyConfig } from "../post-apply-check.ts";
+import { getConfig, isPostApplyCheckEnabled, readRootScripts } from "../sidebar-handlers/workspace-context.ts";
+import type { SidebarChatMessage } from "../sidebar-ui/types.ts";
 import { formatLiveStreamPreview } from "../sidebar-webview.ts";
 import { readSiteRules, saveSiteRules } from "../site-rules.ts";
 import { buildFixPrompt, describeTerminalFailure, sanitizeTerminalFailure } from "../terminal-failure.ts";
+import { type FlowFile, describeStep, flowFilePath } from "../ui-testing/flow-file.ts";
+import { buildFlowFixPrompt, describeFlowFix } from "../ui-testing/flow-report.ts";
+import { stepsOf } from "../ui-testing/flow-runner.ts";
+import { PLAYWRIGHT_FILE, exportPlaywright } from "../ui-testing/playwright-export.ts";
 import { type StudioLayout, isStudioApp } from "./layout.ts";
 import { PendingProjects, folderFor, makeFolder, projectsHome } from "./new-project.ts";
-import { listProjectFiles, readProjectFile } from "./project-files.ts";
-import { StudioCheck, StudioLive } from "./studio-check.ts";
+import { hasSecretFile, listProjectFiles, readPicture, readProjectFile } from "./project-files.ts";
+import { type SavedCheck, StudioCheck, StudioLive, overallState } from "./studio-check.ts";
+import { StudioFlows } from "./studio-flows.ts";
 import { StudioPreview } from "./studio-preview.ts";
 import { type StudioScreen, cleanIdea, cleanName, guessProjectName, holdsSecret, isProjectScreen, isStudioScreen, matchStarter } from "./studio-state.ts";
 import { buildStudioHtml, studioFacts, studioParts } from "./ui/shell.ts";
-import type { AiRow, ChatRow, StudioView } from "./ui/view.ts";
+import type { AiRow, ChatRow, StudioView, TestState } from "./ui/view.ts";
 
 export const STUDIO_VIEW_TYPE = "vibecode.studio";
 const SAVED_KEY = "vibecode.studio.v1";
@@ -45,6 +52,10 @@ interface Saved {
   readonly name?: string;
   /** The user went to the full editor and stays there, also after a restart. */
   readonly away?: boolean;
+  /** What the last check and the tests said. */
+  readonly check?: SavedCheck;
+  /** The user knows that tests use the real server of this project, which has keys. */
+  readonly secretsOk?: boolean;
 }
 
 const openRoot = (): string | undefined => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
@@ -55,6 +66,7 @@ export class StudioPanel implements vscode.Disposable {
   readonly #layout: StudioLayout;
   readonly #preview: StudioPreview;
   readonly #check: StudioCheck;
+  readonly #flows: StudioFlows;
   readonly #live: StudioLive;
   readonly #pending: PendingProjects;
   readonly #starters: ProjectStarters;
@@ -86,13 +98,24 @@ export class StudioPanel implements vscode.Disposable {
   #timer: NodeJS.Timeout | undefined;
   #draft = "";
   #ready = false;
+  /** The answer of the AI that repairs what the tests found. Once it is in the project, they run again. */
+  #repair: SidebarChatMessage | null = null;
+  #testing: Promise<void> | null = null;
 
   constructor(app: AppParts, layout: StudioLayout, site: LivePreview, state: vscode.Memento) {
     this.#app = app;
     this.#layout = layout;
     const draw = (): void => this.refresh();
     this.#preview = new StudioPreview(site, draw);
-    this.#check = new StudioCheck(draw);
+    this.#check = new StudioCheck(
+      {
+        load: () => this.#saved.check,
+        save: (check) => this.#save({ check }),
+        pictures: app.projectStorage ? path.join(app.projectStorage, "ui-testing") : null,
+      },
+      draw,
+    );
+    this.#flows = new StudioFlows(draw);
     this.#live = new StudioLive(draw);
     this.#pending = new PendingProjects(state);
     this.#starters = new ProjectStarters(state);
@@ -112,12 +135,18 @@ export class StudioPanel implements vscode.Disposable {
   /** Follows the files while the page is open. */
   #watch(): () => void {
     const watcher = vscode.workspace.createFileSystemWatcher(PROJECT_FILES);
+    const tests = vscode.workspace.createFileSystemWatcher(`**/${UI_FLOW_DIR}/*.yaml`);
+    const testsChanged = (): void => this.#flows.look(openRoot());
+    tests.onDidChange(testsChanged);
+    tests.onDidCreate(testsChanged);
+    tests.onDidDelete(testsChanged);
     let later: NodeJS.Timeout | undefined;
     const changed = (uri: vscode.Uri): void => {
       if (NOT_PROJECT.test(vscode.workspace.asRelativePath(uri, false))) return;
       clearTimeout(later);
       later = setTimeout(() => {
-        this.#check.projectChanged();
+        const root = openRoot();
+        if (root) this.#check.projectChanged(root);
         this.#look();
         this.refresh();
       }, 300);
@@ -127,6 +156,7 @@ export class StudioPanel implements vscode.Disposable {
     watcher.onDidDelete(changed);
     return () => {
       clearTimeout(later);
+      tests.dispose();
       watcher.dispose();
     };
   }
@@ -193,6 +223,8 @@ export class StudioPanel implements vscode.Disposable {
     void this.#readRecent();
     void this.resume().catch((err: unknown) => this.#say(err instanceof Error ? err.message : String(err)));
     if (this.#screen === "live") void this.#live.look();
+    this.#flows.look(root);
+    if (root) this.#check.restore(root);
     this.#look();
   }
 
@@ -305,6 +337,12 @@ export class StudioPanel implements vscode.Disposable {
       if (this.#needsAi && (await this.#aiReady())) this.#afterAi();
       return;
     }
+    const repair = this.#repair;
+    if (repair && !this.#app.chats.current.isBusy && this.#app.chats.current.appliedPaths(repair).size > 0) {
+      this.#repair = null;
+      this.#go("verify");
+      void this.#runTests().catch((err: unknown) => this.#say(err instanceof Error ? err.message : String(err)));
+    }
     if (this.#unsent?.why === "ai" && openRoot() && (await this.#aiReady())) this.#sendUnsent();
   }
 
@@ -359,6 +397,153 @@ export class StudioPanel implements vscode.Disposable {
     await this.#app.turns.runPrompt(buildFixPrompt(failure), "vibe", describeTerminalFailure(failure));
     const answer = this.#app.chats.current.messages.at(-1);
     if (answer && this.#app.chats.current.appliedPaths(answer).size > 0) await this.#preview.repaired(root);
+  }
+
+  /** False when the user does not want the tests to use a server that has keys. Asked once for a project. */
+  async #mayUseServer(root: string): Promise<boolean> {
+    if (this.#saved.secretsOk || !this.#flows.files.some((f) => f.flow) || !hasSecretFile(root)) return true;
+    const run = tr("Chạy kiểm thử");
+    const answer = await vscode.window.showWarningMessage(
+      tr("Dự án này có tệp bí mật, như .env."),
+      { modal: true, detail: tr("Kiểm thử bấm nút và gửi biểu mẫu như người dùng thật. Máy chủ của dự án có thể ghi vào dữ liệu thật hoặc gửi email thật. App chỉ hỏi một lần cho dự án này.") },
+      run,
+    );
+    if (answer !== run) return false;
+    await this.#save({ secretsOk: true });
+    return true;
+  }
+
+  /** Applying the repair of an AI can ask for this twice. Then both get the same run. */
+  #runTests(outer?: AbortSignal): Promise<void> {
+    return (this.#testing ??= this.#runTestsNow(outer).finally(() => (this.#testing = null)));
+  }
+
+  async #runTestsNow(outer?: AbortSignal): Promise<void> {
+    const root = openRoot();
+    const { origin } = this.#preview.state;
+    if (!root || !origin || this.#check.busy) return;
+    if (!(await this.#mayUseServer(root))) return this.#say(tr("Chưa thử gì cả. Bấm lại khi bạn sẵn sàng."));
+    this.#flows.look(root);
+    await this.#check.run(root, origin, this.#flows.files, outer);
+    const first = this.#flows.files.find((f) => this.#check.resultOf(f)?.state === "failed");
+    if (first) this.#flows.open = first.slug;
+    this.refresh();
+  }
+
+  /** For the checks after applying. Null when there is nothing that could run. */
+  async runFlows(root: string, signal: AbortSignal): Promise<{ passed: number; total: number; ran: boolean } | null> {
+    if (root !== openRoot()) return null;
+    this.#flows.look(root);
+    const files = this.#flows.files.filter((f) => f.flow);
+    if (files.length === 0) return null;
+    await this.#preview.look(root);
+    if (!this.#preview.state.origin) return { passed: 0, total: files.length, ran: false };
+    await this.#runTests(signal);
+    const results = files.map((f) => this.#check.resultOf(f));
+    const passed = results.filter((r) => r?.state === "passed").length;
+    if (this.#screen === "build") this.#say(tr`Đã thử lại: đạt ${passed}/${files.length} kịch bản.`, "goVerify", tr("Xem kết quả"));
+    return { passed, total: files.length, ran: !this.#check.state.stale && results.some((r) => r && r.state !== "not-run") };
+  }
+
+  /** Lets the AI repair the page. It gets the report of the tests and may not change them. */
+  async #fixTests(): Promise<void> {
+    const failed = this.#check.state.stale
+      ? []
+      : this.#flows.files.flatMap((f) => {
+          const result = this.#check.resultOf(f);
+          return f.flow && result?.state === "failed" ? [{ flow: f.flow, result }] : [];
+        });
+    if (failed.length === 0 || this.#app.chats.current.isBusy) return;
+    const prompt = buildFlowFixPrompt(failed);
+    if (!prompt) return this.#say(tr("Báo cáo có vẻ chứa khóa bí mật nên app không gửi cho AI."));
+    if (!(await this.#aiAnswers())) return this.#say(tr("Hãy kết nối AI trước khi nhờ sửa."), "connect", tr("Kết nối AI"));
+    this.#repair = null;
+    this.#go("build");
+    const { current } = this.#app.chats;
+    const before = current.messages.length;
+    await this.#app.turns.runPrompt(prompt, "vibe", describeFlowFix(failed), { keepFlows: true });
+    this.#repair = this.#app.chats.current.messages.slice(before).findLast((m) => m.role === "assistant" && (m.files?.length || m.changes?.length)) ?? null;
+    this.refresh();
+  }
+
+  async #suggestTests(root: string): Promise<void> {
+    if (!(await this.#aiAnswers())) return this.#say(tr("Hãy kết nối AI trước khi nhờ đề xuất."), "connect", tr("Kết nối AI"));
+    const wishes = this.#app.chats.current.messages.filter((m) => m.role === "user").map((m) => m.text);
+    const problem = await this.#flows.suggest(root, wishes, (instructions, prompt, signal) => this.#app.turns.writeText(instructions, prompt, signal));
+    if (problem) this.#say(problem);
+  }
+
+  async #exportTests(root: string): Promise<void> {
+    const flows = this.#flows.files.flatMap(({ flow }) => (flow ? [flow] : []));
+    if (flows.length === 0) return;
+    const release = this.#app.hooks.beginSaveSuppression();
+    try {
+      const created = await createProjectFiles([{ path: PLAYWRIGHT_FILE, content: exportPlaywright(flows, this.#preview.state.origin || "http://127.0.0.1:3000") }]);
+      if (!created?.written.length && !created?.kept.length) return;
+      this.#say(tr`Đã xuất ${flows.length} kịch bản vào ${PLAYWRIGHT_FILE}. Muốn chạy thì dự án cần có @playwright/test, app không tự thêm.`, "openExport", tr("Mở tệp"));
+    } finally {
+      release();
+    }
+  }
+
+  /** The switch is one of the checks after applying, so both places show the same. */
+  async #switchTestAgain(root: string): Promise<void> {
+    const on = !this.#testsAgain;
+    const state = this.#app.workspaceState;
+    const config = readPostApplyConfig(state);
+    if (on && !isPostApplyCheckEnabled()) await vscode.workspace.getConfiguration("vibecode").update("postApplyCheck", true, vscode.ConfigurationTarget.Global);
+    await savePostApplyConfig(state, { commands: [], site: null, approvedScripts: readRootScripts(root), ...config, flows: on });
+    this.refresh();
+  }
+
+  get #testsAgain(): boolean {
+    return isPostApplyCheckEnabled() && readPostApplyConfig(this.#app.workspaceState)?.flows === true;
+  }
+
+  async #deleteTest(root: string, slug: string): Promise<void> {
+    const file = flowFilePath(root, slug);
+    if (!file) return;
+    await vscode.workspace.fs.delete(vscode.Uri.file(file), { useTrash: true });
+    this.#flows.look(root);
+    this.#say(tr`Đã chuyển kịch bản ${slug} vào thùng rác.`);
+  }
+
+  #testsView(): StudioView["tests"] {
+    const { files, form, drafts, suggesting } = this.#flows;
+    const { stale } = this.#check.state;
+    const stateOf = (file: FlowFile): TestState => {
+      if (!file.flow) return "broken";
+      if (this.#check.running === file.slug) return "running";
+      const result = this.#check.resultOf(file);
+      return !result ? "untried" : stale ? "stale" : result.state;
+    };
+    const items = files.map((file) => ({ slug: file.slug, title: file.flow?.title ?? `${file.slug}.yaml`, state: stateOf(file) }));
+    const at = files.findIndex((file) => file.slug === this.#flows.open);
+    const file = files[at];
+    const result = file && this.#check.resultOf(file);
+    return {
+      items,
+      open: file && this.#screen === "verify"
+        ? {
+            ...items[at],
+            phone: file.flow?.viewport === "mobile",
+            steps: file.flow ? stepsOf(file.flow).map(describeStep) : [],
+            failedStep: result?.failedStep ?? -1,
+            reason: file.error || result?.reason || "",
+            expected: result?.expected ?? "",
+            seen: result?.seen ?? "",
+            errors: result?.errors ?? [],
+            notes: result?.notes ?? [],
+            picture: result?.picture ? readPicture(result.picture) : "",
+          }
+        : null,
+      // A file that cannot be used was not tried, so the whole is not passed either.
+      overall: overallState(this.#check.state.state, files.map((f) => this.#check.resultOf(f))),
+      suggesting,
+      drafts: drafts.map(({ id, flow }) => ({ id, title: flow.title, phone: flow.viewport === "mobile", steps: stepsOf(flow).map(describeStep) })),
+      form,
+      again: this.#testsAgain,
+    };
   }
 
   /** Makes the project that this folder was opened for. Also called when the user begins to trust the folder. */
@@ -526,6 +711,7 @@ export class StudioPanel implements vscode.Disposable {
         return this.refresh();
       case "change":
         if (msg.what === "starter" && isStarterId(value)) this.#starter = value;
+        if (msg.what === "stepAction") this.#flows.fill((msg.fields ?? {}) as Record<string, unknown>);
         if (msg.what === "auto") this.#auto = value === "true";
         if (msg.what === "provider" && isDeployProviderId(value)) {
           this.#live.started = false;
@@ -603,8 +789,48 @@ export class StudioPanel implements vscode.Disposable {
         return this.#leaveFor(() => vscode.window.showTextDocument(vscode.Uri.joinPath(vscode.Uri.file(root), ...file.split("/"))));
       }
       case "runCheck":
-        if (root && this.#preview.state.origin) await this.#check.run(root, this.#preview.state.origin);
+        return this.#runTests();
+      case "openTest":
+        this.#flows.open = this.#flows.open === msg.slug ? "" : String(msg.slug ?? "");
+        return this.refresh();
+      case "newTest":
+        return this.#flows.create();
+      case "editTest":
+        return this.#flows.edit(String(msg.slug ?? ""));
+      case "deleteTest":
+        return root ? this.#deleteTest(root, String(msg.slug ?? "")) : undefined;
+      case "testFile": {
+        const file = root && flowFilePath(root, String(msg.slug ?? ""));
+        return file ? this.#leaveFor(() => vscode.window.showTextDocument(vscode.Uri.file(file))) : undefined;
+      }
+      case "addStep":
+      case "removeStep":
+      case "stepUp":
+      case "saveTest":
+        this.#flows.fill((msg.fields ?? {}) as Record<string, unknown>);
+        if (type !== "saveTest") return this.#flows.changeStep(type === "addStep" ? "add" : type === "removeStep" ? "remove" : "up", String(msg.id ?? ""));
+        if (root) this.#flows.saveForm(root);
         return;
+      case "closeForm":
+        return this.#flows.closeForm();
+      case "suggestTests":
+        return root ? this.#suggestTests(root) : undefined;
+      case "stopSuggest":
+        return this.#flows.stopAsking();
+      case "editDraft":
+        return this.#flows.editDraft(String(msg.id ?? ""));
+      case "dropDraft":
+        return this.#flows.dropDraft(String(msg.id ?? ""));
+      case "saveDrafts":
+        return root ? this.#flows.saveDrafts(root) : undefined;
+      case "fixTests":
+        return this.#fixTests();
+      case "exportTests":
+        return root ? this.#exportTests(root) : undefined;
+      case "openExport":
+        return root ? this.#leaveFor(() => vscode.window.showTextDocument(vscode.Uri.joinPath(vscode.Uri.file(root), ...PLAYWRIGHT_FILE.split("/")))) : undefined;
+      case "testAgain":
+        return root ? this.#switchTestAgain(root) : undefined;
       case "stopCheck":
         return this.#check.stop();
       case "deploy":
@@ -767,6 +993,7 @@ export class StudioPanel implements vscode.Disposable {
       preview: this.#preview.state,
       code: { open: this.#codeOpen, files, file, text: file && root ? readProjectFile(root, file) : null },
       check: this.#check.state,
+      tests: this.#testsView(),
       live: this.#live.view(root),
     };
   }

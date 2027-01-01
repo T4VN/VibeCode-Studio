@@ -42,6 +42,8 @@ export interface Turn {
   readonly activePowerMcpIds?: readonly string[];
   readonly powersPrompt?: string;
   readonly forceCommandLoopOff?: boolean;
+  /** This turn repairs a page that did not pass its tests, so it must not change them. */
+  readonly keepFlows?: boolean;
   readonly permission: ChatPermission;
   readonly signal: AbortSignal;
   readonly baseline?: ReadonlyMap<string, ProposedFileBase>;
@@ -87,6 +89,8 @@ export interface ChatServiceDeps {
   suppressSavesFor(ms: number): void;
   /** Where the preview of this project runs, when it does. */
   previewOrigin(root: string): Promise<string | null>;
+  /** Runs the tests of the page in the preview. Null when the project has none or Studio is not there. */
+  runFlows(root: string, signal: AbortSignal): Promise<{ passed: number; total: number; ran: boolean } | null>;
   runEvalSuite(root: string, suite: string, signal?: AbortSignal): Promise<EvalRunReport>;
 }
 
@@ -358,6 +362,7 @@ export class ChatService {
       meetingDecisions?: unknown;
       permissionOverride?: ChatPermission;
       forceCommandLoopOff?: boolean;
+      keepFlows?: boolean;
       spec: boolean;
     } & Partial<Omit<QueuedMessage, "id" | "text" | "spec">>,
     work: (turn: Turn) => Promise<void>,
@@ -452,6 +457,7 @@ export class ChatService {
         meetingDecisions: message.meetingDecisions,
         permission: message.permissionOverride ?? this.permission,
         ...(message.forceCommandLoopOff ? { forceCommandLoopOff: true } : {}),
+        ...(message.keepFlows ? { keepFlows: true } : {}),
         steering,
         onFeedItem,
         onCopySnapshot,

@@ -19,6 +19,7 @@ import { resolveCfCommand } from "./cf-cli.ts";
 import { askInTurn } from "./chat-session.ts";
 import { sanitizeRelativeWorkspacePath } from "./diff-apply.ts";
 import { discoverEvalSuites } from "./evals/eval-runner.ts";
+import { readFlows } from "./ui-testing/flow-file.ts";
 import { MAX_RAW_CHARS, sanitizeTerminalFailure, type TerminalFailure } from "./terminal-failure.ts";
 
 export const POST_APPLY_STORAGE_KEY = "vibecode.postApplyChecks.v1";
@@ -46,7 +47,13 @@ export interface PostApplyConfig {
   readonly approvedManifests?: string;
   /** Optional relative paths to .vibecode/evals/* suites to run after applying. */
   readonly evalSuites?: readonly string[];
+  /** Runs the tests in `.vibecode/ui-flows` too. The switch "Tự thử lại sau khi sửa" in Studio. */
+  readonly flows?: boolean;
 }
+
+/** Nothing is chosen, so there is nothing to run. */
+export const isEmptyPostApplyConfig = (config: Pick<PostApplyConfig, "commands" | "site" | "evalSuites" | "flows">): boolean =>
+  config.commands.length === 0 && config.site === null && !config.evalSuites?.length && !config.flows;
 
 export interface PostApplyCheckItem {
   readonly command: string;
@@ -119,6 +126,8 @@ export interface RunPostApplyCheckOptions {
     suiteRelPath: string,
     signal: AbortSignal,
   ) => Promise<{ passed: number; total: number; regressions: number; p95LatencyMs: number; costUsd: number }>;
+  /** Runs the tests of the page in the preview that is open. Null when there is none to run. */
+  readonly runFlows?: (signal: AbortSignal) => Promise<{ passed: number; total: number; ran: boolean } | null>;
   /** Re-checked right before starting each Eval suite so mid-run deselection or FDE disable takes effect immediately. */
   readonly isEvalSuiteEnabled?: (suiteRelPath: string) => boolean;
 }
@@ -167,8 +176,10 @@ export function readPostApplyConfig(state: Pick<vscode.Memento, "get"> | undefin
   const evalSuites = sanitizeEvalSuiteList(raw.evalSuites);
   const approvedManifests =
     typeof raw.approvedManifests === "string" ? raw.approvedManifests : undefined;
-  if (commands.length === 0 && site === null && (!evalSuites || evalSuites.length === 0)) return null;
+  const flows = raw.flows === true;
+  if (isEmptyPostApplyConfig({ commands, site, evalSuites, flows })) return null;
   return {
+    ...(flows ? { flows } : {}),
     commands,
     site,
     approvedScripts: raw.approvedScripts,
@@ -183,7 +194,7 @@ export async function savePostApplyConfig(
 ): Promise<void> {
   if (!state) return;
   await state.update(POST_APPLY_EVAL_SUITES_KEY, undefined);
-  if (!config || (config.commands.length === 0 && config.site === null && (!config.evalSuites || config.evalSuites.length === 0))) {
+  if (!config || isEmptyPostApplyConfig(config)) {
     await state.update(POST_APPLY_STORAGE_KEY, undefined);
     return;
   }
@@ -201,6 +212,7 @@ export async function savePostApplyConfig(
     approvedScripts: config.approvedScripts,
     ...(approvedManifests !== undefined ? { approvedManifests } : {}),
     ...(hasEvals ? { evalSuites } : {}),
+    ...(config.flows ? { flows: true } : {}),
   });
 }
 
@@ -256,7 +268,7 @@ const describeSiteLabel = (site: SiteSource): string =>
   site.kind === "dev" ? site.command : site.dir ? `${site.dir}/index.html` : tr("mở index.html");
 
 export function summarizePostApplyConfig(config: PostApplyConfig | null): string {
-  if (!config || (config.commands.length === 0 && config.site === null && (!config.evalSuites || config.evalSuites.length === 0))) {
+  if (!config || isEmptyPostApplyConfig(config)) {
     return tr("Chưa chọn lệnh kiểm tra nào cho dự án này.");
   }
   const parts = [...config.commands];
@@ -266,6 +278,7 @@ export function summarizePostApplyConfig(config: PostApplyConfig | null): string
   if (config.evalSuites?.length) {
     parts.push(`AI Eval (${config.evalSuites.length})`);
   }
+  if (config.flows) parts.push(tr("Kiểm thử trang"));
   return parts.join(", ");
 }
 
@@ -285,7 +298,7 @@ export async function pickPostApplyChecks(
   const suggested = suggestPostApplyChecks(root);
   const site = findSite(root);
   const evals = discoverEvalSuites(root);
-  const items: { label: string; description: string; picked: boolean; site?: SiteSource; evalPath?: string }[] = suggested.map((c) => ({
+  const items: { label: string; description: string; picked: boolean; site?: SiteSource; evalPath?: string; flows?: boolean }[] = suggested.map((c) => ({
     label: c.command,
     description: c.source,
     picked: current ? current.commands.includes(c.command) : true,
@@ -307,6 +320,8 @@ export async function pickPostApplyChecks(
       site,
     });
   }
+  const flows = readFlows(root).filter((f) => f.flow).length;
+  if (flows > 0) items.push({ label: tr("Kiểm thử trang"), description: tr`${flows} kịch bản trong .vibecode/ui-flows`, picked: current?.flows === true, flows: true });
   if (items.length === 0) {
     return {
       commands: [],
@@ -326,11 +341,12 @@ export async function pickPostApplyChecks(
   if (!picked) return null;
   const evalSuites = picked.map((p) => p.evalPath).filter((p): p is string => Boolean(p));
   return {
-    commands: picked.filter((p) => !p.site && !p.evalPath).map((p) => p.label),
+    commands: picked.filter((p) => !p.site && !p.evalPath && !p.flows).map((p) => p.label),
     site: picked.find((p) => p.site)?.site ?? null,
     approvedScripts,
     ...(approvedManifests !== undefined ? { approvedManifests } : {}),
     ...(evalSuites.length > 0 ? { evalSuites } : {}),
+    ...(picked.some((p) => p.flows) ? { flows: true } : {}),
   };
 }
 
@@ -369,7 +385,7 @@ export function shouldSkipRedundantTeamChecks(
     }
   }
   const hasEvals = Boolean(config.evalSuites && config.evalSuites.length > 0);
-  return { commands, site, skipAll: commands.length === 0 && site === null && !hasEvals };
+  return { commands, site, skipAll: commands.length === 0 && site === null && !hasEvals && !config.flows };
 }
 
 const isPackageManagerCommand = (command: string): boolean => /^(npm|pnpm|yarn)\s/i.test(command.trim());
@@ -682,6 +698,18 @@ export async function runPostApplyCheck(opts: RunPostApplyCheckOptions): Promise
           }
         }
       }
+    }
+  }
+
+  if (allCommandsPassed && !opts.signal.aborted && activeConfig.flows && opts.runFlows) {
+    const label = tr("Kiểm thử trang");
+    opts.onUpdate?.({ state: "running", activeStep: label, checks: [...completed] });
+    const done = await opts.runFlows(opts.signal);
+    if (done) {
+      completed.push({
+        command: done.ran ? tr`${label} (đạt ${done.passed}/${done.total})` : label,
+        result: opts.signal.aborted ? "stopped" : !done.ran ? "not-started" : done.passed === done.total ? "passed" : "failed",
+      });
     }
   }
 

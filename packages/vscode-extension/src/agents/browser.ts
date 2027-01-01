@@ -171,17 +171,24 @@ export class Browser {
     });
   }
 
-  /** Opens an empty tab. Its events go to the listener until the tab is closed. */
-  async openTab(listener: (method: string, params: Params, tab: Tab) => void): Promise<Tab> {
-    const { targetId } = await this.send("Target.createTarget", { url: "about:blank" });
+  /**
+   * Opens an empty tab. Its events go to the listener until the tab is closed.
+   * With `clean` it shares no cookies and no storage with another tab.
+   */
+  async openTab(listener: (method: string, params: Params, tab: Tab) => void, clean = false): Promise<Tab> {
+    const browserContextId = clean ? (await this.send("Target.createBrowserContext", { disposeOnDetach: true })).browserContextId : undefined;
+    if (browserContextId) await this.send("Browser.setDownloadBehavior", { behavior: "deny", browserContextId });
+    const { targetId } = await this.send("Target.createTarget", { url: "about:blank", ...(browserContextId ? { browserContextId } : {}) });
     const { sessionId } = await this.send("Target.attachToTarget", { targetId, flatten: true });
     const session = sessionId as string;
     const tab: Tab = {
       frameId: targetId as string,
       send: (method, params, timeoutMs) => this.send(method, params, session, timeoutMs),
+      alive: () => this.#child.exitCode === null && this.#child.signalCode === null,
       close: async () => {
         this.#listeners.delete(session);
         await this.send("Target.closeTarget", { targetId }).catch(() => {});
+        if (browserContextId) await this.send("Target.disposeBrowserContext", { browserContextId }).catch(() => {});
       },
     };
     this.#listeners.set(session, (method, params) => listener(method, params, tab));
@@ -206,5 +213,7 @@ export interface Tab {
   /** The main frame has the same id as its tab. */
   readonly frameId: string;
   send(method: string, params?: Params, timeoutMs?: number): Promise<Params>;
+  /** False once the browser has ended. */
+  alive(): boolean;
   close(): Promise<void>;
 }

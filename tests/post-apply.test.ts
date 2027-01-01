@@ -544,3 +544,32 @@ test("shouldSkipRedundantTeamChecks checks live scripts and site when provided",
   assert.deepEqual(driftedScripts.commands, ["npm test"]);
   assert.deepEqual(driftedScripts.site, config.site);
 });
+
+test("The tests of the page run after applying only when that is chosen, and one that failed is not a pass", async (t) => {
+  state.trusted = true;
+  const flow = "title: A\nsteps:\n  - action: expectText\n    text: x\n";
+  const { root } = makeProject(t, { "index.html": "x", ".vibecode/ui-flows/a.yaml": flow });
+  const memento = makeMemento();
+  const config = { commands: [], site: null, approvedScripts: "{}", flows: true };
+  await savePostApplyConfig(memento, config);
+  assert.deepEqual(readPostApplyConfig(memento), config);
+  assert.match(summarizePostApplyConfig(config), /Kiểm thử trang/);
+  await savePostApplyConfig(memento, { ...config, flows: false });
+  assert.equal(readPostApplyConfig(memento), null);
+
+  state.onQuickPick = (items) => items.filter((i) => i.label === "Kiểm thử trang");
+  assert.equal((await pickPostApplyChecks(root, null))?.flows, true);
+
+  const results = [
+    { passed: 1, total: 1, ran: true }, { passed: 0, total: 1, ran: true }, { passed: 0, total: 1, ran: false }, null,
+  ];
+  const seen: string[] = [];
+  for (const result of results) {
+    const report = await runPostApplyCheck({ root, config, signal: new AbortController().signal, runFlows: async () => result });
+    seen.push(report.checks.map((c) => c.result).join());
+  }
+  assert.deepEqual(seen, ["passed", "failed", "not-started", ""]);
+  let asked = false;
+  await runPostApplyCheck({ root, config: { ...config, flows: undefined, commands: ["node -v"] }, signal: new AbortController().signal, runFlows: async () => ((asked = true), null) });
+  assert.equal(asked, false);
+});

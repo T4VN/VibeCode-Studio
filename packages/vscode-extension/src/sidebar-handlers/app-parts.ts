@@ -30,6 +30,8 @@ export interface AppParts {
   readonly extensionUri: vscode.Uri | undefined;
   /** The projects that Studio has made. */
   readonly projects: AppProjects;
+  /** Where the editor keeps files for this project, outside of it. */
+  readonly projectStorage: string | null;
   readonly userWorkflowsDir: string | null;
   readonly openOnboarding: () => void;
   readonly auth: T4vnVscodeAuth;
@@ -40,7 +42,7 @@ export interface AppParts {
   readonly undoStore: UndoStore;
   preview: LivePreview | null;
   /** The large page over the editor. It shows the same chats, AIs and settings as the sidebar. */
-  studio: { refresh(): void } | null;
+  studio: { refresh(): void; runFlows(root: string, signal: AbortSignal): Promise<{ passed: number; total: number; ran: boolean } | null> } | null;
   readonly chats: ChatService;
   readonly page: SidebarPage;
   readonly messages: SidebarMessages;

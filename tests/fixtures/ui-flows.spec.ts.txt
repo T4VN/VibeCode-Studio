@@ -1,0 +1,30 @@
+// Made by Vibecode Studio from .vibecode/ui-flows. Exporting again replaces this file.
+// Run it with: npm install -D @playwright/test, then npx playwright test
+// Start the site first. BASE_URL says where it is.
+import { expect as base, test } from "@playwright/test";
+
+const expect = base.configure({ timeout: 10000 });
+test.use({ baseURL: process.env.BASE_URL ?? "http://127.0.0.1:5000", actionTimeout: 10000, reducedMotion: "reduce" });
+test.setTimeout(60000);
+
+test("Tên \"lạ\"", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Bấm \"ngay\" it's `${1}`", exact: true }).click();
+  await page.getByRole("textbox", { name: "Email", exact: true }).fill("a\\b");
+  await page.getByRole("combobox", { name: "Cỡ", exact: true }).selectOption({ label: "L" });
+  await page.getByRole("checkbox", { name: "Ok", exact: true }).check();
+  await page.keyboard.press("Enter");
+  await page.goto("/b");
+  await expect(page.getByText("Xong").filter({ visible: true }).first()).toBeVisible();
+  await expect(page.getByText("Lỗi").filter({ visible: true })).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Email", exact: true })).toHaveValue("x");
+  await expect(page.getByRole("checkbox", { name: "Ok", exact: true })).toBeChecked({ checked: true });
+  await expect(page.getByRole("combobox", { name: "Cỡ", exact: true }).locator("option:checked")).toHaveText("L");
+});
+
+test("Tên \"lạ\" (2)", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/c");
+  await expect(page.getByText("x").filter({ visible: true }).first()).toBeVisible();
+});

@@ -19,6 +19,10 @@ interface Panel {
   say(message: object): void;
 }
 let panels: Panel[] = [];
+/** Where the page of the open project runs. */
+let siteOrigin: string | null = null;
+/** Warnings that came up. Nobody clicks a button in them. */
+const questions: unknown[][] = [];
 const workspace: Record<string, unknown> = {
   isTrusted: true,
   workspaceFolders: undefined,
@@ -36,6 +40,7 @@ const workspace: Record<string, unknown> = {
     readFile: async (at: Uri) => fs.readFileSync(at.fsPath),
     stat: async (at: Uri) => fs.statSync(at.fsPath),
     createDirectory: async (at: Uri) => void fs.mkdirSync(at.fsPath, { recursive: true }),
+    delete: async (at: Uri) => fs.rmSync(at.fsPath),
     writeFile: async (at: Uri, data: Uint8Array) => {
       fs.mkdirSync(path.dirname(at.fsPath), { recursive: true });
       fs.writeFileSync(at.fsPath, data);
@@ -70,6 +75,7 @@ const mock: Record<string, unknown> = {
     tabGroups: { all: [] },
     createStatusBarItem: () => ({ show() {}, dispose() {} }),
     showTextDocument: async () => {},
+    showWarningMessage: async (...args: unknown[]) => void questions.push(args),
     createWebviewPanel: () => {
       let receive: (message: object) => void = () => {};
       const page: Panel = { html: "", posted: [], say: (message) => receive(message) };
@@ -103,6 +109,10 @@ const { forbidsFrames } = await load("studio-preview.ts");
 const { startsIn } = await load("index.ts");
 const { StudioPanel } = await load("studio-panel.ts");
 const { AppProjects } = await load("app-projects.ts");
+const { findBrowser } = await import("../packages/vscode-extension/src/agents/browser.ts");
+const { serveStatic } = await import("../packages/vscode-extension/src/agents/site-server.ts");
+const { StudioCheck } = await import("../packages/vscode-extension/src/studio/studio-check.ts");
+const { FLOW_ACTIONS } = await import("../packages/vscode-extension/src/ui-testing/flow-file.ts");
 const { buildStudioHtml, studioParts } = await load("ui/shell.ts");
 const { pageColorsCss } = await import("../packages/vscode-extension/src/webview-ui-kit.ts");
 const { listStarters } = await import("../packages/deployers/src/index.ts");
@@ -187,9 +197,24 @@ const baseView = {
   preview: { state: "running", origin: "http://127.0.0.1:5000", detail: "" },
   code: { open: false, files: ["a.js"], file: "", text: null },
   check: { state: "idle", stale: false, progress: "", reason: "R", pages: [], findings: [] },
+  tests: { items: [], open: null, overall: "idle", suggesting: false, drafts: [], form: null, again: false } as Record<string, unknown>,
   live: { provider: "cloudflare", secrets: null, rules: null, needsConfig: false, busy: false, started: false },
 };
 type View = typeof baseView;
+const testVariants = (): Record<string, unknown>[] => {
+  const states = ["untried", "running", "passed", "failed", "not-run", "stale", "broken"];
+  const items = states.map((s) => ({ slug: s, title: "<b>x</b>", state: s }));
+  const detail = { phone: true, steps: ["<b>x</b>", "two"], failedStep: 1, reason: "<b>x</b>", expected: "<b>x</b>", seen: "<b>x</b>", errors: ["<b>x</b>"], notes: ["<b>x</b>"], picture: "data:image/jpeg;base64,AA==" };
+  const step = { id: "s1", role: "button", name: '"><b>x</b>', value: "v", text: "t", path: "/", key: "Enter", action: "click" };
+  const form = { slug: "a", draft: "", title: '"><b>x</b>', viewport: "mobile", startPath: "/", spec: "", error: "E", steps: FLOW_ACTIONS.map((action: string, i: number) => ({ ...step, id: `s${i}`, action })) };
+  return [
+    ...items.map((item) => ({ ...baseView.tests, items, open: { ...item, ...detail }, overall: item.state === "running" ? "running" : "problems", again: true })),
+    ...["passed", "not-run"].map((overall) => ({ ...baseView.tests, items, overall })),
+    { ...baseView.tests, suggesting: true },
+    { ...baseView.tests, drafts: [{ id: "d", title: "<b>x</b>", phone: false, steps: ["<b>x</b>"] }] },
+    { ...baseView.tests, form },
+  ];
+};
 const variants = (): View[] => {
   const change = (patch: object) => ({ ...baseView, ...patch }) as View;
   return [
@@ -204,6 +229,8 @@ const variants = (): View[] => {
     ...["running", "passed", "problems", "not-run"].flatMap((s) =>
       [true, false].map((stale) => change({ screen: "verify", check: { ...baseView.check, state: s, stale, pages: ["/"], findings: [{ mustFix: true, where: "/", message: "M" }] } })),
     ),
+    ...["passed", "problems", "not-run"].map((s) => change({ screen: "live", tests: { ...baseView.tests, overall: s } })),
+    ...testVariants().map((tests) => change({ screen: "verify", check: { ...baseView.check, state: tests.overall === "running" ? "running" : "passed" }, tests })),
     change({ screen: "live", live: { provider: "github-pages", secrets: { found: 2, unread: false }, rules: { open: 3 }, needsConfig: true, busy: false, started: true } }),
     change({ screen: "live", live: { ...baseView.live, secrets: { found: 0, unread: true }, rules: { open: 0 }, busy: true } }),
   ];
@@ -257,6 +284,7 @@ function startPanel(global: ReturnType<typeof memento>, folder?: string, keys: R
   const app = {
     workspaceState: memento(),
     extensionUri: undefined,
+    projectStorage: path.join(temp, "storage"),
     projects,
     chats: { current: chat, get permission() { return projects.autoApplies(folder) ? "accept" : "ask"; }, listen: () => () => {}, send: async (text: string) => void sent.push(text), attaching: Promise.resolve() },
     agents: {
@@ -268,7 +296,7 @@ function startPanel(global: ReturnType<typeof memento>, folder?: string, keys: R
     messages: {},
     page: { terminalFailure: null, refresh: async () => panel.refresh(), refreshApiModels: async () => {}, showTerminalFailure() {} },
   };
-  const site = { onChange: () => () => {}, activeOriginFor: async () => null, isCurrent: () => true, serve: async () => null };
+  const site = { onChange: () => () => {}, activeOriginFor: async () => siteOrigin, isCurrent: () => true, serve: async () => null };
   const layout = { enter: async () => {}, leave: async () => {}, refresh() {} };
   const panel = new StudioPanel(app as never, layout as never, site as never, global as never);
   return { panel, app, sent, page: () => panels[0], last: () => panels[0].posted.filter((m) => m.type === "parts").at(-1) };
@@ -509,5 +537,128 @@ test("A command that the AI changed waits for a click again, and the click shows
         return false;
       }
     }, "the server has stopped");
+  }
+});
+
+test("Testing a page: a wrong page is found at its step, the AI only works after a click and cannot change the tests", { skip: findBrowser() ? false : "needs Edge, Chrome or Chromium" }, async () => {
+  const root = path.join(temp, "tests-of-a-page");
+  const good = '<!doctype html><meta name="viewport" content="width=device-width"><title>T</title><button onclick="document.body.append(\'Cảm ơn bạn\')">Mua</button>';
+  fs.mkdirSync(path.join(root, ".vibecode", "ui-flows"), { recursive: true });
+  fs.writeFileSync(path.join(root, "index.html"), good.replace("Cảm ơn bạn", "Lỗi rồi"));
+  fs.writeFileSync(path.join(root, ".vibecode", "ui-flows", "buy.yaml"), 'title: Mua thì được cảm ơn\nsteps:\n  - action: click\n    role: button\n    name: Mua\n  - action: expectText\n    text: "Cảm ơn bạn"\n');
+  config.engine = "claude-code";
+  const site = await serveStatic(root);
+  const { panel, app, page, last } = startPanel(memento(), root);
+  const asked: { prompt: string; opts: object }[] = [];
+  let written = "";
+  let requests = 0;
+  const applied = new Set<string>();
+  Object.assign(app, { turns: {
+    runPrompt: async (prompt: string, _tab: string, _shown: string, opts: object) => {
+      asked.push({ prompt, opts });
+      fs.writeFileSync(path.join(root, "index.html"), good);
+      (app.chats.current.messages as object[]).push({ role: "assistant", text: "ok", files: [{ path: "index.html", content: good }] });
+      applied.add("index.html");
+    },
+    writeText: async () => (requests++, { text: written }),
+  } });
+  Object.assign(app.chats.current, { appliedPaths: () => applied });
+  app.agents.statuses = [{ id: "claude-code", path: "x", auth: "signed-in" }];
+  const until = async (what: () => boolean): Promise<void> => {
+    for (let i = 0; i < 400 && !what(); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(what(), last()?.parts["p-page"]);
+  };
+  const screen = (): string => last()?.parts["p-page"] ?? "";
+  try {
+    siteOrigin = site.origin;
+    await panel.open();
+    page().say({ type: "ready" });
+    page().say({ type: "goVerify" });
+    await until(() => screen().includes("Mua thì được cảm ơn") && screen().includes('data-a="runCheck"'));
+    page().say({ type: "runCheck" });
+    await until(() => screen().includes("Có 1 lỗi cần sửa"));
+    assert.match(screen(), /mark bad"[^]*?Phải thấy chữ &quot;Cảm ơn bạn&quot;/);
+    assert.match(screen(), /src="data:image\/jpeg;base64,/);
+    assert.equal(asked.length + requests, 0, "no AI without a click");
+    page().say({ type: "fixTests" });
+    await until(() => asked.length === 1);
+    assert.deepEqual(asked[0].opts, { keepFlows: true });
+    assert.match(asked[0].prompt, /Cảm ơn bạn/);
+    // The change is in the project, so the tests run again by themselves, without an AI.
+    await until(() => screen().includes("Mọi thứ đều đạt"));
+    assert.equal(asked.length + requests, 1);
+    assert.match(last()!.facts.screen, /verify/);
+
+    // The result is there after a restart, and it is an old one once a file is different.
+    for (const [title, prepare] of [["Mọi thứ đều đạt", () => {}], ["Cần thử lại", () => fs.writeFileSync(path.join(root, "index.html"), `${good}\n`)]] as const) {
+      prepare();
+      const restarted = new StudioPanel(app as never, { enter: async () => {}, leave: async () => {}, refresh() {} } as never, { onChange: () => () => {}, activeOriginFor: async () => site.origin, isCurrent: () => true } as never, memento() as never);
+      await restarted.open();
+      const old = panels.at(-1)!;
+      old.say({ type: "ready" });
+      old.say({ type: "goVerify" });
+      const oldScreen = (): string => old.posted.filter((m) => m.type === "parts").at(-1)?.parts["p-page"] ?? "";
+      await until(() => oldScreen().includes(`<h1>${title}</h1>`));
+      restarted.dispose();
+    }
+
+    // The news that a file changed can come late. Only files that are different make the result an old one.
+    const kept: unknown[] = [];
+    const check = new StudioCheck({ load: () => undefined, save: async (saved: unknown) => void kept.push(saved), pictures: null } as never, () => {});
+    const running = check.run(root, site.origin, []);
+    check.projectChanged(root);
+    await running;
+    check.projectChanged(root);
+    assert.deepEqual([check.state.state, check.state.stale, kept.length], ["passed", false, 1]);
+    fs.writeFileSync(path.join(root, "index.html"), good);
+    check.projectChanged(root);
+    assert.equal(check.state.stale, true);
+
+    // Suggestions are not in the project until they are saved, and one can be changed first.
+    written = JSON.stringify({ flows: [{ title: "Có nút Mua", steps: [{ action: "expectText", text: "Mua" }] }, { title: "Bỏ tôi", steps: [{ action: "expectText", text: "x" }] }] });
+    page().say({ type: "suggestTests" });
+    await until(() => screen().includes("Bỏ tôi"));
+    assert.equal(requests, 1);
+    assert.deepEqual(fs.readdirSync(path.join(root, ".vibecode", "ui-flows")), ["buy.yaml"]);
+    const ids = [...screen().matchAll(/data-a="dropDraft" data-id="(\w+)"/g)].map(([, id]) => id);
+    page().say({ type: "dropDraft", id: ids[1] });
+    page().say({ type: "editDraft", id: ids[0] });
+    await until(() => screen().includes('id="flow-form"'));
+    page().say({ type: "addStep", fields: { title: "Có nút Mua ngay" } });
+    await until(() => screen().split("<fieldset").length === 3);
+    page().say({ type: "saveTest", fields: {} });
+    await until(() => screen().includes("Bước 2: thiếu name"));
+    const step = /name="(\w+)\.name"/.exec(screen())![1];
+    page().say({ type: "removeStep", id: step, fields: {} });
+    page().say({ type: "saveTest", fields: {} });
+    await until(() => screen().includes("Lưu 1 kịch bản"));
+    page().say({ type: "saveDrafts" });
+    await until(() => screen().includes("Có nút Mua ngay") && screen().includes('data-a="exportTests"'));
+    assert.deepEqual(fs.readdirSync(path.join(root, ".vibecode", "ui-flows")).sort(), ["buy.yaml", "co-nut-mua-ngay.yaml"]);
+    assert.match(screen(), /Chưa thử được hết/, "the new test was not tried, so not everything passed");
+
+    page().say({ type: "exportTests" });
+    await until(() => fs.existsSync(path.join(root, "tests", "e2e", "vibecode.spec.ts")));
+    assert.match(fs.readFileSync(path.join(root, "tests", "e2e", "vibecode.spec.ts"), "utf8"), /test\("Có nút Mua ngay"/);
+    page().say({ type: "deleteTest", slug: "co-nut-mua-ngay" });
+    await until(() => !fs.existsSync(path.join(root, ".vibecode", "ui-flows", "co-nut-mua-ngay.yaml")));
+    page().say({ type: "deleteTest", slug: "../../index" });
+
+    // With keys in the project the user is asked first, and a no means that nothing runs.
+    fs.writeFileSync(path.join(root, ".env"), "A=1");
+    questions.length = 0;
+    page().say({ type: "runCheck" });
+    await until(() => questions.length === 1);
+    assert.match(String(questions[0][0]), /tệp bí mật/);
+    await until(() => (last()?.parts["p-said"] ?? "").includes("Chưa thử gì cả"));
+
+    page().say({ type: "testAgain" });
+    await until(() => screen().includes("Tự thử lại sau khi sửa: đang bật"));
+    assert.ok(fs.existsSync(path.join(root, "index.html")));
+  } finally {
+    siteOrigin = null;
+    panel.dispose();
+    await site.close();
+    delete config.engine;
   }
 });

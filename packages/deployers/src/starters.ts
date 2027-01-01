@@ -1,5 +1,6 @@
 import { sanitizeProjectSlug } from "./security.ts";
 import { fdeAutomationHybrid, fdeOpsPortal, fdeRagChatbot } from "./starters/fde-starters.ts";
+import { starterFlows } from "./starters/flows.ts";
 import type { StarterLanguage } from "./starters/shared.ts";
 import { teamContentPlanner } from "./starters/team-content-planner.ts";
 import { teamEventHub } from "./starters/team-event-hub.ts";
@@ -59,7 +60,9 @@ export const isStarterId = (value: unknown): value is StarterId =>
 const escapeText = (text: string): string =>
   text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export function buildStarterFiles(id: StarterId, projectName: string, language: StarterLanguage): DeployFile[] {
+export const buildStarterFiles = (id: StarterId, projectName: string, language: StarterLanguage): DeployFile[] => [...buildProject(id, projectName, language), ...starterFlows(id, language)];
+
+function buildProject(id: StarterId, projectName: string, language: StarterLanguage): DeployFile[] {
   const name = escapeText(projectName.trim().slice(0, 60) || "My project");
   const slug = sanitizeProjectSlug(projectName);
   if (id === "react-vite") return reactVite(name, slug, language);

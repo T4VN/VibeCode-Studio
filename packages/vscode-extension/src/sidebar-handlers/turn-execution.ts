@@ -66,6 +66,7 @@ import {
   strixLimitNote,
   strixLimitPrompt,
 } from "./workspace-context.ts";
+import { withoutFlowFiles } from "../ui-testing/flow-file.ts";
 
 /** Answers one message, with the AI and in the way that was chosen for it. */
 export class TurnExecution {
@@ -109,7 +110,7 @@ export class TurnExecution {
     chat.push({
       role: "assistant",
       text: fallbackText ? `${baseText}\n\n${fallbackText}` : baseText,
-      changes: outcome.changes,
+      changes: this.#allowed(turn, outcome.changes),
       ...(outcome.arbiterMergedPaths?.length ? { arbiterMergedPaths: outcome.arbiterMergedPaths } : {}),
       ...(verifiedByTeam ? { verifiedByTeam } : {}),
       ...(suggestion ? { memorySuggestion: suggestion } : {}),
@@ -152,7 +153,7 @@ export class TurnExecution {
       chat.push({
         role: "assistant",
         text: fallbackText ? `${baseText}\n\n${fallbackText}` : baseText,
-        changes: outcome.result?.changes,
+        changes: outcome.result ? this.#allowed(turn, outcome.result.changes) : undefined,
         ...(outcome.result?.arbiterMergedPaths?.length
           ? { arbiterMergedPaths: outcome.result.arbiterMergedPaths }
           : {}),
@@ -361,6 +362,13 @@ export class TurnExecution {
     return Object.keys(out).length > 0 ? out : undefined;
   }
 
+  /** An AI that repairs a page does not get to change the tests of that page. */
+  #allowed<T extends { readonly path: string }>({ chat, keepFlows }: Turn, files: readonly T[]): T[] {
+    const allowed = keepFlows ? withoutFlowFiles(files) : [...files];
+    if (allowed.length < files.length) chat.push({ role: "system", text: tr("AI muốn đổi cả kịch bản kiểm thử. App đã bỏ phần đó, để bài kiểm thử vẫn đúng như bạn đã đặt.") });
+    return allowed;
+  }
+
   /** Adds the answer to the chat and does with its files what the user allows. */
   async #finishAnswer(
     turn: Turn,
@@ -388,7 +396,7 @@ export class TurnExecution {
       });
       return;
     }
-    const files = parseVibeFilesFromResponse(text);
+    const files = this.#allowed(turn, parseVibeFilesFromResponse(text));
     const rootForBases = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     const fileBases = this.pickFileBases(turn.baseline, turn.turnStartInventory, files, rootForBases);
     chat.push({
@@ -724,7 +732,7 @@ export class TurnExecution {
     prompt: string,
     tabOverride?: SidebarTabId,
     shown = prompt,
-    opts?: { readonly permission?: ChatPermission; readonly forceCommandLoopOff?: boolean },
+    opts?: { readonly permission?: ChatPermission; readonly forceCommandLoopOff?: boolean; readonly keepFlows?: boolean },
   ): Promise<void> {
     if (tabOverride) {
       this.#app.page.activeTab = tabOverride;
@@ -738,6 +746,7 @@ export class TurnExecution {
         specMode: "solo",
         ...(opts?.permission ? { permissionOverride: opts.permission } : {}),
         ...(opts?.forceCommandLoopOff ? { forceCommandLoopOff: true } : {}),
+        ...(opts?.keepFlows ? { keepFlows: true } : {}),
       },
       (turn) => this.answer(turn),
     );

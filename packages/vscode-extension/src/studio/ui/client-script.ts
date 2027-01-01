@@ -48,13 +48,19 @@ export const studioClientScript = (facts: object): string => `(() => {
 
   const grow = () => { message.style.height = "auto"; message.style.height = Math.min(message.scrollHeight, 180) + "px"; };
 
+  // Steps are added and moved by the extension, so it gets everything that is typed in the form each time.
+  const fields = (el) => {
+    const form = el.closest("#flow-form");
+    return form ? { fields: Object.fromEntries([...form.querySelectorAll("[name]")].map((f) => [f.name, f.value])) } : {};
+  };
+
   function act(el) {
     const { a, from, ...data } = el.dataset;
     const value = from ? byId(from)?.value ?? "" : undefined;
     if (a === "start" && !value.trim()) { byId("need-idea").hidden = false; byId("idea").focus(); return; }
     if (a === "reload") { site.src = src; return; }
     if (tools.contains(el)) openTools(false);
-    post(a, { ...data, ...(value === undefined ? {} : { value }) });
+    post(a, { ...data, ...(value === undefined ? {} : { value }), ...fields(el) });
   }
 
   document.addEventListener("click", (e) => {
@@ -77,7 +83,7 @@ export const studioClientScript = (facts: object): string => `(() => {
     wait = setTimeout(() => post("typed", { what, value: e.target.value }), 200);
   });
   document.addEventListener("change", (e) => {
-    if (e.target.dataset.change) post("change", { what: e.target.dataset.change, value: e.target.type === "checkbox" ? String(e.target.checked) : e.target.value });
+    if (e.target.dataset.change) post("change", { what: e.target.dataset.change, value: e.target.type === "checkbox" ? String(e.target.checked) : e.target.value, ...fields(e.target) });
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !tools.hidden) { e.stopPropagation(); return openTools(false); }

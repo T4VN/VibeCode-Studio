@@ -94,6 +94,7 @@ export class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       suppressSaves: () => app.hooks.beginSaveSuppression(),
       suppressSavesFor: (ms) => app.hooks.manager.suppressSavesFor(ms),
       previewOrigin: async (root) => (await app.preview?.activeOriginFor(root)) ?? null,
+      runFlows: async (root, signal) => (await app.studio?.runFlows(root, signal)) ?? null,
       runEvalSuite: (root, suite, signal) => app.evals.run(root, suite, signal),
     });
     // The parts call each other, so each one gets the whole and looks the others up when it needs them.
@@ -110,6 +111,7 @@ export class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       agents,
       traceStore,
       undoStore,
+      projectStorage: context.storageUri?.fsPath ?? null,
       preview: null,
       studio: null,
       chats,

@@ -11,6 +11,7 @@ import { ChatSession } from "./chat-session.ts";
 import { discoverEvalSuites } from "./evals/eval-runner.ts";
 import {
   type PostApplyConfig,
+  isEmptyPostApplyConfig,
   pickPostApplyChecks,
   readPostApplyConfig,
   runPostApplyCheck,
@@ -266,12 +267,13 @@ export class ChatChanges {
         ? null
         : fdeOn
           ? rawSavedConfig
-          : rawSavedConfig.commands.length === 0 && rawSavedConfig.site === null
+          : isEmptyPostApplyConfig({ ...rawSavedConfig, evalSuites: [] })
             ? null
             : {
                 commands: rawSavedConfig.commands,
                 site: rawSavedConfig.site,
                 approvedScripts: rawSavedConfig.approvedScripts,
+                ...(rawSavedConfig.flows ? { flows: true } : {}),
               };
       const allClean =
         this.#allMessageChangesApplied(chat, msg) &&
@@ -335,12 +337,8 @@ export class ChatChanges {
     const fdeOn = vscode.workspace.getConfiguration("vibecode").get<boolean>("fde.enabled", false);
     const effectiveConfig: PostApplyConfig = fdeOn
       ? config
-      : { commands: config.commands, site: config.site, approvedScripts: config.approvedScripts };
-    if (
-      effectiveConfig.commands.length === 0 &&
-      effectiveConfig.site === null &&
-      (!effectiveConfig.evalSuites || effectiveConfig.evalSuites.length === 0)
-    ) {
+      : { commands: config.commands, site: config.site, approvedScripts: config.approvedScripts, ...(config.flows ? { flows: true } : {}) };
+    if (isEmptyPostApplyConfig(effectiveConfig)) {
       delete msg.postApply;
       await this.#chats.save();
       await this.#chats.changed();
@@ -362,7 +360,7 @@ export class ChatChanges {
             ? "UI Check"
             : effectiveConfig.evalSuites?.[0]
               ? `AI Eval: ${effectiveConfig.evalSuites[0]}`
-              : "UI Check"),
+              : tr("Kiểm thử trang")),
         checks: [],
       };
       await this.#chats.changed();
@@ -389,6 +387,7 @@ export class ChatChanges {
                   };
                 }
               : undefined,
+            runFlows: (flowSignal) => this.#deps.runFlows(root, flowSignal),
             isEvalSuiteEnabled: (suiteRel) => {
               if (!vscode.workspace.getConfiguration("vibecode").get<boolean>("fde.enabled", false)) {
                 return false;
@@ -439,10 +438,7 @@ export class ChatChanges {
     const current = readPostApplyConfig(this.#deps.workspaceState);
     const picked = await pickPostApplyChecks(root, current);
     if (picked === null) return;
-    const isEmpty =
-      picked.commands.length === 0 &&
-      picked.site === null &&
-      (!picked.evalSuites || picked.evalSuites.length === 0);
+    const isEmpty = isEmptyPostApplyConfig(picked);
     await savePostApplyConfig(this.#deps.workspaceState, isEmpty ? null : picked);
     if (isEmpty) {
       await this.stopChecksForRoot(root, tr("Đã dừng kiểm tra."));

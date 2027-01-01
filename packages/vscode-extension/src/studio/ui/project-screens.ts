@@ -4,7 +4,7 @@ import { escapeHtml, svgIcon } from "../../webview-ui-kit.ts";
 import { button, iconButton, logo, markLine, notice } from "./parts.ts";
 import type { ChatRow, StudioView } from "./view.ts";
 
-/** With a project: making it, checking it, and putting it online. */
+/** With a project: making it and putting it online. */
 
 function chatRow(row: ChatRow, busy: boolean): string {
   if (row.role === "user") return `<div class="you">${row.html}</div>`;
@@ -97,51 +97,14 @@ export function stagePart(view: StudioView): string {
   return `<div class="card stage">${logo(84)}<h2>${escapeHtml(title)}</h2>${text ? `<p class="muted">${escapeHtml(text)}</p>` : ""}${actions ? `<div class="row center">${actions}</div>` : ""}</div>`;
 }
 
-export function verifyScreen(view: StudioView): string {
-  const { check, preview } = view;
-  const canRun = preview.state === "running" || preview.state === "blocked";
-  const bad = check.findings.filter((f) => f.mustFix).length;
-  const title = {
-    idle: tr("Trang có chạy đúng không?"),
-    running: tr("Đang thử trang của bạn"),
-    passed: tr("Không thấy lỗi nào"),
-    problems: tr`Có ${bad} lỗi cần sửa`,
-    "not-run": tr("Chưa thử được"),
-  }[check.state];
-  const sub = {
-    idle: tr("App mở trang bằng trình duyệt ẩn, ở cỡ điện thoại và máy tính, rồi tìm lỗi. Không dùng AI."),
-    running: check.progress || tr("Trình duyệt chạy ẩn, chuột của bạn vẫn dùng bình thường."),
-    passed: tr("App không biết trang có đúng ý bạn không. Hãy tự bấm thử thêm."),
-    problems: tr("Xem danh sách bên cạnh để biết lỗi nằm ở đâu."),
-    "not-run": check.reason,
-  }[check.state];
-  const buttons =
-    check.state === "running"
-      ? button("stopCheck", tr("Dừng"))
-      : !canRun
-        ? button("goBuild", tr("Chạy thử trang trước"), "main")
-        : check.state === "passed" && !check.stale
-          ? button("goLive", tr("Đưa lên mạng"), "main", {}, "arrowRight") + button("runCheck", tr("Thử lại"))
-          : button("runCheck", check.state === "idle" ? tr("Bắt đầu thử") : tr("Thử lại"), "main");
-  const lines = check.findings.map((f) => markLine(f.mustFix ? "bad" : "warn", `${f.message} (${f.where})`));
-  const pages = check.pages.map((page) => markLine("ok", tr`Đã mở trang ${page} ở hai cỡ màn hình`));
-  return `<div class="two">
-<section class="stack"><div><h1>${escapeHtml(title)}</h1><p class="muted">${escapeHtml(sub)}</p></div>
-${check.stale && check.state !== "running" ? notice(tr("Dự án đã đổi sau lần thử này. Hãy thử lại."), "warn") : ""}
-<div class="row">${buttons}</div></section>
-<section class="card pad" aria-label="${escapeHtml(tr("Kết quả"))}"><h2>${tr("Kết quả")}</h2>${
-    lines.length || pages.length ? `<ul class="marks">${lines.join("")}${pages.join("")}</ul>` : `<p class="muted">${check.state === "running" ? tr("Đang xem") : tr("Kết quả sẽ hiện ở đây sau khi thử.")}</p>`
-  }</section></div>`;
-}
-
 export function liveScreen(view: StudioView): string {
-  const { live, check } = view;
+  const { live, check, tests } = view;
   const { label, domainHint } = DEPLOY_PROVIDERS[live.provider];
   const providers = DEPLOY_PROVIDER_IDS.map((id) => `<option value="${id}"${id === live.provider ? " selected" : ""}>${escapeHtml(DEPLOY_PROVIDERS[id].label)}</option>`).join("");
   const lines = [
-    check.state === "passed" && !check.stale
+    tests.overall === "passed" && !check.stale
       ? markLine("ok", tr("Đã thử trang, không thấy lỗi"))
-      : check.state === "problems" && !check.stale
+      : tests.overall === "problems" && !check.stale
         ? markLine("warn", tr("Lần thử gần nhất còn lỗi. Bạn vẫn đưa lên được."))
         : markLine("warn", tr("Chưa thử bản hiện tại. Bạn vẫn đưa lên được.")),
     live.secrets === null

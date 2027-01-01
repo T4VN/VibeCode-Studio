@@ -1,4 +1,5 @@
 import type { DeployProviderId, Starter } from "@vibecode/deployers";
+import type { FlowForm } from "../studio-flows.ts";
 import type { CheckState, StudioScreen } from "../studio-state.ts";
 
 /** Everything that the pages of Studio show. They are made from this alone. */
@@ -20,6 +21,28 @@ export interface FindingRow {
   readonly mustFix: boolean;
   readonly where: string;
   readonly message: string;
+}
+
+export type TestState = "untried" | "running" | "passed" | "failed" | "not-run" | "stale" | "broken";
+
+export interface TestRow {
+  readonly slug: string;
+  readonly title: string;
+  readonly state: TestState;
+}
+
+export interface TestDetail extends TestRow {
+  readonly phone: boolean;
+  readonly steps: readonly string[];
+  /** The step that did not work, or -1. */
+  readonly failedStep: number;
+  readonly reason: string;
+  readonly expected: string;
+  readonly seen: string;
+  readonly errors: readonly string[];
+  readonly notes: readonly string[];
+  /** A data address, or "". */
+  readonly picture: string;
 }
 
 export interface StudioView {
@@ -71,6 +94,19 @@ export interface StudioView {
     readonly reason: string;
     readonly pages: readonly string[];
     readonly findings: readonly FindingRow[];
+  };
+  /** The tests of the project, which run after the check. */
+  readonly tests: {
+    readonly items: readonly TestRow[];
+    /** The steps, the picture and the reason of the test that is open. */
+    readonly open: TestDetail | null;
+    /** Everything together, the check included. */
+    readonly overall: CheckState;
+    readonly suggesting: boolean;
+    readonly drafts: readonly { readonly id: string; readonly title: string; readonly phone: boolean; readonly steps: readonly string[] }[];
+    readonly form: FlowForm | null;
+    /** The switch for trying again after the user applied changes. */
+    readonly again: boolean;
   };
   readonly live: {
     readonly provider: DeployProviderId;

@@ -62,7 +62,7 @@ export interface UiCheckRequest {
   readonly limits?: Partial<UiCheckLimits>;
 }
 
-const VIEWPORTS: Readonly<Record<UiViewport, { readonly width: number; readonly height: number }>> = {
+export const VIEWPORTS: Readonly<Record<UiViewport, { readonly width: number; readonly height: number }>> = {
   mobile: { width: 375, height: 812 },
   desktop: { width: 1280, height: 800 },
 };
@@ -95,7 +95,7 @@ export interface PageRecord {
 /** Without these a page can look different, but it still works. CSS is not here: a page can wait for it and stay blank. */
 const HARMLESS_WHEN_BLOCKED = new Set(["Font", "Image", "Media", "Ping"]);
 
-const isLocal = (url: string): boolean => {
+export const isLocal = (url: string): boolean => {
   try {
     const { protocol, hostname } = new URL(url);
     return !/^(https?|wss?):$/.test(protocol) || ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
@@ -104,7 +104,7 @@ const isLocal = (url: string): boolean => {
   }
 };
 const isFavicon = (url: string): boolean => /\/favicon\.ico(\?|$)/.test(url);
-const hostOf = (url: string): string => {
+export const hostOf = (url: string): string => {
   try {
     return new URL(url).host;
   } catch {
