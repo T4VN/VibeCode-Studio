@@ -89,6 +89,7 @@ Khi đủ 4 secret, workflow `Release Desktop IDE` tự động nộp file `Vibe
 | `unvirtualizedResources` | `Developer tools that the user installs from the built-in terminal are stored in AppData and must also work in other programs. Settings must stay the same when the user moves between the installer version and the Store version.` |
 
    - Nhờ `unvirtualizedResources`, app ghi thẳng vào AppData thật: dùng chung cài đặt với bản `.exe`, và công cụ cài từ terminal của app dùng được ở chương trình khác. Đổi lại, gỡ bản Store không xóa dữ liệu trong `%APPDATA%\Vibecode`, giống bản `.exe`.
+   - Gói cần Windows 10 phiên bản 1903 (bản dựng 18362) trở lên: đó là bản đầu tiên hỗ trợ `unvirtualizedResources`. Đừng hạ `MinVersion` thấp hơn khi gói còn dùng quyền này. Chưa chạy thử trên Windows 1903. Trang tải về của website vẫn ghi mức của gói đang có trên Store, nên chỉ sửa trang sau khi bản mới được duyệt.
 3. **Cách 2 — Gói Win32 `.exe`:**
    - Chọn tạo ứng dụng **Win32 (EXE)** và trỏ trực tiếp tới URL tải về `Vibecode-Studio-Setup-x64-<version>.exe` đã ký từ GitHub Releases.
    - Cấu hình cờ kiểm duyệt cho bộ cài Inno Setup:

@@ -946,6 +946,8 @@ test("Microsoft Store .msix helpers, manifest template, visual PNG dimensions, a
   // Real AppData files, which other programs see and which stay after uninstalling. Needs its own capability.
   assert.ok(rendered.includes("<desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>"));
   assert.ok(rendered.includes('<rescap:Capability Name="unvirtualizedResources" />'));
+  // Windows 10 version 1903 is the first that knows that capability.
+  assert.match(rendered, /<TargetDeviceFamily\s+Name="Windows\.Desktop"\s+MinVersion="10\.0\.18362\.0"/);
   assert.ok(rendered.includes('<uap5:ExecutionAlias Alias="vibecode.exe" />'));
   assert.ok(rendered.includes('<uap:Protocol Name="vibecode">'));
   assert.throws(() => renderAppxManifest("<x>{{UNKNOWN_KEY}}</x>", { version: "1.6.0" }), /Unreplaced placeholder/);
