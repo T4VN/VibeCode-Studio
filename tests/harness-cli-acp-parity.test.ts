@@ -1112,12 +1112,12 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
   );
   assert.equal(apiRes.status, "failed");
 
-  // 5. AgentController.#member passes revalidateMcpServer uniformly to CLI/ACP backends (revoking disabled MCP mid-turn).
+  // 5. createMember passes revalidateMcpServer uniformly to CLI/ACP backends (revoking disabled MCP mid-turn).
   const acSource = fs.readFileSync(
-    path.resolve("packages/vscode-extension/src/agents/agent-controller.ts"),
+    path.resolve("packages/vscode-extension/src/agents/agent-member.ts"),
     "utf8",
   );
-  const memberStart = acSource.indexOf("#member(");
+  const memberStart = acSource.indexOf("function createMember(");
   const cliSection = acSource.slice(
     acSource.indexOf("if (isCliAgentId(id))", memberStart),
     acSource.indexOf("const provider = providerOf(id)", memberStart),

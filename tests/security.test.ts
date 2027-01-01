@@ -294,6 +294,11 @@ test("v1.5.0 security regression evidence: SSRF IPv6/DNS pinning, worker ReDoS b
   const auditedPaths = [
     "packages/studio-ui/src/ai/tool-relay.ts",
     "packages/vscode-extension/src/agents/agent-controller.ts",
+    "packages/vscode-extension/src/agents/agent-member.ts",
+    "packages/vscode-extension/src/agents/agent-pool.ts",
+    "packages/vscode-extension/src/agents/chat-answer.ts",
+    "packages/vscode-extension/src/agents/chat-copies.ts",
+    "packages/vscode-extension/src/agents/run-questions.ts",
     "packages/vscode-extension/src/agents/api-backend.ts",
     "packages/vscode-extension/src/agents/harness-tools.ts",
     "packages/vscode-extension/src/agents/mcp-client.ts",

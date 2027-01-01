@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import Module, { createRequire, registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -46,7 +46,10 @@ test("Pages use the editor's theme colours, and green only in Vibecode Studio", 
   assert.deepEqual(names(inVsCode), names(inApp));
 
   const srcDir = path.join(rootDir, "packages", "vscode-extension", "src");
-  for (const page of ["onboarding.ts", "sidebar-webview.ts", "team-board.ts", "live-feed.ts", "fde/fde-workbench.ts", "feedback-form.ts", "automation/cron-view.ts", "automation/n8n-view.ts", "automation/n8n-preview-graph.ts"]) {
+  // The pages that are split into folders: every file of a folder counts.
+  const filesOf = (dir: string) => readdirSync(path.join(srcDir, dir)).map((name) => `${dir}/${name}`);
+  const pages = ["onboarding.ts", "sidebar-webview.ts", "team-board.ts", "live-feed.ts", "fde/fde-workbench.ts", "feedback-form.ts", "automation/cron-view.ts", "automation/n8n-view.ts", "automation/n8n-preview-graph.ts", ...filesOf("sidebar-ui"), ...filesOf("team-board")];
+  for (const page of pages) {
     const source = readFileSync(path.join(srcDir, page), "utf8");
     assert.doesNotMatch(source, /color: ?#|rgba\((?:109|143|94), ?/, `${page} must take its colours from pageColorsCss()`);
     for (const [, name] of source.matchAll(/var\((--vb-[\w-]+)/g)) {
