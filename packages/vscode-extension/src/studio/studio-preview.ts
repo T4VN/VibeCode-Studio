@@ -1,0 +1,81 @@
+import { tr } from "@vibecode/studio-ui";
+import http from "node:http";
+import https from "node:https";
+import * as vscode from "vscode";
+import { findSite } from "../agents/site-server.ts";
+import type { LivePreview } from "../live-preview.ts";
+import type { StudioView } from "./ui/view.ts";
+
+/** True when the page says that no other page may show it in a frame. Studio leaves that as it is. */
+export function forbidsFrames(headers: http.IncomingHttpHeaders): boolean {
+  if (headers["x-frame-options"]) return true;
+  const policy = [headers["content-security-policy"]].flat().join(",");
+  return /(?:^|[;,])\s*frame-ancestors\s/i.test(policy);
+}
+
+const readHeaders = (origin: string): Promise<http.IncomingHttpHeaders> =>
+  new Promise((resolve) => {
+    const request = (origin.startsWith("https:") ? https : http).get(origin, { timeout: 5_000 }, (res) => {
+      res.destroy();
+      resolve(res.headers);
+    });
+    request.on("timeout", () => request.destroy());
+    request.on("error", () => resolve({}));
+  });
+
+/** The frame of the page only lets these in. */
+const canBeFramed = (origin: string): boolean => /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(origin);
+
+/** The page of the open project inside Studio. */
+export class StudioPreview {
+  readonly #site: LivePreview;
+  readonly #changed: () => void;
+  state: StudioView["preview"] = { state: "none", origin: "", detail: "" };
+  #busy = false;
+
+  constructor(site: LivePreview, changed: () => void) {
+    this.#site = site;
+    this.#changed = changed;
+  }
+
+  #set(state: StudioView["preview"]["state"], origin = "", detail = ""): void {
+    const before = JSON.stringify(this.state);
+    this.state = { state, origin, detail };
+    if (JSON.stringify(this.state) !== before) this.#changed();
+  }
+
+  /** Looks at the project again. Plain pages open by themselves, a command of the project waits for a click. */
+  async look(root: string | undefined): Promise<void> {
+    if (this.#busy) return;
+    const found = root ? findSite(root) : null;
+    const origin = root && (await this.#site.activeOriginFor(root));
+    if (origin && (!found || this.#site.isCurrent(root))) return this.#show(origin);
+    if (!found) return this.#set("none");
+    if (found.kind === "static") return this.run();
+    // What went wrong stays on screen until the user tries again.
+    if (this.state.state !== "failed") this.#set("ask", "", found.command);
+  }
+
+  /** Starts the site, which can run a command of the project. */
+  async run(): Promise<void> {
+    if (this.#busy) return;
+    this.#busy = true;
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const found = root ? findSite(root) : null;
+    if (found?.kind === "dev") this.#set("starting", "", found.command);
+    try {
+      const origin = await this.#site.serve();
+      if (origin) await this.#show(origin);
+      else this.#set(found?.kind === "dev" ? "ask" : "none", "", found?.kind === "dev" ? found.command : "");
+    } catch (err) {
+      this.#set("failed", "", err instanceof Error ? err.message : tr("Chưa mở được trang"));
+    } finally {
+      this.#busy = false;
+    }
+  }
+
+  async #show(origin: string): Promise<void> {
+    if (this.state.state === "running" && this.state.origin === origin) return;
+    this.#set(canBeFramed(origin) && !forbidsFrames(await readHeaders(origin)) ? "running" : "blocked", origin);
+  }
+}

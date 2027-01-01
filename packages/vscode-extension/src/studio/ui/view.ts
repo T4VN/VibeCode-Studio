@@ -1,0 +1,79 @@
+import type { DeployProviderId, Starter } from "@vibecode/deployers";
+import type { CheckState, StudioScreen } from "../studio-state.ts";
+
+/** Everything that the pages of Studio show. They are made from this alone. */
+export interface AiRow {
+  readonly id: string;
+  readonly name: string;
+  readonly hint: string;
+  readonly state: "checking" | "missing" | "signed-out" | "signed-in" | "unknown";
+}
+
+export interface ChatRow {
+  readonly index: number;
+  readonly role: "user" | "assistant" | "system";
+  readonly html: string;
+  readonly files: readonly { readonly path: string; readonly applied: boolean }[];
+}
+
+export interface FindingRow {
+  readonly mustFix: boolean;
+  readonly where: string;
+  readonly message: string;
+}
+
+export interface StudioView {
+  readonly screen: StudioScreen;
+  /** Studio fills the window of our own app. In another editor it is a tab. */
+  readonly ownApp: boolean;
+  readonly projectName: string;
+  readonly hasFolder: boolean;
+  /** Said at the top of the page, with one button when something can be done about it. */
+  readonly notice: { readonly text: string; readonly action?: string; readonly label?: string } | null;
+  readonly idea: string;
+  readonly recent: readonly { readonly path: string; readonly name: string }[];
+  readonly aiReady: boolean;
+  readonly ais: readonly AiRow[];
+  readonly name: string;
+  readonly folder: string;
+  readonly starter: string;
+  readonly starters: readonly Starter[];
+  readonly withAi: boolean;
+  readonly creating: boolean;
+  readonly chat: {
+    readonly rows: readonly ChatRow[];
+    readonly busy: boolean;
+    readonly steps: readonly string[];
+    readonly streamHtml: string;
+    readonly queued: readonly { readonly id: string; readonly text: string }[];
+    /** The AI waits for an answer that only the full chat can take. */
+    readonly asks: "plan" | "other" | null;
+    readonly undoIndex: number | null;
+    readonly hint: string;
+  };
+  readonly preview: {
+    readonly state: "none" | "ask" | "starting" | "running" | "blocked" | "failed";
+    readonly origin: string;
+    /** The command that runs, or why it did not work. */
+    readonly detail: string;
+  };
+  readonly code: { readonly open: boolean; readonly files: readonly string[]; readonly file: string; readonly text: string | null };
+  readonly check: {
+    readonly state: CheckState;
+    readonly stale: boolean;
+    readonly progress: string;
+    readonly reason: string;
+    readonly pages: readonly string[];
+    readonly findings: readonly FindingRow[];
+  };
+  readonly live: {
+    readonly provider: DeployProviderId;
+    /** Null while the files are being read. */
+    readonly secrets: { readonly found: number; readonly unread: boolean } | null;
+    /** Null when the project has no website rules turned on. */
+    readonly rules: { readonly open: number } | null;
+    readonly needsConfig: boolean;
+    readonly busy: boolean;
+    readonly started: boolean;
+  };
+}

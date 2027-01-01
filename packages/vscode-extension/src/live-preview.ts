@@ -38,8 +38,11 @@ function reloadOnSave(dir: string, site: Awaited<ReturnType<typeof serveStatic>>
 /** Opens the site of the open folder. One at a time, and the same one again while it still runs. */
 export class LivePreview implements vscode.Disposable {
   readonly #report: (failure: RawFailure) => void;
-  #running: { readonly root: string; readonly site: RunningSite } | null = null;
-  #opening: Promise<string> | null = null;
+  #running: { readonly root: string; readonly what: string; readonly site: RunningSite } | null = null;
+  #opening: Promise<string | null> | null = null;
+  /** Two clicks show one page. */
+  #showing: Promise<string> | null = null;
+  readonly #listeners = new Set<() => void>();
   /** For the terminal of the last server. It stays open when that server fails, so the user can read why. */
   #closeTab: (() => void) | null = null;
 
@@ -47,25 +50,54 @@ export class LivePreview implements vscode.Disposable {
     this.#report = report;
   }
 
-  /** What to tell the user. Empty when they stopped it. */
+  /** Calls back when a site starts or stops, until the result is called. */
+  onChange(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  /** Shows the site beside the editor. What to tell the user, or empty when they stopped it. */
   open(): Promise<string> {
-    return (this.#opening ??= this.#open().finally(() => (this.#opening = null)));
+    return (this.#showing ??= this.serve()
+      .then((origin) => (origin ? this.#show(origin) : ""))
+      .finally(() => (this.#showing = null)));
+  }
+
+  /** The address of the site of the open folder, which is started when it does not run. Null when the user stopped it. */
+  serve(): Promise<string | null> {
+    return (this.#opening ??= this.#serve().finally(() => {
+      this.#opening = null;
+      this.#changed();
+    }));
+  }
+
+  #changed(): void {
+    for (const listener of this.#listeners) listener();
+  }
+
+  /** False when the project has changed into another kind of site since its server started. */
+  isCurrent(root: string): boolean {
+    return this.#running?.what === JSON.stringify(findSite(root));
   }
 
   /** The live address already serving `root`, or null when none is open for that folder. */
   async activeOriginFor(root: string): Promise<string | null> {
-    if (this.#opening) await this.#opening.catch(() => "");
+    if (this.#opening) await this.#opening.catch(() => null);
     if (!this.#running || path.resolve(this.#running.root) !== path.resolve(root)) return null;
     const { origin } = this.#running.site;
     return (await answers(origin)) ? origin : null;
   }
 
-  async #open(): Promise<string> {
+  async #serve(): Promise<string | null> {
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     if (!root) throw new Error(tr("Hãy mở một thư mục trước."));
-    if (this.#running?.root === root && (await answers(this.#running.site.origin))) return this.#show(this.#running.site.origin);
-    await this.#close();
     const found = findSite(root);
+    const what = JSON.stringify(found);
+    // A plain page that became a React project needs another server.
+    if (this.#running?.root === root && (!found || this.#running.what === what) && (await answers(this.#running.site.origin))) {
+      return this.#running.site.origin;
+    }
+    await this.#close();
     if (!found) {
       throw new Error(tr("Chưa thấy trang web để mở. Dự án cần có index.html, lệnh dev trong package.json, hoặc cloudflare.config.ts."));
     }
@@ -73,8 +105,8 @@ export class LivePreview implements vscode.Disposable {
       // Not Live Server: it lets every computer on the network in, and opens another browser.
       const dir = path.join(root, found.dir ?? "");
       const site = await serveStatic(dir, { live: true });
-      this.#running = { root, site: reloadOnSave(dir, site) };
-      return this.#show(site.origin);
+      this.#running = { root, what, site: reloadOnSave(dir, site) };
+      return site.origin;
     }
     if (vscode.workspace.isTrusted === false) {
       throw new Error(tr("Hãy xác nhận tin cậy thư mục này trước khi chạy dự án."));
@@ -83,18 +115,18 @@ export class LivePreview implements vscode.Disposable {
     let env: Record<string, string> | undefined;
     if (found.command.startsWith("cf ")) {
       const cf = await prepareCf(vscode.Uri.file(root));
-      if (!cf) return "";
+      if (!cf) return null;
       ({ install, env } = cf);
     } else {
       const packages = inspectPackageDependencies(root, root);
       const answer = packages.missing.length ? await confirmInstall(packages, true) : "skip";
-      if (!answer) return "";
+      if (!answer) return null;
       if (answer === "install") install = packages.command;
     }
     const site = await this.#start(root, found.command, install, env);
-    if (!site) return "";
-    this.#running = { root, site };
-    return this.#show(site.origin);
+    if (!site) return null;
+    this.#running = { root, what, site };
+    return site.origin;
   }
 
   /** The user sees what the server writes, and stops it with Ctrl+C, which closes the terminal, or by closing the terminal. */
@@ -155,7 +187,10 @@ export class LivePreview implements vscode.Disposable {
       void site.ended.then(({ ending, exitCode }) => {
         if (ending === "exit" && exitCode && !stop.signal.aborted) this.#report({ command, exitCode, output });
         write(`\n${tr("Máy chủ xem thử đã dừng.")}\n`);
-        if (this.#running?.site === site) this.#running = null;
+        if (this.#running?.site === site) {
+          this.#running = null;
+          this.#changed();
+        }
         if (stop.signal.aborted) endTab(true);
       });
       return site;
@@ -190,6 +225,7 @@ export class LivePreview implements vscode.Disposable {
   }
 
   dispose(): void {
+    this.#listeners.clear();
     void this.#close();
   }
 }

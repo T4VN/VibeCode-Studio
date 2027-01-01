@@ -303,6 +303,9 @@ test("v1.5.0 security regression evidence: SSRF IPv6/DNS pinning, worker ReDoS b
     "packages/vscode-extension/src/agents/harness-tools.ts",
     "packages/vscode-extension/src/agents/mcp-client.ts",
     "packages/vscode-extension/src/agents/run-trace.ts",
+    "packages/vscode-extension/src/studio/new-project.ts",
+    "packages/vscode-extension/src/studio/project-files.ts",
+    "packages/vscode-extension/src/studio/studio-panel.ts",
   ];
   const sourceFiles = auditedPaths.map((rel) => ({
     path: rel,

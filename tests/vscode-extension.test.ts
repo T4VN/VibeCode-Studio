@@ -48,7 +48,7 @@ test("Pages use the editor's theme colours, and green only in Vibecode Studio", 
   const srcDir = path.join(rootDir, "packages", "vscode-extension", "src");
   // The pages that are split into folders: every file of a folder counts.
   const filesOf = (dir: string) => readdirSync(path.join(srcDir, dir)).map((name) => `${dir}/${name}`);
-  const pages = ["onboarding.ts", "sidebar-webview.ts", "team-board.ts", "live-feed.ts", "fde/fde-workbench.ts", "feedback-form.ts", "automation/cron-view.ts", "automation/n8n-view.ts", "automation/n8n-preview-graph.ts", ...filesOf("sidebar-ui"), ...filesOf("team-board")];
+  const pages = ["onboarding.ts", "sidebar-webview.ts", "team-board.ts", "live-feed.ts", "fde/fde-workbench.ts", "feedback-form.ts", "automation/cron-view.ts", "automation/n8n-view.ts", "automation/n8n-preview-graph.ts", ...filesOf("sidebar-ui"), ...filesOf("team-board"), ...filesOf("studio/ui")];
   for (const page of pages) {
     const source = readFileSync(path.join(srcDir, page), "utf8");
     assert.doesNotMatch(source, /color: ?#|rgba\((?:109|143|94), ?/, `${page} must take its colours from pageColorsCss()`);
@@ -516,6 +516,8 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
       asRelativePath: (uri: MockUri) => uri.path.replace(/^\/ws\//, ""),
       getWorkspaceFolder: () => undefined,
       getConfiguration: (section: string) => ({
+        // A new user who wants the full editor: the sidebar and the welcome page come first.
+        inspect: (key: string) => ({ globalValue: key === "startIn" ? "editor" : undefined }),
         get: (key: string, fallback?: unknown) => {
           const full = `${section}.${key}`;
           return configMap.has(full) ? configMap.get(full) : fallback;
@@ -629,7 +631,7 @@ test("Compiled VS Code extension (dist/extension.cjs) integrates with VS Code Ex
     assert.ok(registeredCodeActionProvider, "CodeActionProvider must be registered");
     assert.ok(registeredContentProvider, "TextDocumentContentProvider must be registered");
     assert.ok(registeredUriHandler, "UriHandler must be registered");
-    assert.equal(statusItems.length, 2, "Expected 2 status bar items (T4VN Account + Persona)");
+    assert.equal(statusItems.length, 3, "Expected 3 status bar items (T4VN Account + Persona + the way back to Studio)");
     assert.ok(registeredCommands.has("vibecode.startOnboarding"));
     assert.ok(registeredCommands.has("vibecode.newSpec"));
     assert.ok(registeredCommands.has("vibecode.login"));

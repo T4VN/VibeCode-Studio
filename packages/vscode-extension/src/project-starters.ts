@@ -39,7 +39,7 @@ export class ProjectStarters {
   }
 
   async create(wanted: unknown): Promise<void> {
-    const id = isStarterId(wanted) ? wanted : await this.#pick();
+    const id = isStarterId(wanted) ? wanted : await this.pick();
     const starter = listStarters().find((s) => s.id === id);
     if (!starter) return;
     const folder = openFolder() ?? (await this.#chooseFolder(starter));
@@ -93,7 +93,7 @@ export class ProjectStarters {
     });
   }
 
-  async #pick(): Promise<StarterId | undefined> {
+  async pick(): Promise<StarterId | undefined> {
     const all = listStarters();
     const groups: readonly { readonly category: "basic" | "team" | "fde"; readonly heading: string }[] = [
       { category: "basic", heading: tr("Mẫu cơ bản") },

@@ -53,6 +53,7 @@ import { VscodeSecretKeyStore } from "./secrets.ts";
 import { SCHEDULE_TICK_MS, getConfig } from "./sidebar-handlers/workspace-context.ts";
 import { VibecodeSidebarProvider } from "./sidebar-provider.ts";
 import { ACTIVE_SPEC_STORAGE_KEY, LEGACY_SPEC_SLUG, listSpecs, newSpecFiles } from "./specs.ts";
+import { createStudio } from "./studio/index.ts";
 import { TeamBoardPanel } from "./team-board.ts";
 import { TerminalErrorTracker } from "./terminal-errors.ts";
 import { setHostApp } from "./webview-ui-kit.ts";
@@ -260,6 +261,7 @@ export function activate(context: vscode.ExtensionContext): void {
         if (!app.team.isWriting) teamBoardPanel.refresh();
         liveFeedPanel.renderFull(currentUiLanguage());
         void app.page.languageChanged();
+        void studio.languageChanged();
       }
     }),
   );
@@ -602,7 +604,8 @@ export function activate(context: vscode.ExtensionContext): void {
   const terminalErrors = new TerminalErrorTracker((failure) => app.page.showTerminalFailure(failure));
   const preview = new LivePreview((failure) => terminalErrors.report(failure));
   app.preview = preview;
-  context.subscriptions.push(terminalErrors, preview);
+  const studio = createStudio(app, context, preview);
+  context.subscriptions.push(terminalErrors, preview, studio);
   reg("vibecode.livePreview", async () => {
     try {
       const message = await preview.open();
@@ -785,9 +788,10 @@ export function activate(context: vscode.ExtensionContext): void {
     else void vscode.window.showWarningMessage(tr`Đã điền lời commit mẫu, vì AI chưa viết được: ${written.error}`);
   });
 
-  // Focus Vibecode Studio sidebar on first launch, then offer Beginner/Pro setup
+  // Studio first, or else the sidebar on first launch and the offer of a Beginner/Pro setup.
   void (async () => {
     try {
+      if (await studio.start()) return;
       if (!context.globalState?.get<boolean>("vibecode.firstLaunchFocused")) {
         await context.globalState?.update("vibecode.firstLaunchFocused", true);
         await vscode.commands.executeCommand("vibecode.sidebarView.focus");

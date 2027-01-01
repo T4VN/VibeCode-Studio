@@ -114,6 +114,7 @@ export class SidebarPage {
 
   async refresh(): Promise<void> {
     this.#onPersonaChanged?.();
+    this.#app.studio?.refresh();
     const configuredProviders = await this.#app.secrets.getConfiguredProviders();
     this.#app.team.configuredProviders = configuredProviders;
     if (!this.view) return;

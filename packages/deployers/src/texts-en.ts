@@ -4,6 +4,7 @@ import { CORE_UI_TEXTS_EN } from "./texts-en/core-ui.ts";
 import { DEPLOY_WEB_TEXTS_EN } from "./texts-en/deploy-web.ts";
 import { N8N_FDE_TEXTS_EN } from "./texts-en/n8n-fde.ts";
 import { SPECS_MEMORY_TEXTS_EN } from "./texts-en/specs-memory.ts";
+import { STUDIO_TEXTS_EN } from "./texts-en/studio.ts";
 
 /** One file for each part of the app. A text is in one of them only; tests/ui-language.test.ts checks it. */
 export const PARTIAL_CATALOGS: readonly Readonly<Record<string, string>>[] = [
@@ -13,6 +14,7 @@ export const PARTIAL_CATALOGS: readonly Readonly<Record<string, string>>[] = [
   DEPLOY_WEB_TEXTS_EN,
   N8N_FDE_TEXTS_EN,
   SPECS_MEMORY_TEXTS_EN,
+  STUDIO_TEXTS_EN,
 ];
 
 /** English version of every text that goes through tr(). The key is the Vietnamese text in the code. */

@@ -97,6 +97,7 @@ export class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
     const app = {
       workspaceState,
       globalState: context.globalState,
+      extensionUri: context.extensionUri,
       userWorkflowsDir: storageDir ? path.join(storageDir, "workflows") : null,
       openOnboarding,
       auth,
@@ -106,6 +107,7 @@ export class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
       traceStore,
       undoStore,
       preview: null,
+      studio: null,
       chats,
     } as unknown as { -readonly [K in keyof AppParts]: AppParts[K] };
     app.page = new SidebarPage(app);

@@ -38,7 +38,9 @@ export type UiIconName =
   | "grip"
   | "bolt"
   | "pause"
-  | "activity";
+  | "activity"
+  | "sun"
+  | "menu";
 
 const ICON_PATHS: Record<UiIconName, string> = {
   sparkle:
@@ -85,6 +87,8 @@ const ICON_PATHS: Record<UiIconName, string> = {
   bolt: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
   pause: '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
   activity: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h10"/>',
 };
 
 export {

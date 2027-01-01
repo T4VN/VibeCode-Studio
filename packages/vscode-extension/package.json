@@ -126,6 +126,11 @@
     },
     "commands": [
       {
+        "command": "vibecode.openStudio",
+        "title": "%cmd.openStudio%",
+        "icon": "$(sparkle)"
+      },
+      {
         "command": "vibecode.startOnboarding",
         "title": "%cmd.startOnboarding%",
         "icon": "$(question)"
@@ -373,6 +378,11 @@
         "command": "vibecode.autoConfigureDebug",
         "key": "ctrl+alt+d",
         "mac": "cmd+alt+d"
+      },
+      {
+        "command": "vibecode.studioEscape",
+        "key": "escape escape",
+        "when": "inZenMode && activeWebviewPanelId == 'vibecode.studio'"
       }
     ],
     "configuration": {
@@ -393,6 +403,20 @@
           "default": "auto",
           "scope": "application",
           "description": "%config.uiLanguage%"
+        },
+        "vibecode.startIn": {
+          "type": "string",
+          "enum": [
+            "studio",
+            "editor"
+          ],
+          "default": "editor",
+          "scope": "application",
+          "enumDescriptions": [
+            "%config.startIn.studio%",
+            "%config.startIn.editor%"
+          ],
+          "markdownDescription": "%config.startIn%"
         },
         "vibecode.provider": {
           "type": "string",

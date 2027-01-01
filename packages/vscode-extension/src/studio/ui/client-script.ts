@@ -1,0 +1,105 @@
+/** The script of the page. It draws nothing by itself: it puts parts on screen and sends what the user does. */
+export const studioClientScript = (facts: object): string => `(() => {
+  "use strict";
+  const host = acquireVsCodeApi();
+  const byId = (id) => document.getElementById(id);
+  const post = (type, more) => host.postMessage({ ...more, type });
+  const shown = new Map();
+  const site = byId("site"), box = byId("frame-box"), message = byId("msg"), tools = byId("p-tools");
+  let size = "desk", src = "";
+
+  function put(id, html) {
+    if (shown.get(id) === html) return;
+    shown.set(id, html);
+    const place = byId(id);
+    // What the user has typed and where they are stays.
+    const typed = new Map([...place.querySelectorAll("input,textarea")].filter((el) => el.id && el.value !== el.defaultValue).map((el) => [el.id, el.value]));
+    const active = place.contains(document.activeElement) ? document.activeElement : null;
+    const back = active && { id: active.id, action: active.dataset.a, from: active.selectionStart, to: active.selectionEnd };
+    const atEnd = place.scrollHeight - place.scrollTop - place.clientHeight < 60;
+    place.innerHTML = html;
+    for (const [name, value] of typed) { const el = byId(name); if (el) el.value = value; }
+    if (id === "p-chat" && atEnd) place.scrollTop = place.scrollHeight;
+    const again = back && ((back.id && byId(back.id)) || (back.action && place.querySelector('[data-a="' + back.action + '"]')));
+    if (again) {
+      again.focus();
+      if (again.setSelectionRange && back.from != null && again.tagName !== "SELECT") again.setSelectionRange(back.from, back.to);
+    } else place.querySelector("[autofocus]")?.focus();
+  }
+
+  function showSize() {
+    box.classList.toggle("phone", size === "phone");
+    for (const b of document.querySelectorAll("[data-size]")) b.setAttribute("aria-pressed", String(b.dataset.size === size));
+  }
+
+  function apply(facts) {
+    document.body.dataset.screen = facts.screen;
+    byId("stop").hidden = !facts.busy;
+    box.hidden = !facts.showFrame;
+    if (facts.src !== src) site.src = (src = facts.src) || "about:blank";
+    showSize();
+  }
+
+  function openTools(open) {
+    tools.hidden = !open;
+    byId("tools-open")?.setAttribute("aria-expanded", String(open));
+    (open ? byId("tools-close") : byId("tools-open"))?.focus();
+  }
+
+  const grow = () => { message.style.height = "auto"; message.style.height = Math.min(message.scrollHeight, 180) + "px"; };
+
+  function act(el) {
+    const { a, from, ...data } = el.dataset;
+    const value = from ? byId(from)?.value ?? "" : undefined;
+    if (a === "start" && !value.trim()) { byId("need-idea").hidden = false; byId("idea").focus(); return; }
+    if (a === "reload") { site.src = src; return; }
+    if (tools.contains(el)) openTools(false);
+    post(a, { ...data, ...(value === undefined ? {} : { value }) });
+  }
+
+  document.addEventListener("click", (e) => {
+    const el = e.target.closest("button");
+    if (!el) return;
+    if (el.id === "tools-open") openTools(tools.hidden);
+    else if (el.id === "tools-close") openTools(false);
+    else if (el.id === "stop") post("stop");
+    else if (el.dataset.size) { size = el.dataset.size; showSize(); }
+    else if (el.dataset.fill !== undefined) { const idea = byId("idea"); idea.value = el.dataset.fill; byId("need-idea").hidden = true; idea.focus(); }
+    else if (el.dataset.a) act(el);
+  });
+  let wait;
+  document.addEventListener("input", (e) => {
+    if (e.target === message) return grow();
+    if (e.target.id === "idea") byId("need-idea").hidden = true;
+    const what = e.target.dataset.typed;
+    if (!what) return;
+    clearTimeout(wait);
+    wait = setTimeout(() => post("typed", { what, value: e.target.value }), 200);
+  });
+  document.addEventListener("change", (e) => {
+    if (e.target.dataset.change) post("change", { what: e.target.dataset.change, value: e.target.value });
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !tools.hidden) { e.stopPropagation(); return openTools(false); }
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+    if (e.target === message) { e.preventDefault(); byId("composer").requestSubmit(); return; }
+    const action = e.target.dataset?.enter;
+    if (action) { e.preventDefault(); clearTimeout(wait); document.querySelector('#p-page [data-a="' + action + '"]')?.click(); }
+  });
+  byId("composer").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (message.value.trim()) post("send", { value: message.value });
+  });
+
+  addEventListener("message", (e) => {
+    // The site in the frame, and anything in it, can send messages here too.
+    if (e.origin !== window.origin) return;
+    const m = e.data;
+    if (m?.type === "parts") { for (const [id, html] of Object.entries(m.parts)) put(id, html); apply(m.facts); }
+    else if (m?.type === "message") { message.value = m.text; grow(); if (m.text) message.focus(); }
+  });
+  apply(${JSON.stringify(facts).replaceAll("<", "\\u003c")});
+  byId("p-chat").scrollTop = byId("p-chat").scrollHeight;
+  document.querySelector("#p-page [autofocus]")?.focus();
+  post("ready");
+})();`;

@@ -26,6 +26,7 @@ import type { WorkflowHandlers } from "./workflow-handlers.ts";
 export interface AppParts {
   readonly workspaceState: vscode.Memento | undefined;
   readonly globalState: vscode.Memento | undefined;
+  readonly extensionUri: vscode.Uri | undefined;
   readonly userWorkflowsDir: string | null;
   readonly openOnboarding: () => void;
   readonly auth: T4vnVscodeAuth;
@@ -35,6 +36,8 @@ export interface AppParts {
   readonly traceStore: RunTraceStore;
   readonly undoStore: UndoStore;
   preview: LivePreview | null;
+  /** The large page over the editor. It shows the same chats, AIs and settings as the sidebar. */
+  studio: { refresh(): void } | null;
   readonly chats: ChatService;
   readonly page: SidebarPage;
   readonly messages: SidebarMessages;
