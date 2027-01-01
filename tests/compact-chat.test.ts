@@ -943,6 +943,13 @@ test("Round-2 (#13, #14, #15, #17): missing intermediate before-blob afterHash r
       });
 
     await pollUntil("completed Roundtable reply item recorded in Live Feed", hasCompletedRoundtableReply);
+    // The reply is shown as finished just before the turn ends. A second question is accepted only after that.
+    const discussingStates = () =>
+      liveFeedPanel.posted
+        .map((m) => m as { type?: string; discussing?: boolean })
+        .filter((m) => m?.type === "metaPatch")
+        .map((m) => m.discussing);
+    await pollUntil("Roundtable turn ended", () => discussingStates().includes(true) && discussingStates().at(-1) === false);
     assert.equal(roundtableRequests, 1, "R2-#15: Roundtable consultation must execute while Team run is paused");
     assert.equal(warningsShown.length, 0, "Paused Team run must not show busy warning on Roundtable consultation");
 

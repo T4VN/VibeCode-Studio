@@ -119,6 +119,13 @@ export class LiveFeedSessionBuffer {
     this.#summaryItemId = null;
   }
 
+  /** When a run ends, no step of it is running any more. */
+  settleRunning(): void {
+    this.#items.forEach((item, i) => {
+      if (item.status === "running") this.#items[i] = { ...item, status: "ok" };
+    });
+  }
+
   append(input: LiveFeedNewItemInput): LiveFeedItem {
     this.stage = input.stage;
     if (input.targetPath) {
@@ -231,7 +238,7 @@ export class LiveFeedSessionBuffer {
           1,
           new Set(
             this.#items
-              .filter((it) => it.status === "running")
+              .filter((it) => it.status === "running" && it.stage === this.stage)
               .map((it) => `${it.lane}::${it.roleLabel}`),
           ).size,
         )
@@ -933,6 +940,7 @@ export class LiveFeedPanel implements vscode.Disposable {
     const prevTitle = buf.title;
     if (meta.stage !== undefined) buf.stage = meta.stage;
     if (meta.running !== undefined) buf.running = meta.running;
+    if (meta.running === false) buf.settleRunning();
     if (meta.paused !== undefined) buf.paused = meta.paused;
     if (meta.discussing !== undefined) buf.discussing = meta.discussing;
     if (meta.roundInfo !== undefined) buf.roundInfo = meta.roundInfo;

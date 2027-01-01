@@ -444,6 +444,10 @@ test("Live Feed Round-1 regressions: cross-chunk secret holdback, roundtable coa
   sumBuf.append({ stage: "coder", lane: "lane-1", roleLabel: "Coder 1", backendLabel: "Claude", kind: "tool", text: "edit a", status: "running" });
   sumBuf.append({ stage: "coder", lane: "lane-2", roleLabel: "Coder 2", backendLabel: "Codex", kind: "tool", text: "edit b", status: "running" });
   assert.equal(sumBuf.buildSummary().activeCount, 2);
+  sumBuf.append({ stage: "reviewer", lane: "shared", roleLabel: "Reviewer", backendLabel: "Claude", kind: "tool", text: "read a", status: "running" });
+  assert.equal(sumBuf.buildSummary().activeCount, 1, "roles of earlier stages are not counted");
+  sumBuf.settleRunning();
+  assert.ok(sumBuf.items.every((i) => i.status === "ok"), "no step is running after the run");
   sumBuf.stage = "done";
   assert.equal(sumBuf.buildSummary().activeCount, 0, "done stage reports 0 active lanes");
   sumBuf.stage = "coder";
