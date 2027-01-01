@@ -756,6 +756,14 @@ test("Round-2 (#13, #14, #15, #17): missing intermediate before-blob afterHash r
       /class="vb-compact-row"[\s\S]*?data-action="undoChanges"\s+data-msg="0">\s*Hoàn tác\s*<\/button>/,
       "R2-#17: Compacted summary with undoable index must render Hoàn tác control in VI",
     );
+    // The summary is written in Markdown, so it is shown formatted. Other system messages stay plain.
+    const md = "### Summary <b>x</b>\n\n**1. Goal**\n- Build a `cart`";
+    const htmlSummary = buildSidebarHtml({ ...baseSidebarState, messages: [{ role: "system", text: md, compactedCount: 6 }] });
+    assert.match(htmlSummary, /<h4 class="vb-md-h">Summary &lt;b&gt;x&lt;\/b&gt;<\/h4>/);
+    assert.match(htmlSummary, /<strong>1\. Goal<\/strong>[\s\S]*?<li>Build a <code class="vb-md-inline">cart<\/code><\/li>/);
+    const htmlPlain = buildSidebarHtml({ ...baseSidebarState, messages: [{ role: "system", text: md }] });
+    assert.match(htmlPlain, /<div class="vb-plain-body">### Summary/);
+
     const htmlWithoutUndo = buildSidebarHtml({ ...baseSidebarState, undoableMessages: [] });
     assert.doesNotMatch(htmlWithoutUndo, /data-action="undoChanges"/);
 

@@ -86,6 +86,8 @@ export class LiveFeedSessionBuffer {
   stage: LiveFeedStageId = "planner";
   paused = false;
   running = false;
+  /** A roundtable is answering. It can be stopped, but not paused or interrupted like a team run. */
+  discussing = false;
   roundInfo = "";
   calls = 0;
   readonly #items: LiveFeedItem[] = [];
@@ -349,6 +351,7 @@ export interface LiveFeedViewState {
   readonly running: boolean;
   readonly paused: boolean;
   readonly pauseRequested?: boolean;
+  readonly discussing?: boolean;
   readonly roundInfo?: string;
   readonly calls?: number;
   readonly items: readonly LiveFeedItem[];
@@ -532,6 +535,7 @@ export function buildLiveFeedHtml(
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <style>${pageColorsCss()}
     * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
     html, body { height: 100%; margin: 0; padding: 0; font-family: var(--vscode-font-family, sans-serif); font-size: 13px; color: var(--vb-text); background: var(--vb-bg); }
     :where(button, textarea, input):focus-visible { outline: 2px solid var(--vb-focus); outline-offset: 2px; }
     .lf-shell { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
@@ -559,7 +563,6 @@ export function buildLiveFeedHtml(
     .lf-stream { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
     .lf-empty { padding: 18px; border-radius: 10px; border: 1px dashed var(--vb-border-strong); background: var(--vb-surface-soft); color: var(--vb-muted); line-height: 1.5; }
     .lf-lanes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-    .lf-lanes[hidden] { display: none; }
     .lf-lane { border: 1px solid var(--vb-border); border-radius: 10px; background: var(--vb-surface); padding: 10px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
     .lf-lane-title { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--vb-accent-text); }
     .lf-lane-list, .lf-shared-list { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -602,7 +605,7 @@ export function buildLiveFeedHtml(
           <span id="lf-round-pill" class="lf-pill"${state.roundInfo ? "" : " hidden"}>${state.roundInfo ? escapeHtml(state.roundInfo) : ""}</span>
           <span id="lf-calls-pill" class="lf-pill"${typeof state.calls === "number" && state.calls > 0 ? "" : " hidden"}>${typeof state.calls === "number" && state.calls > 0 ? escapeHtml(en ? `${state.calls} calls` : tr`${state.calls} lượt gọi`) : ""}</span>
           <button type="button" class="lf-btn-sm" data-action="openTeamBoard">${svgIcon("layers", 13)}<span>${en ? "AI Role Board" : tr("Bàn phân vai AI")}</span></button>
-          <button type="button" id="lf-stop-btn" class="lf-btn-sm" data-action="stopRun"${state.running ? "" : " hidden"}>${svgIcon("stop", 12)}<span>${en ? "Stop" : tr("Dừng")}</span></button>
+          <button type="button" id="lf-stop-btn" class="lf-btn-sm" data-action="stopRun"${state.running || state.discussing ? "" : " hidden"}>${svgIcon("stop", 12)}<span>${en ? "Stop" : tr("Dừng")}</span></button>
         </div>
       </div>
       ${chatTabsHtml}
@@ -817,7 +820,7 @@ export function buildLiveFeedHtml(
             callsEl.textContent = msg.callsText || "";
           }
           const stopEl = document.getElementById("lf-stop-btn");
-          if (stopEl) stopEl.hidden = !msg.running;
+          if (stopEl) stopEl.hidden = !(msg.running || msg.discussing);
           const pauseEl = document.getElementById("lf-pause-btn");
           if (pauseEl) pauseEl.hidden = !(msg.running || msg.paused);
           const pauseLbl = document.getElementById("lf-pause-label");
@@ -918,6 +921,7 @@ export class LiveFeedPanel implements vscode.Disposable {
       readonly stage?: LiveFeedStageId;
       readonly running?: boolean;
       readonly paused?: boolean;
+      readonly discussing?: boolean;
       readonly roundInfo?: string;
       readonly calls?: number;
     },
@@ -930,6 +934,7 @@ export class LiveFeedPanel implements vscode.Disposable {
     if (meta.stage !== undefined) buf.stage = meta.stage;
     if (meta.running !== undefined) buf.running = meta.running;
     if (meta.paused !== undefined) buf.paused = meta.paused;
+    if (meta.discussing !== undefined) buf.discussing = meta.discussing;
     if (meta.roundInfo !== undefined) buf.roundInfo = meta.roundInfo;
     if (meta.calls !== undefined) buf.calls = meta.calls;
     if (this.#panel) {
@@ -1021,6 +1026,7 @@ export class LiveFeedPanel implements vscode.Disposable {
         stage: buf.stage,
         running: buf.running,
         paused: buf.paused,
+        discussing: buf.discussing,
         roundInfo: buf.roundInfo || undefined,
         calls: buf.calls || undefined,
         items: buf.items,
@@ -1080,6 +1086,7 @@ export class LiveFeedPanel implements vscode.Disposable {
         activeStep: normalizedPipelineStage(buf.stage),
         running: buf.running,
         paused: buf.paused,
+        discussing: buf.discussing,
         roundInfo: buf.roundInfo || "",
         callsText,
         pauseLabel,

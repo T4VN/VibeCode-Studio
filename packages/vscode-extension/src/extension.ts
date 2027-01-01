@@ -1041,6 +1041,7 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         );
         const stop = new AbortController();
         this.#roundtableAborts.set(targetChat.id, stop);
+        this.#liveFeedPanel?.setRunMeta(targetChat.id, { discussing: true });
         try {
           const outcome = await this.#agents.roundtable({
             engine: readAgentSettings().engine,
@@ -1060,22 +1061,6 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
               ...outcome.replies.map((r): RoundtableEntry => ({ speaker: r.role, text: r.text })),
             ].slice(-12);
             this.#roundtableHistory.set(targetChat.id, updated);
-            for (const reply of outcome.replies) {
-              this.#liveFeedPanel?.recordItem(
-                targetChat.id,
-                {
-                  stage: "meeting",
-                  lane: "shared",
-                  roleLabel: reply.role,
-                  backendLabel: reply.backendLabel,
-                  model: reply.model,
-                  kind: "roundtable",
-                  status: "ok",
-                  text: reply.text,
-                },
-                targetChat.title,
-              );
-            }
           }
         } catch (err) {
           const isAbort =
@@ -1100,6 +1085,9 @@ class VibecodeSidebarProvider implements vscode.WebviewViewProvider {
         } finally {
           if (this.#roundtableAborts.get(targetChat.id) === stop) {
             this.#roundtableAborts.delete(targetChat.id);
+          }
+          if (!this.#roundtableAborts.has(targetChat.id) && this.#chats.includes(targetChat)) {
+            this.#liveFeedPanel?.setRunMeta(targetChat.id, { discussing: false });
           }
         }
         return;

@@ -1853,11 +1853,11 @@ export function buildSidebarHtml(state: SidebarWebviewState): string {
             </div>`
           : "";
 
+      const isCompactedSummary = typeof msg.compactedCount === "number" && msg.compactedCount > 0;
       const bodyHtml =
-        msg.role === "assistant"
+        msg.role === "assistant" || isCompactedSummary
           ? renderRichChatMarkdown(msg.text)
           : `<div class="vb-plain-body">${escapeHtml(msg.text)}</div>`;
-      const isCompactedSummary = typeof msg.compactedCount === "number" && msg.compactedCount > 0;
       const showCompactedUndo =
         isCompactedSummary &&
         state.undoableMessages.includes(msgIdx) &&

@@ -331,6 +331,20 @@ test("buildLiveFeedHtml & LiveFeedPanel: 2-lane grid, 100% SVG icons (0 emojis),
     assert.doesNotThrow(() => new vm.Script(scriptMatch[1]));
   }
 
+  // Nothing runs: the empty pills and the run buttons are hidden, also against their own display rule.
+  const idle = { activeChatId: "c1", chats: [], stage: "done" as const, running: false, paused: false, items: [] };
+  const idleHtml = buildLiveFeedHtml(idle, "vi");
+  assert.match(idleHtml, /\[hidden\] \{ display: none !important; \}/);
+  const isHidden = (html: string, id: string) => / hidden[ >]/.test(new RegExp(`<[a-z]+[^>]*id="${id}"[^>]*>`).exec(html)![0]);
+  for (const id of ["lf-round-pill", "lf-calls-pill", "lf-stop-btn", "lf-pause-btn", "lf-interrupt-btn"]) {
+    assert.equal(isHidden(idleHtml, id), true, id);
+  }
+  // A roundtable can be stopped, but not paused or interrupted.
+  const talkHtml = buildLiveFeedHtml({ ...idle, discussing: true }, "vi");
+  assert.equal(isHidden(talkHtml, "lf-stop-btn"), false);
+  assert.equal(isHidden(talkHtml, "lf-pause-btn"), true);
+  assert.equal(isHidden(talkHtml, "lf-interrupt-btn"), true);
+
   // Strix SAST dogfood check on live-feed.ts itself
   const srcPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../packages/vscode-extension/src/live-feed.ts");
   const strix = runLocalStrixSastScan([{ path: "packages/vscode-extension/src/live-feed.ts", content: fs.readFileSync(srcPath, "utf8") }]);
@@ -475,6 +489,10 @@ test("Live Feed Round-1 regressions: cross-chunk secret holdback, roundtable coa
   const metaMsg = postedMessages.find((m) => (m as { type?: string }).type === "metaPatch") as { paused?: boolean; callsText?: string };
   assert.equal(metaMsg.paused, true);
   assert.match(metaMsg.callsText ?? "", /5/);
+  postedMessages.length = 0;
+  panel.setRunMeta("c1", { discussing: true });
+  panel.flushNow();
+  assert.equal((postedMessages.find((m) => (m as { type?: string }).type === "metaPatch") as { discussing?: boolean }).discussing, true);
   panel.dispose();
 
   // 6. R2-#16: upsertItemDom refreshes promoteToSteer data-steer-text as coalesced roundtable chunks stream in
