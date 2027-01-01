@@ -1642,13 +1642,13 @@ test("Chat Round-2 guards: multibyte fileBases budget, open gitignored file appl
     "utf8",
   );
   const evalProvider = provider as unknown as {
-    runWorkspaceEvalSuite: (r: string, s: string) => Promise<{ passed: number }>;
+    app: { evals: { run: (r: string, s: string) => Promise<{ passed: number }> } };
   };
   config.set("vibecode.agents.fallback", []);
   config.set("vibecode.engine", "api");
   config.set("vibecode.provider", "gemini");
   await assert.rejects(
-    () => evalProvider.runWorkspaceEvalSuite(root, evalRel),
+    () => evalProvider.app.evals.run(root, evalRel),
     /Chưa có API key cho gemini/,
     "Missing API key with empty fallback list must never silently pick a signed-in CLI",
   );
@@ -1658,13 +1658,13 @@ test("Chat Round-2 guards: multibyte fileBases budget, open gitignored file appl
   config.set("vibecode.engine", "codex");
   config.set("vibecode.agents.codexPath", "none");
   await assert.rejects(
-    () => evalProvider.runWorkspaceEvalSuite(root, evalRel),
+    () => evalProvider.app.evals.run(root, evalRel),
     "Failed selected CLI with empty fallback list must never silently fall through to streamAiGeneration",
   );
   assert.equal(app.calls.length, callsBeforeCliFail);
 
   config.set("vibecode.agents.fallback", ["api-custom"]);
-  const evalPromise = evalProvider.runWorkspaceEvalSuite(root, evalRel);
+  const evalPromise = evalProvider.app.evals.run(root, evalRel);
   (await app.call(callsBeforeCliFail + 1)).end("pong");
   const evalRes = await evalPromise;
   assert.equal(evalRes.passed, 1, "Authorized api-custom in vibecode.agents.fallback succeeds");

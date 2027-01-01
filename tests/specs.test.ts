@@ -31,7 +31,7 @@ import { alwaysAsks, type FileChange } from "../packages/vscode-extension/src/ag
 
 test("Every entry of the command list starts something that exists", () => {
   const src = path.resolve(import.meta.dirname, "../packages/vscode-extension");
-  const extension = readFileSync(path.join(src, "src/extension.ts"), "utf8");
+  const provider = readFileSync(path.join(src, "src/sidebar-provider.ts"), "utf8");
   const manifest = JSON.parse(readFileSync(path.join(src, "package.json"), "utf8"));
   const known = new Set<string>([
     ...manifest.contributes.commands.map((c: { command: string }) => c.command),
@@ -42,7 +42,7 @@ test("Every entry of the command list starts something that exists", () => {
   for (const { id, command, message, insert } of entries) {
     assert.equal([command, message, insert].filter(Boolean).length, 1, id);
     if (command) assert.ok(known.has(command), `${id}: ${command}`);
-    if (message) assert.ok(extension.includes(`case "${message.type}"`), `${id}: ${message.type}`);
+    if (message) assert.ok(provider.includes(`case "${message.type}"`), `${id}: ${message.type}`);
   }
 });
 
