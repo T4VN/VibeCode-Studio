@@ -20,9 +20,22 @@ An AI team plans, codes and reviews in a safe copy of your project. Nothing chan
 
 </div>
 
-![Vibecode Studio after the AI team added a cart to a coffee shop site: the changed files on the left, the code on the right](docs/images/en/team-applied.png)
+![Studio: talk to the AI on the left, the running page on the right](docs/images/en/studio-build.png)
 
-<sub>The app is in English, or in Vietnamese on a Vietnamese computer. You can change this in the settings.</sub>
+<sub>The app is in English, or in Vietnamese on a Vietnamese computer. You can change this in the settings. The answers of the AI and the address of the page in the pictures are examples.</sub>
+
+## New in 2.0: Studio
+
+One window from an idea to a page online, without knowing how to code.
+
+1. **Say what you want.** Choose an AI once, pick a name, and the page appears next to the chat.
+2. **Point at what to change.** Click a place on the page, then write what should be different.
+3. **Test.** The app clicks through the page like a visitor and shows the step that broke. You can export the tests for Playwright.
+4. **Deploy.** The app only says that it is done when there is a real address.
+
+![The Test step: all tests passed](docs/images/en/studio-test.png)
+
+The editor, the AI team, Autopilot, n8n and FDE Workbench are all still there, under **Advanced tools**. When you update from 1.x, the app asks which interface you want.
 
 ## Why Vibecode Studio?
 
@@ -59,6 +72,13 @@ code --install-extension t4vn.vibecode-studio
 
 ## Get started
 
+1. Open the app, write what you want to make and click **Start**.
+2. Choose an AI: a plan you have, a Gemini API key, or start from a template without an AI.
+3. Name the project, then change the page by writing or by pointing at it.
+4. Click **Test**, then **Deploy**.
+
+In the full editor, or with the extension in VS Code:
+
 1. Open a project folder.
 2. Click the cactus icon on the left, or press `Ctrl+Alt+I`.
 3. Click the gear icon at the top of the panel, then choose your AI plan, enter an API key, or use Ollama.
@@ -72,6 +92,7 @@ You do not need a T4VN account to use AI.
 
 | | |
 |---|---|
+| **Studio** (Desktop) | **Build**, **Test** and **Deploy** in one window. Point at what to change on the page, run tests in a hidden browser without using an AI, and export them for Playwright |
 | **Chat & `/compact`** | Ask about your code or fix something small, with a diff for every change. Paste screenshots and files, name project files with `@`, compact long threads with `/compact` (keeping Undo intact), and run several chats at the same time with Patience 3-way merging (plus optional anchor-verified **AI Merge Arbiter**) |
 | **You choose the freedom** | Plan only, ask before each change, or accept edits with undo. Secret files, runnable configs, specs, hooks, Eval datasets, AI instruction files and AI-merged conflicts still wait for your click |
 | **Post-apply checks & Hooks** | Run approved test, typecheck, local AI Eval or UI Check commands after applying files, plus opt-in **Safe Local Event Hooks** (`.vibecode/hooks.json` on save, task completion, or before commit) |

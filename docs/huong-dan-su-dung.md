@@ -2,7 +2,7 @@
 
 Tài liệu này dành cho người dùng bản Desktop. Phần Vibecode trong app theo ngôn ngữ của máy: máy dùng tiếng Việt thì app hiện tiếng Việt, còn lại là tiếng Anh. Muốn đổi, vào **Cài đặt** (**Settings**) và chọn **Ngôn ngữ giao diện** (**Interface language**). Menu chung của trình soạn thảo (File, Edit...) vẫn là tiếng Anh, nên bài giữ nguyên tên để bạn dễ tìm.
 
-> Ảnh trong bài chụp từ app thật trên Windows, với dự án mẫu `quan-ca-phe`. Email trong ảnh đã đổi thành `ban@example.com`. Câu trả lời AI bạn nhận được sẽ khác.
+> Ảnh trong bài chụp từ app thật trên Windows, với dự án mẫu `quan-moc` và `quan-ca-phe`. Email, câu trả lời của AI và địa chỉ trang trong ảnh của Studio là ví dụ, nên bạn sẽ thấy khác.
 
 ## Mục lục
 
@@ -27,6 +27,66 @@ Tài liệu này dành cho người dùng bản Desktop. Phần Vibecode trong a
 19. [Gặp lỗi thì làm gì](#19-gặp-lỗi-thì-làm-gì)
 
 ## 1. Bắt đầu nhanh
+
+Từ bản 2.0.0, app mở bằng **Studio**: một cửa sổ đi từ ý tưởng tới trang trên mạng, không cần biết code. Ai quen trình soạn thảo thì vẫn dùng được như cũ.
+
+### Studio: từ ý tưởng tới trang trên mạng
+
+![Màn hình đầu của Studio: ô Bạn muốn làm gì và bốn gợi ý](images/huong-dan/studio-bat-dau.png)
+
+1. **Nói điều bạn muốn.** Gõ vào ô **Bạn muốn làm gì?** hoặc chọn một gợi ý, rồi bấm **Bắt đầu**. Có dự án rồi thì bấm **Mở dự án có sẵn**.
+2. **Chọn AI.** Chỉ làm một lần. Bấm **Dùng** ở AI đã đăng nhập, **Cài** hoặc **Đăng nhập** nếu chưa có, hoặc **Nhập API key** để dùng Gemini; app thử key trước khi lưu. Chưa có AI nào thì bấm **Dùng mẫu, chưa cần AI**.
+3. **Đặt tên dự án.** App tự tạo thư mục, bấm **Đổi chỗ** nếu muốn để nơi khác. Ô **Tự áp dụng thay đổi của AI** cho AI sửa tệp mà không chờ bạn bấm; bạn vẫn hoàn tác được.
+4. **Làm.** Trang hiện bên phải, khung chat bên trái. Nhắn điều muốn sửa, xem **Xem khác biệt** rồi bấm **Áp dụng**.
+5. **Kiểm thử.** App tự bấm thử trang như một người dùng.
+6. **Lên mạng.** Chọn nơi đặt trang rồi bấm **Đưa lên mạng**.
+
+Ba bước **Làm**, **Kiểm thử** và **Lên mạng** nằm ở giữa phía trên. Bạn đi lại tùy ý, không phải theo thứ tự.
+
+### Làm: nhắn, hoặc chỉ vào chỗ cần sửa
+
+![Bước Làm: chat bên trái, trang đang chạy bên phải](images/huong-dan/studio-lam.png)
+
+Bấm **Chỉ vào chỗ cần sửa**, rồi bấm một chỗ trên trang. Chỗ đó được gắn vào tin nhắn, kèm vài gợi ý có sẵn, để bạn chỉ cần viết "chữ to hơn" mà AI vẫn hiểu là chữ nào. Dùng bàn phím thì nhấn `Tab` để đổi chỗ, `Enter` để chọn, `Esc` để thôi. Nội dung của chỗ đó chỉ gửi cho AI khi bạn gửi tin nhắn.
+
+Các nút bên cạnh xem trang ở cỡ máy tính, cỡ điện thoại, tải lại, hoặc mở trong trình duyệt. **Xem code** cho đọc các tệp của dự án.
+
+### Kiểm thử: trang có chạy đúng không
+
+![Bước Kiểm thử: các kịch bản đã đạt](images/huong-dan/studio-kiem-thu.png)
+
+Mỗi kịch bản là một điều trang phải làm đúng, ví dụ: bấm Đặt hàng thì thấy lời cảm ơn. Bấm **Bắt đầu thử**, app mở trang bằng trình duyệt ẩn, tìm lỗi chung rồi làm từng kịch bản. Việc thử này không dùng AI. App dùng Chrome hoặc Edge có sẵn trên máy.
+
+- **Đề xuất điều cần kiểm thử:** gửi code của trang cho AI để viết kịch bản, tốn một lượt AI. Bạn xem lại rồi mới lưu.
+- **Tự viết:** chọn từng bước trong danh sách, không cần viết code.
+- **Chưa đạt:** bấm vào kịch bản để xem hỏng ở bước nào, kèm ảnh. **Nhờ AI sửa** gửi báo cáo đó cho AI; AI không được sửa kịch bản.
+- **Chưa thử được** không tính là đạt. Bấm vào để xem lý do.
+- **Xuất cho Playwright:** tạo tệp test để đội kỹ thuật chạy bằng Playwright.
+
+Kịch bản nằm trong `.vibecode/ui-flows/`, lưu cùng dự án bằng Git được.
+
+### Lên mạng: địa chỉ cho người khác xem
+
+![Bước Lên mạng: trang đã lên mạng, có địa chỉ và nút Xem trang](images/huong-dan/studio-len-mang.png)
+
+Chọn **Nơi đặt trang**. App xem máy và dự án còn thiếu gì, rồi chỉ hiện một nút cho việc tiếp theo: cài công cụ, **Tạo cấu hình**, **Đăng nhập**, cuối cùng là **Đưa lên mạng**. Với Cloudflare, bạn đặt **Tên trang** trước khi tạo cấu hình; tên này nằm trong địa chỉ.
+
+- Lệnh chạy trong terminal bên dưới. Nếu nó hỏi, hãy trả lời ở đó. Bấm **Dừng** để ngừng.
+- **Trang đã lên mạng** chỉ hiện khi lệnh chạy xong, không lỗi, và app thấy địa chỉ của đúng nơi bạn chọn. Bấm **Xem trang** hoặc **Chép địa chỉ**.
+- **Chưa xác nhận được trang đã lên mạng** nghĩa là app không chắc. Hãy đọc kết quả trong terminal.
+- **GitHub Pages** nhận trang qua Git: app dẫn bạn đưa dự án lên GitHub và lưu phần còn thiếu. GitHub còn phải dựng trang, nên hãy xem kết quả ở **Mở trang Actions**.
+
+Chưa kiểm thử vẫn đưa lên được. Trước khi đưa lên, app luôn quét khóa bí mật và hỏi lại nếu thấy ([mục 12](#12-tab-đăng-web-debug-xem-trước-đưa-lên-mạng)).
+
+### Công cụ nâng cao và giao diện cũ
+
+Nút ba gạch ở góc phải mở **Công cụ nâng cao**: đội AI, n8n, lịch chạy, FDE Workbench, **Mở trình soạn thảo** và **Mở Cài đặt**. Đang ở trình soạn thảo, bấm **Về Studio** ở góc trái dưới cùng để quay lại.
+
+Nâng cấp từ bản 1.x, app hỏi một lần: **Dùng giao diện mới** hay **Giữ giao diện cũ**. Chat, cài đặt và API key giữ nguyên dù chọn bên nào. Muốn đổi, vào **Cài đặt** và chọn **Mở app bằng**.
+
+### Dùng trình soạn thảo đầy đủ
+
+Các mục từ đây trở đi nói về trình soạn thảo đầy đủ. Từ Studio, mở nó bằng **Công cụ nâng cao > Mở trình soạn thảo**.
 
 1. Mở app, chọn **File > Open Folder** và mở thư mục dự án.
 2. Bấm biểu tượng cây xương rồng ở cột bên trái, hoặc nhấn `Ctrl+Alt+I`.
@@ -53,6 +113,8 @@ Khi chưa mở dự án, hoặc thư mục còn trống, tab **Trợ lý** hiệ
 | **RAG Chatbot tài liệu nội bộ** *(FDE)* | Giao diện hỏi đáp tài liệu mẫu kèm bộ kiểm thử Golden Dataset `.eval.json` |
 | **Tự động hóa Hybrid (0-token)** *(FDE)* | Form tiếp nhận nối Cloudflare Worker `/api/intake` (`cf dev`) và quy trình n8n mẫu |
 | **Cổng vận hành nội bộ — Ops Portal** *(FDE)* | Bảng theo dõi tác vụ nội bộ, dữ liệu mẫu và bài kiểm thử Eval cục bộ |
+
+![Các mẫu dự án trong thư mục trống, gồm cả Không gian nhóm tự chủ](images/huong-dan/mau-du-an.png)
 
 Bấm một mẫu rồi chọn nơi lưu. App tạo xong thì bấm **Xem thử**. Chỗ tô vàng như `[Điền email của bạn]` là phần bạn cần tự điền. Cửa hàng là trang mẫu: đơn hàng chưa được gửi đi đâu, hãy nhờ AI nối với nơi nhận đơn của bạn. Với mẫu này, bấm **Bật quy tắc cửa hàng** nếu muốn AI làm theo các quy tắc cho web bán hàng ([mục 10](#10-quy-tắc-website-luật-chính-sách-và-seo)).
 
@@ -287,6 +349,8 @@ Lựa chọn này dành cho Chat và chế độ **Solo** của tab Đặc tả.
 
 Sau khi bạn bấm **Áp dụng** hoặc **Áp dụng tất cả**, app có thể chạy ngay các lệnh kiểm tra dự án (như `npm test`, `npm run typecheck`, `cargo check`), các bộ **AI Eval cục bộ** (`.vibecode/evals/*.eval.json`, khi bật chế độ **FDE**) hoặc mở **UI Check** trên thư mục thật của bạn.
 
+![Kết quả kiểm tra hiện ngay dưới khung thay đổi vừa áp dụng](images/huong-dan/kiem-tra-sau-ap-dung.png)
+
 - Lần đầu trong một dự án có lệnh kiểm tra, một thẻ nhỏ hiện dưới câu trả lời: bấm **Chọn lệnh kiểm tra** để chọn lệnh muốn dùng cho thư mục này, hoặc bấm **Tắt** nếu không cần. Bạn cũng có thể đặt bất cứ lúc nào ở **Cài đặt > Dự án này > Chọn lệnh kiểm tra** (công tắc **Kiểm tra sau khi áp dụng**, `vibecode.postApplyCheck`).
 - Khi bạn tự bấm áp dụng đủ các tệp của tin nhắn, lệnh đã chọn chạy ngay mà không khóa ô nhập chat; bấm **Dừng kiểm tra** nếu muốn dừng. Với tệp do **Accept edits** tự ghi hoặc khi bạn mới áp dụng một phần, thẻ dừng ở nút **Chạy kiểm tra** để chờ bạn bấm.
 - Nếu có chạy bộ **AI Eval**, thẻ hiện rõ số bộ, số ca đạt/tổng, độ trễ P95, số ca hồi quy và chi phí ước tính; khi có ca Eval chưa đạt, thẻ báo lỗi kèm nút **Mở FDE Workbench** và **Chạy kiểm tra**. Nếu lệnh dòng lệnh báo lỗi, thẻ hiện dòng lỗi chính kèm nút **Nhờ AI sửa**. Nếu `package.json` hoặc cách mở trang web thay đổi so với lần bạn duyệt trước đó, app hỏi lại (**Chạy và lưu duyệt** hoặc **Bỏ qua lần này**). Khi **Xem thử** đang chạy sẵn cùng thư mục, **UI Check** mở ngay địa chỉ đó mà không bật thêm máy chủ thứ hai.
@@ -299,6 +363,8 @@ Nếu có những yêu cầu dài bạn hay gõ lặp lại (như kiểm tra tr�
 2. Chọn nơi lưu: **Dự án này (.vibecode/workflows)** để đi cùng mã nguồn, hoặc **Máy này (dùng cho mọi dự án)**.
 3. Đặt tên lệnh không dấu (ví dụ `kiem-tra-pr`) và tiêu đề ngắn, rồi viết yêu cầu chi tiết trong tệp `.md` vừa mở và lưu lại. Nếu viết `$ARGUMENTS` trong tệp, phần chữ bạn gõ thêm sau `/kiem-tra-pr ...` sẽ được chèn vào đúng chỗ đó.
 4. Từ lần sau, gõ `/kiem-tra-pr` trong ô chat (có thể gõ kèm `@tệp` phía sau) rồi nhấn `Enter`. Muốn sửa hoặc xóa, chọn **Quản lý quy trình riêng** (**Mở tệp để sửa** hoặc **Xóa quy trình**). App không gửi tệp quy trình nếu phát hiện có khóa bí mật bên trong.
+
+![Nhãn Power trên ô chat và thẻ gợi ý của Hook sau khi lưu tệp](images/huong-dan/powers-hooks.png)
 
 - **Vibecode Powers (tự gợi ý theo tệp hoặc từ khóa):** nếu bạn thêm phần đầu YAML ngắn ở đầu tệp `.vibecode/workflows/<tên>.md` (gồm `title`, `triggers: [".sql", "d1"]`, `mcp: ["id-mcp-da-bat"]`, `autoActivate: true` hoặc `false`), khi bạn mở tệp khớp hoặc hỏi đúng chủ đề đó, một nhãn Power nhỏ sẽ hiện ngay phía trên ô chat (bấm ✕ để tắt cho lượt này, hoặc bấm `+` để bật Power gợi ý). Các máy chủ MCP đặt chế độ **Theo Power** trong **FDE Workbench** chỉ được nạp đúng vào những lượt có Power gọi tên chúng, giúp tiết kiệm token ở các lượt chat thường.
 - **Event Hooks cục bộ an toàn (`.vibecode/hooks.json`, tắt sẵn):** khi bạn chủ động bật `vibecode.hooks.enabled` trong cài đặt chung (hoặc chạy lệnh `/` > **Tự kiểm tra khi lưu hoặc commit (Hooks)**) trong thư mục đã tin cậy, dự án có thể khai báo kiểm tra tự động khi lưu tệp (`onSave`), khi đánh dấu xong một việc trong đặc tả (`onTaskDone`), hoặc trước khi nhờ AI viết lời commit (`onBeforeCommit`, cũng có thể chạy tay bằng **Chạy kiểm tra trước khi commit**). Hook chạy lệnh kiểm tra (`check`) luôn đối chiếu đúng danh sách lệnh và `package.json` bạn đã duyệt (0 tốn token AI); Hook nhắc AI rà soát khi lưu tệp (`onSave` + `prompt`) chỉ hiện thẻ gợi ý 1-click (**0 token** cho tới khi bạn bấm) và luôn đề xuất thay đổi ở chế độ **Ask me**.
@@ -361,6 +427,8 @@ Mọi thay đổi trên **Bàn phân vai AI** tự lưu ngay và báo **Đã lư
 - Ngay trên thẻ tiến độ ở cột trái (hoặc gõ `/live-feed`), bấm **Bảng trực tiếp AI** để mở khung theo dõi rộng rãi bên phải: xem trực tiếp dòng suy nghĩ (`thinking`) và thao tác công cụ của hai làn `Coder 1` // `Coder 2`, bấm vào tên tệp đang sửa để xem bản so sánh chỉ-đọc không khóa tệp, bấm **Tạm dừng sau bước này**, gửi thêm chỉ dẫn bổ sung cho vai sắp chạy (`@planner`, `@lane-1`, `@lane-2`, `@reviewer`), ngắt riêng một vai để làm lại trên bản sao sạch, hoặc trao đổi bàn tròn chỉ-đọc với 3 góc nhìn `@product`, `@tech`, `@risk` rồi bấm một nút để đưa kết luận vào chỉ dẫn bước tới.
 
 ![Tiến độ của đội](images/huong-dan/team-dang-chay.png)
+
+![Bảng trực tiếp Đội AI ở bước Viết code](images/huong-dan/live-feed.png)
 
 **Bước 5.** Xem kết quả. **Kiểm tra** là kết quả các lệnh kiểm tra, **Rà soát** là nhận xét của AI rà soát.
 
@@ -798,6 +866,12 @@ Trên macOS, `Ctrl+Alt+I` và `Ctrl+Alt+D` đổi thành `Cmd+Alt+I` và `Cmd+Al
 
 | Hiện tượng | Cách xử lý |
 |---|---|
+| Studio báo **Chưa đưa lên được** | Bấm **Xem terminal** để đọc lý do. Hay gặp nhất là chưa đăng nhập hoặc tên trang đã có người dùng |
+| Studio báo **Thư mục này chưa được tin cậy** | Bấm **Xem lựa chọn**. Chỉ tin cậy thư mục khi bạn biết nó từ đâu ra, vì mở trang là chạy lệnh của dự án trên máy bạn |
+| Studio báo **Dự án này cần Node.js** | Bấm **Tải Node.js**, cài xong rồi bấm **Thử lại**. Trang chỉ có HTML thì không cần Node.js |
+| Chat báo **Cửa sổ đã đóng khi AI đang làm** | Lượt đó bị ngắt giữa chừng và chưa có thay đổi nào từ nó. Nhắn lại nếu bạn vẫn muốn làm |
+| Studio báo **Trang này không cho hiện trong Studio** | Trang tự chặn việc hiện trong khung. Bấm **Mở trong trình duyệt**; bước Kiểm thử vẫn chạy được |
+| Kiểm thử báo **Chưa thử được** | Bấm vào để xem lý do. Máy cần có Chrome hoặc Edge |
 | `Chưa có API key cho ...` | Bấm **Nhập API key** và chọn đúng nhà cung cấp đang dùng. Nếu máy đã đăng nhập một AI như Claude Code, app sẽ hỏi có dùng AI đó không |
 | `Chưa cài ...` | Cài CLI trong **Cài đặt**, rồi bấm **Kiểm tra** |
 | Đã cài CLI mà app không thấy | Khởi động lại app. Nếu vẫn không thấy, tìm `vibecode.agents` trong cài đặt chung và điền đường dẫn đầy đủ |

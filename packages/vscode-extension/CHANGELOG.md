@@ -2,6 +2,40 @@
 
 All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code extension are documented in this file.
 
+## [2.0.0] - 2027-01-01
+
+### Added
+- **Studio (`vibecode.openStudio`):** One window from an idea to a page online, in three steps: **Build**, **Test** and **Deploy**. The desktop app opens with it. In VS Code, Cursor and Windsurf it opens with the command **Vibecode: Open Studio**.
+- **Connect an AI in Studio:** Choose a CLI you are signed in to, install or sign in to one, or enter a Gemini API key that is tried before it is saved. A project can also start from a template without an AI.
+- **Point at what to change:** Click a place on the running page and it goes along with your message. Works with the keyboard too.
+- **Page tests:** Steps in `.vibecode/ui-flows/*.yaml` that the app does in a hidden browser without an AI, with a picture of the last step. The AI can suggest tests and fix what failed, but cannot change the tests. They can be exported for Playwright.
+- **Deploy step by step:** Studio shows one button for what is still missing (tool, configuration, sign-in, GitHub repository, commit). It says that the page is online only when the command succeeded and printed an address of the chosen provider.
+
+### Changed
+- **After an update from 1.x** the desktop app asks once whether to use the new interface. Chats, settings and API keys stay. It can be changed under **Settings > Open the app with** (`vibecode.startIn`).
+
+### Fixed
+- **After an update,** the editor no longer opens the release notes of VS Code, which have nothing to do with this app.
+- **Chat:** Words in *italics* are shown that way, not with stars around them. The AI no longer asks you to click Apply when its changes were applied by themselves.
+- **Studio in a folder that is not trusted yet:** It now says so with a button to the choices, instead of an error and **Ask AI to fix**. After you trust the folder Studio comes back by itself.
+- **A project that needs Node.js on a computer without it:** The preview says so with a button to get it, instead of "npm install failed". It works right after the install, without opening the app again.
+- **Preview in Studio:** While packages are installed it shows that command, not the one that comes after it.
+- **Closing or reloading the window while the AI works:** The chat now says that the message was not finished, instead of showing it without any answer.
+- **Coming back to Build in Studio:** The chat shows the latest message, not the first one.
+- **Applying a repair in Studio:** The old error of the page goes away, so the project can be run again.
+- **Vercel:** The `.vibecode` folder with notes and tests is left out of what goes online.
+
+## [1.6.3] - 2027-01-01
+
+### Fixed
+- **Roundtable in the AI Live Feed:** Each answer was listed twice, the second time under an internal name such as "product". It is now listed once, under the name of the role.
+- **AI Live Feed header:** Two empty labels and the **Stop**, **Pause** and **Interrupt** buttons stayed visible while nothing was running. They now show only when they can be used. A roundtable can still be stopped.
+- **Roles at work:** The card in the chat counted roles that had already finished, for example "4 roles running" while one was working.
+- **`/compact`:** The summary shows headings and lists instead of raw Markdown characters.
+
+### Changed
+- **Microsoft Store package:** The `.msix` can be installed on Windows 10 version 1903 (build 18362) or later, instead of version 2004.
+
 ## [1.6.2] - 2026-12-31
 
 ### Fixed

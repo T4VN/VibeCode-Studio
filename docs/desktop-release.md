@@ -1,6 +1,6 @@
 # Phát hành Vibecode Desktop
 
-Bản Desktop phát hành qua **GitHub Releases**. Mỗi đợt có thêm gói `.msix` để nộp lên **Microsoft Store**. Không phát hành qua Mac App Store. Mỗi đợt phát hành dùng chung một số phiên bản thống nhất với extension `t4vn.vibecode-studio` (ví dụ `1.0.1`, `1.1.0`, `1.3.0`) và đính kèm luôn file `.vsix` cùng bộ cài các hệ điều hành.
+Bản Desktop phát hành qua **GitHub Releases**. Mỗi đợt có thêm gói `.msix` để nộp lên **Microsoft Store**. Không phát hành qua Mac App Store. Mỗi đợt phát hành dùng chung một số phiên bản thống nhất với extension `t4vn.vibecode-studio` (ví dụ `1.6.2`, `2.0.0`) và đính kèm luôn file `.vsix` cùng bộ cài các hệ điều hành.
 
 | Nền tảng / Gói | Tệp đính kèm trên GitHub Release | Tự cập nhật |
 |---|---|---|
@@ -16,15 +16,15 @@ File `Vibecode-Studio-darwin-*.zip` dành cho bộ cập nhật tự động tr�
 
 ## Số phiên bản thống nhất (App + Extension)
 
-Vibecode Studio Desktop và extension `t4vn.vibecode-studio` **luôn dùng chung một số phiên bản `x.y.z`** khai báo trong `package.json` gốc (ví dụ `1.3.0`):
+Vibecode Studio Desktop và extension `t4vn.vibecode-studio` **luôn dùng chung một số phiên bản `x.y.z`** khai báo trong `package.json` gốc (ví dụ `2.0.0`):
 
-- **Phiên bản sản phẩm (`product.version`)**: `1.3.0` - hiển thị trong `Help -> About`, `vibecode --version`, tên file bộ cài, tag GitHub Release `desktop-v1.3.0` và `latest.json` của bộ tự cập nhật.
+- **Phiên bản sản phẩm (`product.version`)**: `2.0.0` - hiển thị trong `Help -> About`, `vibecode --version`, tên file bộ cài, tag GitHub Release `desktop-v2.0.0` và `latest.json` của bộ tự cập nhật.
 - **Phiên bản nhân Code-OSS (`product.vscodeVersion`)**: giữ nguyên theo bản VSCodium nền (ví dụ `1.143.17232`) cho bước kiểm tra `engines.vscode` và `vscode.version` API để toàn bộ extension VS Code / Open VSX cài đặt và kích hoạt bình thường.
 
-Trước mỗi đợt phát hành bản mới (ví dụ lên `1.3.0`), đồng bộ phiên bản trên toàn bộ monorepo bằng một lệnh duy nhất tại thư mục gốc:
+Trước mỗi đợt phát hành bản mới (ví dụ lên `2.0.0`), đồng bộ phiên bản trên toàn bộ monorepo bằng một lệnh duy nhất tại thư mục gốc:
 
 ```powershell
-npm run version:sync -- 1.3.0
+npm run version:sync -- 2.0.0
 ```
 
 Lệnh này cập nhật đồng loạt (UTF-8 không BOM) tất cả các file `package.json` trong workspace và đường dẫn `vibecode-studio-<version>.vsix` trong `apps/desktop/extensions-manifest.json`. Nếu số phiên bản đó đã phát hành rồi, `resolve-release.mjs` sẽ dừng ngay từ bước đầu và nhắc chạy `npm run version:sync -- <next>`.
@@ -89,6 +89,7 @@ Khi đủ 4 secret, workflow `Release Desktop IDE` tự động nộp file `Vibe
 | `unvirtualizedResources` | `Developer tools that the user installs from the built-in terminal are stored in AppData and must also work in other programs. Settings must stay the same when the user moves between the installer version and the Store version.` |
 
    - Nhờ `unvirtualizedResources`, app ghi thẳng vào AppData thật: dùng chung cài đặt với bản `.exe`, và công cụ cài từ terminal của app dùng được ở chương trình khác. Đổi lại, gỡ bản Store không xóa dữ liệu trong `%APPDATA%\Vibecode`, giống bản `.exe`.
+   - Gói cần Windows 10 phiên bản 1903 (bản dựng 18362) trở lên: đó là bản đầu tiên hỗ trợ `unvirtualizedResources`. Đừng hạ `MinVersion` thấp hơn khi gói còn dùng quyền này. Chưa chạy thử trên Windows 1903. Trang tải về của website vẫn ghi mức của gói đang có trên Store, nên chỉ sửa trang sau khi bản mới được duyệt.
 3. **Cách 2 — Gói Win32 `.exe`:**
    - Chọn tạo ứng dụng **Win32 (EXE)** và trỏ trực tiếp tới URL tải về `Vibecode-Studio-Setup-x64-<version>.exe` đã ký từ GitHub Releases.
    - Cấu hình cờ kiểm duyệt cho bộ cài Inno Setup:
@@ -97,7 +98,7 @@ Khi đủ 4 secret, workflow `Release Desktop IDE` tự động nộp file `Vibe
 
 ## Quy trình phát hành
 
-1. Tăng phiên bản thống nhất (nếu phát hành bản mới): `npm run version:sync -- 1.3.0`, cập nhật `packages/vscode-extension/CHANGELOG.md`, commit và push lên `main`.
+1. Tăng phiên bản thống nhất (nếu phát hành bản mới): `npm run version:sync -- 2.0.0`, cập nhật `packages/vscode-extension/CHANGELOG.md`, commit và push lên `main`.
 2. GitHub → Actions → **Release Desktop IDE** → **Run workflow** trên `main`. Khi cả ba bản build xong, workflow tạo một **bản nháp** trong [Releases](https://github.com/T4VN/VibeCode-Studio/releases). Chỉ người có quyền ghi vào repo mới thấy.
 3. Tải bộ cài từ bản nháp và cài thử. Đây chính là file người dùng sẽ tải.
 4. Nếu ổn, mở bản nháp, sửa ghi chú nếu cần, giữ **Set as the latest release** rồi bấm **Publish release**. Nếu hỏng, xóa bản nháp.

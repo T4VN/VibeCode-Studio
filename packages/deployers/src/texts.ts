@@ -11,7 +11,7 @@ export const uiLanguage = (): "vi" | "en" => currentLanguage();
 
 /**
  * A text for the user, in the chosen language. The Vietnamese text in the code is the key of its
- * English version in texts-en.ts, where the values are written as {0}, {1}...
+ * English version in texts-en/, where the values are written as {0}, {1}...
  * {0|file|files} there is the first word when value 0 is 1, and the second for any other number.
  * Call it where the text is shown. In a constant it would keep the language of the start.
  */

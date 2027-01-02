@@ -1,3 +1,4 @@
+import { tr } from "@vibecode/studio-ui";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { scanFilesForLeakedSecrets } from "@vibecode/deployers";
@@ -442,6 +443,12 @@ interface SavedChat {
   readonly messages: readonly SidebarChatMessage[];
 }
 
+/** Every turn ends with an answer or a reason. Without one the window closed while the AI was working, and nobody has said so. */
+function closeCutTurn(messages: SidebarChatMessage[]): SidebarChatMessage[] {
+  if (messages.at(-1)?.role !== "user") return messages;
+  return [...messages, { role: "system", text: tr("Cửa sổ đã đóng khi AI đang làm nên tin này chưa xong. Hãy nhắn lại nếu bạn vẫn muốn làm.") }];
+}
+
 function readSavedChat(raw: unknown): ConstructorParameters<typeof ChatSession>[0] {
   const rec = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
   return {
@@ -450,7 +457,7 @@ function readSavedChat(raw: unknown): ConstructorParameters<typeof ChatSession>[
     ...(typeof rec.updatedAt === "number" ? { updatedAt: rec.updatedAt } : {}),
     openedAt: typeof rec.openedAt === "number" ? rec.openedAt : null,
     unread: rec.unread === true,
-    messages: deserializeChatHistory(rec.messages),
+    messages: closeCutTurn(deserializeChatHistory(rec.messages)),
   };
 }
 
@@ -463,7 +470,7 @@ interface ChatStore {
 export function loadChats(store: ChatStore | undefined): ChatSession[] {
   const raw = store?.get(CHAT_LIST_KEY);
   const saved = typeof raw === "object" && raw !== null ? (raw as { current?: unknown; others?: unknown }) : {};
-  const current = new ChatSession({ ...readSavedChat(saved.current), messages: deserializeChatHistory(store?.get(CHAT_HISTORY_KEY)) });
+  const current = new ChatSession({ ...readSavedChat(saved.current), messages: closeCutTurn(deserializeChatHistory(store?.get(CHAT_HISTORY_KEY))) });
   current.openedAt ??= Date.now();
   if (!current.title) current.title = current.messages.find((m) => m.role === "user")?.text.slice(0, 80) ?? "";
   const others = (Array.isArray(saved.others) ? saved.others : [])

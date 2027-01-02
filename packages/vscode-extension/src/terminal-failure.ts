@@ -46,14 +46,17 @@ function hideWord(word: string): string {
   return !isPlace(word) && looksLikeToken(word) ? "[hidden]" : word;
 }
 
-const hide = (text: string): string =>
+/** Hides keys that are known by their form, and what stands after a name such as "token". */
+export const hideNamedSecrets = (text: string): string =>
   hideSecrets(text)
     .replace(HEADER, "$1$2[hidden]")
     .replace(ASSIGNED, "$1[hidden]")
-    .replace(FLAG, "$1[hidden]")
-    .replace(/\S+/g, hideWord);
+    .replace(FLAG, "$1[hidden]");
 
-const plain = (text: string): string =>
+const hide = (text: string): string => hideNamedSecrets(text).replace(/\S+/g, hideWord);
+
+/** Without colours and what a progress bar wrote over. */
+export const plainOutput = (text: string): string =>
   text
     .replace(ESCAPES, "")
     .replaceAll("\r\n", "\n")
@@ -63,11 +66,11 @@ const plain = (text: string): string =>
 
 /** Null when there is nothing to tell. Keys are hidden first: one that is cut in two is not found any more. */
 export function sanitizeTerminalFailure(raw: RawFailure): TerminalFailure | null {
-  let text = plain(raw.output);
+  let text = plainOutput(raw.output);
   // The start is missing, so the first line can be the second half of a key.
   if (raw.output.length >= MAX_RAW_CHARS) text = text.includes("\n") ? text.slice(text.indexOf("\n") + 1) : "";
   let output = hide(text).trim();
-  const command = hide(plain(raw.command)).replace(/\s+/g, " ").trim().slice(0, MAX_COMMAND_CHARS);
+  const command = hide(plainOutput(raw.command)).replace(/\s+/g, " ").trim().slice(0, MAX_COMMAND_CHARS);
   if (!command && !output) return null;
   if (scanFilesForLeakedSecrets([{ path: "log", content: output }]).length > 0) output = "";
   const lines = output.split("\n").map((line) => line.trim()).filter(Boolean);
@@ -82,7 +85,7 @@ export function sanitizeTerminalFailure(raw: RawFailure): TerminalFailure | null
 
 /** Ctrl+C. Windows reports it as 0xC000013A, and npm or a .cmd file can turn it into another number. */
 export function stoppedByUser(exitCode: number, output: string): boolean {
-  return exitCode === 130 || exitCode === 3221225786 || exitCode === -1073741510 || /\^C|Terminate batch job/.test(plain(output).slice(-200));
+  return exitCode === 130 || exitCode === 3221225786 || exitCode === -1073741510 || /\^C|Terminate batch job/.test(plainOutput(output).slice(-200));
 }
 
 export const buildFixPrompt = ({ command, exitCode, output }: TerminalFailure): string =>

@@ -3,7 +3,7 @@
   "publisher": "t4vn",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "1.6.2",
+  "version": "2.0.0",
   "license": "MIT",
   "homepage": "https://vibecode.t4vn.com",
   "repository": {
@@ -125,6 +125,11 @@
       ]
     },
     "commands": [
+      {
+        "command": "vibecode.openStudio",
+        "title": "%cmd.openStudio%",
+        "icon": "$(sparkle)"
+      },
       {
         "command": "vibecode.startOnboarding",
         "title": "%cmd.startOnboarding%",
@@ -373,6 +378,11 @@
         "command": "vibecode.autoConfigureDebug",
         "key": "ctrl+alt+d",
         "mac": "cmd+alt+d"
+      },
+      {
+        "command": "vibecode.studioEscape",
+        "key": "escape escape",
+        "when": "inZenMode && activeWebviewPanelId == 'vibecode.studio'"
       }
     ],
     "configuration": {
@@ -393,6 +403,20 @@
           "default": "auto",
           "scope": "application",
           "description": "%config.uiLanguage%"
+        },
+        "vibecode.startIn": {
+          "type": "string",
+          "enum": [
+            "studio",
+            "editor"
+          ],
+          "default": "studio",
+          "scope": "application",
+          "enumDescriptions": [
+            "%config.startIn.studio%",
+            "%config.startIn.editor%"
+          ],
+          "markdownDescription": "%config.startIn%"
         },
         "vibecode.provider": {
           "type": "string",

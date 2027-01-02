@@ -540,7 +540,7 @@ test("Hooks Round-1 hardening: beginSaveSuppression, multi-hook onSave (#9), pos
   // (#9) Once released and past trailing window, BOTH matching onSave rules run to completion without cancelling each other
   clock += 500;
   multiMgr.handleFileSaved(root, "src/app.ts");
-  await new Promise((r) => setTimeout(r, 700));
+  for (let i = 0; i < 100 && executed.length < 2; i++) await new Promise((r) => setTimeout(r, 50));
   assert.deepEqual(executed, ["npm test", "npm run lint"]);
 
   // 2. (#31) Secret-bearing hook prompt text is blocked before UI prompt-ready exposure or runSafePrompt

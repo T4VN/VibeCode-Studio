@@ -1251,6 +1251,15 @@ export async function runRoundtableTurn(req: RoundtableTurnRequest): Promise<Rou
           textKind: "roundtable",
         })
       : null;
+    let replyStreamed = false;
+    let lastItem: LiveFeedItem | undefined;
+    const sendToFeed = (items: readonly LiveFeedItem[]) => {
+      for (const item of items) {
+        if (item.kind === "roundtable") replyStreamed = true;
+        lastItem = item;
+        req.onFeedEvent?.(item);
+      }
+    };
 
     const res = await member.backend.run(
       {
@@ -1268,18 +1277,11 @@ export async function runRoundtableTurn(req: RoundtableTurnRequest): Promise<Rou
       },
       (ev) => {
         req.onEvent?.(role, member.backend.label, ev);
-        if (!req.onFeedEvent || !feedFilter) return;
-        for (const item of feedFilter.pushEvent(ev)) {
-          req.onFeedEvent(item);
-        }
+        if (feedFilter) sendToFeed(feedFilter.pushEvent(ev));
       },
     );
 
-    if (req.onFeedEvent && feedFilter) {
-      for (const item of feedFilter.flush()) {
-        req.onFeedEvent(item);
-      }
-    }
+    if (feedFilter) sendToFeed(feedFilter.flush());
 
     if (!res.usage?.local) sawNonLocal = true;
     if (res.usage) totalUsage = addAgentUsage(totalUsage, res.usage);
@@ -1302,6 +1304,12 @@ export async function runRoundtableTurn(req: RoundtableTurnRequest): Promise<Rou
         ...(member.model ? { model: member.model } : {}),
         text: scrubbedReply,
       });
+      // Some agents only give the whole answer at the end: the feed has not shown it yet.
+      if (feedFilter && !replyStreamed) {
+        sendToFeed([...feedFilter.pushEvent({ type: "text", delta: scrubbedReply }), ...feedFilter.flush()]);
+      }
+      // The feed joins this to the reply, which is then no longer "running".
+      if (lastItem?.kind === "roundtable") sendToFeed([{ ...lastItem, text: "", status: "ok" }]);
     }
   }
 

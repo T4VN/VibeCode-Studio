@@ -1642,13 +1642,13 @@ test("Chat Round-2 guards: multibyte fileBases budget, open gitignored file appl
     "utf8",
   );
   const evalProvider = provider as unknown as {
-    runWorkspaceEvalSuite: (r: string, s: string) => Promise<{ passed: number }>;
+    app: { evals: { run: (r: string, s: string) => Promise<{ passed: number }> } };
   };
   config.set("vibecode.agents.fallback", []);
   config.set("vibecode.engine", "api");
   config.set("vibecode.provider", "gemini");
   await assert.rejects(
-    () => evalProvider.runWorkspaceEvalSuite(root, evalRel),
+    () => evalProvider.app.evals.run(root, evalRel),
     /Chưa có API key cho gemini/,
     "Missing API key with empty fallback list must never silently pick a signed-in CLI",
   );
@@ -1658,13 +1658,13 @@ test("Chat Round-2 guards: multibyte fileBases budget, open gitignored file appl
   config.set("vibecode.engine", "codex");
   config.set("vibecode.agents.codexPath", "none");
   await assert.rejects(
-    () => evalProvider.runWorkspaceEvalSuite(root, evalRel),
+    () => evalProvider.app.evals.run(root, evalRel),
     "Failed selected CLI with empty fallback list must never silently fall through to streamAiGeneration",
   );
   assert.equal(app.calls.length, callsBeforeCliFail);
 
   config.set("vibecode.agents.fallback", ["api-custom"]);
-  const evalPromise = evalProvider.runWorkspaceEvalSuite(root, evalRel);
+  const evalPromise = evalProvider.app.evals.run(root, evalRel);
   (await app.call(callsBeforeCliFail + 1)).end("pong");
   const evalRes = await evalPromise;
   assert.equal(evalRes.passed, 1, "Authorized api-custom in vibecode.agents.fallback succeeds");
@@ -1776,4 +1776,38 @@ test("Wave 3B: /compact, compactedCount & arbiterMergedPaths persistence, Powers
   assert.equal(app.store.get(ACTIVE_SPEC_STORAGE_KEY), "fix-login-redirect");
   const specMetaJson = JSON.parse(app.read(".vibecode/specs/fix-login-redirect/spec.json") ?? "{}");
   assert.equal(specMetaJson.kind, "bugfix");
+});
+
+test("an answer shows italics, and leaves stars that mean something else alone", async () => {
+  const { renderRichChatMarkdown } = await import("../packages/studio-ui/src/ui/markdown.ts");
+  const html = (text: string) => renderRichChatMarkdown(text);
+  assert.match(html("Món mẫu (*Cà phê Phin Mộc*, *Bạc xỉu*)."), /\(<em>Cà phê Phin Mộc<\/em>, <em>Bạc xỉu<\/em>\)\./);
+  assert.match(html("- **Đậm** và *nghiêng*"), /<li><strong>Đậm<\/strong> và <em>nghiêng<\/em><\/li>/);
+  assert.match(html("*Xem `a*b*c` nhé*"), /<em>Xem <code class="vb-md-inline">a\*b\*c<\/code> nhé<\/em>/);
+  assert.match(html("`**kwargs**`"), /<code class="vb-md-inline">\*\*kwargs\*\*<\/code>/);
+  assert.match(html("*<img src=x>*"), /<em>&lt;img src=x&gt;<\/em>/);
+  for (const plain of ["2 * 3 * 4", "2*3*4", "src/*, lib/*", "*.ts và *.js", "a * b", "năm *"]) {
+    assert.equal(html(plain), `<p class="vb-md-p">${plain}</p>`);
+  }
+});
+
+test("the AI is not told that the user has to apply its changes", async () => {
+  const { buildChatInstructions } = await import(`${SRC}/agents/chat-answer.ts`);
+  const text = buildChatInstructions("dev", false, false);
+  assert.match(text, /applies them by itself or after a click/);
+  assert.match(text, /never tell the user to apply/);
+  assert.doesNotMatch(buildChatInstructions("dev", false, true), /applies them by itself/);
+});
+
+test("A window that closed while the AI was working: the chat says that the message is not done, once", async () => {
+  const { loadChats, CHAT_HISTORY_KEY, CHAT_LIST_KEY } = await import(`${SRC}/chat-session.ts`);
+  const load = (current: object[], other: object[]) =>
+    loadChats({ get: (key: string) => (key === CHAT_HISTORY_KEY ? current : key === CHAT_LIST_KEY ? { current: { id: "a" }, others: [{ id: "b", messages: other }] } : undefined), update: async () => {} });
+  const asked = { role: "user", text: "x" };
+  const [cut, done] = load([asked], [asked, { role: "assistant", text: "y" }]);
+  assert.deepEqual(cut.messages.map((m: { role: string }) => m.role), ["user", "system"]);
+  assert.equal(done.messages.length, 2);
+  const [again, otherCut] = load(cut.messages, [asked]);
+  assert.equal(again.messages.length, 2);
+  assert.equal(otherCut.messages.length, 2);
 });

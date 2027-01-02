@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 import {
+  meetingRoleLabel,
+  type MeetingRoleId,
   parseRoundtableMentions,
   RoundtableReadOnlyError,
   runRoundtableTurn,
@@ -217,6 +219,39 @@ test("Roundtable: parses @role/@all mentions, enforces max 1 call per addressed 
   assert.deepEqual(allTurn.addressed, ["product", "tech", "risk"]);
   assert.deepEqual(calledRoles, ["planner", "coder", "reviewer"]);
   assert.equal(allTurn.replies.length, 3);
+
+  // 2b. The Live Feed gets each reply once, under its display name, streamed or not.
+  const feed: LiveFeedItem[] = [];
+  await runRoundtableTurn({
+    message: "@all Once each",
+    copy,
+    members: {
+      ...members,
+      planner: {
+        ...members.planner,
+        backend: {
+          ...members.planner.backend,
+          run: async (_req, onEvent) => {
+            onEvent({ type: "text", delta: "Product view: " });
+            onEvent({ type: "text", delta: "keep form to 2 fields." });
+            return { status: "ok", text: "Product view: keep form to 2 fields.", deniedTools: [] };
+          },
+        },
+      },
+    },
+    signal: new AbortController().signal,
+    onFeedEvent: (item) => feed.push(item),
+  });
+  for (const label of new Set(feed.map((i) => i.roleLabel))) {
+    assert.equal(feed.findLast((i) => i.roleLabel === label)!.status, "ok", label);
+  }
+  const textByRole = new Map<string, string>();
+  for (const item of feed) textByRole.set(item.roleLabel, (textByRole.get(item.roleLabel) ?? "") + item.text);
+  assert.deepEqual([...textByRole.keys()], ["product", "tech", "risk"].map((r) => meetingRoleLabel(r as MeetingRoleId)));
+  const texts = [...textByRole.values()];
+  assert.equal(texts[0], "Product view: keep form to 2 fields.");
+  assert.equal(texts[1], "[secret hidden]");
+  assert.equal(texts[2], "Risk view: validate input lengths.");
 
   // 3. Rogue backend modifying WorkspaceCopy triggers RoundtableReadOnlyError immediately.
   const rogueMembers = {

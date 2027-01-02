@@ -589,6 +589,7 @@ test("Round-2 (#13, #14, #15, #17): missing intermediate before-blob afterHash r
       workspaceFolders: [{ name: "pause-demo", uri: { scheme: "file", fsPath: wsDir, path: wsDir.replaceAll("\\", "/") } }],
       textDocuments: [],
       getConfiguration: (section?: string) => ({
+        inspect: () => undefined,
         get: (key: string, fallback?: unknown) => {
           const full = section ? `${section}.${key}` : key;
           if (full === "vibecode.uiLanguage") return "en";
@@ -756,6 +757,14 @@ test("Round-2 (#13, #14, #15, #17): missing intermediate before-blob afterHash r
       /class="vb-compact-row"[\s\S]*?data-action="undoChanges"\s+data-msg="0">\s*Hoàn tác\s*<\/button>/,
       "R2-#17: Compacted summary with undoable index must render Hoàn tác control in VI",
     );
+    // The summary is written in Markdown, so it is shown formatted. Other system messages stay plain.
+    const md = "### Summary <b>x</b>\n\n**1. Goal**\n- Build a `cart`";
+    const htmlSummary = buildSidebarHtml({ ...baseSidebarState, messages: [{ role: "system", text: md, compactedCount: 6 }] });
+    assert.match(htmlSummary, /<h4 class="vb-md-h">Summary &lt;b&gt;x&lt;\/b&gt;<\/h4>/);
+    assert.match(htmlSummary, /<strong>1\. Goal<\/strong>[\s\S]*?<li>Build a <code class="vb-md-inline">cart<\/code><\/li>/);
+    const htmlPlain = buildSidebarHtml({ ...baseSidebarState, messages: [{ role: "system", text: md }] });
+    assert.match(htmlPlain, /<div class="vb-plain-body">### Summary/);
+
     const htmlWithoutUndo = buildSidebarHtml({ ...baseSidebarState, undoableMessages: [] });
     assert.doesNotMatch(htmlWithoutUndo, /data-action="undoChanges"/);
 
@@ -935,6 +944,14 @@ test("Round-2 (#13, #14, #15, #17): missing intermediate before-blob afterHash r
       });
 
     await pollUntil("completed Roundtable reply item recorded in Live Feed", hasCompletedRoundtableReply);
+    // The reply is shown as finished just before the turn ends. A second question is accepted only after that.
+    const discussingStates = () =>
+      liveFeedPanel.posted
+        .map((m) => m as { type?: string; discussing?: boolean })
+        .filter((m) => m?.type === "metaPatch")
+        .map((m) => m.discussing);
+    // A quick turn can start and end between two updates, so "true" is not always among the states.
+    await pollUntil("Roundtable turn ended", () => discussingStates().at(-1) === false);
     assert.equal(roundtableRequests, 1, "R2-#15: Roundtable consultation must execute while Team run is paused");
     assert.equal(warningsShown.length, 0, "Paused Team run must not show busy warning on Roundtable consultation");
 

@@ -13,6 +13,12 @@ An AI team plans, codes, and reviews in an isolated copy of your project — you
 
 ## English Overview
 
+### New in 2.0: Studio
+One window from an idea to a page online, without knowing how to code. Open it with the command **Vibecode: Open Studio**.
+- **Build:** Say what you want and see the running page next to the chat. Click **Point at what to change**, choose a place on the page, then write what should be different.
+- **Test:** The app does your page tests in a hidden browser, without AI, and shows the step that broke. Export them for Playwright. The AI cannot change the tests while it fixes the page.
+- **Deploy:** One button for what is still missing. Studio says that the page is online only when there is a real address.
+
 ### Three Unified Modes (`Teach` · `Vibe` · `FDE`)
 - **Beginners & Non-Coders (`Teach`):** Describe websites and tools in plain English or Vietnamese, get step-by-step explanations, preview live, and publish with zero terminal friction.
 - **Professional Developers (`Vibe`):** Concise responses, line-by-line native diffs, coordinated multi-agent roles, built-in Git commits, `F5` debug setup, and full local control.
@@ -31,6 +37,12 @@ An AI team plans, codes, and reviews in an isolated copy of your project — you
 ---
 
 ## Tổng quan (Tiếng Việt)
+
+### Mới trong 2.0: Studio
+Một cửa sổ đi từ ý tưởng tới trang trên mạng, không cần biết code. Mở bằng lệnh **Vibecode: Mở Studio**.
+- **Làm:** Nói điều bạn muốn và xem trang đang chạy ngay cạnh khung chat. Bấm **Chỉ vào chỗ cần sửa**, chọn một chỗ trên trang rồi viết điều muốn đổi.
+- **Kiểm thử:** App làm từng kịch bản bằng trình duyệt ẩn, không dùng AI, và chỉ ra bước bị hỏng. Xuất được cho Playwright. AI không được đổi kịch bản khi sửa trang.
+- **Lên mạng:** Một nút cho việc còn thiếu. Studio chỉ báo trang đã lên mạng khi có địa chỉ thật.
 
 ### Ba Chế Độ Đồng Bộ (`Teach` · `Vibe` · `FDE`)
 - **Người mới · Chưa biết code (`Teach`):** Mô tả bằng tiếng Việt tự nhiên, xem giải thích từng bước dễ hiểu, xem thử trực tiếp và đưa web lên mạng chỉ với vài cú bấm.
@@ -53,6 +65,7 @@ An AI team plans, codes, and reviews in an isolated copy of your project — you
 
 | Action | Shortcut / Command |
 |---|---|
+| Open Studio | `Vibecode: Open Studio` |
 | Open Vibecode Studio Sidebar | `Ctrl+Alt+I` (`Cmd+Alt+I` on macOS) |
 | Auto-Configure `F5` Debug | `Ctrl+Alt+D` (`Cmd+Alt+D` on macOS) |
 | Open FDE Workbench (`MCP` · `Eval` · `Trace`) | `Vibecode: Open FDE Workbench (MCP, Evals & Traces)` |

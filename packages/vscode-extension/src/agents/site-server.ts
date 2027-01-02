@@ -228,7 +228,9 @@ export async function startDevServer(opts: DevServerOptions): Promise<RunningSit
       opts.signal.throwIfAborted();
       const found = readLocalOrigins(output);
       if (ended) {
-        const last = output.replace(ANSI, "").trim().split(/\r?\n/).at(-1)?.trim().slice(0, 200);
+        const lines = output.replace(ANSI, "").trim().split(/\r?\n/);
+        // Node.js and npm write their version or a path under the reason.
+        const last = (lines.findLast((line) => /^(?:\w*error|npm err!|cannot|failed)\b/i.test(line.trim())) ?? lines.at(-1))?.trim().slice(0, 200);
         throw new SiteNotReady(tr`Lệnh ${opts.command} đã dừng trước khi mở được web.${last ? ` ${last}` : ""}`, (ended as { exitCode: number | null }).exitCode);
       }
       for (const origin of found.filter((o) => known.includes(o))) {

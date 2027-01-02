@@ -20,9 +20,15 @@ export function stripVibeFileBlocks(rawText: string): string {
 }
 
 function formatInlineMarkdown(escapedLine: string): string {
+  // Code is put aside first, so that a star inside it stays a star.
+  const codes: string[] = [];
   return escapedLine
-    .replace(/`([^`]+)`/g, '<code class="vb-md-inline">$1</code>')
-    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    .replaceAll("\0", "")
+    .replace(/`([^`]+)`/g, (_all, code: string) => `\0${codes.push(code) - 1}\0`)
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    // Only around words: not in `2 * 3`, `src/*` or `*.ts`.
+    .replace(/(?<![\p{L}\p{N}*/\\])\*(?=[\p{L}\p{N}&<\0])([^*]+)(?<![\s/\\])\*(?![\p{L}\p{N}*./\\])/gu, "<em>$1</em>")
+    .replace(/\0(\d+)\0/g, (_all, at: string) => `<code class="vb-md-inline">${codes[Number(at)]}</code>`);
 }
 
 function renderMarkdownProse(text: string): string {

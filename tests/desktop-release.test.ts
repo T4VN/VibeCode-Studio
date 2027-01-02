@@ -53,16 +53,16 @@ function write(file: string, content: string | Buffer): void {
   fs.writeFileSync(file, content);
 }
 
-test("Unified App + Extension version is 1.6.2 across all workspace package.json files and extensions-manifest.json", (t) => {
-  assert.equal(release.APP_VERSION, "1.6.2");
-  assert.equal(release.readAppVersion(repoRoot), "1.6.2");
+test("Unified App + Extension version is 2.0.0 across all workspace package.json files and extensions-manifest.json", (t) => {
+  assert.equal(release.APP_VERSION, "2.0.0");
+  assert.equal(release.readAppVersion(repoRoot), "2.0.0");
 
   for (const relPath of WORKSPACE_PACKAGE_JSON_PATHS as string[]) {
     const fullPath = path.join(repoRoot, relPath);
     const buf = fs.readFileSync(fullPath);
     assert.equal(buf[0], 0x7b, `${relPath} must start with '{' (no UTF-8 BOM)`);
     const pkg = JSON.parse(buf.toString("utf8"));
-    assert.equal(pkg.version, "1.6.2", `Expected ${relPath} version to be 1.6.2`);
+    assert.equal(pkg.version, "2.0.0", `Expected ${relPath} version to be 2.0.0`);
   }
 
   const manifestBuf = fs.readFileSync(path.join(repoRoot, EXTENSIONS_MANIFEST_REL_PATH));
@@ -206,20 +206,20 @@ test("resolveRelease uses unified package.json version, pins upstream VSCodium t
   assert.doesNotMatch(workflow, /^\s*VIBECODE_REVISION:\s*\$\{\{\s*github\.run_number\s*\}\}\s*$/m);
 });
 
-test("mergeProductJson and patchVscodeEngineCompatibility preserve vscodeVersion 1.143.17232 for extensions while setting product.version 1.6.2", (t) => {
+test("mergeProductJson and patchVscodeEngineCompatibility preserve vscodeVersion 1.143.17232 for extensions while setting product.version 2.0.0", (t) => {
   const overrides = JSON.parse(fs.readFileSync(path.join(desktopDir, "product.overrides.json"), "utf8"));
   const freshMerged = mergeProductJson(
     { version: "1.143.17232", nameShort: "VSCodium", nameLong: "VSCodium", linkProtectionTrustedDomains: [] },
     overrides,
     undefined,
-    "1.6.2",
+    "2.0.0",
   );
-  assert.equal(freshMerged.version, "1.6.2");
+  assert.equal(freshMerged.version, "2.0.0");
   assert.equal(freshMerged.vscodeVersion, "1.143.17232");
 
   // In-place hot update on an already-assembled product.json preserves vscodeVersion while bumping version.
-  const hotUpdateMerged = mergeProductJson(freshMerged, overrides, undefined, { appVersion: "1.6.2" });
-  assert.equal(hotUpdateMerged.version, "1.6.2");
+  const hotUpdateMerged = mergeProductJson(freshMerged, overrides, undefined, { appVersion: "2.0.0" });
+  assert.equal(hotUpdateMerged.version, "2.0.0");
   assert.equal(hotUpdateMerged.vscodeVersion, "1.143.17232");
 
   const dir = tempDir(t);
@@ -615,7 +615,7 @@ test("Mac metadata in an extension is left out, VSIX folder names strip version/
 
   const manifest = JSON.parse(fs.readFileSync(path.join(desktopDir, "extensions-manifest.json"), "utf8"));
   assert.equal(manifest.builtin?.[0]?.id, "t4vn.vibecode-studio");
-  assert.equal(manifest.builtin?.[0]?.vsixPath, "../../packages/vscode-extension/build/vibecode-studio-1.6.2.vsix");
+  assert.equal(manifest.builtin?.[0]?.vsixPath, "../../packages/vscode-extension/build/vibecode-studio-2.0.0.vsix");
 
   write(path.join(dir, "app", "extensions", "t4vn.vibecode-legacy", "package.json"), "{}");
   write(path.join(dir, "app", "extensions", "muhammad-sammy.csharp-11.10.5", "package.json"), "{}");
@@ -946,6 +946,8 @@ test("Microsoft Store .msix helpers, manifest template, visual PNG dimensions, a
   // Real AppData files, which other programs see and which stay after uninstalling. Needs its own capability.
   assert.ok(rendered.includes("<desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>"));
   assert.ok(rendered.includes('<rescap:Capability Name="unvirtualizedResources" />'));
+  // Windows 10 version 1903 is the first that knows that capability.
+  assert.match(rendered, /<TargetDeviceFamily\s+Name="Windows\.Desktop"\s+MinVersion="10\.0\.18362\.0"/);
   assert.ok(rendered.includes('<uap5:ExecutionAlias Alias="vibecode.exe" />'));
   assert.ok(rendered.includes('<uap:Protocol Name="vibecode">'));
   assert.throws(() => renderAppxManifest("<x>{{UNKNOWN_KEY}}</x>", { version: "1.6.0" }), /Unreplaced placeholder/);

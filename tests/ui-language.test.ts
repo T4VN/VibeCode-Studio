@@ -6,6 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { ENGLISH_TEXTS, tr } from "../packages/deployers/src/index.ts";
+import { PARTIAL_CATALOGS } from "../packages/deployers/src/texts-en.ts";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VIETNAMESE = /[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/i;
@@ -416,6 +417,9 @@ test("Every text that goes through tr() has an English version with the same val
     }
   }
   assert.deepEqual(missing, []);
+
+  const keys = PARTIAL_CATALOGS.flatMap((catalog) => Object.keys(catalog));
+  assert.deepEqual(keys.filter((key, i) => keys.indexOf(key) !== i), [], "a text is in two files of texts-en/");
 
   const valuesOf = (text: string) => [...text.matchAll(/\{\d+\}/g)].map((m) => m[0]).sort();
   for (const [text, english] of Object.entries(ENGLISH_TEXTS)) assert.deepEqual(valuesOf(english), valuesOf(text), text);
