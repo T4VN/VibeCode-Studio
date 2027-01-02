@@ -1777,3 +1777,24 @@ test("Wave 3B: /compact, compactedCount & arbiterMergedPaths persistence, Powers
   const specMetaJson = JSON.parse(app.read(".vibecode/specs/fix-login-redirect/spec.json") ?? "{}");
   assert.equal(specMetaJson.kind, "bugfix");
 });
+
+test("an answer shows italics, and leaves stars that mean something else alone", async () => {
+  const { renderRichChatMarkdown } = await import("../packages/studio-ui/src/ui/markdown.ts");
+  const html = (text: string) => renderRichChatMarkdown(text);
+  assert.match(html("Món mẫu (*Cà phê Phin Mộc*, *Bạc xỉu*)."), /\(<em>Cà phê Phin Mộc<\/em>, <em>Bạc xỉu<\/em>\)\./);
+  assert.match(html("- **Đậm** và *nghiêng*"), /<li><strong>Đậm<\/strong> và <em>nghiêng<\/em><\/li>/);
+  assert.match(html("*Xem `a*b*c` nhé*"), /<em>Xem <code class="vb-md-inline">a\*b\*c<\/code> nhé<\/em>/);
+  assert.match(html("`**kwargs**`"), /<code class="vb-md-inline">\*\*kwargs\*\*<\/code>/);
+  assert.match(html("*<img src=x>*"), /<em>&lt;img src=x&gt;<\/em>/);
+  for (const plain of ["2 * 3 * 4", "2*3*4", "src/*, lib/*", "*.ts và *.js", "a * b", "năm *"]) {
+    assert.equal(html(plain), `<p class="vb-md-p">${plain}</p>`);
+  }
+});
+
+test("the AI is not told that the user has to apply its changes", async () => {
+  const { buildChatInstructions } = await import(`${SRC}/agents/chat-answer.ts`);
+  const text = buildChatInstructions("dev", false, false);
+  assert.match(text, /applies them by itself or after a click/);
+  assert.match(text, /never tell the user to apply/);
+  assert.doesNotMatch(buildChatInstructions("dev", false, true), /applies them by itself/);
+});

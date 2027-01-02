@@ -36,7 +36,9 @@ export function buildChatInstructions(
       : [
           "You can read files but not edit them. To propose a change, output the COMPLETE new content of each file as:",
           '<vibe-file path="relative/path.ext">\n...full file content...\n</vibe-file>',
-          "The user reviews and applies these blocks. Only use them when a change is wanted.",
+          "Only use these blocks when a change is wanted. " +
+            "The app shows them to the user, and applies them by itself or after a click, whichever the user chose. " +
+            "So never tell the user to apply, accept or save them, and do not say that they are applied.",
         ]),
     persona === "teach"
       ? teachRule(!specMode && !planOnly)

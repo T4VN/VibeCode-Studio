@@ -16,6 +16,7 @@ All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code 
 
 ### Fixed
 - **After an update,** the editor no longer opens the release notes of VS Code, which have nothing to do with this app.
+- **Chat:** Words in *italics* are shown that way, not with stars around them. The AI no longer asks you to click Apply when its changes were applied by themselves.
 - **Vercel:** The `.vibecode` folder with notes and tests is left out of what goes online.
 
 ## [1.6.3] - 2027-01-01
