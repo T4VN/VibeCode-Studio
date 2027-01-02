@@ -107,6 +107,8 @@ export class StudioPanel implements vscode.Disposable {
   /** The answer of the AI that repairs what the tests found. Once it is in the project, they run again. */
   #repair: SidebarChatMessage | null = null;
   #testing: Promise<void> | null = null;
+  /** The page with the choices about trust was opened from Studio. */
+  #askedTrust = false;
 
   constructor(app: AppParts, layout: StudioLayout, site: LivePreview, state: vscode.Memento) {
     this.#app = app;
@@ -604,7 +606,11 @@ export class StudioPanel implements vscode.Disposable {
     } catch (err) {
       this.#say(err instanceof Error ? err.message : String(err));
     }
-    if (!waiting || !this.#panel) return;
+    this.#look();
+    if (!this.#panel) return;
+    // In another editor, or while the user works outside Studio, only who came from here is brought back.
+    if (!waiting && !this.#askedTrust && (!isStudioApp() || this.isAway)) return;
+    this.#askedTrust = false;
     // Newer editors show that page in a window of its own over the others.
     await vscode.commands.executeCommand("workbench.action.closeModalEditor").then(undefined, () => undefined);
     await this.open();
@@ -748,6 +754,7 @@ export class StudioPanel implements vscode.Disposable {
       case "create":
         return this.#create(cleanName(value));
       case "trust":
+        this.#askedTrust = true;
         return void (await run("workbench.trust.manage"));
       case "shopRules":
         await saveSiteRules("ecommerce");
@@ -768,6 +775,8 @@ export class StudioPanel implements vscode.Disposable {
         const target = chats.current.messages[Number(msg.index)];
         if (target?.changes?.length) await chats.changes.applyChanges(chats.current, target, target.changes);
         else if (target?.files?.length) await chats.changes.applyFiles(chats.current, target, target.files);
+        // An error of the page from before says nothing any more.
+        if (root && target && chats.current.appliedPaths(target).size > 0) await this.#preview.repaired(root);
         return;
       }
       case "undo": {

@@ -17,6 +17,12 @@ All notable changes to the **Vibecode Studio** (`t4vn.vibecode-studio`) VS Code 
 ### Fixed
 - **After an update,** the editor no longer opens the release notes of VS Code, which have nothing to do with this app.
 - **Chat:** Words in *italics* are shown that way, not with stars around them. The AI no longer asks you to click Apply when its changes were applied by themselves.
+- **Studio in a folder that is not trusted yet:** It now says so with a button to the choices, instead of an error and **Ask AI to fix**. After you trust the folder Studio comes back by itself.
+- **A project that needs Node.js on a computer without it:** The preview says so with a button to get it, instead of "npm install failed". It works right after the install, without opening the app again.
+- **Preview in Studio:** While packages are installed it shows that command, not the one that comes after it.
+- **Closing or reloading the window while the AI works:** The chat now says that the message was not finished, instead of showing it without any answer.
+- **Coming back to Build in Studio:** The chat shows the latest message, not the first one.
+- **Applying a repair in Studio:** The old error of the page goes away, so the project can be run again.
 - **Vercel:** The `.vibecode` folder with notes and tests is left out of what goes online.
 
 ## [1.6.3] - 2027-01-01

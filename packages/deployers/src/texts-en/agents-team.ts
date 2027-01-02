@@ -388,6 +388,8 @@ export const AGENTS_TEAM_TEXTS_EN: Readonly<Record<string, string>> = {
     "Autopilot stopped and changed nothing. The reason is in the chat.",
   "Autopilot cần làm việc gì?":
     "What should Autopilot do?",
+  "Cửa sổ đã đóng khi AI đang làm nên tin này chưa xong. Hãy nhắn lại nếu bạn vẫn muốn làm.":
+    "The window closed while the AI was working, so this message is not done. Send it again if you still want it.",
   "Đã dừng trả lời.":
     "Stopped.",
   "không chạy được":

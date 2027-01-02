@@ -4,6 +4,9 @@ import { tr } from "@vibecode/studio-ui";
 import { runProcess } from "./agents/cli-process.ts";
 import { readScripts } from "./agents/project-checks.ts";
 import { answers, findSite, serveStatic, SiteNotReady, startDevServer, type RunningSite } from "./agents/site-server.ts";
+import { findOnPath } from "./agents/cli-locator.ts";
+import { locateNodeBinary } from "./automation/n8n-runtime.ts";
+import { withPathFirst } from "./cf-cli.ts";
 import { prepareCf } from "./deploy-debug.ts";
 import { confirmInstall, inspectPackageDependencies } from "./package-install.ts";
 import type { RawFailure } from "./terminal-failure.ts";
@@ -49,6 +52,8 @@ export class LivePreview implements vscode.Disposable {
   #opening: Promise<string | null> | null = null;
   /** Two clicks show one page. */
   #showing: Promise<string> | null = null;
+  /** The command that runs while the site opens. Empty while the user is asked something. */
+  step = "";
   readonly #listeners = new Set<() => void>();
   /** For the terminal of the last server. It stays open when that server fails, so the user can read why. */
   #closeTab: (() => void) | null = null;
@@ -74,8 +79,14 @@ export class LivePreview implements vscode.Disposable {
   serve(): Promise<string | null> {
     return (this.#opening ??= this.#serve().finally(() => {
       this.#opening = null;
+      this.step = "";
       this.#changed();
     }));
+  }
+
+  #setStep(command: string): void {
+    this.step = command;
+    this.#changed();
   }
 
   #changed(): void {
@@ -118,8 +129,11 @@ export class LivePreview implements vscode.Disposable {
     if (vscode.workspace.isTrusted === false) {
       throw new Error(tr("Hãy xác nhận tin cậy thư mục này trước khi chạy dự án."));
     }
+    const node = locateNodeBinary();
+    if (node === "node") throw new Error(tr("Dự án này cần Node.js trên máy này. Cài xong, hãy thử lại."));
     let install: string | undefined;
-    let env: Record<string, string> | undefined;
+    // Installed while the app was open: the PATH of the app is still the old one.
+    let env = findOnPath("node") ? undefined : withPathFirst([path.dirname(node)]);
     if (found.command.startsWith("cf ")) {
       const cf = await prepareCf(vscode.Uri.file(root));
       if (!cf) return null;
@@ -182,6 +196,7 @@ export class LivePreview implements vscode.Disposable {
     try {
       if (install) {
         write(`> ${install}\n`);
+        this.#setStep(install);
         const { ending, exitCode } = await runProcess({
           command: install, args: [], shell: true, cwd: root, env, timeoutMs: NO_LIMIT_MS, signal: stop.signal, onStdout: write, onStderr: write,
         });
@@ -189,6 +204,7 @@ export class LivePreview implements vscode.Disposable {
         step = command;
       }
       write(`> ${command}\n`);
+      this.#setStep(command);
       const site = await startDevServer({ command, dir: root, env, signal: stop.signal, startMs: START_MS, maxMs: NO_LIMIT_MS, onOutput: write });
       stop.signal.addEventListener("abort", () => void site.close());
       void site.ended.then(({ ending, exitCode }) => {

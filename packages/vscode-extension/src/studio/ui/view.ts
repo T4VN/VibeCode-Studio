@@ -84,7 +84,7 @@ export interface StudioView {
     readonly hint: string;
   };
   readonly preview: {
-    readonly state: "none" | "ask" | "starting" | "running" | "blocked" | "failed";
+    readonly state: "none" | "trust" | "node" | "ask" | "starting" | "running" | "blocked" | "failed";
     readonly origin: string;
     /** Where the frame finds the same page. */
     readonly frame: string;

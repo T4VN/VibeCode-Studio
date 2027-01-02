@@ -58,7 +58,10 @@ export const studioClientScript = (facts: object): string => `(() => {
   site.addEventListener("load", () => { loaded = Boolean(src); if (picking && loaded) ask(); });
 
   function apply(facts) {
+    const back = facts.screen === "build" && document.body.dataset.screen !== "build";
     document.body.dataset.screen = facts.screen;
+    // A hidden chat forgets where it was.
+    if (back) byId("p-chat").scrollTop = byId("p-chat").scrollHeight;
     byId("stop").hidden = !facts.busy;
     box.hidden = !facts.showFrame;
     if (picking && !facts.showFrame) pick(false);

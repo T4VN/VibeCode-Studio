@@ -1798,3 +1798,16 @@ test("the AI is not told that the user has to apply its changes", async () => {
   assert.match(text, /never tell the user to apply/);
   assert.doesNotMatch(buildChatInstructions("dev", false, true), /applies them by itself/);
 });
+
+test("A window that closed while the AI was working: the chat says that the message is not done, once", async () => {
+  const { loadChats, CHAT_HISTORY_KEY, CHAT_LIST_KEY } = await import(`${SRC}/chat-session.ts`);
+  const load = (current: object[], other: object[]) =>
+    loadChats({ get: (key: string) => (key === CHAT_HISTORY_KEY ? current : key === CHAT_LIST_KEY ? { current: { id: "a" }, others: [{ id: "b", messages: other }] } : undefined), update: async () => {} });
+  const asked = { role: "user", text: "x" };
+  const [cut, done] = load([asked], [asked, { role: "assistant", text: "y" }]);
+  assert.deepEqual(cut.messages.map((m: { role: string }) => m.role), ["user", "system"]);
+  assert.equal(done.messages.length, 2);
+  const [again, otherCut] = load(cut.messages, [asked]);
+  assert.equal(again.messages.length, 2);
+  assert.equal(otherCut.messages.length, 2);
+});

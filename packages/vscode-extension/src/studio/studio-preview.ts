@@ -4,6 +4,7 @@ import https from "node:https";
 import * as vscode from "vscode";
 import { type SiteSource, findSite } from "../agents/site-server.ts";
 import { readScripts } from "../agents/project-checks.ts";
+import { locateNodeBinary } from "../automation/n8n-runtime.ts";
 import type { LivePreview } from "../live-preview.ts";
 import { pickerScript } from "./element-picker.ts";
 import { type PreviewProxy, startPreviewProxy } from "./preview-proxy.ts";
@@ -39,12 +40,14 @@ function describeCommand(root: string, { command }: Extract<SiteSource, { kind: 
 export class StudioPreview {
   readonly #site: LivePreview;
   readonly #changed: () => void;
+  readonly #hasNode: () => boolean;
   state: StudioView["preview"] = { state: "none", origin: "", frame: "", detail: "" };
   #busy = false;
   /** Stands in front of the site, so that the user can point at a place on the page. */
   #door: { readonly to: string; readonly proxy: PreviewProxy } | null = null;
 
-  constructor(site: LivePreview, changed: () => void) {
+  constructor(site: LivePreview, changed: () => void, hasNode = (): boolean => locateNodeBinary() !== "node") {
+    this.#hasNode = hasNode;
     this.#site = site;
     this.#changed = changed;
   }
@@ -58,12 +61,17 @@ export class StudioPreview {
 
   /** Looks at the project again. Plain pages open by themselves, a command of the project waits for a click. */
   async look(root: string | undefined): Promise<void> {
-    if (this.#busy) return;
+    if (this.#busy) {
+      if (this.state.state === "starting") this.#set("starting", "", this.#site.step);
+      return;
+    }
     const found = root ? findSite(root) : null;
     const origin = root && (await this.#site.activeOriginFor(root));
     if (origin && (!found || this.#site.isCurrent(root))) return this.#show(origin);
     if (!found) return this.#set("none");
     if (found.kind === "static") return this.run();
+    const needs = this.#needs();
+    if (needs) return this.#set(needs);
     // What went wrong stays on screen until the user tries again.
     if (this.state.state !== "failed") this.#set("ask", "", describeCommand(root!, found));
   }
@@ -74,13 +82,20 @@ export class StudioPreview {
     await this.look(root);
   }
 
+  /** What has to be there before a command of the project can run. */
+  #needs(): "trust" | "node" | null {
+    return vscode.workspace.isTrusted === false ? "trust" : this.#hasNode() ? null : "node";
+  }
+
   /** Starts the site, which can run a command of the project. */
   async run(): Promise<void> {
     if (this.#busy) return;
-    this.#busy = true;
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     const found = root ? findSite(root) : null;
-    if (found?.kind === "dev") this.#set("starting", "", found.command);
+    const needs = found?.kind === "dev" && this.#needs();
+    if (needs) return this.#set(needs);
+    this.#busy = true;
+    if (found?.kind === "dev") this.#set("starting");
     try {
       const origin = await this.#site.serve();
       if (origin) await this.#show(origin);

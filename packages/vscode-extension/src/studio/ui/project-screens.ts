@@ -92,6 +92,10 @@ export function stagePart(view: StudioView): string {
   const [title, text, actions] =
     preview.state === "starting"
       ? [tr("Đang mở trang"), preview.detail ? tr`Đang chạy ${preview.detail}. Lần đầu có thể lâu hơn.` : "", ""]
+      : preview.state === "node"
+        ? [tr("Dự án này cần Node.js"), tr("Node.js chạy dự án và cài thư viện. Tải về, cài xong rồi bấm Thử lại."), button("getNode", tr("Tải Node.js"), "main", {}, "globe") + button("runPreview", tr("Thử lại"))]
+      : preview.state === "trust"
+        ? [tr("Thư mục này chưa được tin cậy"), tr("Mở trang của dự án này là chạy lệnh trên máy bạn. Chỉ tin cậy thư mục khi bạn biết nó từ đâu ra."), button("trust", tr("Xem lựa chọn"), "main")]
       : preview.state === "ask"
         ? [tr("Chạy thử dự án?"), tr`App sẽ chạy lệnh ${preview.detail} trên máy này để mở trang.`, button("runPreview", tr("Chạy thử"), "main", {}, "play")]
         : preview.state === "blocked"

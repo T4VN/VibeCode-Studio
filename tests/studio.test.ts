@@ -227,7 +227,7 @@ const variants = (): View[] => {
     change({ screen: "connect", key: { open: true, busy: false, error: "E" } }),
     change({ screen: "connect", key: { open: true, busy: true, error: "" } }),
     ...["ai", "trust"].map((why) => change({ screen: "build", auto: why === "ai", chat: { ...baseView.chat, unsent: { text: "<b>x</b>", why }, rows: [{ index: 0, role: "assistant", html: "", files: [{ path: ".vscode/tasks.json", applied: false, risky: true }] }] } })),
-    ...["none", "ask", "starting", "blocked", "failed"].map((s) => change({ screen: "build", preview: { state: s, origin: "", frame: "", detail: "npm run dev" } })),
+    ...["none", "trust", "node", "ask", "starting", "blocked", "failed"].map((s) => change({ screen: "build", preview: { state: s, origin: "", frame: "", detail: "npm run dev" } })),
     ...["plan", "other", null].map((asks) => change({ screen: "build", aiReady: true, chat: { ...baseView.chat, busy: true, asks }, preview: { ...baseView.preview, state: "none" } })),
     change({ screen: "build", chat: { ...baseView.chat, rows: [] }, code: { open: true, files: ["a.js"], file: "a.js", text: "<script>" } }),
     ...["running", "passed", "problems", "not-run"].flatMap((s) =>
@@ -368,6 +368,32 @@ test("From a wish to a project without any AI: it is made once, in the window of
   assert.equal(second.last()!.facts.screen, "build");
   second.panel.dispose();
   delete config.engine;
+});
+
+test("An own project that is not trusted asks for trust, and Studio comes back after it", async () => {
+  const folder = path.join(temp, "co-san");
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, "package.json"), JSON.stringify({ scripts: { dev: "vite" } }));
+  workspace.isTrusted = false;
+  const { panel, page, last } = startPanel(memento(), folder);
+  try {
+    await panel.open();
+    await until(() => page().html, "page");
+    page().say({ type: "ready" });
+    await until(() => last()?.parts["p-stage"].includes('data-a="trust"'), "a button for trust");
+    page().say({ type: "runPreview" });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.doesNotMatch(last()!.parts["p-stage"], /fixPreview/, "nothing for an AI to repair");
+    page().say({ type: "trust" });
+    commands.length = 0;
+    workspace.isTrusted = true;
+    await panel.trusted();
+    await until(() => last()!.parts["p-stage"].includes('data-a="runPreview"'), "can run now");
+    assert.ok(commands.some(([name]) => name === "workbench.action.closeModalEditor"), "the choices are not in front any more");
+  } finally {
+    workspace.isTrusted = true;
+    panel.dispose();
+  }
 });
 
 /** A new project with an AI, up to the folder that is waiting to be opened. */
@@ -515,6 +541,31 @@ test("A Gemini key is tried before it is kept, and a CLI takes the user on as so
   assert.equal(config.engine, "codex");
   open.panel.dispose();
   delete config.engine;
+});
+
+test("A project that needs Node.js says so, and goes on once it is installed", async () => {
+  const { StudioPreview } = await load("studio-preview.ts");
+  const root = path.join(temp, "no-node");
+  fs.mkdirSync(root);
+  fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ scripts: { dev: "vite" } }));
+  workspace.workspaceFolders = [{ name: "no-node", uri: uri(root) }];
+  let installed = false;
+  let end = () => {};
+  const site = { step: "", activeOriginFor: async () => null, isCurrent: () => true, serve: () => new Promise<null>((resolve) => (end = () => resolve(null))) };
+  const preview = new StudioPreview(site, () => {}, () => installed);
+  await preview.look(root);
+  assert.equal(preview.state.state, "node");
+  await preview.run();
+  assert.equal(preview.state.state, "node", "nothing is started");
+  installed = true;
+  const running = preview.run();
+  assert.deepEqual([preview.state.state, preview.state.detail], ["starting", ""], "the user is being asked");
+  site.step = "npm install";
+  await preview.look(root);
+  assert.equal(preview.state.detail, "npm install");
+  end();
+  await running;
+  assert.equal(preview.state.state, "ask");
 });
 
 test("A command that the AI changed waits for a click again, and the click shows what runs", async () => {

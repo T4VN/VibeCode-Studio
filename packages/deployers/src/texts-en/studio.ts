@@ -75,6 +75,10 @@ export const STUDIO_TEXTS_EN: Readonly<Record<string, string>> = {
   "Mở trong trình soạn thảo": "Open in the editor",
   "Đang mở trang": "Opening the page",
   "Chạy thử dự án?": "Run the project?",
+  "Dự án này cần Node.js": "This project needs Node.js",
+  "Node.js chạy dự án và cài thư viện. Tải về, cài xong rồi bấm Thử lại.": "Node.js runs the project and installs its packages. Download and install it, then press Try again.",
+  "Dự án này cần Node.js trên máy này. Cài xong, hãy thử lại.": "This project needs Node.js on this computer. Try again after installing it.",
+  "Mở trang của dự án này là chạy lệnh trên máy bạn. Chỉ tin cậy thư mục khi bạn biết nó từ đâu ra.": "Opening the page of this project runs commands on your computer. Only trust the folder when you know where it comes from.",
   "Trang này không cho hiện trong Studio": "This page cannot be shown in Studio",
   "Trang tự chặn việc hiện trong khung của trang khác. App giữ nguyên lớp bảo vệ đó.":
     "The page does not let other pages show it in a frame. The app leaves that protection as it is.",

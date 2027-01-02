@@ -867,6 +867,9 @@ Trên macOS, `Ctrl+Alt+I` và `Ctrl+Alt+D` đổi thành `Cmd+Alt+I` và `Cmd+Al
 | Hiện tượng | Cách xử lý |
 |---|---|
 | Studio báo **Chưa đưa lên được** | Bấm **Xem terminal** để đọc lý do. Hay gặp nhất là chưa đăng nhập hoặc tên trang đã có người dùng |
+| Studio báo **Thư mục này chưa được tin cậy** | Bấm **Xem lựa chọn**. Chỉ tin cậy thư mục khi bạn biết nó từ đâu ra, vì mở trang là chạy lệnh của dự án trên máy bạn |
+| Studio báo **Dự án này cần Node.js** | Bấm **Tải Node.js**, cài xong rồi bấm **Thử lại**. Trang chỉ có HTML thì không cần Node.js |
+| Chat báo **Cửa sổ đã đóng khi AI đang làm** | Lượt đó bị ngắt giữa chừng và chưa có thay đổi nào từ nó. Nhắn lại nếu bạn vẫn muốn làm |
 | Studio báo **Trang này không cho hiện trong Studio** | Trang tự chặn việc hiện trong khung. Bấm **Mở trong trình duyệt**; bước Kiểm thử vẫn chạy được |
 | Kiểm thử báo **Chưa thử được** | Bấm vào để xem lý do. Máy cần có Chrome hoặc Edge |
 | `Chưa có API key cho ...` | Bấm **Nhập API key** và chọn đúng nhà cung cấp đang dùng. Nếu máy đã đăng nhập một AI như Claude Code, app sẽ hỏi có dùng AI đó không |
